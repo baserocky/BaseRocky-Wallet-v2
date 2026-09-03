@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { NativeBridge } from '../../services/nativeBridge';
 import { Send, Zap, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
 
 interface InstantTransfersSectionProps {
   onLaunchWallet: () => void;
@@ -19,6 +20,7 @@ interface RecentTransfer {
 export const InstantTransfersSection: React.FC<InstantTransfersSectionProps> = ({
   onLaunchWallet
 }) => {
+  const { t } = useLandingLanguage();
   const [activeBurst, setActiveBurst] = useState(false);
   const [transferIndex, setTransferIndex] = useState(0);
 
@@ -64,13 +66,13 @@ export const InstantTransfersSection: React.FC<InstantTransfersSectionProps> = (
             <div className="flex items-center gap-2 bg-[#02131b]/90 backdrop-blur-md px-3 py-1.5 rounded-full border border-emerald-500/30">
               <span className="w-2 h-2 rounded-full bg-[#10b981] animate-ping" />
               <span className="font-mono text-[11px] text-emerald-300 font-bold uppercase tracking-wider">
-                Live Base L2 Network
+                {t.transfers.liveStatus}
               </span>
             </div>
 
             <div className="flex items-center gap-1.5 text-[11px] font-mono text-cyan-300/80 bg-[#02131b]/80 px-2.5 py-1 rounded-full border border-cyan-800/40">
               <Zap className="w-3 h-3 text-cyan-400" />
-              <span>Speed: &lt; 1.2s</span>
+              <span>{t.transfers.speed}</span>
             </div>
           </div>
 
@@ -387,18 +389,18 @@ export const InstantTransfersSection: React.FC<InstantTransfersSectionProps> = (
             </div>
 
             <span className="text-[10px] font-mono text-emerald-400/80 tracking-wide text-right sm:text-left">
-              Sentuh peta untuk kirim paket ⚡
+              {t.transfers.tapHint}
             </span>
           </div>
         </div>
 
-        {/* Text Content matching Screenshot 4 Exactly */}
+        {/* Text Content */}
         <div className="text-center space-y-2.5 pt-2">
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight font-sans">
-            Instant transfers
+            {t.transfers.title}
           </h2>
           <p className="text-sm sm:text-base text-slate-400 font-normal leading-relaxed max-w-md mx-auto">
-            Low-fees worldwide transfers in seconds
+            {t.transfers.subtitle}
           </p>
 
           <div className="pt-2 flex justify-center gap-3">
@@ -407,19 +409,19 @@ export const InstantTransfersSection: React.FC<InstantTransfersSectionProps> = (
                 NativeBridge.hapticFeedback('medium');
                 triggerTransferBurst();
               }}
-              className="py-2.5 px-5 rounded-full bg-[#041d1a] hover:bg-[#072b27] border border-emerald-500/50 text-emerald-300 font-bold text-xs transition-all active:scale-95 flex items-center gap-1.5"
+              className="py-2.5 px-5 rounded-full bg-[#041d1a] hover:bg-[#072b27] border border-emerald-500/50 text-emerald-300 font-bold text-xs transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>Simulasi Transfer</span>
+              <span>{t.transfers.simulateBtn}</span>
             </button>
             <button
               onClick={() => {
                 NativeBridge.hapticFeedback('medium');
                 onLaunchWallet();
               }}
-              className="py-2.5 px-5 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-extrabold text-xs transition-all active:scale-95 flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.3)]"
+              className="py-2.5 px-5 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-extrabold text-xs transition-all active:scale-95 flex items-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.3)] cursor-pointer"
             >
-              <span>Transfer Sekarang</span>
+              <span>{t.transfers.transferNowBtn}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

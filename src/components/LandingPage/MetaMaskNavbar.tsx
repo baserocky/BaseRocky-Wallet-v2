@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { X, ExternalLink, ChevronRight, ShieldCheck, Download, Zap, CreditCard, Send, Percent } from 'lucide-react';
 import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface MetaMaskNavbarProps {
   onOpenDownloadModal: () => void;
@@ -15,6 +17,7 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
   brandName = 'BaseRocky'
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { t } = useLandingLanguage();
 
   return (
     <>
@@ -51,47 +54,50 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
               onClick={() => {
                 document.getElementById('earn-assets')?.scrollIntoView({ behavior: 'smooth' });
               }}
-              className="hover:text-white transition-colors"
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Earn Yield
+              {t.nav.earnYield}
             </button>
             <button
               onClick={() => {
                 document.getElementById('spend-crypto')?.scrollIntoView({ behavior: 'smooth' });
               }}
-              className="hover:text-white transition-colors"
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Rocky Card
+              {t.nav.rockyCard}
             </button>
             <button
               onClick={() => {
                 document.getElementById('instant-transfers')?.scrollIntoView({ behavior: 'smooth' });
               }}
-              className="hover:text-white transition-colors"
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Transfers
+              {t.nav.transfers}
             </button>
             <button
               onClick={() => {
-                document.getElementById('faq-security')?.scrollIntoView({ behavior: 'smooth' });
+                document.getElementById('faq')?.scrollIntoView({ behavior: 'smooth' });
               }}
-              className="hover:text-white transition-colors"
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Security
+              {t.nav.security}
             </button>
           </nav>
 
-          {/* Right Action Items: Pill Button "GET BASEROCKY" + Menu Button "=" */}
+          {/* Right Action Items: Language Switcher + Pill Button "GET BASEROCKY" + Menu Button "=" */}
           <div className="flex items-center gap-2 sm:gap-3">
+            {/* Language Switcher Pill */}
+            <LanguageSwitcher compact={true} />
+
             {/* Pill Button: "GET BASEROCKY" */}
             <button
               onClick={() => {
                 NativeBridge.hapticFeedback('medium');
                 onOpenDownloadModal();
               }}
-              className="py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-full bg-[#000000] hover:bg-slate-950 text-white font-extrabold text-[11px] sm:text-sm tracking-wide transition-all shadow-md active:scale-95 cursor-pointer uppercase font-sans border border-emerald-900/60"
+              className="hidden sm:inline-flex py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-full bg-[#000000] hover:bg-slate-950 text-white font-extrabold text-[11px] sm:text-sm tracking-wide transition-all shadow-md active:scale-95 cursor-pointer uppercase font-sans border border-emerald-900/60"
             >
-              GET BASEROCKY
+              {t.nav.getApp}
             </button>
 
             {/* Pill Menu Button "=" */}
@@ -126,10 +132,18 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                 </div>
                 <button
                   onClick={() => setMenuOpen(false)}
-                  className="p-2 rounded-full hover:bg-white/10 text-emerald-200"
+                  className="p-2 rounded-full hover:bg-white/10 text-emerald-200 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
+              </div>
+
+              {/* Language Switcher in Mobile Drawer */}
+              <div className="p-3.5 rounded-2xl bg-[#041d1a] border border-emerald-800/60 flex items-center justify-between">
+                <span className="text-xs font-mono font-bold text-emerald-300">
+                  {t.nav.language}:
+                </span>
+                <LanguageSwitcher compact={true} />
               </div>
 
               {/* Navigation Items */}
@@ -139,13 +153,13 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                     setMenuOpen(false);
                     document.getElementById('earn-assets')?.scrollIntoView({ behavior: 'smooth' });
                   }}
-                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors"
+                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-emerald-400">
                       <Percent className="w-4 h-4" />
                     </div>
-                    <span>Earn Yield (3-8% APY)</span>
+                    <span>{t.nav.earnYield}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
                 </button>
@@ -155,13 +169,13 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                     setMenuOpen(false);
                     document.getElementById('spend-crypto')?.scrollIntoView({ behavior: 'smooth' });
                   }}
-                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors"
+                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-cyan-400">
                       <CreditCard className="w-4 h-4" />
                     </div>
-                    <span>BaseRocky Debit Card</span>
+                    <span>{t.nav.rockyCard}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
                 </button>
@@ -171,13 +185,13 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                     setMenuOpen(false);
                     document.getElementById('instant-transfers')?.scrollIntoView({ behavior: 'smooth' });
                   }}
-                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors"
+                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-emerald-400">
                       <Send className="w-4 h-4" />
                     </div>
-                    <span>Global Instant Transfers</span>
+                    <span>{t.nav.transfers}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
                 </button>
@@ -187,13 +201,13 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                     setMenuOpen(false);
                     onOpenDownloadModal();
                   }}
-                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors"
+                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-amber-400">
                       <Download className="w-4 h-4" />
                     </div>
-                    <span>Download APK Android</span>
+                    <span>{t.nav.downloadApk}</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
                 </button>
@@ -203,13 +217,13 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                     setMenuOpen(false);
                     onLaunchWallet();
                   }}
-                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors"
+                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-[#5eead4]">
                       <Zap className="w-4 h-4" />
                     </div>
-                    <span>Buka Web3 Wallet</span>
+                    <span>{t.nav.openWallet}</span>
                   </div>
                   <ExternalLink className="w-4 h-4 text-emerald-400" />
                 </button>
@@ -219,16 +233,17 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
             <div className="pt-6 border-t border-emerald-800/50 space-y-3">
               <div className="flex items-center gap-2 text-xs text-emerald-300/80">
                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Non-custodial &bull; You own your private keys</span>
+                <span>{t.nav.nonCustodialTag}</span>
               </div>
               <button
                 onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
                   setMenuOpen(false);
                   onLaunchWallet();
                 }}
-                className="w-full py-3.5 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all"
+                className="w-full py-3.5 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer"
               >
-                <span>Launch Web App</span>
+                <span>{t.nav.launchWebApp}</span>
                 <ExternalLink className="w-4 h-4 stroke-[2.5]" />
               </button>
             </div>
@@ -238,4 +253,3 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
     </>
   );
 };
-

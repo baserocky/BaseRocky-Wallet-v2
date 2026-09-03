@@ -3,17 +3,14 @@ import {
   Download,
   ExternalLink,
   Shield,
-  Heart,
   Globe,
   Github,
-  Twitter,
-  Send,
-  Sparkles,
-  Layers,
-  ChevronRight
+  Layers
 } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { NativeBridge } from '../../services/nativeBridge';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface LandingFooterProps {
   onOpenDownloadModal: () => void;
@@ -24,6 +21,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
   onOpenDownloadModal,
   onLaunchWallet
 }) => {
+  const { t } = useLandingLanguage();
   const currentYear = new Date().getFullYear();
 
   const scrollToSection = (id: string) => {
@@ -50,13 +48,13 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                   Base<span className="text-[#00f0ff]">Rocky</span>
                 </span>
                 <span className="text-[10px] text-slate-400 font-mono">
-                  Self-Custody Web3 Trading Terminal
+                  {t.footer.tagline}
                 </span>
               </div>
             </div>
 
             <p className="text-xs text-slate-400 leading-relaxed max-w-sm">
-              The premier non-custodial decentralized wallet on Base L2. Uncompromising security, instant DEX swaps across 100+ liquidity pools, 100x perpetual leverage, and global fiat top-ups.
+              {t.footer.description}
             </p>
 
             <div className="flex items-center gap-3 pt-2">
@@ -89,10 +87,10 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               </a>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-bold text-emerald-400 font-mono">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Base Mainnet Node: 100% Operational
+                {t.footer.operational}
               </span>
             </div>
           </div>
@@ -100,32 +98,32 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
           {/* Col 2: Products */}
           <div className="space-y-3">
             <h4 className="text-xs font-black uppercase tracking-wider text-white font-mono">
-              Products
+              {t.footer.productsTitle}
             </h4>
             <ul className="space-y-2 font-medium">
               <li>
                 <button
                   onClick={onLaunchWallet}
-                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1.5"
+                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <span>Web3 Wallet</span>
+                  <span>{t.footer.products.wallet}</span>
                   <ExternalLink className="w-3 h-3 opacity-60" />
                 </button>
               </li>
               <li>
                 <button
-                  onClick={() => scrollToSection('features')}
-                  className="hover:text-[#00f0ff] transition-colors"
+                  onClick={() => scrollToSection('trade-smarter')}
+                  className="hover:text-[#00f0ff] transition-colors cursor-pointer"
                 >
-                  Smart DEX Swaps
+                  {t.footer.products.swaps}
                 </button>
               </li>
               <li>
                 <button
-                  onClick={() => scrollToSection('futures')}
-                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1"
+                  onClick={() => scrollToSection('trade-smarter')}
+                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1 cursor-pointer"
                 >
-                  <span>Futures 100x</span>
+                  <span>{t.footer.products.futures}</span>
                   <span className="text-[9px] bg-purple-500/20 text-purple-400 px-1.5 py-0.2 rounded font-mono">
                     Hot
                   </span>
@@ -133,22 +131,18 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               </li>
               <li>
                 <button
-                  onClick={() => scrollToSection('qris-gateway')}
-                  className="hover:text-[#00f0ff] transition-colors"
+                  onClick={() => scrollToSection('spend-crypto')}
+                  className="hover:text-[#00f0ff] transition-colors cursor-pointer"
                 >
-                  Instant Fiat Gateway (QRIS)
+                  {t.footer.products.card}
                 </button>
               </li>
               <li>
                 <button
-                  onClick={() => {
-                    NativeBridge.hapticFeedback('light');
-                    onOpenDownloadModal();
-                  }}
-                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1"
+                  onClick={() => scrollToSection('earn-assets')}
+                  className="hover:text-[#00f0ff] transition-colors cursor-pointer"
                 >
-                  <Download className="w-3 h-3 text-[#00f0ff]" />
-                  <span>Download APK</span>
+                  {t.footer.products.earn}
                 </button>
               </li>
             </ul>
@@ -157,7 +151,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
           {/* Col 3: Ecosystem & Tools */}
           <div className="space-y-3">
             <h4 className="text-xs font-black uppercase tracking-wider text-white font-mono">
-              Ecosystem
+              {t.footer.resourcesTitle}
             </h4>
             <ul className="space-y-2 font-medium">
               <li>
@@ -189,31 +183,21 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                   rel="noreferrer"
                   className="hover:text-[#00f0ff] transition-colors flex items-center gap-1"
                 >
-                  <span>Uniswap v3 (Base)</span>
+                  <span>Uniswap v3</span>
                   <ExternalLink className="w-3 h-3 opacity-50" />
                 </a>
               </li>
               <li>
-                <a
-                  href="https://defillama.com/chain/Base"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1"
+                <button
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    onOpenDownloadModal();
+                  }}
+                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1 cursor-pointer"
                 >
-                  <span>DefiLlama Base Stats</span>
-                  <ExternalLink className="w-3 h-3 opacity-50" />
-                </a>
-              </li>
-              <li>
-                <a
-                  href="https://dexscreener.com/base"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1"
-                >
-                  <span>DEXScreener Base</span>
-                  <ExternalLink className="w-3 h-3 opacity-50" />
-                </a>
+                  <Download className="w-3 h-3 text-[#00f0ff]" />
+                  <span>{t.footer.resources.apk}</span>
+                </button>
               </li>
             </ul>
           </div>
@@ -221,49 +205,51 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
           {/* Col 4: Trust & Security */}
           <div className="space-y-3">
             <h4 className="text-xs font-black uppercase tracking-wider text-white font-mono">
-              Security & Trust
+              {t.footer.legalTitle}
             </h4>
             <ul className="space-y-2 font-medium">
               <li className="flex items-center gap-1.5 text-slate-300">
                 <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                <span>$400M User Protection Fund</span>
+                <span>$400M User Protection</span>
               </li>
               <li className="text-slate-300">
-                <span>Client-Side AES-256 GCM</span>
+                <span>AES-256 GCM Local Encryption</span>
               </li>
               <li className="text-slate-300">
-                <span>Encrypted Google Drive Vault</span>
+                <span>Google Drive Cloud Vault</span>
               </li>
               <li className="text-slate-300">
-                <span>Zero Private Key Tracking</span>
+                <span>Zero Server Key Retention</span>
               </li>
               <li>
                 <button
-                  onClick={() => scrollToSection('comparison')}
-                  className="hover:text-[#00f0ff] transition-colors"
+                  onClick={() => scrollToSection('faq')}
+                  className="hover:text-[#00f0ff] transition-colors cursor-pointer"
                 >
-                  Comparison with CEX
+                  {t.nav.faq}
                 </button>
               </li>
             </ul>
           </div>
         </div>
 
-        {/* Bottom Bar: Copyright & Global Compliance Disclaimer */}
+        {/* Bottom Bar: Copyright & Language Switcher */}
         <div className="mt-14 pt-8 border-t border-[#17212e] flex flex-col md:flex-row items-center justify-between gap-4 text-center md:text-left">
           <div className="space-y-1">
             <p className="text-slate-400 font-mono text-[11px]">
-              &copy; {currentYear} BaseRocky Web3 Ecosystem. All rights reserved. Built for Base Mainnet.
+              &copy; {currentYear} BaseRocky Web3 Ecosystem. {t.footer.rights}
             </p>
             <p className="text-[10px] text-slate-600 max-w-2xl">
-              Cryptocurrency trading involves substantial risk of loss and is not suitable for every investor. Perpetual futures utilize leverage which can amplify both gains and losses. Always manage risk responsibly.
+              {t.footer.disclaimer}
             </p>
           </div>
 
           <div className="flex items-center gap-4 text-[11px] font-mono shrink-0">
-            <span className="text-slate-500">v6.3.0 Production</span>
+            <LanguageSwitcher compact={true} />
             <span className="text-slate-700">•</span>
-            <span className="text-[#00f0ff]">Decentralized Self-Custody</span>
+            <span className="text-slate-500">v6.3.0</span>
+            <span className="text-slate-700">•</span>
+            <span className="text-[#00f0ff]">Non-Custodial</span>
           </div>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
 
 interface SpendCryptoSectionProps {
   onLaunchWallet: () => void;
@@ -8,9 +9,10 @@ interface SpendCryptoSectionProps {
 }
 
 export const SpendCryptoSection: React.FC<SpendCryptoSectionProps> = ({
-  onLaunchWallet,
-  onOpenDownloadModal
+  onLaunchWallet
 }) => {
+  const { t } = useLandingLanguage();
+
   return (
     <section
       id="spend-crypto"
@@ -30,14 +32,14 @@ export const SpendCryptoSection: React.FC<SpendCryptoSectionProps> = ({
           {/* Floating Dark Card overlay with BaseRocky Card tapping POS terminal */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
 
-          {/* Realistic Graphic of the Card being tapped onto terminal (matching Screenshot 3) */}
+          {/* Realistic Graphic of the Card being tapped onto terminal */}
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 sm:w-72 h-40 rounded-2xl bg-gradient-to-br from-[#072b27] via-[#021820] to-[#010912] border-2 border-emerald-400/70 shadow-[0_20px_50px_rgba(0,0,0,0.9),0_0_30px_rgba(16,185,129,0.3)] p-4 flex flex-col justify-between transform -rotate-12 hover:-rotate-6 transition-transform duration-300">
             <div className="flex justify-between items-start">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-black text-white tracking-tight">Base<span className="text-[#f97316]">Rocky</span></span>
                 <span className="text-[9px] font-bold text-emerald-300 bg-emerald-950/80 px-1 py-0.5 rounded border border-emerald-700/50 uppercase">Pro</span>
               </div>
-              {/* BaseRocky Brand Logo on Card (Replaced Cyan Arrow) */}
+              {/* BaseRocky Brand Logo on Card */}
               <div className="p-1 rounded-xl bg-black/40 border border-emerald-500/40 shadow-sm">
                 <BaseRockyLogo size={24} showGlow={true} />
               </div>
@@ -63,13 +65,13 @@ export const SpendCryptoSection: React.FC<SpendCryptoSectionProps> = ({
           </div>
         </div>
 
-        {/* Text Content matching Screenshot 3 Exactly */}
+        {/* Text Content */}
         <div className="text-center space-y-3 pt-2">
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight font-sans">
-            Spend crypto like cash
+            {t.spend.title}
           </h2>
           <p className="text-sm sm:text-base text-slate-400 font-normal leading-relaxed max-w-md mx-auto">
-            Shop worldwide and pay instantly with crypto at the best rates
+            {t.spend.subtitle}
           </p>
 
           <div className="pt-3">
@@ -80,7 +82,7 @@ export const SpendCryptoSection: React.FC<SpendCryptoSectionProps> = ({
               }}
               className="py-3 px-7 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-extrabold text-xs sm:text-sm shadow-[0_0_20px_rgba(16,185,129,0.35)] transition-all cursor-pointer active:scale-95"
             >
-              Get BaseRocky Card
+              {t.spend.cta}
             </button>
           </div>
         </div>
@@ -88,4 +90,3 @@ export const SpendCryptoSection: React.FC<SpendCryptoSectionProps> = ({
     </section>
   );
 };
-

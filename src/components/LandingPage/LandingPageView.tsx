@@ -10,14 +10,15 @@ import { LandingFooter } from './LandingFooter';
 import { ApkDownloadModal } from './ApkDownloadModal';
 import { FloatingAppBanner } from './FloatingAppBanner';
 import { useAppRouter } from '../../context/RouterContext';
+import { LandingLanguageProvider } from '../../context/LandingLanguageContext';
 
-export const LandingPageView: React.FC = () => {
+export const LandingPageViewContent: React.FC = () => {
   const { navigate } = useAppRouter();
   const [showDownloadModal, setShowDownloadModal] = useState(false);
 
   return (
     <div className="min-h-screen text-slate-100 flex flex-col justify-between selection:bg-[#10b981] selection:text-black font-sans bg-[#072b27]">
-      {/* 1. Header Navigation - BaseRocky Pro Navbar */}
+      {/* 1. Header Navigation - BaseRocky Pro Navbar with Language Switcher */}
       <MetaMaskNavbar
         onOpenDownloadModal={() => setShowDownloadModal(true)}
         onLaunchWallet={() => navigate('wallet')}
@@ -78,4 +79,13 @@ export const LandingPageView: React.FC = () => {
     </div>
   );
 };
+
+export const LandingPageView: React.FC = () => {
+  return (
+    <LandingLanguageProvider>
+      <LandingPageViewContent />
+    </LandingLanguageProvider>
+  );
+};
+
 

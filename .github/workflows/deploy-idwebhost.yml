@@ -23,7 +23,20 @@ jobs:
     - name: Build Production Web3 App
       run: npm run build
 
-    # Deploy ke cPanel IDwebhost via FTP secara otomatis setiap ada push ke branch main
+    # Verifikasi apakah Secrets sudah disetel di GitHub Settings
+    - name: Validasi GitHub Secrets
+      run: |
+        if [ -z "${{ secrets.FTP_SERVER }}" ] || [ -z "${{ secrets.FTP_USERNAME }}" ] || [ -z "${{ secrets.FTP_PASSWORD }}" ]; then
+          echo "❌ ERROR: GitHub Secrets untuk FTP IDwebhost belum lengkap!"
+          echo "Silakan tambahkan di GitHub Repo -> Settings -> Secrets and variables -> Actions:"
+          echo "1. FTP_SERVER (contoh: ftp.domainanda.com atau IP server IDwebhost)"
+          echo "2. FTP_USERNAME (username cPanel atau akun FTP)"
+          echo "3. FTP_PASSWORD (password cPanel atau password akun FTP)"
+          exit 1
+        fi
+        echo "✅ Secrets FTP terdeteksi, melanjutkan deployment..."
+
+    # Deploy ke cPanel IDwebhost via FTP
     - name: Sync Output ke IDwebhost via FTP
       uses: SamKirkland/FTP-Deploy-Action@v4.3.5
       with:
@@ -31,7 +44,7 @@ jobs:
         username: ${{ secrets.FTP_USERNAME }}
         password: ${{ secrets.FTP_PASSWORD }}
         local-dir: ./dist/
-        server-dir: ${{ secrets.FTP_SERVER_DIR || 'public_html/' }}
+        server-dir: public_html/
         dangerous-clean-slate: false
-        protocol: ftps
+        protocol: ftp
         security: loose

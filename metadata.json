@@ -1,6 +1,6 @@
 {
   "name": "BaseRocky Wallet",
-  "description": "Secure, next-generation non-custodial Web3 crypto wallet for Base and Solana ecosystems with multi-chain RPC integration, real-time balances, token swap, and DApp discover.",
+  "description": "The ultimate non-custodial Web3 trading wallet on Base L2. Sub-second DEX swaps, 100x perpetual futures, Google Drive Cloud Vault, and instant fiat gateways.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

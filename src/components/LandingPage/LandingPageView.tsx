@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { LandingNavbar } from './LandingNavbar';
-import { HeroSection } from './HeroSection';
-import { FeaturesSection } from './FeaturesSection';
-import { ComparisonSection } from './ComparisonSection';
-import { DownloadSection } from './DownloadSection';
+import { MetaMaskNavbar } from './MetaMaskNavbar';
+import { MetaMaskHeroSection } from './MetaMaskHeroSection';
+import { EarnSection } from './EarnSection';
+import { SpendCryptoSection } from './SpendCryptoSection';
+import { InstantTransfersSection } from './InstantTransfersSection';
+import { TradeSmarterCarousel } from './TradeSmarterCarousel';
 import { FaqSection } from './FaqSection';
 import { LandingFooter } from './LandingFooter';
 import { ApkDownloadModal } from './ApkDownloadModal';
+import { FloatingAppBanner } from './FloatingAppBanner';
 import { useAppRouter } from '../../context/RouterContext';
 
 export const LandingPageView: React.FC = () => {
@@ -14,51 +16,60 @@ export const LandingPageView: React.FC = () => {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
 
   return (
-    <div className="min-h-screen bg-[#0c0e12] text-slate-100 flex flex-col justify-between selection:bg-[#00f0ff] selection:text-black">
-      {/* Sticky Top Navbar */}
-      <LandingNavbar
+    <div className="min-h-screen text-slate-100 flex flex-col justify-between selection:bg-[#10b981] selection:text-black font-sans bg-[#072b27]">
+      {/* 1. Header Navigation - BaseRocky Pro Navbar */}
+      <MetaMaskNavbar
         onOpenDownloadModal={() => setShowDownloadModal(true)}
         onLaunchWallet={() => navigate('wallet')}
-        onOpenDeveloper={() => navigate('developer')}
       />
 
       <main className="flex-1">
-        {/* Hero Section */}
-        <HeroSection
+        {/* 2. Hero Section - BaseRocky Pro with Rocky Fighter Mascot */}
+        <MetaMaskHeroSection
           onOpenDownloadModal={() => setShowDownloadModal(true)}
+          onLaunchWallet={() => navigate('wallet')}
+          brandName="BASEROCKY"
+        />
+
+        {/* 3. "Earn more on your assets" Section */}
+        <EarnSection
           onLaunchWallet={() => navigate('wallet')}
         />
 
-        {/* Core Features & Highlights */}
-        <FeaturesSection
+        {/* 4. "Spend crypto like cash" Section */}
+        <SpendCryptoSection
           onLaunchWallet={() => navigate('wallet')}
           onOpenDownloadModal={() => setShowDownloadModal(true)}
         />
 
-        {/* Comparison Matrix vs Other Wallets */}
-        <ComparisonSection />
-
-        {/* Download APK / Platforms Section */}
-        <DownloadSection
-          onOpenDownloadModal={() => setShowDownloadModal(true)}
+        {/* 5. "Instant transfers" Section with Live Animated Bitget-style Global Flows */}
+        <InstantTransfersSection
           onLaunchWallet={() => navigate('wallet')}
         />
 
-        {/* FAQ Accordion */}
+        {/* 6. "Trade smarter" Section */}
+        <TradeSmarterCarousel
+          onLaunchWallet={() => navigate('wallet')}
+        />
+
+        {/* 7. Non-Custodial Security & FAQ */}
         <FaqSection
-          onOpenDeveloper={() => navigate('developer')}
           onOpenDownloadModal={() => setShowDownloadModal(true)}
         />
       </main>
 
-      {/* Footer */}
+      {/* 8. Web3 Global Footer */}
       <LandingFooter
         onLaunchWallet={() => navigate('wallet')}
-        onOpenDeveloper={() => navigate('developer')}
         onOpenDownloadModal={() => setShowDownloadModal(true)}
       />
 
-      {/* APK Download & Installation Modal */}
+      {/* 9. Floating Bottom Download App Pill */}
+      <FloatingAppBanner
+        onOpenDownloadModal={() => setShowDownloadModal(true)}
+      />
+
+      {/* 10. Direct Android APK & Web App Installation Modal */}
       <ApkDownloadModal
         isOpen={showDownloadModal}
         onClose={() => setShowDownloadModal(false)}
@@ -67,3 +78,4 @@ export const LandingPageView: React.FC = () => {
     </div>
   );
 };
+

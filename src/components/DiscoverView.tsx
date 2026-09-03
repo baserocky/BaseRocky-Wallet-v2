@@ -1,0 +1,446 @@
+import React, { useState } from 'react';
+import { useWallet } from '../context/WalletContext';
+import { CryptoIcon } from './CryptoIcon';
+import { NativeBridge } from '../services/nativeBridge';
+import { FUTURES_PAIRS_CATALOG } from '../services/liveMarket';
+import { formatAddress } from '../services/crypto';
+import {
+  Search,
+  Scan,
+  TrendingUp,
+  Layers,
+  Sparkles,
+  ChevronRight,
+  ChevronDown,
+  X,
+  CandlestickChart,
+  Zap,
+  Shield,
+  ArrowUpRight,
+  Flame,
+  Percent,
+  Wallet,
+  Globe
+} from 'lucide-react';
+
+interface DiscoverViewProps {
+  onOpenFutures?: (pairSymbol?: string) => void;
+  onOpenDApps?: () => void;
+  onOpenWeb3Connect?: () => void;
+}
+
+export const DiscoverView: React.FC<DiscoverViewProps> = ({
+  onOpenFutures,
+  onOpenDApps,
+  onOpenWeb3Connect
+}) => {
+  const {
+    livePrices,
+    formatCurrency,
+    futuresPositions,
+    activeAccount,
+    futuresConfig,
+    web3Connection,
+    disconnectWeb3Wallet,
+    settings,
+    t
+  } = useWallet();
+  const [activeCategory, setActiveCategory] = useState<'crypto' | 'perps' | 'stocks' | 'hot'>('crypto');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showBanner, setShowBanner] = useState(true);
+
+  const isId = settings?.language === 'id';
+
+  // Filter pairs based on search and category
+  const filteredMarkets = FUTURES_PAIRS_CATALOG.filter(m => {
+    const matchesSearch =
+      m.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.baseSymbol.toLowerCase().includes(searchQuery.toLowerCase());
+
+    if (!matchesSearch) return false;
+
+    if (activeCategory === 'perps') return true;
+    if (activeCategory === 'hot') return m.isPopular;
+    if (activeCategory === 'stocks') return ['XAUT', 'BROCK'].includes(m.baseSymbol);
+    return true;
+  });
+
+  const btcPrice = livePrices['BTC'] || { priceUsd: 68450, change24h: 2.45 };
+  const ethPrice = livePrices['ETH'] || { priceUsd: 2684.50, change24h: 3.82 };
+  const solPrice = livePrices['SOL'] || { priceUsd: 168.80, change24h: 4.12 };
+  const brockPrice = livePrices['BROCK'] || { priceUsd: 0.00015, change24h: 12.8 };
+
+  const openPositionsCount = (futuresPositions || []).filter(p => {
+    if (p.status !== 'open') return false;
+    if (!activeAccount?.address) return false;
+    return !p.userAddress || (p.userAddress && p.userAddress.toLowerCase() === activeAccount.address.toLowerCase());
+  }).length;
+
+  return (
+    <div className="space-y-4 select-none animate-fade-in pb-16 max-w-md mx-auto">
+      {/* 1. Top Search Bar with QR Scanner Inside */}
+      <div className="relative">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={e => setSearchQuery(e.target.value)}
+          placeholder={t('searchCoinsAndFutures')}
+          className="w-full bg-[#161c24] border border-[#212835] rounded-2xl py-3 pl-10 pr-11 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] transition-all"
+        />
+        <button
+          onClick={() => NativeBridge.hapticFeedback('light')}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
+        >
+          <Scan className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* 2. Live Ticker Marquee Ribbon */}
+      <div className="flex items-center gap-4 overflow-x-auto no-scrollbar py-1 text-xs font-mono">
+        <button
+          onClick={() => onOpenFutures?.('BTC/USDT')}
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all"
+        >
+          <span className="w-4 h-4 rounded-full bg-amber-600 text-white text-[8px] flex items-center justify-center font-bold">
+            ₿
+          </span>
+          <span className="font-bold text-white">BTC</span>
+          <span className={`font-semibold ${btcPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+            {btcPrice.change24h >= 0 ? '+' : ''}{btcPrice.change24h}%
+          </span>
+        </button>
+
+        <button
+          onClick={() => onOpenFutures?.('ETH/USDT')}
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all"
+        >
+          <span className="w-4 h-4 rounded-full bg-blue-600 text-white text-[8px] flex items-center justify-center font-bold">
+            Ξ
+          </span>
+          <span className="font-bold text-white">ETH</span>
+          <span className={`font-semibold ${ethPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+            {ethPrice.change24h >= 0 ? '+' : ''}{ethPrice.change24h}%
+          </span>
+        </button>
+
+        <button
+          onClick={() => onOpenFutures?.('SOL/USDT')}
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all"
+        >
+          <span className="w-4 h-4 rounded-full bg-purple-600 text-white text-[8px] flex items-center justify-center font-bold">
+            S
+          </span>
+          <span className="font-bold text-white">SOL</span>
+          <span className={`font-semibold ${solPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+            {solPrice.change24h >= 0 ? '+' : ''}{solPrice.change24h}%
+          </span>
+        </button>
+
+        <button
+          onClick={() => onOpenFutures?.('BROCK/USDT')}
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all"
+        >
+          <span className="w-4 h-4 rounded-full bg-cyan-600 text-white text-[8px] flex items-center justify-center font-bold">
+            ⚡
+          </span>
+          <span className="font-bold text-white">BROCK</span>
+          <span className="text-[#00d182] font-semibold">+{brockPrice.change24h}%</span>
+        </button>
+      </div>
+
+      {/* 2.5 Web3 Wallet Connect Card & DApps Link */}
+      <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-md">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-[#00f0ff]/15 border border-[#00f0ff]/30 flex items-center justify-center text-lg shrink-0">
+              {web3Connection.walletIcon || <Wallet className="w-4 h-4 text-[#00f0ff]" />}
+            </div>
+            <div className="truncate">
+              <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
+                <span className="truncate">{web3Connection.isConnected ? web3Connection.walletName : 'Web3 Wallet Connect'}</span>
+                {web3Connection.isConnected && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                )}
+              </div>
+              <div className="text-[10px] text-slate-400 font-mono truncate">
+                {web3Connection.isConnected
+                  ? `${formatAddress(web3Connection.address || '', 6, 4)} • Connected`
+                  : 'MetaMask, Phantom, OKX, WalletConnect'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {web3Connection.isConnected ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    onOpenWeb3Connect?.();
+                  }}
+                  className="px-3 py-1.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-slate-200 text-xs font-bold rounded-xl transition-all"
+                >
+                  {t('change')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    disconnectWeb3Wallet();
+                  }}
+                  className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold rounded-xl transition-all"
+                >
+                  {t('disconnect')}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  onOpenWeb3Connect?.();
+                }}
+                className="px-4 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-black text-xs font-extrabold rounded-xl shadow-md shadow-[#00f0ff]/20 transition-all active:scale-95 flex items-center gap-1.5"
+              >
+                <Wallet className="w-3.5 h-3.5 text-black" />
+                <span>Connect</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Quick DApps Browser Portal Row */}
+        {onOpenDApps && (
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onOpenDApps();
+            }}
+            className="w-full py-2 px-3 bg-[#0d1117] hover:bg-[#131922] border border-[#1f2837] text-slate-300 hover:text-white rounded-xl flex items-center justify-between text-xs transition-all group"
+          >
+            <div className="flex items-center gap-2">
+              <Globe className="w-3.5 h-3.5 text-[#00f0ff]" />
+              <span className="font-semibold">{t('openWeb3Browser')}</span>
+            </div>
+            <div className="flex items-center gap-1 text-[10px] text-slate-400 group-hover:text-[#00f0ff]">
+              <span>Uniswap, Aerodrome, Raydium</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </div>
+          </button>
+        )}
+      </div>
+
+      {/* 3. High-Tech Futures Promotion Card with Live Action */}
+      {showBanner && (
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0d2229] via-[#14232c] to-[#161c24] border border-[#00f0ff]/30 p-4 shadow-xl flex items-center justify-between">
+          <div className="space-y-1.5 z-10 max-w-[210px]">
+            <div className="flex items-center gap-1.5 text-[10px] font-extrabold text-[#00f0ff] uppercase tracking-wider">
+              <Zap className="w-3.5 h-3.5" />
+              <span>{t('integratedFutures')}</span>
+            </div>
+            <h3 className="text-sm font-extrabold text-white leading-tight">
+              {t('tradeLongShort')}
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              {isId ? `Saldo otomatis terpotong on-chain, fee developer ${futuresConfig?.tradingFeePercent ?? 0.08}%.` : `Automatic on-chain deduction, dev fee ${futuresConfig?.tradingFeePercent ?? 0.08}%.`}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                onOpenFutures?.('BTC/USDT');
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 transition-all active:scale-95"
+            >
+              <span>{t('startFuturesTrading')}</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
+            <button
+              onClick={() => setShowBanner(false)}
+              className="absolute top-0 right-0 w-6 h-6 rounded-full bg-black/60 hover:bg-black text-slate-400 hover:text-white flex items-center justify-center transition-colors z-20"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="w-20 h-20 rounded-2xl bg-gradient-to-tr from-cyan-600 to-emerald-800 flex flex-col items-center justify-center text-2xl shadow-lg border border-cyan-400/30 overflow-hidden relative">
+              <span className="text-2xl">📈⚡</span>
+              <span className="text-[9px] font-black text-white bg-black/60 px-1.5 py-0.2 rounded-full mt-1">
+                100x
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Filter Category Pills */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveCategory('crypto');
+          }}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+            activeCategory === 'crypto'
+              ? 'bg-[#1c2430] text-white border border-[#2b3749]'
+              : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
+          }`}
+        >
+          <TrendingUp className="w-3.5 h-3.5 text-[#00f0ff]" />
+          <span>{t('allCoins')} ({FUTURES_PAIRS_CATALOG.length})</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveCategory('perps');
+          }}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+            activeCategory === 'perps'
+              ? 'bg-[#1c2430] text-white border border-[#2b3749]'
+              : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5 text-blue-400" />
+          <span>{t('perpetualFutures')}</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveCategory('hot');
+          }}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+            activeCategory === 'hot'
+              ? 'bg-[#1c2430] text-white border border-[#2b3749]'
+              : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
+          }`}
+        >
+          <Flame className="w-3.5 h-3.5 text-amber-400" />
+          <span>{t('trendingAndHot')}</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveCategory('stocks');
+          }}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+            activeCategory === 'stocks'
+              ? 'bg-[#1c2430] text-white border border-[#2b3749]'
+              : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
+          }`}
+        >
+          <CandlestickChart className="w-3.5 h-3.5 text-emerald-400" />
+          <span>{t('commoditiesAndGold')}</span>
+        </button>
+      </div>
+
+      {/* 5. Section: Live Market List with 1-Click Futures Trading */}
+      <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-md">
+        <div className="flex items-center justify-between border-b border-[#212835] pb-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-white">
+            <span>{t('marketsAndFutures')}</span>
+            <span className="text-[10px] text-[#00f0ff] bg-[#00f0ff]/10 px-2 py-0.5 rounded-full border border-[#00f0ff]/30">
+              Live Real-Time
+            </span>
+          </div>
+
+          {openPositionsCount > 0 && (
+            <button
+              onClick={() => onOpenFutures?.()}
+              className="text-xs text-emerald-400 font-bold flex items-center gap-1 hover:underline"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span>{openPositionsCount} {t('activePositions')}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Rows with Real-Time Prices & One-Click Futures Launch */}
+        <div className="divide-y divide-[#212835]/60">
+          {filteredMarkets.map(item => {
+            const priceInfo = livePrices[item.baseSymbol] || {
+              priceUsd: item.baseSymbol === 'BTC' ? 68450 : item.baseSymbol === 'ETH' ? 2684.50 : 1.0,
+              change24h: 0.0
+            };
+            const isPos = priceInfo.change24h >= 0;
+
+            return (
+              <div
+                key={item.symbol}
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  onOpenFutures?.(item.symbol);
+                }}
+                className="py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-[#1c2430]/60 px-1 sm:px-2 rounded-xl transition-all group"
+              >
+                {/* Left Item Info */}
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="shrink-0">
+                    <CryptoIcon symbol={item.baseSymbol} size={36} />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-white group-hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 truncate">
+                      <span className="truncate">{item.symbol}</span>
+                      {item.isPopular && (
+                        <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-bold shrink-0">
+                          HOT
+                        </span>
+                      )}
+                      <span className="text-[10px] text-slate-500 font-mono shrink-0">
+                        {item.maxLeverage}x
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1 truncate">
+                      <span className="truncate">{item.volume24hUsd}</span>
+                      <span>•</span>
+                      <span className="text-amber-400 text-[10px] shrink-0">Fee {futuresConfig?.tradingFeePercent ?? 0.08}%</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Live Price & Trade Button */}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="text-right shrink-0">
+                    <div className="text-xs sm:text-sm font-bold text-white font-mono leading-tight">
+                      {priceInfo.priceUsd >= 1 ? formatCurrency(priceInfo.priceUsd) : `$${priceInfo.priceUsd.toFixed(5)}`}
+                    </div>
+                    <div
+                      className={`text-[11px] font-semibold font-mono leading-tight ${
+                        isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'
+                      }`}
+                    >
+                      {isPos ? '+' : ''}
+                      {priceInfo.change24h}%
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      NativeBridge.hapticFeedback('medium');
+                      onOpenFutures?.(item.symbol);
+                    }}
+                    className="h-8 px-3 min-w-[58px] flex items-center justify-center bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black font-extrabold text-xs rounded-xl border border-[#00f0ff]/30 shadow-sm active:scale-95 transition-all shrink-0"
+                  >
+                    Trade
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

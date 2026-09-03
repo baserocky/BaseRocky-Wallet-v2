@@ -1,0 +1,168 @@
+import React from 'react';
+import { NativeBridge } from '../services/nativeBridge';
+import {
+  X,
+  CreditCard,
+  QrCode,
+  ArrowDownLeft,
+  ChevronRight,
+  Sparkles
+} from 'lucide-react';
+
+interface DepositModalProps {
+  onClose: () => void;
+  onSelectQRIS: () => void;
+  onSelectBuyCrypto: () => void;
+  onSelectReceiveCrypto: () => void;
+  onSelectSellCrypto?: () => void;
+}
+
+export const DepositModal: React.FC<DepositModalProps> = ({
+  onClose,
+  onSelectQRIS,
+  onSelectBuyCrypto,
+  onSelectReceiveCrypto,
+  onSelectSellCrypto
+}) => {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end justify-center select-none animate-fade-in">
+      <div className="w-full max-w-xl bg-[#161c24] border-t border-[#212835] rounded-t-[32px] p-5 pb-8 space-y-4 shadow-2xl animate-slide-up">
+        {/* Top Handle Bar */}
+        <div className="w-12 h-1 bg-slate-600 rounded-full mx-auto" />
+
+        {/* Header */}
+        <div className="flex items-center justify-between pt-1">
+          <h2 className="text-xl font-bold text-white tracking-tight">Deposit & Tarik Dana</h2>
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onClose();
+            }}
+            className="w-8 h-8 rounded-full bg-[#1c2430] hover:bg-[#252e3e] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Options List matching Screenshot 2 */}
+        <div className="space-y-2.5 pt-1">
+          {/* Option 1: QRIS (Recommended) */}
+          <div
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              onClose();
+              onSelectQRIS();
+            }}
+            className="p-4 bg-[#1c2430] hover:bg-[#222c3b] border border-[#2b3749] rounded-2xl flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group"
+          >
+            <div className="flex items-center gap-3.5">
+              {/* QRIS Logo Badge */}
+              <div className="w-11 h-11 rounded-full bg-white text-black font-black text-xs flex items-center justify-center shadow-md tracking-tighter shrink-0 border border-slate-200">
+                QRIS
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
+                  QRIS Deposit
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#00f0ff]/15 border border-[#00f0ff]/30 text-[#00f0ff] text-[10px] font-bold">
+                  Recommended
+                </span>
+              </div>
+            </div>
+
+            <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-white transition-colors" />
+          </div>
+
+          {/* Option 2: Buy crypto (Debit/credit card, bank transfer, etc.) */}
+          <div
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              onClose();
+              onSelectBuyCrypto();
+            }}
+            className="p-4 bg-[#1c2430] hover:bg-[#222c3b] border border-[#2b3749] rounded-2xl flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-full bg-[#09262c] text-[#00f0ff] flex items-center justify-center shrink-0 border border-[#164752]">
+                <CreditCard className="w-5 h-5" />
+              </div>
+
+              <div>
+                <div className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
+                  Buy crypto
+                </div>
+                <div className="text-xs text-slate-400">
+                  Debit/credit card, instant transfer, etc.
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-white transition-colors" />
+          </div>
+
+          {/* Option 3: Sell / Withdraw crypto */}
+          {onSelectSellCrypto && (
+            <div
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                onClose();
+                onSelectSellCrypto();
+              }}
+              className="p-4 bg-[#1c2430] hover:bg-[#222c3b] border border-[#2b3749] rounded-2xl flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-full bg-[#2c131a] text-[#ff3b69] flex items-center justify-center shrink-0 border border-[#4d1f2b]">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-base font-bold text-white group-hover:text-[#ff3b69] transition-colors">
+                      Sell / Tarik Saldo (Withdraw)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#ff3b69]/15 border border-[#ff3b69]/30 text-[#ff3b69] text-[10px] font-bold">
+                      Bank & E-Wallet
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    Tarik saldo onchain & offchain ke BCA, Mandiri, DANA, OVO dll
+                  </div>
+                </div>
+              </div>
+
+              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-white transition-colors" />
+            </div>
+          )}
+
+          {/* Option 4: Receive crypto assets (Send from another wallet or exchange) */}
+          <div
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              onClose();
+              onSelectReceiveCrypto();
+            }}
+            className="p-4 bg-[#1c2430] hover:bg-[#222c3b] border border-[#2b3749] rounded-2xl flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-full bg-[#09262c] text-[#00f0ff] flex items-center justify-center shrink-0 border border-[#164752]">
+                <ArrowDownLeft className="w-5 h-5" />
+              </div>
+
+              <div>
+                <div className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
+                  Receive crypto assets
+                </div>
+                <div className="text-xs text-slate-400">
+                  Send from another wallet or exchange
+                </div>
+              </div>
+            </div>
+
+            <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-white transition-colors" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

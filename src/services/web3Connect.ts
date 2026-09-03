@@ -1,0 +1,317 @@
+import { ethers } from 'ethers';
+import { NetworkId } from '../types';
+import { SUPPORTED_NETWORKS } from './networks';
+
+export type Web3WalletType = 
+  | 'metamask'
+  | 'phantom'
+  | 'coinbase'
+  | 'okx'
+  | 'trust'
+  | 'rabby'
+  | 'rainbow'
+  | 'injected'
+  | 'walletconnect'
+  | 'watch_only';
+
+export interface Web3ConnectedState {
+  isConnected: boolean;
+  address: string | null;
+  chainId: number | null;
+  networkId: NetworkId | null;
+  walletType: Web3WalletType | null;
+  walletName: string;
+  walletIcon: string;
+  isSolana: boolean;
+  error?: string | null;
+}
+
+export interface AvailableWalletInfo {
+  id: Web3WalletType;
+  name: string;
+  icon: string;
+  installed: boolean;
+  description: string;
+  category: 'evm' | 'solana' | 'multichain';
+  downloadUrl: string;
+  deepLinkScheme?: string;
+}
+
+/**
+ * Checks for injected Web3 providers in the browser environment
+ */
+export function getDetectedWallets(): AvailableWalletInfo[] {
+  const isClient = typeof window !== 'undefined';
+  const win = isClient ? (window as any) : {};
+  const eth = win.ethereum;
+  const sol = win.solana || win.phantom?.solana;
+  const okx = win.okxwallet;
+  const cb = win.coinbaseWalletExtension || (eth && eth.isCoinbaseWallet);
+
+  return [
+    {
+      id: 'metamask',
+      name: 'MetaMask',
+      icon: '🦊',
+      installed: !!(eth && (eth.isMetaMask && !eth.isRabby && !eth.isBraveWallet && !eth.isTrust)),
+      description: 'Popular EVM Web3 Browser Extension & Mobile App',
+      category: 'evm',
+      downloadUrl: 'https://metamask.io/download/',
+      deepLinkScheme: 'metamask://dapp/'
+    },
+    {
+      id: 'phantom',
+      name: 'Phantom',
+      icon: '👻',
+      installed: !!(sol && sol.isPhantom),
+      description: 'The premier wallet for Solana & Multi-chain DeFi',
+      category: 'solana',
+      downloadUrl: 'https://phantom.app/download',
+      deepLinkScheme: 'phantom://browse/'
+    },
+    {
+      id: 'coinbase',
+      name: 'Coinbase Wallet',
+      icon: '🔵',
+      installed: !!cb,
+      description: 'Self-custody Web3 wallet by Coinbase',
+      category: 'multichain',
+      downloadUrl: 'https://www.coinbase.com/wallet',
+      deepLinkScheme: 'cbwallet://dapp'
+    },
+    {
+      id: 'okx',
+      name: 'OKX Wallet',
+      icon: '⬛',
+      installed: !!okx,
+      description: 'Powerful multi-chain Web3 portal & DEX aggregator',
+      category: 'multichain',
+      downloadUrl: 'https://www.okx.com/web3',
+      deepLinkScheme: 'okx://wallet/dapp/url?dappUrl='
+    },
+    {
+      id: 'rabby',
+      name: 'Rabby Wallet',
+      icon: '🐰',
+      installed: !!(eth && eth.isRabby),
+      description: 'Game-changing security-focused EVM wallet',
+      category: 'evm',
+      downloadUrl: 'https://rabby.io/'
+    },
+    {
+      id: 'trust',
+      name: 'Trust Wallet',
+      icon: '🛡️',
+      installed: !!(win.trustwallet || (eth && eth.isTrust)),
+      description: 'Multi-crypto wallet supporting 70+ blockchains',
+      category: 'multichain',
+      downloadUrl: 'https://trustwallet.com/download',
+      deepLinkScheme: 'trust://open_url?coin_id=60&url='
+    },
+    {
+      id: 'rainbow',
+      name: 'Rainbow',
+      icon: '🌈',
+      installed: !!(eth && eth.isRainbow),
+      description: 'Fun, simple and secure Ethereum wallet',
+      category: 'evm',
+      downloadUrl: 'https://rainbow.me/'
+    },
+    {
+      id: 'injected',
+      name: 'Browser Injected',
+      icon: '⚡',
+      installed: !!eth,
+      description: 'Standard EIP-1193 Web3 Provider in current browser',
+      category: 'evm',
+      downloadUrl: 'https://ethereum.org/wallets/'
+    }
+  ];
+}
+
+/**
+ * Maps standard chainId numbers to BaseRocky NetworkId
+ */
+export function chainIdToNetworkId(chainId: number | string): NetworkId {
+  const num = typeof chainId === 'string' ? parseInt(chainId, 16) || parseInt(chainId, 10) : chainId;
+  switch (num) {
+    case 1:
+      return 'ethereum';
+    case 56:
+      return 'bsc';
+    case 8453:
+      return 'base-mainnet';
+    case 84532:
+      return 'base-sepolia';
+    case 42161:
+      return 'arbitrum';
+    case 10:
+      return 'optimism';
+    case 137:
+      return 'polygon';
+    default:
+      return 'ethereum';
+  }
+}
+
+/**
+ * Connect to an injected EVM wallet (MetaMask, Rabby, Coinbase, etc.)
+ */
+export async function connectInjectedEvm(walletType: Web3WalletType = 'metamask'): Promise<{
+  address: string;
+  chainId: number;
+  networkId: NetworkId;
+  walletName: string;
+  walletIcon: string;
+}> {
+  if (typeof window === 'undefined') {
+    throw new Error('Web3 provider only available in browser');
+  }
+
+  const win = window as any;
+  let provider: any = win.ethereum;
+
+  // If multiple providers are injected, locate specific one
+  if (win.ethereum?.providers?.length) {
+    if (walletType === 'metamask') {
+      provider = win.ethereum.providers.find((p: any) => p.isMetaMask && !p.isRabby) || win.ethereum;
+    } else if (walletType === 'rabby') {
+      provider = win.ethereum.providers.find((p: any) => p.isRabby) || win.ethereum;
+    } else if (walletType === 'coinbase') {
+      provider = win.ethereum.providers.find((p: any) => p.isCoinbaseWallet) || win.coinbaseWalletExtension || win.ethereum;
+    } else if (walletType === 'trust') {
+      provider = win.trustwallet || win.ethereum.providers.find((p: any) => p.isTrust) || win.ethereum;
+    }
+  } else if (walletType === 'okx' && win.okxwallet) {
+    provider = win.okxwallet;
+  } else if (walletType === 'coinbase' && win.coinbaseWalletExtension) {
+    provider = win.coinbaseWalletExtension;
+  }
+
+  if (!provider) {
+    throw new Error(
+      `Ekstensi dompet ${walletType.toUpperCase()} tidak ditemukan di browser. Pasang ekstensi atau gunakan QR WalletConnect.`
+    );
+  }
+
+  try {
+    const accounts = await provider.request({ method: 'eth_requestAccounts' });
+    if (!accounts || accounts.length === 0) {
+      throw new Error('Tidak ada akun yang diizinkan oleh dompet.');
+    }
+
+    const rawAddress = accounts[0];
+    const checksumAddress = ethers.getAddress(rawAddress);
+
+    const rawChainId = await provider.request({ method: 'eth_chainId' });
+    const chainId = typeof rawChainId === 'string' ? parseInt(rawChainId, 16) : Number(rawChainId);
+    const networkId = chainIdToNetworkId(chainId);
+
+    const info = getDetectedWallets().find(w => w.id === walletType);
+
+    return {
+      address: checksumAddress,
+      chainId,
+      networkId,
+      walletName: info?.name || 'Injected Web3 Wallet',
+      walletIcon: info?.icon || '⚡'
+    };
+  } catch (err: any) {
+    if (err.code === 4001) {
+      throw new Error('Koneksi dompet dibatalkan oleh pengguna.');
+    }
+    throw new Error(err.message || 'Gagal menghubungkan dompet Web3.');
+  }
+}
+
+/**
+ * Connect to Solana Phantom or Injected Solana wallet
+ */
+export async function connectPhantomSolana(): Promise<{
+  address: string;
+  chainId: number;
+  networkId: NetworkId;
+  walletName: string;
+  walletIcon: string;
+}> {
+  if (typeof window === 'undefined') {
+    throw new Error('Solana provider only available in browser');
+  }
+
+  const win = window as any;
+  const solana = win.solana || win.phantom?.solana;
+
+  if (!solana) {
+    throw new Error('Ekstensi Phantom Wallet / Solana tidak ditemukan di browser.');
+  }
+
+  try {
+    const response = await solana.connect();
+    const pubkey = response.publicKey?.toString() || solana.publicKey?.toString();
+    if (!pubkey) {
+      throw new Error('Gagal membaca public key dari Phantom Solana.');
+    }
+
+    return {
+      address: pubkey,
+      chainId: 101, // Solana Mainnet-Beta
+      networkId: 'solana',
+      walletName: 'Phantom Solana',
+      walletIcon: '👻'
+    };
+  } catch (err: any) {
+    if (err.code === 4001) {
+      throw new Error('Koneksi Solana dibatalkan oleh pengguna.');
+    }
+    throw new Error(err.message || 'Gagal menghubungkan dompet Phantom.');
+  }
+}
+
+/**
+ * Switch EVM Chain on external Web3 wallet
+ */
+export async function switchInjectedChain(targetNetworkId: NetworkId): Promise<boolean> {
+  if (typeof window === 'undefined' || !(window as any).ethereum || targetNetworkId === 'solana') {
+    return false;
+  }
+
+  const network = SUPPORTED_NETWORKS[targetNetworkId];
+  if (!network) return false;
+
+  const hexChainId = '0x' + network.chainId.toString(16);
+
+  try {
+    await (window as any).ethereum.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: hexChainId }]
+    });
+    return true;
+  } catch (switchError: any) {
+    // This error code indicates that the chain has not been added to MetaMask.
+    if (switchError.code === 4902) {
+      try {
+        await (window as any).ethereum.request({
+          method: 'wallet_addEthereumChain',
+          params: [
+            {
+              chainId: hexChainId,
+              chainName: network.name,
+              nativeCurrency: {
+                name: network.currencyName,
+                symbol: network.currencySymbol,
+                decimals: network.decimals
+              },
+              rpcUrls: network.rpcUrls,
+              blockExplorerUrls: [network.blockExplorerUrl]
+            }
+          ]
+        });
+        return true;
+      } catch (addError) {
+        console.error('Failed to add chain to wallet', addError);
+        return false;
+      }
+    }
+    return false;
+  }
+}

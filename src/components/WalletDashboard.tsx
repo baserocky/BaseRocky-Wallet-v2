@@ -1,0 +1,312 @@
+import React, { useState } from 'react';
+import { useWallet } from '../context/WalletContext';
+import { Token } from '../types';
+import { CryptoIcon } from './CryptoIcon';
+import { NativeBridge } from '../services/nativeBridge';
+import { formatAddress, deriveSolanaAddress } from '../services/crypto';
+import {
+  CreditCard,
+  PiggyBank,
+  SlidersHorizontal,
+  Copy,
+  Check,
+  ChevronDown,
+  RefreshCw,
+  ChevronRight,
+  Wallet,
+  Zap,
+  ArrowDownLeft,
+  ArrowUpRight
+} from 'lucide-react';
+
+interface WalletDashboardProps {
+  onOpenSend: (token?: Token) => void;
+  onOpenReceive: () => void;
+  onOpenSwap: (token?: Token) => void;
+  onOpenBuy: () => void;
+  onOpenDeposit: () => void;
+  onOpenAddToken: () => void;
+  onOpenSigner: () => void;
+  onOpenHistory?: () => void;
+  onOpenAccountModal?: () => void;
+  onSelectTokenDetail?: (token: Token) => void;
+}
+
+export const WalletDashboard: React.FC<WalletDashboardProps> = ({
+  onOpenSend,
+  onOpenReceive,
+  onOpenSwap,
+  onOpenBuy,
+  onOpenDeposit,
+  onOpenAddToken,
+  onOpenSigner,
+  onOpenHistory,
+  onOpenAccountModal,
+  onSelectTokenDetail
+}) => {
+  const {
+    activeAccount,
+    tokens,
+    livePrices,
+    totalPortfolioUsd,
+    formatCurrency,
+    refreshBalances,
+    t,
+    settings
+  } = useWallet();
+  const [copied, setCopied] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const displayTotalFormatted = formatCurrency(totalPortfolioUsd || 0);
+
+  const isSolana = settings.activeNetworkId === 'solana';
+  const activeAddress = activeAccount?.address
+    ? (isSolana ? deriveSolanaAddress(activeAccount.address) : activeAccount.address)
+    : '';
+
+  const handleCopyAddress = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (activeAddress) {
+      NativeBridge.copyToClipboard(activeAddress);
+      setCopied(true);
+      NativeBridge.hapticFeedback('light');
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const handleRefresh = async () => {
+    NativeBridge.hapticFeedback('light');
+    setIsRefreshing(true);
+    await refreshBalances(true);
+    setTimeout(() => setIsRefreshing(false), 600);
+  };
+
+  return (
+    <div className="space-y-4 select-none animate-fade-in max-w-md mx-auto pb-12">
+      {/* 1. Account Selector Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onOpenAccountModal}
+            className="flex items-center gap-1 text-sm font-bold text-slate-200 hover:text-white transition-colors group"
+          >
+            <span>{activeAccount?.name || 'My wallet'}</span>
+            <span className="text-xs text-slate-400 font-mono">
+              ({activeAddress ? formatAddress(activeAddress, 4, 4) : 'c0f4'})
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
+          </button>
+
+          <button
+            onClick={handleCopyAddress}
+            title="Copy address"
+            className="p-1 text-slate-400 hover:text-white transition-colors"
+          >
+            {copied ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#00f0ff]/10 border border-[#00f0ff]/20 text-[10px] font-bold text-[#00f0ff]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#00f0ff] animate-ping" />
+            <span>LIVE</span>
+          </div>
+
+          <button
+            onClick={handleRefresh}
+            title="Refresh balance and live prices"
+            className="p-1.5 text-slate-400 hover:text-white transition-colors rounded-lg hover:bg-[#161c24]"
+          >
+            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Top Action Buttons: Deposit, Send, Swap, Card */}
+      <div className="grid grid-cols-4 gap-2">
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenDeposit();
+          }}
+          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+        >
+          <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
+            <ArrowDownLeft className="w-4 h-4" />
+          </div>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Deposit</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenSend();
+          }}
+          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+        >
+          <div className="w-8 h-8 rounded-full bg-[#00f0ff]/15 border border-[#00f0ff]/30 flex items-center justify-center text-[#00f0ff] group-hover:scale-105 transition-transform">
+            <ArrowUpRight className="w-4 h-4" />
+          </div>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Kirim</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenSwap();
+          }}
+          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+        >
+          <div className="w-8 h-8 rounded-full bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 group-hover:scale-105 transition-transform">
+            <Zap className="w-4 h-4" />
+          </div>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Swap</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenBuy();
+          }}
+          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+        >
+          <div className="w-8 h-8 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
+            <CreditCard className="w-4 h-4" />
+          </div>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Beli/QRIS</span>
+        </button>
+      </div>
+
+      {/* 3. Section: Tokens Total & Filter */}
+      <div className="pt-2">
+        <div className="flex items-center justify-between pb-2">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-bold text-slate-400">{t('tokens')}</span>
+            <span className="text-base font-extrabold text-white font-mono transition-all duration-300">
+              {displayTotalFormatted}
+            </span>
+          </div>
+
+          <button
+            onClick={onOpenAddToken}
+            title="Filter and add tokens"
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-[#161c24] transition-colors"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tokens List Content with Live Prices and On-Chain Balances */}
+        <div className="space-y-1">
+          {(tokens || []).map((token, idx) => {
+            const liveP = livePrices[token.symbol] || {
+              priceUsd: token.priceUsd || 1.0,
+              change24h: token.change24h || 0.0,
+              direction: 'neutral'
+            };
+            const isPositive = liveP.change24h >= 0;
+            const netKey = token.networkId || settings.activeNetworkId;
+            const chainBadge = netKey === 'solana'
+              ? 'SOL'
+              : netKey === 'bsc'
+              ? 'BSC'
+              : netKey === 'polygon'
+              ? 'POL'
+              : netKey === 'base-mainnet'
+              ? 'BASE'
+              : netKey === 'morph'
+              ? 'MORPH'
+              : netKey === 'avalanche'
+              ? 'AVAX'
+              : netKey === 'arbitrum'
+              ? 'ARB'
+              : netKey === 'optimism'
+              ? 'OP'
+              : netKey === 'ethereum'
+              ? 'ETH'
+              : undefined;
+
+            const balNum = parseFloat(token.balance || '0');
+            const tokenUsd = balNum * liveP.priceUsd;
+
+            return (
+              <div
+                key={`${token.networkId || 'net'}_${token.address}_${idx}`}
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  if (onSelectTokenDetail) {
+                    onSelectTokenDetail(token);
+                  } else {
+                    onOpenSend(token);
+                  }
+                }}
+                className="py-3 px-2 flex items-center justify-between cursor-pointer hover:bg-[#161c24] rounded-2xl transition-all group"
+              >
+                {/* Left: Vector Logo + Symbol & Live Real-time Price */}
+                <div className="flex items-center gap-3">
+                  <CryptoIcon symbol={token.symbol} logoUrl={token.logoUrl} size={38} chainBadge={chainBadge} />
+
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
+                        {token.symbol}
+                      </span>
+                      {settings.activeNetworkId === 'all' && token.networkId && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 bg-[#1c2432] text-slate-400 border border-[#2d3848] rounded uppercase">
+                          {token.networkId.replace('-mainnet', '')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-400 flex items-center gap-1.5 font-mono">
+                      <span className={`transition-colors duration-300 ${
+                        liveP.direction === 'up'
+                          ? 'text-[#00d182]'
+                          : liveP.direction === 'down'
+                          ? 'text-[#ff3b69]'
+                          : 'text-slate-300'
+                      }`}>
+                        {formatCurrency(liveP.priceUsd)}
+                      </span>
+                      <span
+                        className={`font-semibold text-[11px] ${
+                          isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
+                        }`}
+                      >
+                        {isPositive ? '+' : ''}
+                        {liveP.change24h}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: Balance & Converted Value */}
+                <div className="text-right">
+                  <div className="text-sm font-extrabold text-white font-mono">
+                    {token.balance || '0.00'}
+                  </div>
+                  <div className="text-xs text-slate-400 font-mono transition-all duration-300">
+                    {formatCurrency(tokenUsd)}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 4. Banner: Enjoy 6.09% APY */}
+        <div
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            onOpenSwap();
+          }}
+          className="mt-3 p-3.5 bg-gradient-to-r from-[#09262c] to-[#161c24] border border-[#00f0ff]/20 hover:border-[#00f0ff]/40 rounded-2xl flex items-center justify-between cursor-pointer transition-all group"
+        >
+          <span className="text-xs font-bold text-[#00f0ff] group-hover:underline">
+            Enjoy 6.09% APY
+          </span>
+          <ChevronRight className="w-4 h-4 text-[#00f0ff]" />
+        </div>
+      </div>
+    </div>
+  );
+};

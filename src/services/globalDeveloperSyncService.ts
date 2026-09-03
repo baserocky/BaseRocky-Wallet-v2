@@ -1,0 +1,197 @@
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getFirestore, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { QRISMerchantConfig, ProtocolFeeConfig, FuturesConfig, PresaleCampaign, DAppItem, Token } from '../types';
+
+const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+let db: any = null;
+try {
+  db = getFirestore(app);
+} catch (e) {
+  console.warn('[Global Dev Sync] Firestore init warning:', e);
+}
+
+export interface GlobalDeveloperControlPayload {
+  qrisConfig?: QRISMerchantConfig;
+  protocolFee?: ProtocolFeeConfig;
+  futuresConfig?: FuturesConfig;
+  hideDeveloperMode?: boolean;
+  masterDeveloperPin?: string;
+  priceOverrides?: Record<string, { priceUsd: number; change24h: number }>;
+  presaleCampaigns?: PresaleCampaign[];
+  customTokens?: Token[];
+  customDApps?: DAppItem[];
+  updatedAt?: number;
+  lastUpdatedBy?: string;
+}
+
+const STORAGE_QRIS_KEY = 'baserocky_qris_config_v2';
+const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v2';
+const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
+const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
+
+export const subscribeToDeveloperControl = (
+  onUpdate: (data: GlobalDeveloperControlPayload) => void
+): (() => void) => {
+  let unsubscribeFirestore = () => {};
+
+  // 1. Firebase Firestore Real-Time Listener across all devices & domains (baserocky.com, APK, web)
+  if (db) {
+    try {
+      const docRef = doc(db, 'system_config', 'developer_control');
+      unsubscribeFirestore = onSnapshot(
+        docRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const data = snapshot.data() as GlobalDeveloperControlPayload;
+            if (data) {
+              // Persist locally for offline instant loading
+              if (data.qrisConfig) {
+                localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+              }
+              if (data.futuresConfig) {
+                localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+              }
+              if (data.priceOverrides) {
+                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+              }
+              onUpdate(data);
+            }
+          }
+        },
+        (err) => {
+          console.warn('[Global Dev Sync] Firestore onSnapshot error:', err);
+        }
+      );
+    } catch (e) {
+      console.warn('[Global Dev Sync] Firestore subscription error:', e);
+    }
+  }
+
+  // 2. Window Custom Event for immediate local reactive sync
+  const handleLocalEvent = (event: Event) => {
+    const customEvt = event as CustomEvent<GlobalDeveloperControlPayload>;
+    if (customEvt.detail) {
+      onUpdate(customEvt.detail);
+    }
+  };
+
+  window.addEventListener('developer-control-synced', handleLocalEvent);
+
+  // 3. Fallback polling from backend API and Firestore document
+  const pollServerAndFirestore = async () => {
+    try {
+      const res = await fetch('/api/config');
+      if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await res.json();
+          if (data && data.success) {
+            onUpdate({
+              qrisConfig: data.qrisConfig,
+              protocolFee: data.protocolFee,
+              futuresConfig: data.futuresConfig
+            });
+          }
+        }
+      }
+    } catch {}
+
+    if (db) {
+      try {
+        const snap = await getDoc(doc(db, 'system_config', 'developer_control'));
+        if (snap.exists()) {
+          const data = snap.data() as GlobalDeveloperControlPayload;
+          if (data) {
+            onUpdate(data);
+          }
+        }
+      } catch (err) {
+        console.warn('[Global Dev Sync] Firestore getDoc warning:', err);
+      }
+    }
+  };
+
+  pollServerAndFirestore();
+  const intervalId = setInterval(pollServerAndFirestore, 3000);
+
+  return () => {
+    unsubscribeFirestore();
+    window.removeEventListener('developer-control-synced', handleLocalEvent);
+    clearInterval(intervalId);
+  };
+};
+
+export const broadcastDeveloperControlGlobally = async (
+  payload: GlobalDeveloperControlPayload
+): Promise<void> => {
+  const fullPayload: GlobalDeveloperControlPayload = {
+    ...payload,
+    updatedAt: Date.now()
+  };
+
+  // 1. Dispatch locally
+  try {
+    window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
+  } catch {}
+
+  // 2. Save to Firestore (Real-time Cloud Push to all devices)
+  if (db) {
+    try {
+      const docRef = doc(db, 'system_config', 'developer_control');
+      await setDoc(docRef, fullPayload, { merge: true });
+
+      // If qrisConfig was passed, also merge to separate qris doc for backwards compatibility
+      if (payload.qrisConfig) {
+        const qrisRef = doc(db, 'system_config', 'qris');
+        await setDoc(qrisRef, payload.qrisConfig, { merge: true });
+      }
+    } catch (e) {
+      console.warn('[Global Dev Sync] Firestore save failed:', e);
+    }
+  }
+
+  // 3. Save to Express server REST APIs
+  try {
+    const postRequests: Promise<any>[] = [];
+
+    if (payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
+      postRequests.push(
+        fetch('/api/admin/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qrisConfig: payload.qrisConfig,
+            protocolFee: payload.protocolFee,
+            futuresConfig: payload.futuresConfig,
+            masterDeveloperPin: payload.masterDeveloperPin
+          })
+        })
+      );
+    }
+
+    if (payload.qrisConfig) {
+      postRequests.push(
+        fetch('/api/admin/qris/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ qrisConfig: payload.qrisConfig })
+        })
+      );
+    }
+
+    if (payload.futuresConfig) {
+      postRequests.push(
+        fetch('/api/admin/futures/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ futuresConfig: payload.futuresConfig })
+        })
+      );
+    }
+
+    await Promise.all(postRequests);
+  } catch (e) {
+    console.warn('[Global Dev Sync] Server REST save failed:', e);
+  }
+};

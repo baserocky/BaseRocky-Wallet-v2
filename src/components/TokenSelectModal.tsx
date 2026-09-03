@@ -1,0 +1,492 @@
+import React, { useState, useMemo } from 'react';
+import { useWallet } from '../context/WalletContext';
+import { NetworkId, Token } from '../types';
+import { CryptoIcon } from './CryptoIcon';
+import { NativeBridge } from '../services/nativeBridge';
+import { SUPPORTED_NETWORKS } from '../services/networks';
+import {
+  X,
+  Search,
+  Check,
+  Sparkles,
+  Layers,
+  TrendingUp,
+  Globe
+} from 'lucide-react';
+
+interface TokenSelectModalProps {
+  title?: string;
+  selectedTokenSymbol?: string;
+  onSelectToken: (token: Token, networkId?: NetworkId) => void;
+  onClose: () => void;
+  filterByNetwork?: boolean;
+}
+
+// Comprehensive multi-chain tradable & receivable tokens catalogue
+export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadge: string })[] = [
+  // Ethereum
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Ethereum',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'ETH'
+  },
+  {
+    address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+    symbol: 'USDT',
+    name: 'Tether USD',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.01,
+    isNative: false,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'ERC20'
+  },
+  {
+    address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    symbol: 'USDC',
+    name: 'USD Coin',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: -0.01,
+    isNative: false,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'ERC20'
+  },
+  {
+    address: '0x19de6b897Ed4Faa677Ddd4698437342cf96F0DFa',
+    symbol: 'BGB',
+    name: 'Bitget Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 1.15,
+    change24h: 3.42,
+    isNative: false,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'ETH'
+  },
+  {
+    address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599',
+    symbol: 'BTC',
+    name: 'Wrapped Bitcoin',
+    decimals: 8,
+    balance: '0.00',
+    priceUsd: 68450.00,
+    change24h: 4.12,
+    isNative: false,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'WBTC'
+  },
+  {
+    address: '0x68749665FF8D2d112Fa859AA293F07A622782F38',
+    symbol: 'XAUT',
+    name: 'Tether Gold',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 4474.17,
+    change24h: 2.79,
+    isNative: false,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'GOLD'
+  },
+  {
+    address: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984',
+    symbol: 'UNI',
+    name: 'Uniswap',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 7.82,
+    change24h: 1.45,
+    isNative: false,
+    networkId: 'ethereum',
+    chainName: 'Ethereum',
+    chainBadge: 'UNI'
+  },
+  // BNB Smart Chain
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'BNB',
+    name: 'BNB Chain',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 618.35,
+    change24h: 2.15,
+    isNative: true,
+    networkId: 'bsc',
+    chainName: 'BNB Chain',
+    chainBadge: 'BSC'
+  },
+  {
+    address: '0x55d398326f99059fF775485246999027B3197955',
+    symbol: 'USDT',
+    name: 'Tether USD (BEP20)',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.01,
+    isNative: false,
+    networkId: 'bsc',
+    chainName: 'BNB Chain',
+    chainBadge: 'BEP20'
+  },
+  {
+    address: '0xba2ae424d960c26247dd6c32edc70b295c744c43',
+    symbol: 'DOGE',
+    name: 'Dogecoin (BSC)',
+    decimals: 8,
+    balance: '0.00',
+    priceUsd: 0.1245,
+    change24h: 12.30,
+    isNative: false,
+    networkId: 'bsc',
+    chainName: 'BNB Chain',
+    chainBadge: 'BEP20'
+  },
+  // Base Mainnet
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Base ETH',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'base-mainnet',
+    chainName: 'Base',
+    chainBadge: 'BASE'
+  },
+  {
+    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    symbol: 'BROCK',
+    name: 'BaseRocky Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.085,
+    change24h: 18.45,
+    isNative: false,
+    networkId: 'base-mainnet',
+    chainName: 'Base',
+    chainBadge: 'BROCK'
+  },
+  {
+    address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    symbol: 'USDC',
+    name: 'USD Coin (Base)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: -0.01,
+    isNative: false,
+    networkId: 'base-mainnet',
+    chainName: 'Base',
+    chainBadge: 'BASE'
+  },
+  {
+    address: '0x940181a94A35A4569E4529A3CDfB74e43FE99180',
+    symbol: 'AERO',
+    name: 'Aerodrome Finance',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 1.245,
+    change24h: 6.30,
+    isNative: false,
+    networkId: 'base-mainnet',
+    chainName: 'Base',
+    chainBadge: 'BASE'
+  },
+  // Solana / Wrapped
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'SOL',
+    name: 'Solana Native',
+    decimals: 9,
+    balance: '0.00',
+    priceUsd: 168.80,
+    change24h: 4.25,
+    isNative: true,
+    networkId: 'ethereum',
+    chainName: 'Solana',
+    chainBadge: 'SOL'
+  },
+  // Arbitrum One
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Arbitrum ETH',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'arbitrum',
+    chainName: 'Arbitrum One',
+    chainBadge: 'ARB'
+  },
+  {
+    address: '0x912CE59144191C1204E64559FE8253a0e49E6548',
+    symbol: 'ARB',
+    name: 'Arbitrum Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.584,
+    change24h: 1.95,
+    isNative: false,
+    networkId: 'arbitrum',
+    chainName: 'Arbitrum One',
+    chainBadge: 'ARB'
+  },
+  // Polygon
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'POL',
+    name: 'Polygon Ecosystem Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.425,
+    change24h: -0.89,
+    isNative: true,
+    networkId: 'polygon',
+    chainName: 'Polygon',
+    chainBadge: 'POL'
+  },
+  // Optimism
+  {
+    address: '0x4200000000000000000000000000000000000042',
+    symbol: 'OP',
+    name: 'Optimism Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 1.482,
+    change24h: 2.30,
+    isNative: false,
+    networkId: 'optimism',
+    chainName: 'Optimism',
+    chainBadge: 'OP'
+  }
+];
+
+export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
+  title,
+  selectedTokenSymbol,
+  onSelectToken,
+  onClose,
+  filterByNetwork = false
+}) => {
+  const { tokens: userTokens, activeNetworkId, livePrices, formatCurrency, t, settings } = useWallet();
+  const isId = settings?.language === 'id';
+  const modalTitle = title || (isId ? 'Pilih Token' : 'Select Token');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedNetworkFilter, setSelectedNetworkFilter] = useState<string>('all');
+
+  // Network tabs
+  const networkFilters = [
+    { id: 'all', label: isId ? 'Semua Jaringan' : 'All Chains' },
+    { id: 'ethereum', label: 'Ethereum' },
+    { id: 'bsc', label: 'BNB Chain' },
+    { id: 'base-mainnet', label: 'Base' },
+    { id: 'arbitrum', label: 'Arbitrum' },
+    { id: 'polygon', label: 'Polygon' },
+    { id: 'optimism', label: 'Optimism' }
+  ];
+
+  // Map user wallet tokens with live prices
+  const enrichedUserTokens = useMemo(() => {
+    return userTokens.map(tok => {
+      const liveP = livePrices[tok.symbol];
+      return {
+        ...tok,
+        priceUsd: liveP ? liveP.priceUsd : tok.priceUsd,
+        change24h: liveP ? liveP.change24h : tok.change24h,
+        chainName: SUPPORTED_NETWORKS[tok.networkId]?.name || 'Ethereum',
+        chainBadge: tok.symbol === 'BNB' ? 'BSC' : tok.symbol === 'POL' ? 'POL' : 'MAIN'
+      };
+    });
+  }, [userTokens, livePrices]);
+
+  // Combine user tokens + global supported tokens (avoid exact duplicate symbol on same network)
+  const combinedTokensList = useMemo(() => {
+    const list = [...enrichedUserTokens];
+    const userKeys = new Set(userTokens.map(u => `${u.symbol}_${u.networkId}`));
+
+    ALL_SUPPORTED_MULTI_TOKENS.forEach(globalTok => {
+      const key = `${globalTok.symbol}_${globalTok.networkId}`;
+      if (!userKeys.has(key)) {
+        const liveP = livePrices[globalTok.symbol];
+        list.push({
+          ...globalTok,
+          priceUsd: liveP ? liveP.priceUsd : globalTok.priceUsd,
+          change24h: liveP ? liveP.change24h : globalTok.change24h
+        });
+      }
+    });
+
+    return list;
+  }, [enrichedUserTokens, userTokens, livePrices]);
+
+  // Filtering
+  const filteredTokens = useMemo(() => {
+    const q = (searchQuery || '').toLowerCase();
+    return combinedTokensList.filter(t => {
+      const matchSearch =
+        (t.symbol || '').toLowerCase().includes(q) ||
+        (t.name || '').toLowerCase().includes(q) ||
+        (t.address || '').toLowerCase().includes(q);
+
+      const matchNet =
+        selectedNetworkFilter === 'all' || t.networkId === selectedNetworkFilter;
+
+      return matchSearch && matchNet;
+    });
+  }, [combinedTokensList, searchQuery, selectedNetworkFilter]);
+
+  const handlePick = (tok: Token, netId?: NetworkId) => {
+    NativeBridge.hapticFeedback('light');
+    onSelectToken(tok, netId || tok.networkId);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end justify-center select-none animate-fade-in">
+      <div className="w-full max-w-xl bg-[#161c24] border-t border-[#212835] rounded-t-[32px] p-5 pb-8 space-y-4 shadow-2xl animate-slide-up max-h-[88vh] flex flex-col">
+        {/* Top Handle Bar */}
+        <div className="w-12 h-1 bg-slate-600 rounded-full mx-auto shrink-0" />
+
+        {/* Header */}
+        <div className="flex items-center justify-between pt-1 shrink-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-bold text-white tracking-tight">{modalTitle}</h2>
+          </div>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onClose();
+            }}
+            className="w-8 h-8 rounded-full bg-[#1c2430] hover:bg-[#252e3e] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Search Bar */}
+        <div className="relative shrink-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder={isId ? 'Cari nama token, simbol atau kontrak' : 'Search by token name, symbol or contract'}
+            className="w-full bg-[#1c2430] border border-[#2b3749] rounded-2xl py-3 pl-10 pr-4 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] transition-all"
+            autoFocus
+          />
+        </div>
+
+        {/* Network Filter Pills */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1 shrink-0">
+          {networkFilters.map(filter => (
+            <button
+              key={filter.id}
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setSelectedNetworkFilter(filter.id);
+              }}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
+                selectedNetworkFilter === filter.id
+                  ? 'bg-[#00f0ff] text-black font-bold shadow-md shadow-[#00f0ff]/20'
+                  : 'bg-[#1c2430] text-slate-400 hover:text-slate-200 border border-[#2b3749]'
+              }`}
+            >
+              {filter.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Token List */}
+        <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 divide-y divide-[#212835]/50">
+          {filteredTokens.length === 0 ? (
+            <div className="py-12 text-center text-slate-500 text-xs">
+              {isId ? `Tidak ada token yang cocok untuk "${searchQuery}"` : `No matching tokens found for "${searchQuery}"`}
+            </div>
+          ) : (
+            filteredTokens.map((tok, idx) => {
+              const isSelected = selectedTokenSymbol?.toUpperCase() === tok.symbol?.toUpperCase();
+              const balNum = parseFloat(tok.balance || '0');
+              const liveP = livePrices[tok.symbol] || { priceUsd: tok.priceUsd || 1.0, change24h: tok.change24h || 0.0 };
+              const isPos = liveP.change24h >= 0;
+              const valUsd = balNum * liveP.priceUsd;
+
+              return (
+                <div
+                  key={`${tok.symbol}_${tok.networkId}_${idx}`}
+                  onClick={() => handlePick(tok, tok.networkId)}
+                  className={`pt-2.5 pb-2 px-2 flex items-center justify-between cursor-pointer rounded-2xl transition-all group ${
+                    isSelected ? 'bg-[#1c2430] border border-[#00f0ff]/30' : 'hover:bg-[#1c2430]/60'
+                  }`}
+                >
+                  {/* Left: Icon & Token Name */}
+                  <div className="flex items-center gap-3">
+                    <CryptoIcon symbol={tok.symbol} logoUrl={tok.logoUrl} size={38} chainBadge={tok.chainBadge || 'MAIN'} />
+
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
+                          {tok.symbol}
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#212835] text-slate-400 font-mono">
+                          {tok.chainName || SUPPORTED_NETWORKS[tok.networkId]?.name || 'Mainnet'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-400 font-medium truncate max-w-[150px]">
+                        {tok.name}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right: Live Price & User Balance */}
+                  <div className="text-right flex items-center gap-3">
+                    <div>
+                      <div className="text-sm font-bold text-white font-mono">
+                        {balNum > 0 ? tok.balance : formatCurrency(liveP.priceUsd)}
+                      </div>
+                      <div className="text-xs font-mono text-slate-400">
+                        {balNum > 0 ? (
+                          `≈ ${formatCurrency(valUsd)}`
+                        ) : (
+                          <span className={isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'}>
+                            {isPos ? '+' : ''}{liveP.change24h}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {isSelected && (
+                      <div className="w-5 h-5 rounded-full bg-[#00f0ff] text-black flex items-center justify-center">
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

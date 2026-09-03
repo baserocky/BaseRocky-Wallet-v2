@@ -1,0 +1,1185 @@
+import React, { useState, useEffect } from 'react';
+import { useWallet } from '../context/WalletContext';
+import { NetworkId, Token, LiquidityPool, UserLiquidityPosition } from '../types';
+import { CryptoIcon } from './CryptoIcon';
+import { NativeBridge } from '../services/nativeBridge';
+import { SUPPORTED_NETWORKS } from '../services/networks';
+import { TokenSelectModal } from './TokenSelectModal';
+import { RevenueDashboardModal } from './RevenueDashboardModal';
+import { OwnerAuthModal } from './OwnerAuthModal';
+import { CreateTokenModal } from './CreateTokenModal';
+import { PriceChart } from './PriceChart';
+import { TokenMetadataCard } from './TokenMetadataCard';
+import {
+  fetchServerPools,
+  getLocalPools,
+  getLocalUserPositions,
+  saveLocalPools,
+  saveLocalUserPositions
+} from '../services/liquidity';
+import confetti from 'canvas-confetti';
+import {
+  SlidersHorizontal,
+  ArrowUpDown,
+  ChevronDown,
+  RefreshCw,
+  CheckCircle2,
+  ExternalLink,
+  Zap,
+  Globe,
+  DollarSign,
+  Sparkles,
+  Lock,
+  Droplets,
+  Plus,
+  Minus,
+  TrendingUp,
+  Coins,
+  Layers,
+  Info,
+  X,
+  LineChart as LineChartIcon,
+  FileCode2
+} from 'lucide-react';
+
+interface TradeViewProps {
+  initialToken?: Token;
+  onOpenDeposit?: () => void;
+}
+
+export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposit }) => {
+  const {
+    activeNetworkId,
+    tokens,
+    swapTokens,
+    getTokenBalance: getWalletTokenBalance,
+    addLiquidity,
+    removeLiquidity,
+    livePrices,
+    switchNetwork,
+    settings,
+    totalRevenueEarnedUsd,
+    activeAccount,
+    formatCurrency,
+    showToast,
+    t
+  } = useWallet();
+
+  const [, setBalanceTick] = useState<number>(0);
+
+  // Listen for global balance updates
+  useEffect(() => {
+    const handleUpdate = () => setBalanceTick(t => t + 1);
+    window.addEventListener('baserocky_balances_updated', handleUpdate);
+    return () => window.removeEventListener('baserocky_balances_updated', handleUpdate);
+  }, []);
+
+  // Active top tab: 'swap' | 'liquidity' | 'create_token'
+  const [activeTab, setActiveTab] = useState<'swap' | 'liquidity'>('swap');
+
+  // --- SWAP STATE ---
+  const [fromToken, setFromToken] = useState<Token>(initialToken || {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Ethereum',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'ethereum'
+  });
+
+  const [toToken, setToToken] = useState<Token>({
+    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    symbol: 'BROCK',
+    name: 'BaseRocky',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.0000536,
+    change24h: 18.42,
+    networkId: 'base-mainnet'
+  });
+
+  const [fromAmount, setFromAmount] = useState<string>('');
+  const [toAmount, setToAmount] = useState<string>('');
+  const [slippage, setSlippage] = useState<number>(0.5);
+  const [showSettings, setShowSettings] = useState<boolean>(false);
+  const [selectingFor, setSelectingFor] = useState<'from' | 'to' | 'poolA' | 'poolB' | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [successTx, setSuccessTx] = useState<string | null>(null);
+  const [isCrossChain, setIsCrossChain] = useState<boolean>(false);
+  const [showOwnerAuthModal, setShowOwnerAuthModal] = useState<boolean>(false);
+  const [showRevenueDashboard, setShowRevenueDashboard] = useState<boolean>(false);
+  const [showCreateTokenModal, setShowCreateTokenModal] = useState<boolean>(false);
+  const [showChart, setShowChart] = useState<boolean>(false);
+  const [showMetadata, setShowMetadata] = useState<boolean>(false);
+  const [selectedChartTarget, setSelectedChartTarget] = useState<'to' | 'from'>('to');
+
+  // --- LIQUIDITY STATE ---
+  const [pools, setPools] = useState<LiquidityPool[]>(getLocalPools());
+  const [userPositions, setUserPositions] = useState<UserLiquidityPosition[]>(getLocalUserPositions(activeAccount?.address));
+  const [selectedPoolForAdd, setSelectedPoolForAdd] = useState<LiquidityPool | null>(null);
+  const [selectedPoolForRemove, setSelectedPoolForRemove] = useState<UserLiquidityPosition | null>(null);
+  const [addAmountA, setAddAmountA] = useState<string>('');
+  const [addAmountB, setAddAmountB] = useState<string>('');
+  const [removePercent, setRemovePercent] = useState<number>(50);
+  const [isAddingLiquidity, setIsAddingLiquidity] = useState<boolean>(false);
+  const [isRemovingLiquidity, setIsRemovingLiquidity] = useState<boolean>(false);
+
+  // Sync pools from server
+  useEffect(() => {
+    fetchServerPools().then(res => {
+      if (res.pools) setPools(res.pools);
+      if (res.userPositions) setUserPositions(res.userPositions.filter(p => !activeAccount || p.userAddress.toLowerCase() === activeAccount.address.toLowerCase()));
+    });
+  }, [activeAccount?.address]);
+
+  // Recalculate cross chain
+  useEffect(() => {
+    setIsCrossChain(fromToken.networkId !== toToken.networkId);
+  }, [fromToken.networkId, toToken.networkId]);
+
+  // Helper to format output amount with smart precision
+  const formatSmartOutput = (val: number, decimals: number = 18): string => {
+    if (!val || isNaN(val) || val <= 0) return '';
+    if (val < 0.000001) return val.toFixed(8);
+    if (val < 0.001) return val.toFixed(6);
+    if (val < 1) return val.toFixed(6);
+    if (val > 1000000) return val.toFixed(2);
+    return val.toFixed(decimals <= 6 ? 4 : 6);
+  };
+
+  // Calculate swap amounts
+  const handleFromAmountChange = (val: string) => {
+    setFromAmount(val);
+    setSuccessTx(null);
+    if (!val || isNaN(Number(val)) || Number(val) <= 0) {
+      setToAmount('');
+      return;
+    }
+    const num = parseFloat(val);
+    const pFrom = livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1;
+    const pTo = livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1;
+    const totalUsd = num * pFrom;
+    const estimatedOut = totalUsd / pTo;
+    setToAmount(formatSmartOutput(estimatedOut, toToken.decimals || 18));
+  };
+
+  const handleFlipTokens = () => {
+    NativeBridge.hapticFeedback('selection');
+    const temp = fromToken;
+    setFromToken(toToken);
+    setToToken(temp);
+    setFromAmount(toAmount);
+    setToAmount(fromAmount);
+    setSuccessTx(null);
+  };
+
+  const handleSelectTokenCallback = (token: Token) => {
+    if (selectingFor === 'from') {
+      setFromToken(token);
+      if (token.networkId && token.networkId !== activeNetworkId) {
+        switchNetwork(token.networkId);
+      }
+    } else if (selectingFor === 'to') {
+      setToToken(token);
+    }
+    setSelectingFor(null);
+    setFromAmount('');
+    setToAmount('');
+    setSuccessTx(null);
+  };
+
+  const isId = settings.language === 'id';
+
+  const handleTrade = async () => {
+    if (!fromAmount || Number(fromAmount) <= 0) return;
+    const currentFromBal = getTokenBalance(fromToken.symbol, fromToken.networkId);
+    if (Number(fromAmount) > currentFromBal) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: isId ? 'Saldo Tidak Cukup' : 'Insufficient Funds',
+        message: isId
+          ? `Saldo ${fromToken.symbol} Anda (${currentFromBal}) tidak cukup untuk swap sebesar ${fromAmount} ${fromToken.symbol}.`
+          : `Your ${fromToken.symbol} balance (${currentFromBal}) is insufficient for swapping ${fromAmount} ${fromToken.symbol}.`
+      });
+      return;
+    }
+
+    setLoading(true);
+    setSuccessTx(null);
+    NativeBridge.hapticFeedback('medium');
+
+    try {
+      const txRes = await swapTokens(fromToken, toToken, fromAmount, toAmount);
+      const hashStr = typeof txRes === 'string' ? txRes : (txRes as any)?.hash || '';
+      setSuccessTx(hashStr);
+      setFromAmount('');
+      setToAmount('');
+
+      // Refresh token local balances immediately
+      const newFromBal = getWalletTokenBalance(fromToken.symbol, fromToken.networkId, activeAccount?.address);
+      const newToBal = getWalletTokenBalance(toToken.symbol, toToken.networkId, activeAccount?.address);
+      setFromToken(prev => ({ ...prev, balance: String(newFromBal) }));
+      setToToken(prev => ({ ...prev, balance: String(newToBal) }));
+
+      NativeBridge.hapticFeedback('success');
+    } catch (e: any) {
+      NativeBridge.hapticFeedback('error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Helper to read genuine token balance for any symbol and network
+  const getTokenBalance = (symbol: string, networkId: string): number => {
+    return getWalletTokenBalance(symbol, networkId, activeAccount?.address);
+  };
+
+  // --- LIQUIDITY HANDLERS ---
+  const handleOpenAddLiquidity = (pool: LiquidityPool) => {
+    NativeBridge.hapticFeedback('light');
+    setSelectedPoolForAdd(pool);
+    setAddAmountA('');
+    setAddAmountB('');
+  };
+
+  const handleAddAmountAChange = (val: string) => {
+    setAddAmountA(val);
+    if (!selectedPoolForAdd || !val || isNaN(Number(val))) {
+      setAddAmountB('');
+      return;
+    }
+    const numA = parseFloat(val);
+    const pool = selectedPoolForAdd;
+    const ratio = parseFloat(pool.tokenB.reserve) / parseFloat(pool.tokenA.reserve);
+    setAddAmountB((numA * ratio).toFixed(6));
+  };
+
+  const handleExecuteAddLiquidity = async () => {
+    if (!selectedPoolForAdd || !addAmountA || !addAmountB) return;
+    if (!activeAccount) {
+      showToast({ type: 'error', title: 'Wallet Belum Siap', message: 'Silakan buka kunci dompet Anda.' });
+      return;
+    }
+
+    setIsAddingLiquidity(true);
+    NativeBridge.hapticFeedback('medium');
+
+    try {
+      const res = await addLiquidity(selectedPoolForAdd, addAmountA, addAmountB);
+      if (res.success) {
+        if (res.allPools && res.allPools.length > 0) {
+          setPools(res.allPools);
+          saveLocalPools(res.allPools);
+        }
+        if (res.userPositions) {
+          const filtered = res.userPositions.filter((p: any) => p.userAddress.toLowerCase() === activeAccount.address.toLowerCase());
+          setUserPositions(filtered);
+          saveLocalUserPositions(res.userPositions);
+        }
+        setSelectedPoolForAdd(null);
+        setAddAmountA('');
+        setAddAmountB('');
+      }
+    } catch (e: any) {
+      // Toast already handled inside addLiquidity
+    } finally {
+      setIsAddingLiquidity(false);
+    }
+  };
+
+  const handleExecuteRemoveLiquidity = async () => {
+    if (!selectedPoolForRemove || !activeAccount) return;
+    setIsRemovingLiquidity(true);
+    NativeBridge.hapticFeedback('medium');
+
+    try {
+      const res = await removeLiquidity(selectedPoolForRemove, removePercent);
+      if (res.success) {
+        if (res.userPositions) {
+          const filtered = res.userPositions.filter((p: any) => p.userAddress.toLowerCase() === activeAccount.address.toLowerCase());
+          setUserPositions(filtered);
+          saveLocalUserPositions(res.userPositions);
+        }
+        if (res.allPools && res.allPools.length > 0) {
+          setPools(res.allPools);
+          saveLocalPools(res.allPools);
+        }
+        setSelectedPoolForRemove(null);
+      }
+    } catch (e: any) {
+      // Toast handled inside removeLiquidity
+    } finally {
+      setIsRemovingLiquidity(false);
+    }
+  };
+
+  const fromNetDef = SUPPORTED_NETWORKS[fromToken.networkId || 'ethereum'] || SUPPORTED_NETWORKS['ethereum'];
+  const toNetDef = SUPPORTED_NETWORKS[toToken.networkId || 'base-mainnet'] || SUPPORTED_NETWORKS['base-mainnet'];
+  const currentNetwork = SUPPORTED_NETWORKS[activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
+  const hasAmount = Number(fromAmount) > 0;
+
+  return (
+    <div className="w-full max-w-md mx-auto space-y-4 pb-20 select-none animate-fade-in">
+      {/* Top Header & Mode Navigation */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5 p-1 bg-[#161c24] border border-[#212835] rounded-2xl">
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('swap');
+            }}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+              activeTab === 'swap'
+                ? 'bg-[#00f0ff] text-black shadow-md'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            <span>{t('tradeSwap')}</span>
+          </button>
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('liquidity');
+            }}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+              activeTab === 'liquidity'
+                ? 'bg-[#00f0ff] text-black shadow-md'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Droplets className="w-3.5 h-3.5" />
+            <span>{t('liquidityPools')}</span>
+          </button>
+        </div>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            setShowCreateTokenModal(true);
+          }}
+          className="flex items-center gap-1.5 px-3 py-2 bg-gradient-to-r from-[#00f0ff]/10 to-[#00d182]/10 hover:from-[#00f0ff]/20 hover:to-[#00d182]/20 border border-[#00f0ff]/30 text-[#00f0ff] rounded-2xl text-xs font-extrabold transition-all"
+        >
+          <Coins className="w-3.5 h-3.5" />
+          <span>{t('createToken')}</span>
+        </button>
+      </div>
+
+      {activeTab === 'swap' ? (
+        /* --- SWAP TAB --- */
+        <div className="space-y-3">
+          {/* Sub Header for Swap Settings & Developer Revenue Gateway */}
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-bold text-slate-400">{isId ? 'Tukar Aset Multi-Chain' : 'Multi-Chain Asset Swap'}</span>
+            <div className="flex items-center gap-1.5">
+              {(!settings.hideDeveloperMode || settings.developerMode) && (
+                <button
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('medium');
+                    setShowOwnerAuthModal(true);
+                  }}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-[#00f0ff] px-2 py-1.5 rounded-xl bg-[#161c24] border border-[#212835] transition-colors"
+                  title="BaseRocky Protocol Revenue"
+                >
+                  <Lock className="w-3 h-3 text-[#00f0ff]" />
+                  <span className="font-mono text-emerald-400 font-bold">${totalRevenueEarnedUsd.toFixed(2)}</span>
+                </button>
+              )}
+
+              {/* Price Chart Toggle */}
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('selection');
+                  setShowChart(!showChart);
+                  if (!showChart) setShowMetadata(false);
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                  showChart
+                    ? 'bg-[#00f0ff] text-black border-[#00f0ff] shadow-sm'
+                    : 'bg-[#161c24] border-[#212835] text-slate-400 hover:text-white'
+                }`}
+                title={isId ? 'Lihat Grafik Harga Token' : 'View Token Price Chart'}
+              >
+                <LineChartIcon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isId ? 'Grafik' : 'Chart'}</span>
+              </button>
+
+              {/* Metadata Info Toggle */}
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('selection');
+                  setShowMetadata(!showMetadata);
+                  if (!showMetadata) setShowChart(false);
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                  showMetadata
+                    ? 'bg-[#00f0ff] text-black border-[#00f0ff] shadow-sm'
+                    : 'bg-[#161c24] border-[#212835] text-slate-400 hover:text-white'
+                }`}
+                title={isId ? 'Lihat Metadata & Spesifikasi Token' : 'View Token Metadata & Specs'}
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Info</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('selection');
+                  setShowSettings(!showSettings);
+                }}
+                className={`p-1.5 rounded-xl border transition-colors ${
+                  showSettings
+                    ? 'bg-[#00f0ff]/10 border-[#00f0ff] text-[#00f0ff]'
+                    : 'bg-[#161c24] border-[#212835] text-slate-400 hover:text-white'
+                }`}
+                title={isId ? 'Pengaturan Slippage' : 'Slippage Settings'}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Interactive Price Chart Drawer */}
+          {showChart && (
+            <div className="space-y-2 animate-fade-in">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-bold text-slate-400">{isId ? 'Pilih Aset Grafik:' : 'Select Chart Asset:'}</span>
+                <div className="flex bg-[#161c24] p-0.5 rounded-xl border border-[#212835]">
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('selection');
+                      setSelectedChartTarget('from');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                      selectedChartTarget === 'from'
+                        ? 'bg-[#00f0ff] text-black'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {fromToken.symbol}
+                  </button>
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('selection');
+                      setSelectedChartTarget('to');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                      selectedChartTarget === 'to'
+                        ? 'bg-[#00f0ff] text-black'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {toToken.symbol}
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const targetTok = selectedChartTarget === 'from' ? fromToken : toToken;
+                const pInfo = livePrices[targetTok.symbol] || {
+                  priceUsd: targetTok.priceUsd || 1.0,
+                  change24h: targetTok.change24h || 0.0
+                };
+                return (
+                  <PriceChart
+                    symbol={targetTok.symbol}
+                    currentPrice={pInfo.priceUsd}
+                    change24h={pInfo.change24h}
+                    height={230}
+                    showControls={true}
+                    showIndicators={true}
+                  />
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Token Metadata Drawer */}
+          {showMetadata && (
+            <div className="space-y-2 animate-fade-in">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-bold text-slate-400">{isId ? 'Pilih Aset Metadata:' : 'Select Metadata Asset:'}</span>
+                <div className="flex bg-[#161c24] p-0.5 rounded-xl border border-[#212835]">
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('selection');
+                      setSelectedChartTarget('from');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                      selectedChartTarget === 'from'
+                        ? 'bg-[#00f0ff] text-black'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {fromToken.symbol}
+                  </button>
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('selection');
+                      setSelectedChartTarget('to');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                      selectedChartTarget === 'to'
+                        ? 'bg-[#00f0ff] text-black'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {toToken.symbol}
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const targetTok = selectedChartTarget === 'from' ? fromToken : toToken;
+                const pInfo = livePrices[targetTok.symbol] || {
+                  priceUsd: targetTok.priceUsd || 1.0,
+                  change24h: targetTok.change24h || 0.0
+                };
+                return (
+                  <TokenMetadataCard
+                    symbol={targetTok.symbol}
+                    networkId={targetTok.networkId}
+                    customMetadata={{
+                      name: targetTok.name,
+                      contractAddress: targetTok.address,
+                      decimals: targetTok.decimals
+                    }}
+                    currentPriceUsd={pInfo.priceUsd}
+                  />
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Slippage Settings Panel */}
+          {showSettings && (
+            <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-2xl space-y-2 animate-fade-in text-xs">
+              <div className="flex justify-between items-center text-slate-300 font-medium">
+                <span>{t('slippageTolerance')}</span>
+                <span className="font-bold text-[#00f0ff]">{slippage}%</span>
+              </div>
+              <div className="flex gap-2">
+                {[0.1, 0.5, 1.0, 3.0].map(s => (
+                  <button
+                    key={s}
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('selection');
+                      setSlippage(s);
+                    }}
+                    className={`flex-1 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                      slippage === s
+                        ? 'bg-[#00f0ff] text-black border-[#00f0ff]'
+                        : 'bg-[#0d1117] text-slate-400 border-[#212835] hover:text-white'
+                    }`}
+                  >
+                    {s}%
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Cross-Chain Routing Badge */}
+          {isCrossChain && (
+            <div className="p-2.5 bg-gradient-to-r from-[#00f0ff]/10 to-indigo-500/10 border border-[#00f0ff]/30 rounded-2xl flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-[#00f0ff]" />
+                <span className="text-slate-300 font-medium">{t('crossChainBridgeSwap')}</span>
+              </div>
+              <span className="text-[11px] font-bold text-[#00f0ff] bg-[#00f0ff]/10 px-2 py-0.5 rounded-md">
+                {fromNetDef.shortName} → {toNetDef.shortName}
+              </span>
+            </div>
+          )}
+
+          {/* FROM CARD */}
+          {(() => {
+            const currentBal = getTokenBalance(fromToken.symbol, fromToken.networkId);
+            const isInsufficientBalance = hasAmount && Number(fromAmount) > currentBal;
+
+            return (
+              <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3">
+                <div className="flex justify-between text-xs text-slate-400 font-medium">
+                  <span>{t('pay')}</span>
+                  <span>
+                    {t('balance')}: <strong className="text-white font-mono">{currentBal.toLocaleString('en-US', { maximumFractionDigits: 8 })} {fromToken.symbol}</strong>
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <input
+                    type="number"
+                    placeholder="0.0"
+                    value={fromAmount}
+                    onChange={e => handleFromAmountChange(e.target.value)}
+                    className="w-full bg-transparent text-2xl font-black text-white placeholder:text-slate-600 focus:outline-none font-mono"
+                  />
+
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('selection');
+                      setSelectingFor('from');
+                    }}
+                    className="flex items-center gap-2 px-3 py-2 bg-[#0d1117] hover:bg-[#1a2332] border border-[#212835] rounded-2xl transition-colors cursor-pointer shrink-0"
+                  >
+                    <CryptoIcon symbol={fromToken.symbol} logoUrl={fromToken.logoUrl} size="sm" />
+                    <div className="text-left">
+                      <div className="font-extrabold text-white text-xs">{fromToken.symbol}</div>
+                      <div className="text-[10px] text-slate-500">{fromNetDef.shortName}</div>
+                    </div>
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                  </button>
+                </div>
+
+                {isInsufficientBalance && (
+                  <div className="text-[11px] text-rose-400 font-semibold pt-0.5">
+                    ⚠️ {isId ? `Saldo ${fromToken.symbol} tidak cukup (Tersedia: ${currentBal})` : `Insufficient ${fromToken.symbol} balance (Available: ${currentBal})`}
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center text-xs text-slate-500 pt-1">
+                  <span>≈ ${(Number(fromAmount || 0) * (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1)).toFixed(2)}</span>
+                  <div className="flex gap-1.5">
+                    {[0.25, 0.5, 0.75, 1.0].map(fraction => (
+                      <button
+                        key={fraction}
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('selection');
+                          let targetAmt: number;
+                          if (fraction === 1.0 && fromToken.isNative) {
+                            // Reserve small gas buffer for native tokens
+                            const gasBuffer = fromToken.networkId === 'base-mainnet' ? 0.000008 : (fromToken.networkId === 'bsc' ? 0.0003 : (fromToken.networkId === 'ethereum' ? 0.001 : 0.0001));
+                            targetAmt = Math.max(0, currentBal > gasBuffer ? currentBal - gasBuffer : currentBal * 0.85);
+                          } else {
+                            targetAmt = currentBal * fraction;
+                          }
+                          handleFromAmountChange(targetAmt > 0 ? (targetAmt < 0.001 ? targetAmt.toFixed(6) : targetAmt.toFixed(4)) : '0');
+                        }}
+                        className="px-2 py-0.5 bg-[#0d1117] hover:bg-[#1c2430] border border-[#212835] rounded-lg text-[10px] text-slate-300 font-semibold transition-colors"
+                      >
+                        {fraction === 1.0 ? 'MAX' : `${fraction * 100}%`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* FLIP BUTTON */}
+          <div className="flex justify-center -my-2 relative z-10">
+            <button
+              onClick={handleFlipTokens}
+              className="p-2.5 bg-[#1c2430] hover:bg-[#253040] border-2 border-[#0d1117] rounded-2xl text-[#00f0ff] shadow-lg transition-transform active:scale-90 cursor-pointer"
+            >
+              <ArrowUpDown className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* TO CARD */}
+          <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3">
+            <div className="flex justify-between text-xs text-slate-400 font-medium">
+              <span>{t('receiveEstimated')}</span>
+              <span>
+                {t('balance')}: <strong className="text-white font-mono">{getTokenBalance(toToken.symbol, toToken.networkId).toLocaleString('en-US', { maximumFractionDigits: 8 })} {toToken.symbol}</strong>
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <input
+                type="text"
+                readOnly
+                placeholder="0.0"
+                value={toAmount}
+                className="w-full bg-transparent text-2xl font-black text-[#00f0ff] placeholder:text-slate-600 focus:outline-none font-mono"
+              />
+
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('selection');
+                  setSelectingFor('to');
+                }}
+                className="flex items-center gap-2 px-3 py-2 bg-[#0d1117] hover:bg-[#1a2332] border border-[#212835] rounded-2xl transition-colors cursor-pointer shrink-0"
+              >
+                <CryptoIcon symbol={toToken.symbol} logoUrl={toToken.logoUrl} size="sm" />
+                <div className="text-left">
+                  <div className="font-extrabold text-white text-xs">{toToken.symbol}</div>
+                  <div className="text-[10px] text-slate-500">{toNetDef.shortName}</div>
+                </div>
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              </button>
+            </div>
+
+            <div className="text-xs text-slate-500 pt-1">
+              ≈ ${(Number(toAmount || 0) * (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1)).toFixed(2)}
+            </div>
+          </div>
+
+          {/* TRADE DETAILS SUMMARY */}
+          {hasAmount && (
+            <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-2xl space-y-1.5 text-xs">
+              <div className="flex justify-between text-slate-400">
+                <span>{t('exchangeRate')}:</span>
+                <span className="font-mono text-white">
+                  1 {fromToken.symbol} ≈ {((livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) / (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1)).toFixed(6)} {toToken.symbol}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>{t('protocolFee')} (0.35%):</span>
+                <span className="font-mono text-emerald-400 font-semibold">
+                  ≈ ${(Number(fromAmount) * (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) * 0.0035).toFixed(4)} USD
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-400">
+                <span>{t('developerTreasury')}:</span>
+                <span className="font-mono text-slate-300 text-[10px]">
+                  {settings.protocolFee?.feeRecipientAddress?.slice(0, 8)}...{settings.protocolFee?.feeRecipientAddress?.slice(-6)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {successTx && (
+            <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl text-center space-y-2">
+              <div className="flex items-center justify-center gap-2 text-emerald-400 font-bold text-sm">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{t('swapTxSuccessOnChain')}</span>
+              </div>
+              <a
+                href={`${currentNetwork.blockExplorerUrl}/tx/${successTx}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-[#00f0ff] hover:underline font-mono"
+              >
+                <span>{t('viewOnExplorer')}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
+
+          {/* Primary Action Button */}
+          {(() => {
+            const currentBal = getTokenBalance(fromToken.symbol, fromToken.networkId);
+            const isInsufficientBalance = hasAmount && Number(fromAmount) > currentBal;
+
+            return (
+              <button
+                disabled={loading || !hasAmount || isInsufficientBalance}
+                onClick={handleTrade}
+                className={`w-full py-4 font-extrabold text-base rounded-full shadow-lg transition-all text-center flex items-center justify-center gap-2 ${
+                  loading
+                    ? 'bg-[#153b40] text-slate-400 cursor-wait'
+                    : isInsufficientBalance
+                    ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30 cursor-not-allowed'
+                    : hasAmount
+                    ? 'bg-[#00f0ff] hover:bg-[#00d8e6] text-black shadow-[#00f0ff]/20 active:scale-[0.98] cursor-pointer'
+                    : 'bg-[#153b40] text-[#2c757c] cursor-not-allowed'
+                }`}
+              >
+                {loading ? (
+                  <>
+                    <RefreshCw className="w-5 h-5 animate-spin" />
+                    <span>{t('processingSwap')}</span>
+                  </>
+                ) : isInsufficientBalance ? (
+                  <span>{isId ? `Saldo ${fromToken.symbol} Tidak Cukup` : `Insufficient ${fromToken.symbol} Balance`}</span>
+                ) : !hasAmount ? (
+                  <span>{t('enterAmount')}</span>
+                ) : (
+                  <span>{isId ? `Tukar ${fromToken.symbol} → ${toToken.symbol}` : `Swap ${fromToken.symbol} → ${toToken.symbol}`}</span>
+                )}
+              </button>
+            );
+          })()}
+        </div>
+      ) : (
+        /* --- LIQUIDITY POOLS TAB --- */
+        <div className="space-y-4">
+          {/* Pools Overview Header */}
+          <div className="p-4 bg-gradient-to-tr from-[#161c24] to-[#1c2430] border border-[#212835] rounded-3xl space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-[#00f0ff]/20 text-[#00f0ff] flex items-center justify-center">
+                  <Droplets className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-white">{t('liquidityPools')}</h3>
+                  <p className="text-[10px] text-slate-400">{t('lpYieldDescription')}</p>
+                </div>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                0.30% Fee Yield
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+              <div className="p-2.5 bg-[#0d1117] rounded-2xl border border-[#212835]">
+                <div className="text-[10px] text-slate-500">{t('tvl')}</div>
+                <div className="font-extrabold text-white font-mono text-sm pt-0.5">
+                  ${pools.reduce((acc, p) => acc + p.totalLiquidityUsd, 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+              <div className="p-2.5 bg-[#0d1117] rounded-2xl border border-[#212835]">
+                <div className="text-[10px] text-slate-500">{t('dexVolume24h')}</div>
+                <div className="font-extrabold text-emerald-400 font-mono text-sm pt-0.5">
+                  ${pools.reduce((acc, p) => acc + p.volume24hUsd, 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* User's Active LP Positions */}
+          {userPositions.length > 0 && (
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-300 px-1 flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-[#00f0ff]" />
+                <span>{t('myLpPositions')} ({userPositions.length})</span>
+              </h4>
+
+              {userPositions.map(pos => (
+                <div key={pos.id} className="p-3.5 bg-[#161c24] border border-[#212835] rounded-2xl space-y-2.5">
+                  <div className="flex justify-between items-center">
+                    <div className="flex items-center gap-2">
+                      <div className="flex -space-x-2">
+                        <CryptoIcon symbol={pos.tokenASymbol} size="sm" />
+                        <CryptoIcon symbol={pos.tokenBSymbol} size="sm" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-extrabold text-white">{pos.pairName}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{pos.lpTokenBalance} LP ({pos.sharePercent}% Pool)</div>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <div className="text-xs font-extrabold text-[#00f0ff] font-mono">${pos.valueUsd.toFixed(2)}</div>
+                      <div className="text-[10px] text-emerald-400 font-semibold">+${pos.accruedFeesUsd.toFixed(2)} Yield</div>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      onClick={() => {
+                        const pool = pools.find(p => p.id === pos.poolId);
+                        if (pool) handleOpenAddLiquidity(pool);
+                      }}
+                      className="flex-1 py-1.5 bg-[#0d1117] hover:bg-[#1a2332] border border-[#212835] rounded-xl text-[11px] font-bold text-white transition-all flex items-center justify-center gap-1"
+                    >
+                      <Plus className="w-3 h-3 text-[#00f0ff]" />
+                      <span>{t('add')}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('selection');
+                        setSelectedPoolForRemove(pos);
+                      }}
+                      className="flex-1 py-1.5 bg-[#ff3b69]/10 hover:bg-[#ff3b69]/20 border border-[#ff3b69]/30 rounded-xl text-[11px] font-bold text-[#ff3b69] transition-all flex items-center justify-center gap-1"
+                    >
+                      <Minus className="w-3 h-3" />
+                      <span>{t('removeLiquidity')}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* All Available Liquidity Pools */}
+          <div className="space-y-2">
+            <h4 className="text-xs font-bold text-slate-300 px-1">{t('allLiquidityPools')}</h4>
+
+            {pools.map(pool => (
+              <div
+                key={pool.id}
+                className="p-3.5 bg-[#161c24] hover:bg-[#1a2332] border border-[#212835] rounded-2xl transition-all space-y-2.5"
+              >
+                <div className="flex justify-between items-center">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex -space-x-2">
+                      <CryptoIcon symbol={pool.tokenA.symbol} size="sm" />
+                      <CryptoIcon symbol={pool.tokenB.symbol} size="sm" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
+                        <span>{pool.pairName}</span>
+                        <span className="text-[9px] px-1.5 py-0.2 bg-[#0d1117] text-slate-400 rounded-md border border-[#212835]">
+                          {SUPPORTED_NETWORKS[pool.networkId]?.shortName || 'Multi'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-mono">
+                        Reserves: {pool.tokenA.reserve} {pool.tokenA.symbol} / {pool.tokenB.reserve} {pool.tokenB.symbol}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <div className="text-xs font-extrabold text-emerald-400 font-mono">{pool.feeApyPercent}% APY</div>
+                    <div className="text-[10px] text-slate-500 font-mono">TVL ${pool.totalLiquidityUsd.toLocaleString()}</div>
+                  </div>
+                </div>
+
+                <div className="flex justify-between items-center pt-1 border-t border-[#212835]/50">
+                  <span className="text-[10px] text-slate-400 font-mono">24h Vol: ${pool.volume24hUsd.toLocaleString()}</span>
+                  <button
+                    onClick={() => handleOpenAddLiquidity(pool)}
+                    className="px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold rounded-xl text-xs flex items-center gap-1 transition-all"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{t('addLiquidity')}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ADD LIQUIDITY MODAL */}
+      {selectedPoolForAdd && (() => {
+        const balA = getTokenBalance(selectedPoolForAdd.tokenA.symbol, selectedPoolForAdd.networkId);
+        const balB = getTokenBalance(selectedPoolForAdd.tokenB.symbol, selectedPoolForAdd.networkId);
+        const numA = parseFloat(addAmountA) || 0;
+        const numB = parseFloat(addAmountB) || 0;
+        const isInsufficientA = numA > balA;
+        const isInsufficientB = numB > balB;
+        const isDisabled = isAddingLiquidity || numA <= 0 || numB <= 0 || isInsufficientA || isInsufficientB;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+            <div className="max-w-md w-full bg-[#161c24] border border-[#212835] rounded-3xl p-5 space-y-4 animate-scale-up">
+              <div className="flex justify-between items-center border-b border-[#212835] pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="flex -space-x-2">
+                    <CryptoIcon symbol={selectedPoolForAdd.tokenA.symbol} size="sm" />
+                    <CryptoIcon symbol={selectedPoolForAdd.tokenB.symbol} size="sm" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">{isId ? `Tambah Likuiditas ${selectedPoolForAdd.pairName}` : `Add Liquidity ${selectedPoolForAdd.pairName}`}</h3>
+                    <p className="text-[10px] text-emerald-400 font-semibold">{selectedPoolForAdd.feeApyPercent}% APY Yield ({SUPPORTED_NETWORKS[selectedPoolForAdd.networkId]?.name || 'On-Chain'})</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setSelectedPoolForAdd(null)}
+                  className="p-1 text-slate-400 hover:text-white rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                {/* Token A Input */}
+                <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] space-y-1.5">
+                  <div className="flex justify-between text-slate-400">
+                    <span>Deposit {selectedPoolForAdd.tokenA.symbol}</span>
+                    <div className="flex items-center gap-2">
+                      <span className={`font-mono ${isInsufficientA ? 'text-rose-400 font-bold' : 'text-slate-300'}`}>
+                        {t('balance')}: {balA.toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAddAmountAChange((balA * 0.5).toFixed(4))}
+                        className="px-1.5 py-0.5 bg-[#161c24] hover:bg-[#212835] text-[#00f0ff] rounded text-[10px] font-bold"
+                      >
+                        50%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddAmountAChange(balA.toString())}
+                        className="px-1.5 py-0.5 bg-[#00f0ff]/20 hover:bg-[#00f0ff]/30 text-[#00f0ff] rounded text-[10px] font-bold"
+                      >
+                        MAX
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    placeholder="0.0"
+                    value={addAmountA}
+                    onChange={e => handleAddAmountAChange(e.target.value)}
+                    className="w-full bg-transparent text-lg font-bold text-white focus:outline-none font-mono"
+                  />
+                  {isInsufficientA && (
+                    <div className="text-[11px] text-rose-400 font-semibold pt-1">
+                      ⚠️ {isId ? `Saldo ${selectedPoolForAdd.tokenA.symbol} tidak mencukupi` : `Insufficient ${selectedPoolForAdd.tokenA.symbol} balance`}
+                    </div>
+                  )}
+                </div>
+
+                {/* Token B Input */}
+                <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] space-y-1.5">
+                  <div className="flex justify-between text-slate-400">
+                    <span>Deposit {selectedPoolForAdd.tokenB.symbol} ({isId ? 'Rasio Otomatis' : 'Auto Ratio'})</span>
+                    <span className={`font-mono ${isInsufficientB ? 'text-rose-400 font-bold' : 'text-slate-300'}`}>
+                      {t('balance')}: {balB.toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    placeholder="0.0"
+                    readOnly
+                    value={addAmountB}
+                    className="w-full bg-transparent text-lg font-bold text-[#00f0ff] focus:outline-none font-mono"
+                  />
+                  {isInsufficientB && (
+                    <div className="text-[11px] text-rose-400 font-semibold pt-1">
+                      ⚠️ {isId ? `Saldo ${selectedPoolForAdd.tokenB.symbol} tidak mencukupi untuk rasio pool ini` : `Insufficient ${selectedPoolForAdd.tokenB.symbol} balance for pool ratio`}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] text-[11px] text-slate-400 space-y-1">
+                <div className="flex justify-between">
+                  <span>{t('protocolFee')}:</span>
+                  <span className="text-slate-300 font-mono">0.30% {isId ? 'ke LP Provider' : 'to LP Providers'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>{isId ? 'Dampak Saldo:' : 'Balance Impact:'}</span>
+                  <span className="text-emerald-400 font-mono">{isId ? 'Diproses & terpotong langsung dari wallet' : 'Directly deducted from wallet'}</span>
+                </div>
+              </div>
+
+              <button
+                disabled={isDisabled}
+                onClick={handleExecuteAddLiquidity}
+                className={`w-full py-3.5 font-extrabold text-sm rounded-2xl text-center flex items-center justify-center gap-2 transition-all ${
+                  !isDisabled
+                    ? 'bg-[#00f0ff] hover:bg-[#00d8e6] text-black shadow-lg shadow-[#00f0ff]/20'
+                    : 'bg-[#153b40] text-[#2c757c] cursor-not-allowed'
+                }`}
+              >
+                {isAddingLiquidity ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>{isId ? 'Mencetak LP Tokens On-Chain...' : 'Minting On-Chain LP Tokens...'}</span>
+                  </>
+                ) : isInsufficientA ? (
+                  <span>{isId ? `Saldo ${selectedPoolForAdd.tokenA.symbol} Tidak Cukup` : `Insufficient ${selectedPoolForAdd.tokenA.symbol} Balance`}</span>
+                ) : isInsufficientB ? (
+                  <span>{isId ? `Saldo ${selectedPoolForAdd.tokenB.symbol} Tidak Cukup` : `Insufficient ${selectedPoolForAdd.tokenB.symbol} Balance`}</span>
+                ) : (
+                  <span>{isId ? 'Konfirmasi Deposit Likuiditas On-Chain' : 'Confirm On-Chain Liquidity Deposit'}</span>
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* REMOVE LIQUIDITY MODAL */}
+      {selectedPoolForRemove && (() => {
+        const estReturnA = (parseFloat(selectedPoolForRemove.pooledTokenA || '0') * (removePercent / 100)).toFixed(4);
+        const estReturnB = (parseFloat(selectedPoolForRemove.pooledTokenB || '0') * (removePercent / 100)).toFixed(4);
+        const estLpBurned = (parseFloat(selectedPoolForRemove.lpTokenBalance || '0') * (removePercent / 100)).toFixed(4);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+            <div className="max-w-md w-full bg-[#161c24] border border-[#212835] rounded-3xl p-5 space-y-4 animate-scale-up">
+              <div className="flex justify-between items-center border-b border-[#212835] pb-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">{isId ? `Tarik Likuiditas ${selectedPoolForRemove.pairName}` : `Remove Liquidity ${selectedPoolForRemove.pairName}`}</h3>
+                  <p className="text-[10px] text-slate-400">{isId ? 'Membakar LP tokens dan mengembalikan saldo koin ke wallet' : 'Burns LP tokens and returns coins to your wallet'}</p>
+                </div>
+                <button
+                  onClick={() => setSelectedPoolForRemove(null)}
+                  className="p-1 text-slate-400 hover:text-white rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 bg-[#0d1117] rounded-2xl border border-[#212835] text-center space-y-2">
+                <div className="text-2xl font-black text-[#00f0ff] font-mono">{removePercent}%</div>
+                <div className="flex gap-2 justify-center">
+                  {[25, 50, 75, 100].map(p => (
+                    <button
+                      key={p}
+                      onClick={() => setRemovePercent(p)}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all ${
+                        removePercent === p
+                          ? 'bg-[#00f0ff] text-black border-[#00f0ff]'
+                          : 'bg-[#161c24] text-slate-400 border-[#212835]'
+                      }`}
+                    >
+                      {p}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] text-xs space-y-2">
+                <div className="text-slate-400 font-bold">{isId ? 'Estimasi Pengembalian ke Dompet:' : 'Estimated Return to Wallet:'}</div>
+                <div className="flex justify-between items-center text-white font-mono">
+                  <span>{selectedPoolForRemove.tokenASymbol}</span>
+                  <span className="text-emerald-400 font-bold">+{estReturnA} {selectedPoolForRemove.tokenASymbol}</span>
+                </div>
+                <div className="flex justify-between items-center text-white font-mono">
+                  <span>{selectedPoolForRemove.tokenBSymbol}</span>
+                  <span className="text-emerald-400 font-bold">+{estReturnB} {selectedPoolForRemove.tokenBSymbol}</span>
+                </div>
+                <div className="flex justify-between items-center text-slate-400 text-[11px] pt-1 border-t border-[#212835]">
+                  <span>{isId ? 'LP Dibakar:' : 'LP Burned:'}</span>
+                  <span className="font-mono">{estLpBurned} LP</span>
+                </div>
+              </div>
+
+              <button
+                disabled={isRemovingLiquidity}
+                onClick={handleExecuteRemoveLiquidity}
+                className="w-full py-3.5 bg-[#ff3b69] hover:bg-[#ff2054] text-white font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2 transition-all shadow-lg shadow-[#ff3b69]/20"
+              >
+                {isRemovingLiquidity ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>{isId ? 'Menarik Likuiditas On-Chain...' : 'Removing On-Chain Liquidity...'}</span>
+                  </>
+                ) : (
+                  <span>{isId ? `Tarik ${removePercent}% Likuiditas (+${estReturnA} ${selectedPoolForRemove.tokenASymbol})` : `Remove ${removePercent}% Liquidity (+${estReturnA} ${selectedPoolForRemove.tokenASymbol})`}</span>
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Multi-Chain Token Selector Modal */}
+      {selectingFor && (
+        <TokenSelectModal
+          title={selectingFor === 'from' ? (isId ? 'Pilih Token Pembayaran' : 'Select Payment Token') : (isId ? 'Pilih Token Diterima' : 'Select Receive Token')}
+          selectedTokenSymbol={selectingFor === 'from' ? fromToken.symbol : toToken.symbol}
+          onSelectToken={handleSelectTokenCallback}
+          onClose={() => setSelectingFor(null)}
+        />
+      )}
+
+      {/* Private Owner Verification Modal */}
+      {showOwnerAuthModal && (
+        <OwnerAuthModal
+          onSuccess={() => {
+            setShowOwnerAuthModal(false);
+            setShowRevenueDashboard(true);
+          }}
+          onClose={() => setShowOwnerAuthModal(false)}
+        />
+      )}
+
+      {/* Owner Revenue & Monetization Dashboard Modal */}
+      {showRevenueDashboard && (
+        <RevenueDashboardModal onClose={() => setShowRevenueDashboard(false)} />
+      )}
+
+      {/* Create Token Factory Modal */}
+      {showCreateTokenModal && (
+        <CreateTokenModal
+          onClose={() => setShowCreateTokenModal(false)}
+          onSuccessCreated={() => {
+            setShowCreateTokenModal(false);
+          }}
+        />
+      )}
+    </div>
+  );
+};

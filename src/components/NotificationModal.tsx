@@ -1,0 +1,572 @@
+import React, { useState, useEffect } from 'react';
+import { useWallet } from '../context/WalletContext';
+import { NativeBridge } from '../services/nativeBridge';
+import { NotificationService } from '../services/notificationService';
+import { AppNotificationItem, NotificationCategory, NotificationSettings } from '../types';
+import {
+  X,
+  Megaphone,
+  Bell,
+  BellRing,
+  Volume2,
+  VolumeX,
+  Vibrate,
+  ShieldAlert,
+  TrendingUp,
+  ArrowDownLeft,
+  ArrowUpRight,
+  QrCode,
+  Gift,
+  CheckCircle2,
+  Trash2,
+  Sparkles,
+  SlidersHorizontal,
+  Inbox,
+  Send,
+  AlertTriangle
+} from 'lucide-react';
+
+interface NotificationModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, onClose }) => {
+  const { settings, updateSettings, showToast, t } = useWallet();
+  const [activeTab, setActiveTab] = useState<'inbox' | 'settings'>('inbox');
+  const [selectedCategory, setSelectedCategory] = useState<NotificationCategory>('all');
+  const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
+  const [permissionState, setPermissionState] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
+
+  const notifSettings: NotificationSettings = settings.notifications || {
+    enabled: true,
+    pushNotifications: true,
+    transactionAlerts: true,
+    priceAlerts: true,
+    qrisAlerts: true,
+    securityAlerts: true,
+    rewardAlerts: true,
+    soundEnabled: true,
+    vibrationEnabled: true
+  };
+
+  useEffect(() => {
+    setNotifications(NotificationService.getStoredNotifications());
+    setPermissionState(NativeBridge.getNotificationPermission());
+
+    const unsubscribe = NotificationService.subscribe(items => {
+      setNotifications(items);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  if (!isOpen) return null;
+
+  const handleUpdateNotifSettings = (updates: Partial<NotificationSettings>) => {
+    NativeBridge.hapticFeedback('light');
+    const newSettings = { ...notifSettings, ...updates };
+    updateSettings({ notifications: newSettings });
+  };
+
+  const handleRequestPermission = async () => {
+    NativeBridge.hapticFeedback('medium');
+    const perm = await NativeBridge.requestNotificationPermission();
+    setPermissionState(perm);
+    if (perm === 'granted') {
+      handleUpdateNotifSettings({ pushNotifications: true });
+      showToast({
+        type: 'success',
+        title: t('permissionGranted'),
+        message: 'Browser push notification capability is enabled.'
+      });
+      NativeBridge.playNotificationSound('success');
+    }
+  };
+
+  const handleSendTestNotification = () => {
+    NativeBridge.hapticFeedback('success');
+    
+    // Dispatch test notification
+    const testItem = NotificationService.addNotification({
+      type: 'reward',
+      category: 'reward',
+      title: '🎉 BaseRocky Test Alert Activated!',
+      body: 'Real-time multi-chain notifications, crystal audio chimes, and instant settlements are functioning flawlessly.'
+    }, notifSettings);
+
+    showToast({
+      type: 'info',
+      title: t('notificationTriggered'),
+      message: testItem.body
+    });
+  };
+
+  const handleMarkAllRead = () => {
+    NativeBridge.hapticFeedback('light');
+    NotificationService.markAllAsRead();
+  };
+
+  const handleClearAll = () => {
+    NativeBridge.hapticFeedback('medium');
+    NotificationService.clearAll();
+  };
+
+  const handleDeleteItem = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    NativeBridge.hapticFeedback('light');
+    NotificationService.deleteNotification(id);
+  };
+
+  const safeNotifications = notifications || [];
+
+  const filteredNotifications = safeNotifications.filter(item => {
+    if (selectedCategory === 'all') return true;
+    return item.category === selectedCategory;
+  });
+
+  const unreadCount = safeNotifications.filter(n => !n.read).length;
+
+  const getCategoryIcon = (type: string) => {
+    switch (type) {
+      case 'tx_incoming':
+        return <ArrowDownLeft className="w-4 h-4 text-[#00d182]" />;
+      case 'tx_outgoing':
+        return <ArrowUpRight className="w-4 h-4 text-[#ff3b69]" />;
+      case 'price_alert':
+        return <TrendingUp className="w-4 h-4 text-[#00f0ff]" />;
+      case 'qris_deposit':
+        return <QrCode className="w-4 h-4 text-purple-400" />;
+      case 'reward':
+        return <Gift className="w-4 h-4 text-amber-400" />;
+      case 'security':
+        return <ShieldAlert className="w-4 h-4 text-[#ff3b69]" />;
+      default:
+        return <Megaphone className="w-4 h-4 text-[#00f0ff]" />;
+    }
+  };
+
+  const formatTimestamp = (ts: number) => {
+    const diffSeconds = Math.floor((Date.now() - ts) / 1000);
+    if (diffSeconds < 60) return t('justNow');
+    const diffMins = Math.floor(diffSeconds / 60);
+    if (diffMins < 60) return `${diffMins} ${t('minuteAgo')}`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return `${diffHours} ${t('hoursAgo')}`;
+    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 select-none animate-fade-in">
+      <div className="w-full max-w-md bg-[#161c24] border border-[#212835] rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col max-h-[90vh]">
+        {/* Header */}
+        <div className="flex items-center justify-between pb-3.5 border-b border-[#212835]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-2xl bg-[#09262c] text-[#00f0ff] border border-[#00f0ff]/30 flex items-center justify-center">
+              <BellRing className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <span>{t('notifications')}</span>
+                {unreadCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#ff3b69]/20 border border-[#ff3b69]/40 text-[#ff3b69] text-[10px] font-bold">
+                    {unreadCount} new
+                  </span>
+                )}
+              </h3>
+              <div className="text-[11px] text-slate-400">
+                {activeTab === 'inbox' ? t('notificationInbox') : t('notificationSettings')}
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onClose();
+            }}
+            className="w-8 h-8 rounded-full bg-[#1c2430] hover:bg-[#252e3e] text-slate-400 hover:text-white flex items-center justify-center transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tab Toggle: Inbox vs Settings */}
+        <div className="grid grid-cols-2 gap-2 my-3 p-1 bg-[#0e1218] border border-[#212835] rounded-2xl">
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('inbox');
+            }}
+            className={`py-2 text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
+              activeTab === 'inbox'
+                ? 'bg-[#1c2430] text-[#00f0ff] shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Inbox className="w-4 h-4" />
+            <span>{t('notificationInbox')}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('settings');
+            }}
+            className={`py-2 text-xs font-bold rounded-xl flex items-center justify-center gap-2 transition-all ${
+              activeTab === 'settings'
+                ? 'bg-[#1c2430] text-[#00f0ff] shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>{t('notificationSettings')}</span>
+          </button>
+        </div>
+
+        {/* Content Area */}
+        <div className="flex-1 overflow-y-auto pr-0.5 space-y-3">
+          {activeTab === 'inbox' ? (
+            <>
+              {/* Category Pills & Action Bar */}
+              <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1 text-xs">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {(['all', 'tx', 'price', 'qris', 'reward', 'security'] as NotificationCategory[]).map(cat => (
+                    <button
+                      key={cat}
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setSelectedCategory(cat);
+                      }}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-semibold capitalize border transition-all ${
+                        selectedCategory === cat
+                          ? 'bg-[#09262c] border-[#00f0ff] text-[#00f0ff]'
+                          : 'bg-[#0e1218] border-[#212835] text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {cat === 'all' ? t('all') : cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action Bar for Inbox */}
+              {safeNotifications.length > 0 && (
+                <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+                  <button
+                    onClick={handleMarkAllRead}
+                    className="hover:text-[#00f0ff] flex items-center gap-1 transition-colors"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{t('markAllAsRead')}</span>
+                  </button>
+
+                  <button
+                    onClick={handleClearAll}
+                    className="hover:text-[#ff3b69] flex items-center gap-1 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t('clearAll')}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Notification List */}
+              <div className="space-y-2.5">
+                {filteredNotifications.length === 0 ? (
+                  <div className="py-12 text-center space-y-2">
+                    <div className="w-12 h-12 rounded-full bg-[#1c2430] text-slate-500 mx-auto flex items-center justify-center">
+                      <Inbox className="w-6 h-6" />
+                    </div>
+                    <div className="text-xs font-semibold text-slate-300">{t('noNotifications')}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Transactions, market swings, and QRIS payments will appear here.
+                    </div>
+                  </div>
+                ) : (
+                  filteredNotifications.map(item => (
+                    <div
+                      key={item.id}
+                      onClick={() => NotificationService.markAsRead(item.id)}
+                      className={`p-3.5 rounded-2xl border transition-all relative group cursor-pointer ${
+                        item.read
+                          ? 'bg-[#0e1218] border-[#212835] hover:border-slate-700'
+                          : 'bg-[#121d24] border-[#00f0ff]/40 shadow-sm'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-xl bg-[#1c2430] border border-[#2b3749] shrink-0 mt-0.5">
+                          {getCategoryIcon(item.type)}
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <div className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                              {!item.read && (
+                                <span className="w-2 h-2 rounded-full bg-[#00f0ff] shrink-0" />
+                              )}
+                              <span>{item.title}</span>
+                            </div>
+                            <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                              {formatTimestamp(item.timestamp)}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-300 leading-relaxed break-words">
+                            {item.body}
+                          </p>
+                        </div>
+
+                        <button
+                          onClick={e => handleDeleteItem(e, item.id)}
+                          className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-[#ff3b69] transition-all"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            /* Settings & Utility Toggles Tab */
+            <div className="space-y-3.5 text-xs">
+              {/* Push Permission Card */}
+              <div className="p-3.5 bg-[#0e1218] border border-[#212835] rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-[#00f0ff]" />
+                    <span className="font-bold text-white">{t('grantPermission')}</span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      permissionState === 'granted'
+                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                    }`}
+                  >
+                    {permissionState === 'granted' ? 'Allowed' : 'Not Allowed'}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  {t('pushNotificationsDesc')}
+                </p>
+
+                {permissionState !== 'granted' && (
+                  <button
+                    onClick={handleRequestPermission}
+                    className="w-full py-2 bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/30 text-[#00f0ff] font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{t('grantPermission')}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Notification Toggles List */}
+              <div className="divide-y divide-[#212835] bg-[#0e1218] border border-[#212835] rounded-2xl px-3.5 py-1">
+                {/* 1. Transaction Alerts */}
+                <div className="flex items-center justify-between py-3">
+                  <div>
+                    <div className="font-bold text-white">{t('transactionAlerts')}</div>
+                    <div className="text-[10px] text-slate-400">{t('transactionAlertsDesc')}</div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      handleUpdateNotifSettings({
+                        transactionAlerts: !notifSettings.transactionAlerts
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.transactionAlerts ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.transactionAlerts ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 2. QRIS & Fiat Alerts */}
+                <div className="flex items-center justify-between py-3">
+                  <div>
+                    <div className="font-bold text-white">{t('qrisAlerts')}</div>
+                    <div className="text-[10px] text-slate-400">{t('qrisAlertsDesc')}</div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      handleUpdateNotifSettings({
+                        qrisAlerts: !notifSettings.qrisAlerts
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.qrisAlerts ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.qrisAlerts ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 3. Price Movement Alerts */}
+                <div className="flex items-center justify-between py-3">
+                  <div>
+                    <div className="font-bold text-white">{t('priceAlerts')}</div>
+                    <div className="text-[10px] text-slate-400">{t('priceAlertsDesc')}</div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      handleUpdateNotifSettings({
+                        priceAlerts: !notifSettings.priceAlerts
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.priceAlerts ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.priceAlerts ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 4. Security & Key Alerts */}
+                <div className="flex items-center justify-between py-3">
+                  <div>
+                    <div className="font-bold text-white">{t('securityAlerts')}</div>
+                    <div className="text-[10px] text-slate-400">{t('securityAlertsDesc')}</div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      handleUpdateNotifSettings({
+                        securityAlerts: !notifSettings.securityAlerts
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.securityAlerts ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.securityAlerts ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 5. Referral & Yield Rewards */}
+                <div className="flex items-center justify-between py-3">
+                  <div>
+                    <div className="font-bold text-white">{t('rewardAlerts')}</div>
+                    <div className="text-[10px] text-slate-400">{t('rewardAlertsDesc')}</div>
+                  </div>
+                  <button
+                    onClick={() =>
+                      handleUpdateNotifSettings({
+                        rewardAlerts: !notifSettings.rewardAlerts
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.rewardAlerts ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.rewardAlerts ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 6. Sound Chimes (Web Audio API) */}
+                <div className="flex items-center justify-between py-3">
+                  <div className="flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-slate-400" />
+                    <div>
+                      <div className="font-bold text-white">{t('soundChimes')}</div>
+                      <div className="text-[10px] text-slate-400">{t('soundChimesDesc')}</div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      const next = !notifSettings.soundEnabled;
+                      handleUpdateNotifSettings({ soundEnabled: next });
+                      if (next) NativeBridge.playNotificationSound('receive');
+                    }}
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.soundEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 7. Vibration & Haptics */}
+                <div className="flex items-center justify-between py-3">
+                  <div className="flex items-center gap-2">
+                    <Vibrate className="w-4 h-4 text-slate-400" />
+                    <div>
+                      <div className="font-bold text-white">{t('vibrationHaptics')}</div>
+                      <div className="text-[10px] text-slate-400">{t('vibrationHapticsDesc')}</div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => {
+                      const next = !notifSettings.vibrationEnabled;
+                      handleUpdateNotifSettings({ vibrationEnabled: next });
+                      if (next) NativeBridge.hapticFeedback('success');
+                    }}
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                      notifSettings.vibrationEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                        notifSettings.vibrationEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Interactive Test Notification Trigger */}
+              <button
+                onClick={handleSendTestNotification}
+                className="w-full py-3 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-[#00f0ff] font-bold rounded-2xl transition-all flex items-center justify-center gap-2 shadow-sm active:scale-95"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{t('testNotification')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Footer Button */}
+        <div className="pt-3 border-t border-[#212835] mt-2">
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onClose();
+            }}
+            className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all text-center"
+          >
+            {t('done')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@layer base {
+  html, body {
+    background-color: #0c0e12;
+    color: #f0f6fc;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    overscroll-behavior-y: none;
+    overscroll-behavior-x: none;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  #root {
+    background-color: #0c0e12;
+    min-height: 100vh;
+    overscroll-behavior: none;
+  }
+}
+
+/* Complete scrollbar hiding and touch highlight suppression to eliminate white line artifacts on Android */
+* {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+*::-webkit-scrollbar {
+  display: none !important;
+  width: 0px !important;
+  height: 0px !important;
+  background: transparent !important;
+}
+
+.custom-scrollbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0px !important;
+  height: 0px !important;
+  background: transparent !important;
+}
+
+/* Custom Bitget Neon Theme colors and helpers */
+.bg-bitget-dark {
+  background-color: #0e1218;
+}
+
+.bg-bitget-card {
+  background-color: #161c24;
+}
+
+.bg-bitget-card-hover:hover {
+  background-color: #1c2430;
+}
+
+.bg-bitget-teal {
+  background-color: #09262c;
+}
+
+.text-bitget-cyan {
+  color: #00f0ff;
+}
+
+.bg-bitget-cyan {
+  background-color: #00f0ff;
+}
+
+.border-bitget-border {
+  border-color: #212835;
+}
+
+@keyframes slideDown {
+  from {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes toastProgress {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+.animate-slide-down {
+  animation: slideDown 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-toast-progress {
+  animation: toastProgress linear forwards;
+}

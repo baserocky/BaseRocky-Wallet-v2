@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" style="background-color: #0c0e12; color-scheme: dark;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>BaseRocky Wallet - Web3 Multi-Chain Crypto Wallet</title>
+    <meta name="description" content="BaseRocky Wallet - Secure non-custodial Web3 crypto wallet for Base and multi-chain ecosystems." />
+    <meta property="og:title" content="BaseRocky Wallet" />
+    <meta property="og:description" content="BaseRocky Wallet - Secure non-custodial Web3 crypto wallet for Base and multi-chain ecosystems." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="color-scheme" content="dark" />
+    
+    <!-- Anti-Cache & Always-Fresh Headers for Android WebView / APK / PWA -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate, max-age=0" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <meta name="app-build-id" content="v6.3.0-live-2026.09.01" />
+
+    <!-- Mobile & PWA App Configuration -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#0c0e12" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="BaseRocky" />
+    <link rel="apple-touch-icon" href="/baserocky.png" />
+    <link rel="icon" type="image/png" href="/baserocky.png" />
+    <script>
+      // Web3 / Node environment compatibility polyfills for production browsers
+      window.global = window;
+      if (typeof window.process === 'undefined') {
+        window.process = { env: {} };
+      }
+    </script>
+  </head>
+  <body style="background-color: #0c0e12; margin: 0; padding: 0;">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

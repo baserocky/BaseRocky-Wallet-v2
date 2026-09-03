@@ -1,0 +1,10 @@
+{
+  "appId": "com.baserocky.wallet",
+  "appName": "BaseRocky Wallet",
+  "webDir": "dist",
+  "server": {
+    "url": "https://baserocky.com",
+    "cleartext": false,
+    "androidScheme": "https"
+  }
+}

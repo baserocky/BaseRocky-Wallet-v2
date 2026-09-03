@@ -1,0 +1,462 @@
+import React, { useState } from 'react';
+import { WalletProvider, useWallet } from './context/WalletContext';
+import { RouterProvider, useAppRouter } from './context/RouterContext';
+import { LandingPageView } from './components/LandingPage/LandingPageView';
+import { DeveloperPortalView } from './components/DeveloperPage/DeveloperPortalView';
+import { Header } from './components/Header';
+import { Onboarding } from './components/Onboarding';
+import { UnlockScreen } from './components/UnlockScreen';
+import { WalletDashboard } from './components/WalletDashboard';
+import { HomeView } from './components/HomeView';
+import { TradeView } from './components/TradeView';
+import { ProfileDrawer } from './components/ProfileDrawer';
+import { DepositModal } from './components/DepositModal';
+import { DAppsModal } from './components/DAppsModal';
+import { TokenDetailModal } from './components/TokenDetailModal';
+import { SendModal } from './components/SendModal';
+import { ReceiveModal } from './components/ReceiveModal';
+import { DiscoverView } from './components/DiscoverView';
+import { ActivityView } from './components/ActivityView';
+import { SettingsView } from './components/SettingsView';
+import { AccountModal } from './components/AccountModal';
+import { NetworkModal } from './components/NetworkModal';
+import { CustomTokenModal } from './components/CustomTokenModal';
+import { SignatureModal } from './components/SignatureModal';
+import { BuyModal } from './components/BuyModal';
+import { QRScanModal } from './components/QRScanModal';
+import { ReferralCenterModal } from './components/ReferralCenterModal';
+import { GoogleDriveBackupModal } from './components/GoogleDriveBackupModal';
+import { PresaleModal } from './components/PresaleModal';
+import { FuturesTradingModal } from './components/FuturesTradingModal';
+import { Web3ConnectModal } from './components/Web3ConnectModal';
+import { ToastContainer } from './components/ToastContainer';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
+import { Token } from './types';
+import { NativeBridge } from './services/nativeBridge';
+import { BaseRockyLogo } from './components/BaseRockyLogo';
+import {
+  Compass,
+  TrendingUp,
+  ArrowLeftRight,
+  CircleDollarSign,
+  Wallet as WalletIcon
+} from 'lucide-react';
+
+type NavTab = 'home' | 'markets' | 'trade' | 'pay' | 'wallet';
+
+const WalletAppContent: React.FC = () => {
+  const { isInitialized, isLocked, encryptedVault, t } = useWallet();
+  const { navigate } = useAppRouter();
+
+  const [activeTab, setActiveTab] = useState<NavTab>('wallet');
+  const [showProfileDrawer, setShowProfileDrawer] = useState<boolean>(false);
+  const [showSettingsView, setShowSettingsView] = useState<boolean>(false);
+  const [showDepositModal, setShowDepositModal] = useState<boolean>(false);
+  const [showDAppsModal, setShowDAppsModal] = useState<boolean>(false);
+  const [selectedDetailToken, setSelectedDetailToken] = useState<Token | null>(null);
+  const [showSendModal, setShowSendModal] = useState<boolean>(false);
+  const [sendInitialToken, setSendInitialToken] = useState<Token | undefined>(undefined);
+  const [showReceiveModal, setShowReceiveModal] = useState<boolean>(false);
+  const [swapInitialToken, setSwapInitialToken] = useState<Token | undefined>(undefined);
+  const [showAccountModal, setShowAccountModal] = useState<boolean>(false);
+  const [showNetworkModal, setShowNetworkModal] = useState<boolean>(false);
+  const [showAddTokenModal, setShowAddTokenModal] = useState<boolean>(false);
+  const [showSignatureModal, setShowSignatureModal] = useState<boolean>(false);
+  const [showBuyModal, setShowBuyModal] = useState<boolean>(false);
+  const [buyDefaultMethod, setBuyDefaultMethod] = useState<'qris' | 'card'>('qris');
+  const [buyInitialTradeType, setBuyInitialTradeType] = useState<'buy' | 'sell'>('buy');
+  const [showScanModal, setShowScanModal] = useState<boolean>(false);
+  const [showReferralCenterModal, setShowReferralCenterModal] = useState<boolean>(false);
+  const [showGoogleDriveModal, setShowGoogleDriveModal] = useState<boolean>(false);
+  const [showPresaleModal, setShowPresaleModal] = useState<boolean>(false);
+  const [showFuturesModal, setShowFuturesModal] = useState<boolean>(false);
+  const [showWeb3ConnectModal, setShowWeb3ConnectModal] = useState<boolean>(false);
+  const [futuresInitialPair, setFuturesInitialPair] = useState<string>('BTC/USDT');
+
+  const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
+    setFuturesInitialPair(pairSymbol);
+    setShowFuturesModal(true);
+  };
+
+  // Still initializing local storage
+  if (!isInitialized) {
+    return (
+      <div className="min-h-screen bg-[#0d1117] flex items-center justify-center text-slate-400 text-xs">
+        <div className="flex flex-col items-center gap-3">
+          <BaseRockyLogo size={56} showGlow={true} className="animate-pulse" />
+          <span className="font-mono text-slate-300 font-semibold tracking-wide">Loading BaseRocky Wallet...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // 1. First time user / No vault exists
+  if (!encryptedVault) {
+    return <Onboarding />;
+  }
+
+  // 2. Vault exists but currently locked
+  if (isLocked) {
+    return <UnlockScreen />;
+  }
+
+  // 3. Unlocked Main Wallet View
+  const handleOpenSend = (token?: Token) => {
+    setSendInitialToken(token);
+    setShowSendModal(true);
+  };
+
+  const handleOpenSwap = (token?: Token) => {
+    NativeBridge.hapticFeedback('light');
+    setSwapInitialToken(token);
+    setActiveTab('trade');
+  };
+
+  const handleTabChange = (tab: NavTab) => {
+    NativeBridge.hapticFeedback('light');
+    setActiveTab(tab);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0d1117] text-slate-100 flex flex-col justify-between selection:bg-[#00f0ff] selection:text-black">
+      {/* App Auto-Update & Live Sync Banner */}
+      <AppUpdateBanner />
+
+      {/* Top Header (Screenshot 1, 2, 4) */}
+      <Header
+        onOpenProfileDrawer={() => setShowProfileDrawer(true)}
+        onOpenNetworkModal={() => setShowNetworkModal(true)}
+        onOpenScan={() => setShowScanModal(true)}
+        onSearchClick={() => handleTabChange('markets')}
+        onOpenLanding={() => navigate('home')}
+      />
+
+      {/* Main Tab Content */}
+      <main className="flex-1 max-w-xl w-full mx-auto p-4 pb-[max(6rem,calc(5.5rem+env(safe-area-inset-bottom,0px)))]">
+        {activeTab === 'home' && (
+          <HomeView
+            onOpenTrade={() => handleTabChange('trade')}
+            onOpenDeposit={() => setShowDepositModal(true)}
+            onOpenQRPay={() => setShowScanModal(true)}
+            onOpenRewards={() => setShowReferralCenterModal(true)}
+            onOpenDApps={() => setShowDAppsModal(true)}
+            onOpenPresale={() => setShowPresaleModal(true)}
+            onOpenFutures={(pair) => handleOpenFutures(pair)}
+          />
+        )}
+
+        {activeTab === 'markets' && (
+          <DiscoverView
+            onOpenFutures={(pair) => handleOpenFutures(pair)}
+            onOpenDApps={() => setShowDAppsModal(true)}
+            onOpenWeb3Connect={() => setShowWeb3ConnectModal(true)}
+          />
+        )}
+
+        {activeTab === 'trade' && (
+          <TradeView
+            initialToken={swapInitialToken}
+            onOpenDeposit={() => setShowDepositModal(true)}
+          />
+        )}
+
+        {activeTab === 'pay' && <ActivityView />}
+
+        {activeTab === 'wallet' && (
+          <WalletDashboard
+            onOpenSend={handleOpenSend}
+            onOpenReceive={() => setShowReceiveModal(true)}
+            onOpenSwap={handleOpenSwap}
+            onOpenBuy={() => {
+              setBuyDefaultMethod('card');
+              setShowBuyModal(true);
+            }}
+            onOpenDeposit={() => setShowDepositModal(true)}
+            onOpenAddToken={() => setShowAddTokenModal(true)}
+            onOpenSigner={() => setShowSignatureModal(true)}
+            onOpenHistory={() => handleTabChange('pay')}
+            onOpenAccountModal={() => setShowAccountModal(true)}
+            onSelectTokenDetail={(token) => setSelectedDetailToken(token)}
+          />
+        )}
+      </main>
+
+      {/* 5 Bitget Bottom Navigation Tabs: Home, Markets, Trade, Pay, Wallet */}
+      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-[#0d1117]/95 backdrop-blur-md border-t border-[#1c2430] px-3 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom,6px))] select-none">
+        <div className="max-w-xl mx-auto grid grid-cols-5 gap-1">
+          {/* Home */}
+          <button
+            onClick={() => handleTabChange('home')}
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+              activeTab === 'home' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <Compass className={`w-5 h-5 mb-0.5 ${activeTab === 'home' ? 'text-[#00f0ff]' : ''}`} />
+            <span className="text-[10px]">{t('home')}</span>
+          </button>
+
+          {/* Markets (Screenshot 2) */}
+          <button
+            onClick={() => handleTabChange('markets')}
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+              activeTab === 'markets' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <TrendingUp className={`w-5 h-5 mb-0.5 ${activeTab === 'markets' ? 'text-[#00f0ff]' : ''}`} />
+            <span className="text-[10px]">{t('markets')}</span>
+          </button>
+
+          {/* Trade (Screenshot 1) */}
+          <button
+            onClick={() => handleTabChange('trade')}
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+              activeTab === 'trade' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <div className={`w-6 h-6 rounded-full flex items-center justify-center mb-0.5 ${
+              activeTab === 'trade' ? 'bg-[#00f0ff] text-black font-bold' : 'text-slate-500'
+            }`}>
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+            </div>
+            <span className="text-[10px]">{t('trade')}</span>
+          </button>
+
+          {/* Pay */}
+          <button
+            onClick={() => handleTabChange('pay')}
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+              activeTab === 'pay' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <CircleDollarSign className={`w-5 h-5 mb-0.5 ${activeTab === 'pay' ? 'text-[#00f0ff]' : ''}`} />
+            <span className="text-[10px]">{t('pay')}</span>
+          </button>
+
+          {/* Wallet */}
+          <button
+            onClick={() => handleTabChange('wallet')}
+            className={`relative flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+              activeTab === 'wallet' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <WalletIcon className={`w-5 h-5 mb-0.5 ${activeTab === 'wallet' ? 'text-[#00f0ff]' : ''}`} />
+            <span className="text-[10px]">{t('wallet')}</span>
+            {/* Active Pink Indicator Dot */}
+            <span className="absolute top-1 right-5 w-2 h-2 bg-[#ff3b69] rounded-full" />
+          </button>
+        </div>
+      </nav>
+
+      {/* Token Detail Modal (Screenshot 1) */}
+      {selectedDetailToken && (
+        <TokenDetailModal
+          token={selectedDetailToken}
+          onClose={() => setSelectedDetailToken(null)}
+          onOpenDeposit={() => {
+            setSelectedDetailToken(null);
+            setShowDepositModal(true);
+          }}
+          onOpenTransfer={() => {
+            const tok = selectedDetailToken;
+            setSelectedDetailToken(null);
+            handleOpenSend(tok);
+          }}
+          onOpenTrade={() => {
+            const tok = selectedDetailToken;
+            setSelectedDetailToken(null);
+            setSwapInitialToken(tok);
+            handleTabChange('trade');
+          }}
+        />
+      )}
+
+      {/* DApps Browser Modal */}
+      {showDAppsModal && (
+        <DAppsModal onClose={() => setShowDAppsModal(false)} />
+      )}
+
+      {/* Deposit Bottom Sheet Modal */}
+      {showDepositModal && (
+        <DepositModal
+          onClose={() => setShowDepositModal(false)}
+          onSelectQRIS={() => {
+            setBuyInitialTradeType('buy');
+            setBuyDefaultMethod('qris');
+            setShowBuyModal(true);
+          }}
+          onSelectBuyCrypto={() => {
+            setBuyInitialTradeType('buy');
+            setBuyDefaultMethod('card');
+            setShowBuyModal(true);
+          }}
+          onSelectSellCrypto={() => {
+            setBuyInitialTradeType('sell');
+            setShowBuyModal(true);
+          }}
+          onSelectReceiveCrypto={() => setShowReceiveModal(true)}
+        />
+      )}
+
+      {/* Profile Overview Drawer */}
+      {showProfileDrawer && (
+        <ProfileDrawer
+          onClose={() => setShowProfileDrawer(false)}
+          onOpenSettings={() => {
+            setShowProfileDrawer(false);
+            setShowSettingsView(true);
+          }}
+          onOpenScan={() => setShowScanModal(true)}
+          onOpenAddWallet={() => setShowAccountModal(true)}
+          onOpenRewards={() => {
+            setShowProfileDrawer(false);
+            setShowReferralCenterModal(true);
+          }}
+          onOpenReferrals={() => {
+            setShowProfileDrawer(false);
+            setShowReferralCenterModal(true);
+          }}
+          onOpenStocks={() => handleTabChange('home')}
+          onOpenHistory={() => handleTabChange('pay')}
+          onOpenLanding={() => {
+            setShowProfileDrawer(false);
+            navigate('home');
+          }}
+          onOpenDeveloper={() => {
+            setShowProfileDrawer(false);
+            navigate('developer');
+          }}
+        />
+      )}
+
+      {/* Settings View Modal */}
+      {showSettingsView && (
+        <div className="fixed inset-0 z-50 bg-[#0d1117] overflow-y-auto p-4 sm:p-6 animate-fade-in">
+          <SettingsView onBack={() => setShowSettingsView(false)} />
+        </div>
+      )}
+
+      {/* DApps Browser Modal */}
+      {showDAppsModal && (
+        <DAppsModal
+          onClose={() => setShowDAppsModal(false)}
+          onOpenWeb3Connect={() => setShowWeb3ConnectModal(true)}
+        />
+      )}
+
+      {/* Modals */}
+      {showSendModal && (
+        <SendModal
+          initialToken={sendInitialToken}
+          onClose={() => setShowSendModal(false)}
+          onOpenScan={() => {
+            setShowSendModal(false);
+            setShowScanModal(true);
+          }}
+        />
+      )}
+
+      {showReceiveModal && (
+        <ReceiveModal onClose={() => setShowReceiveModal(false)} />
+      )}
+
+      {showAccountModal && (
+        <AccountModal
+          onClose={() => setShowAccountModal(false)}
+        />
+      )}
+
+      {showNetworkModal && (
+        <NetworkModal onClose={() => setShowNetworkModal(false)} />
+      )}
+
+      {showAddTokenModal && (
+        <CustomTokenModal onClose={() => setShowAddTokenModal(false)} />
+      )}
+
+      {showSignatureModal && (
+        <SignatureModal onClose={() => setShowSignatureModal(false)} />
+      )}
+
+      {showBuyModal && (
+        <BuyModal
+          defaultMethod={buyDefaultMethod}
+          initialTradeType={buyInitialTradeType}
+          onClose={() => setShowBuyModal(false)}
+        />
+      )}
+
+      {showScanModal && (
+        <QRScanModal
+          onScan={(scannedAddress) => {
+            setShowScanModal(false);
+            setShowSendModal(true);
+          }}
+          onClose={() => setShowScanModal(false)}
+        />
+      )}
+
+      {/* Web3 Connect Modal (MetaMask, Phantom, WalletConnect, Watch-Only) */}
+      {showWeb3ConnectModal && (
+        <Web3ConnectModal
+          isOpen={showWeb3ConnectModal}
+          onClose={() => setShowWeb3ConnectModal(false)}
+        />
+      )}
+
+      {/* BaseRocky Presale Modal */}
+      <PresaleModal
+        isOpen={showPresaleModal}
+        onClose={() => setShowPresaleModal(false)}
+      />
+
+      {/* Real-time Futures Trading Modal (100x Leverage, Auto-Fee Deduction & Kas Dev) */}
+      <FuturesTradingModal
+        isOpen={showFuturesModal}
+        initialPair={futuresInitialPair}
+        onClose={() => setShowFuturesModal(false)}
+      />
+
+      {/* BaseRocky Referral Center */}
+      <ReferralCenterModal
+        isOpen={showReferralCenterModal}
+        onClose={() => setShowReferralCenterModal(false)}
+      />
+
+      {/* Google Drive Cloud Backup & Sync */}
+      <GoogleDriveBackupModal
+        isOpen={showGoogleDriveModal}
+        onClose={() => setShowGoogleDriveModal(false)}
+      />
+    </div>
+  );
+};
+
+const GlobalToastManager: React.FC = () => {
+  const { toasts, removeToast } = useWallet();
+  return <ToastContainer toasts={toasts} onDismiss={removeToast} />;
+};
+
+const MainAppRouter: React.FC = () => {
+  const { currentRoute } = useAppRouter();
+
+  if (currentRoute === 'home') {
+    return <LandingPageView />;
+  }
+
+  if (currentRoute === 'developer') {
+    return <DeveloperPortalView />;
+  }
+
+  return <WalletAppContent />;
+};
+
+export default function App() {
+  return (
+    <RouterProvider>
+      <WalletProvider>
+        <GlobalToastManager />
+        <MainAppRouter />
+      </WalletProvider>
+    </RouterProvider>
+  );
+}

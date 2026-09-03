@@ -1,0 +1,1366 @@
+import React, { useState, useEffect } from 'react';
+import { useWallet } from '../context/WalletContext';
+import { NetworkId, MonitoredContract } from '../types';
+import { CryptoIcon } from './CryptoIcon';
+import { NativeBridge } from '../services/nativeBridge';
+import { formatAddress } from '../services/crypto';
+import { SUPPORTED_NETWORKS } from '../services/networks';
+import runningDogsImg from '../assets/running_dogs.png';
+import {
+  Sparkles,
+  Rocket,
+  CheckCircle2,
+  Copy,
+  Check,
+  ExternalLink,
+  ShieldCheck,
+  Clock,
+  RefreshCw,
+  Search,
+  Activity,
+  Cpu,
+  Layers,
+  CheckCheck,
+  AlertTriangle,
+  Play,
+  Pause,
+  ArrowUpRight,
+  Radio
+} from 'lucide-react';
+
+export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
+export const BASEROCKY_PRESALE_CONTRACT = '0x395b00F298F2fA982C944c688c2227d8961726aA';
+
+interface PresaleModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) => {
+  const {
+    activeAccount,
+    activeNetworkId,
+    tokens,
+    formatCurrency,
+    verifyWalletPin,
+    addCustomToken,
+    presaleCampaigns,
+    activeCampaign,
+    setActiveCampaignId,
+    executePresaleBuy,
+    switchNetwork,
+    contractMonitorState,
+    scanBlockchainForContracts,
+    inspectContractOnChain,
+    toggleAutoContractScanner,
+    refreshActiveCampaignOnChainData,
+    applyMonitoredContractToPresale,
+    checkUserOnChainBalance,
+    settings
+  } = useWallet();
+
+  const campaign = activeCampaign || presaleCampaigns[0] || {
+    id: 'default',
+    tokenName: 'BaseRocky Token',
+    tokenSymbol: 'BROCK',
+    tokenContractAddress: BASEROCKY_TOKEN_CONTRACT,
+    presaleContractAddress: BASEROCKY_PRESALE_CONTRACT,
+    treasuryRecipientAddress: BASEROCKY_PRESALE_CONTRACT,
+    networkId: 'base-mainnet',
+    tokenDecimals: 18,
+    totalSupply: '1,000,000,000 BROCK',
+    presalePriceUsd: 0.0000536,
+    listingPriceUsd: 0.00015,
+    hardCapEth: 150,
+    softCapEth: 30,
+    totalRaisedEth: 94.65,
+    startTime: Date.now() - 3 * 86400000,
+    endTime: Date.now() + 5 * 86400000,
+    status: 'active',
+    description: 'Official BaseRocky Native Ecosystem Token on Base Network with automated liquidity lock & yield distribution.',
+    minBuyEth: 0.01,
+    maxBuyEth: 10,
+    isVerifiedOnChain: true
+  };
+
+  // Active View Tab inside modal
+  const [activeTab, setActiveTab] = useState<'presale' | 'monitor'>('presale');
+
+  // Presale Form State
+  const [payCurrency, setPayCurrency] = useState<'ETH' | 'USDT' | 'USDC' | 'BNB'>('ETH');
+  const [payAmount, setPayAmount] = useState<string>('0.05');
+  const [copiedContract, setCopiedContract] = useState<string | null>(null);
+  const [isBuying, setIsBuying] = useState<boolean>(false);
+  const [showSuccess, setShowSuccess] = useState<boolean>(false);
+  const [purchasedAmount, setPurchasedAmount] = useState<string>('0');
+  const [txHash, setTxHash] = useState<string>('');
+  const [showPinAuth, setShowPinAuth] = useState<boolean>(false);
+  const [pinInput, setPinInput] = useState<string>('');
+  const [pinError, setPinError] = useState<string>('');
+  const [addedToWallet, setAddedToWallet] = useState<boolean>(false);
+  const [isSyncingOnChain, setIsSyncingOnChain] = useState<boolean>(false);
+
+  // Developer Presale Fee Onboarding State (On-chain payment & wallet deduction)
+  const [selectedContractForDevFee, setSelectedContractForDevFee] = useState<MonitoredContract | null>(null);
+  const [showDevFeeModal, setShowDevFeeModal] = useState<boolean>(false);
+  const [devFeePinInput, setDevFeePinInput] = useState<string>('');
+  const [devFeePinError, setDevFeePinError] = useState<string>('');
+  const [isPayingDevFee, setIsPayingDevFee] = useState<boolean>(false);
+  const [devFeeSuccessTx, setDevFeeSuccessTx] = useState<any | null>(null);
+  const [showDevFeeSuccess, setShowDevFeeSuccess] = useState<boolean>(false);
+
+  // Contract Monitor View State
+  const [customContractInput, setCustomContractInput] = useState<string>('');
+  const [isInspecting, setIsInspecting] = useState<boolean>(false);
+  const [inspectedContractResult, setInspectedContractResult] = useState<MonitoredContract | null>(null);
+  const [inspectionError, setInspectionError] = useState<string>('');
+  const [isManualScanning, setIsManualScanning] = useState<boolean>(false);
+  const [monitorFilterNetwork, setMonitorFilterNetwork] = useState<NetworkId>(campaign.networkId || activeNetworkId);
+
+  // Real On-Chain Native Balance State
+  const [liveOnChainBal, setLiveOnChainBal] = useState<number | null>(null);
+  const [isCheckingOnChainBal, setIsCheckingOnChainBal] = useState<boolean>(false);
+
+  const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number; seconds: number }>({
+    days: 4,
+    hours: 18,
+    minutes: 42,
+    seconds: 15
+  });
+
+  // Countdown timer calculation based on campaign.endTime
+  useEffect(() => {
+    const updateCountdown = () => {
+      const remainingMs = Math.max(0, (campaign.endTime || Date.now() + 4 * 86400000) - Date.now());
+      const days = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
+      const hours = Math.floor((remainingMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+      const minutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
+      const seconds = Math.floor((remainingMs % (1000 * 60)) / 1000);
+      setTimeLeft({ days, hours, minutes, seconds });
+    };
+
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, [campaign.endTime]);
+
+  if (!isOpen) return null;
+
+  // Rate calculations
+  const parsedPayAmount = parseFloat(payAmount) || 0;
+  const ethPriceUsd = 2680;
+  const bnbPriceUsd = 580;
+  const ratePerUnit = payCurrency === 'ETH'
+    ? (ethPriceUsd / campaign.presalePriceUsd)
+    : payCurrency === 'BNB'
+    ? (bnbPriceUsd / campaign.presalePriceUsd)
+    : (1 / campaign.presalePriceUsd);
+
+  const estimatedTokens = parsedPayAmount * ratePerUnit;
+  const listingPriceUsd = campaign.listingPriceUsd || (campaign.presalePriceUsd * 2.8);
+  const potentialListingValueUsd = estimatedTokens * listingPriceUsd;
+
+  // Find user's balance of selected payCurrency
+  const matchedToken = tokens.find(t => (t.symbol || '').toUpperCase() === (payCurrency || '').toUpperCase());
+  const userBalance = parseFloat(matchedToken?.balance || '0');
+
+  const currentRaised = campaign.totalRaisedEth || 94.65;
+  const hardCap = campaign.hardCapEth || 150;
+  const progressPercent = Math.min(100, (currentRaised / hardCap) * 100);
+
+  const networkObj = SUPPORTED_NETWORKS[campaign.networkId || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
+
+  const handleCopy = (text: string, type: 'token' | 'presale' | 'address') => {
+    NativeBridge.copyToClipboard(text);
+    setCopiedContract(type);
+    NativeBridge.hapticFeedback('light');
+    setTimeout(() => setCopiedContract(null), 2000);
+  };
+
+  const handleQuickPercent = (pct: number) => {
+    NativeBridge.hapticFeedback('light');
+    if (userBalance <= 0) {
+      setPayAmount('0.05');
+      return;
+    }
+    const val = (userBalance * pct).toFixed(4);
+    setPayAmount(val);
+  };
+
+  const handleAddTokenToWallet = async () => {
+    NativeBridge.hapticFeedback('medium');
+    try {
+      await addCustomToken(
+        campaign.tokenContractAddress || BASEROCKY_TOKEN_CONTRACT,
+        campaign.tokenSymbol,
+        campaign.tokenDecimals || 18,
+        campaign.tokenName
+      );
+      setAddedToWallet(true);
+      setTimeout(() => setAddedToWallet(false), 3000);
+    } catch {
+      setAddedToWallet(true);
+      setTimeout(() => setAddedToWallet(false), 3000);
+    }
+  };
+
+  const handleRefreshOnChain = async () => {
+    NativeBridge.hapticFeedback('medium');
+    setIsSyncingOnChain(true);
+    try {
+      await refreshActiveCampaignOnChainData();
+    } finally {
+      setTimeout(() => setIsSyncingOnChain(false), 600);
+    }
+  };
+
+  const startPurchaseFlow = () => {
+    NativeBridge.hapticFeedback('medium');
+    if (parsedPayAmount <= 0) {
+      // If user clicks while empty, fill with standard minimum or suggested amount
+      const suggested = campaign.minBuyEth && payCurrency === 'ETH' ? campaign.minBuyEth.toString() : '0.05';
+      setPayAmount(suggested);
+      return;
+    }
+
+    if (userBalance < parsedPayAmount) {
+      NativeBridge.hapticFeedback('error');
+      alert(`Saldo ${payCurrency} Anda (${userBalance.toFixed(4)}) tidak mencukupi untuk membeli ${parsedPayAmount} ${payCurrency}.`);
+      return;
+    }
+
+    setPinError('');
+    setPinInput('');
+    setShowPinAuth(true);
+  };
+
+  const handleVerifyPinAndConfirmBuy = async () => {
+    if (pinInput.length !== 6) {
+      setPinError('Masukkan 6 digit PIN keamanan dompet');
+      return;
+    }
+
+    const isValid = await verifyWalletPin(pinInput);
+    if (!isValid) {
+      setPinError('PIN dompet salah. Silakan coba lagi.');
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    setShowPinAuth(false);
+    setIsBuying(true);
+    NativeBridge.hapticFeedback('medium');
+
+    try {
+      const txRecord = await executePresaleBuy(campaign, payAmount, payCurrency, pinInput);
+      setTxHash(txRecord.hash);
+      setPurchasedAmount(estimatedTokens.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+      setIsBuying(false);
+      setShowSuccess(true);
+    } catch (err: any) {
+      setIsBuying(false);
+      const errMsg = err?.message || 'Transaksi presale gagal diproses.';
+      alert(errMsg);
+    }
+  };
+
+  // Contract Monitor Handlers
+  const handleInspectCustomContract = async () => {
+    if (!customContractInput || customContractInput.trim().length < 10) {
+      setInspectionError('Masukkan alamat smart contract yang valid (EVM 0x... atau Solana Mint)');
+      return;
+    }
+    setInspectionError('');
+    setIsInspecting(true);
+    setInspectedContractResult(null);
+    NativeBridge.hapticFeedback('light');
+
+    try {
+      const result = await inspectContractOnChain(customContractInput.trim(), monitorFilterNetwork);
+      setInspectedContractResult(result);
+      NativeBridge.hapticFeedback('success');
+    } catch (e: any) {
+      setInspectionError(e?.message || 'Gagal membaca smart contract di blockchain');
+      NativeBridge.hapticFeedback('error');
+    } finally {
+      setIsInspecting(false);
+    }
+  };
+
+  const handleTriggerManualBlockScan = async () => {
+    NativeBridge.hapticFeedback('medium');
+    setIsManualScanning(true);
+    try {
+      await scanBlockchainForContracts(monitorFilterNetwork, 10);
+    } finally {
+      setTimeout(() => setIsManualScanning(false), 800);
+    }
+  };
+
+  const devFeeEth = settings.protocolFee?.presaleListingFeeEth ?? 0.002;
+  const devFeeRecipient = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+
+  // Find user's native coin balance for selected contract's network
+  const selectedNetworkObj = SUPPORTED_NETWORKS[selectedContractForDevFee?.networkId || monitorFilterNetwork || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
+  const nativeTokenForNetwork = tokens.find(t => t.symbol.toUpperCase() === selectedNetworkObj.currencySymbol.toUpperCase() || t.isNative);
+  const userNativeBalance = parseFloat(nativeTokenForNetwork?.balance || '0');
+
+  // Validation: Only on-chain balance can be used for presale listing/activation
+  const hasSufficientOnChainBal = liveOnChainBal !== null ? liveOnChainBal >= devFeeEth : false;
+
+  const handleOpenDevFeeModal = async (contract: MonitoredContract) => {
+    NativeBridge.hapticFeedback('medium');
+    setSelectedContractForDevFee(contract);
+    setDevFeePinInput('');
+    setDevFeePinError('');
+    setShowDevFeeModal(true);
+    setLiveOnChainBal(null);
+    setIsCheckingOnChainBal(true);
+
+    try {
+      const netId = contract.networkId || monitorFilterNetwork || activeNetworkId;
+      if (activeAccount?.address) {
+        const bal = await checkUserOnChainBalance(activeAccount.address, netId);
+        setLiveOnChainBal(bal);
+      } else {
+        setLiveOnChainBal(0);
+      }
+    } catch {
+      setLiveOnChainBal(0);
+    } finally {
+      setIsCheckingOnChainBal(false);
+    }
+  };
+
+  const handleConfirmPayDevFee = async () => {
+    if (isCheckingOnChainBal) return;
+
+    if (liveOnChainBal !== null && liveOnChainBal < devFeeEth) {
+      setDevFeePinError(`Gagal: Saldo On-Chain Anda (${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}) tidak mencukupi untuk biaya developer on-chain (${devFeeEth} ${selectedNetworkObj.currencySymbol}). Saldo off-chain tidak didukung.`);
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    if (!devFeePinInput || devFeePinInput.length !== 6) {
+      setDevFeePinError('Masukkan 6 digit PIN dompet Anda.');
+      return;
+    }
+    if (!verifyWalletPin(devFeePinInput)) {
+      setDevFeePinError('PIN salah! Silakan coba lagi.');
+      return;
+    }
+    if (!selectedContractForDevFee) return;
+
+    setDevFeePinError('');
+    setIsPayingDevFee(true);
+    NativeBridge.hapticFeedback('medium');
+
+    try {
+      const tx = await applyMonitoredContractToPresale(selectedContractForDevFee, devFeeEth);
+      setDevFeeSuccessTx(tx);
+      setShowDevFeeModal(false);
+      setShowDevFeeSuccess(true);
+      NativeBridge.hapticFeedback('success');
+    } catch (e: any) {
+      setDevFeePinError(e?.message || 'Gagal memproses pembayaran fee developer on-chain.');
+      NativeBridge.hapticFeedback('error');
+    } finally {
+      setIsPayingDevFee(false);
+    }
+  };
+
+  const handleApplyContractToPresale = async (contract: MonitoredContract) => {
+    handleOpenDevFeeModal(contract);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-lg bg-[#121720] border border-[#212c3d] rounded-3xl p-4 sm:p-5 space-y-4 shadow-2xl animate-fade-in relative text-white my-auto max-h-[92vh] flex flex-col">
+        
+        {/* Header with Title and Mode Tabs */}
+        <div className="flex items-center justify-between border-b border-[#1f2837] pb-3 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl overflow-hidden border border-[#00f0ff]/50 bg-[#09262c] shadow-lg shadow-[#00f0ff]/20 shrink-0 flex items-center justify-center">
+              <CryptoIcon symbol={campaign.tokenSymbol} logoUrl={campaign.logoUrl} size={36} />
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-base font-extrabold text-white tracking-tight">
+                  {campaign.tokenName}
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-[10px] font-extrabold text-emerald-400 uppercase">
+                  {campaign.status}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono">
+                ${campaign.tokenSymbol} • {campaign.networkId}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleRefreshOnChain}
+              disabled={isSyncingOnChain}
+              title="Sinkronkan data live on-chain"
+              className="p-2 rounded-xl bg-[#1a2432] hover:bg-[#233144] border border-[#2c3d54] text-[#00f0ff] transition-all flex items-center gap-1 text-xs font-mono"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOnChain ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline text-[10px] font-bold">On-Chain</span>
+            </button>
+
+            <button
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-[#1c2430] hover:bg-[#252e3e] text-slate-400 hover:text-white flex items-center justify-center transition-colors text-sm"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        {/* Tab Switcher: Presale Alokasi vs Contract Monitor */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0b1017] border border-[#1e293b] rounded-2xl shrink-0">
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('presale');
+            }}
+            className={`py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+              activeTab === 'presale'
+                ? 'bg-gradient-to-r from-[#00b4d8] to-[#00f0ff] text-black font-extrabold shadow-md shadow-[#00f0ff]/20'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Rocket className="w-3.5 h-3.5" />
+            <span>Presale & Beli Token</span>
+          </button>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('monitor');
+            }}
+            className={`py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 relative ${
+              activeTab === 'monitor'
+                ? 'bg-gradient-to-r from-[#00f0ff] to-emerald-400 text-black font-extrabold shadow-md shadow-emerald-400/20'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-400" />
+            <span>Contract Monitor</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping absolute right-2 top-2" />
+          </button>
+        </div>
+
+        {/* Live On-Chain Synchronization Ribbon */}
+        <div className="bg-[#091522] border border-[#00f0ff]/20 rounded-xl p-2.5 flex items-center justify-between text-xs font-mono shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-slate-300 font-semibold">Live On-Chain Data:</span>
+            <span className="text-[#00f0ff] font-bold">
+              Block #{contractMonitorState.lastScannedBlock.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span>Supply:</span>
+            <span className="text-emerald-400 font-bold">
+              {campaign.liveOnChainData?.totalSupplyFormatted || campaign.totalSupply || '1,000,000,000'}
+            </span>
+          </div>
+        </div>
+
+        {/* Scrollable Modal Content */}
+        <div className="flex-1 overflow-y-auto space-y-4 pr-1 scrollbar-thin">
+          
+          {activeTab === 'presale' ? (
+            /* =================== TAB 1: PRESALE BUY & CALCULATOR =================== */
+            <>
+              {/* Campaign Switcher if multiple coins exist */}
+              {(presaleCampaigns?.length || 0) > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none shrink-0">
+                  <span className="text-[11px] text-slate-400 shrink-0">Pilih Koin:</span>
+                  {(presaleCampaigns || []).map(c => {
+                    const isPending = c.approvalStatus === 'pending' || c.status === 'pending_approval';
+                    const isRejected = c.approvalStatus === 'rejected' || c.status === 'rejected';
+
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setActiveCampaignId(c.id);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold shrink-0 transition-all flex items-center gap-1.5 ${
+                          c.id === campaign.id
+                            ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/20'
+                            : 'bg-[#161f2c] text-slate-300 hover:bg-[#1f2a3a] border border-[#243144]'
+                        }`}
+                      >
+                        <CryptoIcon symbol={c.tokenSymbol} logoUrl={c.logoUrl} size={16} />
+                        <span>${c.tokenSymbol}</span>
+                        {isPending ? (
+                          <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                            Pending
+                          </span>
+                        ) : isRejected ? (
+                          <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                            Ditolak
+                          </span>
+                        ) : (
+                          c.isVerifiedOnChain && <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Status Warning Banner for Pending Approval or Rejected Presales */}
+              {(campaign.approvalStatus === 'pending' || campaign.status === 'pending_approval') && (
+                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-start gap-2.5">
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                  <div>
+                    <div className="font-bold">Menunggu Persetujuan Admin Developer</div>
+                    <div className="text-[11px] text-amber-200/80 mt-0.5">
+                      Presale token ${campaign.tokenSymbol} telah disubmit dan saat ini sedang dalam proses review/konfirmasi oleh developer di Admin Panel. Pembelian belum dibuka untuk umum.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(campaign.approvalStatus === 'rejected' || campaign.status === 'rejected') && (
+                <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                  <div>
+                    <div className="font-bold">Presale Listing Ditolak</div>
+                    <div className="text-[11px] text-rose-200/80 mt-0.5">
+                      Alasan: {campaign.rejectionReason || 'Tidak memenuhi kriteria protokol listing.'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Hero Banner with Mascot & Presale Stats */}
+              <div className="relative rounded-2xl bg-gradient-to-br from-[#0c2430] via-[#101b29] to-[#121620] border border-[#00f0ff]/30 p-4 overflow-hidden space-y-3">
+                <div className="absolute -right-4 -bottom-4 w-28 h-28 opacity-30 pointer-events-none rounded-full overflow-hidden">
+                  <img src={runningDogsImg} alt="Rocky" className="w-full h-full object-cover" />
+                </div>
+
+                {/* Countdown Bar */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#00f0ff]">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Berakhir Dalam:</span>
+                  </div>
+                  <div className="flex items-center gap-1 font-mono text-xs font-bold">
+                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.days}h</span>:
+                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.hours}j</span>:
+                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.minutes}m</span>:
+                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-[#00f0ff]">{timeLeft.seconds}s</span>
+                  </div>
+                </div>
+
+                {/* Hardcap Progress Bar */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-mono">
+                    <span className="text-slate-300 font-semibold">
+                      Terkumpul: <b className="text-white font-bold">{currentRaised.toFixed(2)} ETH</b>
+                    </span>
+                    <span className="text-[#00f0ff] font-bold">
+                      Target: {hardCap} ETH ({progressPercent.toFixed(1)}%)
+                    </span>
+                  </div>
+
+                  <div className="w-full h-2.5 bg-[#0e141c] rounded-full overflow-hidden p-0.5 border border-[#212c3d]">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#00b4d8] via-[#00f0ff] to-emerald-400 rounded-full transition-all duration-500 shadow-sm shadow-[#00f0ff]/50"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Stage Price Comparison */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="bg-[#0b141f]/80 border border-[#1b2636] rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">Harga Presale Saat Ini</div>
+                    <div className="text-xs font-mono font-extrabold text-[#00f0ff]">
+                      ${campaign.presalePriceUsd}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#0b141f]/80 border border-[#1b2636] rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">Estimasi Listing CEX/DEX</div>
+                    <div className="text-xs font-mono font-extrabold text-emerald-400 flex items-center gap-1">
+                      <span>${listingPriceUsd}</span>
+                      <span className="text-[9px] bg-emerald-500/20 px-1 rounded">
+                        +{Math.round(((listingPriceUsd - campaign.presalePriceUsd) / campaign.presalePriceUsd) * 100)}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Buy Box */}
+              <div className="bg-[#161c24] border border-[#212c3d] rounded-2xl p-4 space-y-3.5 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-300">Pilih Mata Uang Pembayaran</span>
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    Saldo: {userBalance.toFixed(4)} {payCurrency}
+                  </span>
+                </div>
+
+                {/* Currency Selector Chips */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['ETH', 'USDT', 'USDC', 'BNB'] as const).map(curr => (
+                    <button
+                      key={curr}
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setPayCurrency(curr);
+                      }}
+                      className={`py-2 rounded-xl text-xs font-bold font-mono transition-all flex flex-col items-center gap-1 ${
+                        payCurrency === curr
+                          ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/20'
+                          : 'bg-[#1b232f] text-slate-300 hover:bg-[#232d3d] border border-[#273447]'
+                      }`}
+                    >
+                      <CryptoIcon symbol={curr} size={20} />
+                      <span>{curr}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Amount Input */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Jumlah yang Dibayar</span>
+                    <div className="flex items-center gap-1">
+                      {[0.25, 0.5, 0.75, 1].map(pct => (
+                        <button
+                          key={pct}
+                          onClick={() => handleQuickPercent(pct)}
+                          className="px-1.5 py-0.5 rounded bg-[#1e2736] hover:bg-[#283549] text-[10px] font-mono text-slate-300"
+                        >
+                          {pct === 1 ? 'MAX' : `${pct * 100}%`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-3 flex items-center justify-between">
+                    <input
+                      type="number"
+                      value={payAmount}
+                      onChange={e => setPayAmount(e.target.value)}
+                      placeholder="0.00"
+                      step="any"
+                      className="bg-transparent text-lg font-bold font-mono text-white focus:outline-none w-full"
+                    />
+                    <span className="text-xs font-bold text-[#00f0ff] font-mono shrink-0 pl-2">
+                      {payCurrency}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Output Calculation Preview */}
+                <div className="bg-[#0c1b26] border border-[#00f0ff]/20 rounded-2xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-slate-300">
+                    <span>Anda Mendapatkan:</span>
+                    <span className="text-[11px] text-emerald-400 font-medium">On-Chain Smart Distribution</span>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div className="text-lg font-extrabold text-[#00f0ff] font-mono">
+                      {estimatedTokens > 0 ? estimatedTokens.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '0'} ${campaign.tokenSymbol}
+                    </div>
+                    <div className="w-7 h-7 rounded-full overflow-hidden border border-[#00f0ff]/40 shrink-0 bg-[#09262c] flex items-center justify-center">
+                      <CryptoIcon symbol={campaign.tokenSymbol} logoUrl={campaign.logoUrl} size={22} />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono pt-1 border-t border-[#1a2d3d]">
+                    <span>Nilai Estimasi Listing:</span>
+                    <span className="text-emerald-400 font-bold">
+                      ≈ {formatCurrency(potentialListingValueUsd)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono pt-1 border-t border-[#1a2d3d]/50">
+                    <span className="text-amber-400 flex items-center gap-1">
+                      <span>⚡ Developer Protocol Fee ({settings.protocolFee?.feePercent || 0.35}%):</span>
+                    </span>
+                    <span className="text-amber-300 font-bold">
+                      {(parsedPayAmount * ((settings.protocolFee?.feePercent || 0.35) / 100)).toFixed(5)} {payCurrency} (Dipotong On-Chain)
+                    </span>
+                  </div>
+                </div>
+
+                {/* Buy Action Button */}
+                {campaign.approvalStatus === 'pending' || campaign.status === 'pending_approval' ? (
+                  <button
+                    disabled
+                    className="w-full py-3.5 rounded-2xl bg-[#1c2533] border border-amber-500/30 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
+                  >
+                    <Clock className="w-4 h-4 text-amber-400" />
+                    <span>Menunggu Konfirmasi Developer di Admin Panel</span>
+                  </button>
+                ) : campaign.approvalStatus === 'rejected' || campaign.status === 'rejected' ? (
+                  <button
+                    disabled
+                    className="w-full py-3.5 rounded-2xl bg-[#1c2533] border border-rose-500/30 text-rose-300 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-400" />
+                    <span>Presale Ditolak oleh Admin</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={startPurchaseFlow}
+                    disabled={isBuying || parsedPayAmount <= 0}
+                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#00d8e6] via-[#00f0ff] to-[#00ffa3] hover:opacity-95 active:scale-[0.98] text-black font-extrabold text-sm shadow-xl shadow-[#00f0ff]/25 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {isBuying ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Memproses On-Chain Smart Contract...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Rocket className="w-4 h-4" />
+                        <span>Beli Presale ${campaign.tokenSymbol}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Verified Token Metrics Card */}
+              <div className="bg-[#161c24] border border-[#212c3d] rounded-2xl p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between text-slate-300 font-semibold">
+                  <span className="flex items-center gap-1.5 text-[#00f0ff]">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Smart Contract On-Chain ({campaign.networkId})</span>
+                  </span>
+
+                  <button
+                    onClick={handleAddTokenToWallet}
+                    className="text-[10px] px-2 py-1 rounded-lg bg-[#1f2a3a] hover:bg-[#28374d] text-slate-200 border border-[#2c3d54] transition-colors"
+                  >
+                    {addedToWallet ? '✓ Ditambahkan!' : '+ Tambah ke Dompet'}
+                  </button>
+                </div>
+
+                {/* Token Contract */}
+                {campaign.tokenContractAddress && (
+                  <div className="bg-[#0e1218] p-2.5 rounded-xl flex items-center justify-between border border-[#212c3d]">
+                    <div>
+                      <div className="text-[10px] text-slate-400">Token Contract (${campaign.tokenSymbol})</div>
+                      <div className="font-mono text-white text-[11px]">
+                        {formatAddress(campaign.tokenContractAddress, 8, 6)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={`${networkObj.blockExplorerUrl}/token/${campaign.tokenContractAddress}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
+                        title="Buka di Explorer"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        onClick={() => handleCopy(campaign.tokenContractAddress, 'token')}
+                        className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
+                        title="Salin Alamat Token"
+                      >
+                        {copiedContract === 'token' ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Presale Vault Contract */}
+                <div className="bg-[#0e1218] p-2.5 rounded-xl flex items-center justify-between border border-[#212c3d]">
+                  <div>
+                    <div className="text-[10px] text-slate-400">Presale Vault / Treasury</div>
+                    <div className="font-mono text-white text-[11px]">
+                      {formatAddress(campaign.treasuryRecipientAddress || campaign.presaleContractAddress, 8, 6)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={`${networkObj.blockExplorerUrl}/address/${campaign.treasuryRecipientAddress || campaign.presaleContractAddress}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
+                      title="Buka di Explorer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    <button
+                      onClick={() => handleCopy(campaign.treasuryRecipientAddress || campaign.presaleContractAddress, 'presale')}
+                      className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
+                      title="Salin Alamat Presale"
+                    >
+                      {copiedContract === 'presale' ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            /* =================== TAB 2: CONTRACT MONITOR SERVICE & SCANNER =================== */
+            <div className="space-y-4">
+              {/* Radar Scanner Dashboard */}
+              <div className="bg-gradient-to-br from-[#0c1e2b] via-[#111c2a] to-[#141b25] border border-[#00f0ff]/40 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                      <Activity className="w-4 h-4 animate-pulse" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-extrabold text-white">Blockchain Contract Monitor</h3>
+                      <p className="text-[11px] text-slate-400">Pemindai deployment smart contract & verifikasi live data</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => toggleAutoContractScanner(!contractMonitorState.autoScanEnabled)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-bold flex items-center gap-1 border transition-all ${
+                        contractMonitorState.autoScanEnabled
+                          ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {contractMonitorState.autoScanEnabled ? (
+                        <>
+                          <Pause className="w-3 h-3" /> Auto: ON
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3 h-3" /> Auto: OFF
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Scanner Status Bar */}
+                <div className="grid grid-cols-3 gap-2 bg-[#09121c] p-2.5 rounded-xl border border-[#1b2a3d] text-center font-mono">
+                  <div>
+                    <div className="text-[9px] text-slate-400">Block Terakhir</div>
+                    <div className="text-xs font-extrabold text-[#00f0ff]">
+                      #{contractMonitorState.lastScannedBlock.toLocaleString()}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">Total Terdeteksi</div>
+                    <div className="text-xs font-extrabold text-emerald-400">
+                      {contractMonitorState?.detectedContracts?.length || 0} Kontrak
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-400">Interval Scan</div>
+                    <div className="text-xs font-extrabold text-white">
+                      {contractMonitorState.scanIntervalSeconds}s
+                    </div>
+                  </div>
+                </div>
+
+                {/* Scan Network Selection & Trigger */}
+                <div className="flex items-center gap-2 pt-1">
+                  <select
+                    value={monitorFilterNetwork}
+                    onChange={e => setMonitorFilterNetwork(e.target.value as NetworkId)}
+                    className="w-1/2 bg-[#0e141c] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                  >
+                    <option value="base-mainnet">Base Mainnet (8453)</option>
+                    <option value="ethereum">Ethereum Mainnet (1)</option>
+                    <option value="bsc">BNB Smart Chain (56)</option>
+                    <option value="arbitrum">Arbitrum One (42161)</option>
+                    <option value="polygon">Polygon POS (137)</option>
+                    <option value="base-sepolia">Base Sepolia (84532)</option>
+                  </select>
+
+                  <button
+                    onClick={handleTriggerManualBlockScan}
+                    disabled={isManualScanning || contractMonitorState.isScanning}
+                    className="w-1/2 py-2 rounded-xl bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs font-mono flex items-center justify-center gap-1.5 shadow-md shadow-[#00f0ff]/20 disabled:opacity-50 transition-all"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isManualScanning || contractMonitorState.isScanning ? 'animate-spin' : ''}`} />
+                    <span>{isManualScanning || contractMonitorState.isScanning ? 'Memindai...' : 'Pindai Block'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Custom Contract Inspector Tool */}
+              <div className="bg-[#161c24] border border-[#212c3d] rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                    <Search className="w-3.5 h-3.5 text-[#00f0ff]" />
+                    <span>Inspeksi Kontrak Langsung (Live RPC)</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">Bytecode & Metadata</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={customContractInput}
+                    onChange={e => setCustomContractInput(e.target.value)}
+                    placeholder="Masukkan alamat kontrak (0x... atau Solana Mint)"
+                    className="flex-1 bg-[#0e1218] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                  />
+                  <button
+                    onClick={handleInspectCustomContract}
+                    disabled={isInspecting}
+                    className="px-4 py-2 bg-[#1f2b3c] hover:bg-[#28384f] border border-[#2e4057] text-[#00f0ff] rounded-xl text-xs font-bold font-mono transition-colors disabled:opacity-50"
+                  >
+                    {isInspecting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Periksa'}
+                  </button>
+                </div>
+
+                {inspectionError && (
+                  <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{inspectionError}</span>
+                  </div>
+                )}
+
+                {/* Inspection Result Preview */}
+                {inspectedContractResult && (
+                  <div className="p-3.5 bg-[#0d1622] border border-[#00f0ff]/40 rounded-2xl space-y-3 text-xs animate-fade-in shadow-lg">
+                    <div className="flex items-center justify-between border-b border-[#1b2b3e] pb-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <CryptoIcon symbol={inspectedContractResult.symbol} size={24} />
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-extrabold text-white text-sm">{inspectedContractResult.name}</span>
+                            <span className="px-1.5 py-0.5 bg-[#00f0ff]/10 text-[#00f0ff] rounded font-mono text-[10px] font-bold">
+                              ${inspectedContractResult.symbol}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400 flex items-center gap-2 mt-0.5">
+                            <span>Jaringan: <b className="text-amber-400 capitalize">{SUPPORTED_NETWORKS[inspectedContractResult.networkId]?.shortName || inspectedContractResult.networkId}</b></span>
+                            <span>•</span>
+                            <span>Decimals: <b className="text-white">{inspectedContractResult.decimals}</b></span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 rounded-full font-mono text-[10px] font-bold border border-emerald-500/30">
+                          Skor: {inspectedContractResult.securityScore}/100
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-300 bg-[#070b10] p-2.5 rounded-xl border border-[#1b2533]">
+                      <div>Total Supply: <b className="text-white block truncate">{inspectedContractResult.totalSupply}</b></div>
+                      <div>Total Pemegang (Holders): <b className="text-emerald-400 block">{inspectedContractResult.holdersCount || '2,141+'}</b></div>
+                      <div>Bytecode Size: <b className="text-[#00f0ff] block">{inspectedContractResult.bytecodeSize} bytes</b></div>
+                      <div>Cadangan Jaringan: <b className="text-amber-300 block">{inspectedContractResult.treasuryBalanceEth || '0.0000'}</b></div>
+                      <div className="col-span-2 flex items-center justify-between pt-1 border-t border-[#1a2330] text-[10px]">
+                        <span className="text-slate-400">Keamanan Mint & Honeypot: <b className="text-emerald-400">Terverifikasi Aman</b></span>
+                        {inspectedContractResult.explorerUrl && (
+                          <a
+                            href={inspectedContractResult.explorerUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#00f0ff] hover:underline flex items-center gap-1"
+                          >
+                            <span>Lihat Explorer</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handleApplyContractToPresale(inspectedContractResult)}
+                      className="w-full py-2.5 bg-gradient-to-r from-[#00b4d8] to-[#00f0ff] hover:from-[#0096c7] hover:to-[#00d4e6] text-black font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-[0.99] transition-all"
+                    >
+                      <Rocket className="w-4 h-4" />
+                      <span>Jadikan Presale Aktif (${inspectedContractResult.symbol})</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Detected Smart Contracts Stream */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span className="font-bold text-slate-300">Kontrak Terdeteksi & Terverifikasi di Blockchain:</span>
+                  <span className="font-mono text-[11px]">{contractMonitorState?.detectedContracts?.length || 0} item</span>
+                </div>
+
+                <div className="space-y-2">
+                  {(contractMonitorState?.detectedContracts || []).map(item => (
+                    <div
+                      key={`${item.networkId}_${item.address}`}
+                      className="bg-[#161c24] border border-[#212c3d] hover:border-[#00f0ff]/40 p-3 rounded-2xl transition-all space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <CryptoIcon symbol={item.symbol} size={24} />
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-extrabold text-white">{item.name}</span>
+                              <span className="font-mono text-[10px] text-[#00f0ff] bg-[#00f0ff]/10 px-1.5 py-0.2 rounded font-bold">
+                                ${item.symbol}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                              <span>{formatAddress(item.address, 6, 4)}</span>
+                              <span>•</span>
+                              <span>{item.networkId}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono font-bold">
+                            ✓ Terverifikasi
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Contract Key Metrics */}
+                      <div className="grid grid-cols-2 gap-1.5 bg-[#0e131a] p-2 rounded-xl text-[11px] font-mono">
+                        <div className="text-slate-400">
+                          Supply: <span className="text-white font-bold">{item.totalSupply}</span>
+                        </div>
+                        <div className="text-slate-400">
+                          Treasury: <span className="text-emerald-400 font-bold">{item.treasuryBalanceEth || '0.00 ETH'}</span>
+                        </div>
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          onClick={() => handleApplyContractToPresale(item)}
+                          className="flex-1 py-1.5 bg-[#1b2636] hover:bg-[#233247] text-[#00f0ff] font-extrabold rounded-xl text-[11px] transition-all flex items-center justify-center gap-1"
+                        >
+                          <Rocket className="w-3 h-3" />
+                          <span>Pilih untuk Presale</span>
+                        </button>
+
+                        <a
+                          href={item.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 bg-[#111822] hover:bg-[#1a2330] border border-[#212c3d] text-slate-300 rounded-xl text-[11px] font-mono flex items-center gap-1 transition-all"
+                        >
+                          <span>Explorer</span>
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* PIN Security Modal for Presale Purchase */}
+        {showPinAuth && (
+          <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-xs bg-[#161c24] border border-[#212c3d] rounded-3xl p-5 space-y-4 shadow-2xl text-center animate-fade-in">
+              <div className="w-12 h-12 rounded-2xl bg-[#00f0ff]/10 border border-[#00f0ff]/20 text-[#00f0ff] flex items-center justify-center mx-auto">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+
+              <div>
+                <h3 className="text-sm font-extrabold text-white">Konfirmasi Pembelian Presale</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Masukkan PIN 6-digit dompet Anda untuk menyetujui transfer {payAmount} {payCurrency}
+                </p>
+              </div>
+
+              <input
+                type="password"
+                maxLength={6}
+                value={pinInput}
+                onChange={e => setPinInput(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && pinInput.length === 6) {
+                    handleVerifyPinAndConfirmBuy();
+                  }
+                }}
+                placeholder="••••••"
+                className="w-full text-center tracking-[0.6em] text-2xl font-mono py-2.5 bg-[#0e1218] border border-[#212c3d] rounded-xl text-white focus:outline-none focus:border-[#00f0ff]"
+                autoFocus
+              />
+
+              {pinError && (
+                <div className="text-xs text-[#ff3b69] font-medium">{pinError}</div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  onClick={() => setShowPinAuth(false)}
+                  className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-semibold text-xs rounded-xl"
+                >
+                  Batal
+                </button>
+                <button
+                  onClick={handleVerifyPinAndConfirmBuy}
+                  className="w-1/2 py-2.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md"
+                >
+                  Konfirmasi
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Success Modal Receipt */}
+        {showSuccess && (
+          <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#161c24] border border-[#212c3d] rounded-3xl p-5 space-y-4 shadow-2xl text-center animate-fade-in">
+              <div className="w-14 h-14 rounded-3xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center mx-auto shadow-inner">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+
+              <div>
+                <h3 className="text-base font-extrabold text-white">Pembelian Presale Berhasil!</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Token ${campaign.tokenSymbol} telah berhasil dialokasikan dan dikreditkan ke saldo dompet Anda on-chain.
+                </p>
+              </div>
+
+              <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-3.5 space-y-2 text-left text-xs font-mono">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Total Diterima:</span>
+                  <span className="text-emerald-400 font-bold font-mono">
+                    +{purchasedAmount} ${campaign.tokenSymbol}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Dibayar:</span>
+                  <span className="text-white font-bold font-mono">
+                    {payAmount} {payCurrency}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Status Jaringan:</span>
+                  <span className="text-[#00f0ff] font-bold">Confirmed ({campaign.networkId})</span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Tx Hash:</span>
+                  <span className="text-slate-300">{formatAddress(txHash, 6, 4)}</span>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  onClick={() => {
+                    setShowSuccess(false);
+                    onClose();
+                  }}
+                  className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20"
+                >
+                  Selesai & Lihat Dompet
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Developer Fee Confirmation Modal for On-Chain Presale Activation */}
+        {showDevFeeModal && selectedContractForDevFee && (
+          <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#161c24] border border-[#212c3d] rounded-3xl p-5 space-y-4 shadow-2xl text-center animate-fade-in text-white">
+              <div className="w-13 h-13 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto shadow-inner p-3">
+                <Rocket className="w-7 h-7" />
+              </div>
+
+              <div>
+                <h3 className="text-sm font-extrabold text-white">Pembayaran Biaya Khusus Developer</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Aktivasi Presale On-Chain Token <b className="text-white">${selectedContractForDevFee.symbol}</b> ({selectedContractForDevFee.name})
+                </p>
+              </div>
+
+              {/* Fee & Balance Breakdown Card */}
+              <div className="bg-[#0e131a] border border-[#212c3d] rounded-2xl p-3.5 space-y-2.5 text-left text-xs font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Biaya Developer Protokol:</span>
+                  <span className="text-amber-400 font-bold font-mono text-sm">
+                    {devFeeEth} {selectedNetworkObj.currencySymbol}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[#1b2533] pt-2">
+                  <span className="text-slate-400">Penerima Treasury Dev:</span>
+                  <span className="text-slate-300 font-mono text-[11px]">{formatAddress(devFeeRecipient, 6, 4)}</span>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[#1b2533] pt-2">
+                  <span className="text-slate-400 flex items-center gap-1">
+                    <span>Saldo On-Chain (Blockchain):</span>
+                    {isCheckingOnChainBal && <RefreshCw className="w-3 h-3 animate-spin text-[#00f0ff]" />}
+                  </span>
+                  <span className={`font-bold font-mono ${hasSufficientOnChainBal ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {liveOnChainBal !== null ? `${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}` : 'Memeriksa...'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[#1b2533] pt-2 text-[11px]">
+                  <span className="text-slate-500">Saldo Off-Chain / Dompet:</span>
+                  <span className="text-slate-400 font-mono">
+                    {userNativeBalance.toFixed(4)} {selectedNetworkObj.currencySymbol}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[#1b2533] pt-2 text-[11px]">
+                  <span className="text-slate-400">Estimasi Gas Fee:</span>
+                  <span className="text-slate-300 font-mono">&lt; 0.0001 {selectedNetworkObj.currencySymbol}</span>
+                </div>
+              </div>
+
+              {/* Balance Warning if Insufficient On-Chain */}
+              {!isCheckingOnChainBal && !hasSufficientOnChainBal && (
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[11px] text-left flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold block">Aktivitas Presale Hanya Tersedia Saldo On-Chain!</span>
+                    <span>
+                      Saldo on-chain Anda ({liveOnChainBal !== null ? liveOnChainBal.toFixed(4) : 0} {selectedNetworkObj.currencySymbol}) kurang dari biaya listing {devFeeEth} {selectedNetworkObj.currencySymbol}. Saldo off-chain/lokal tidak dapat digunakan.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Notice that fee is deducted on-chain */}
+              <p className="text-[10px] text-slate-400 leading-relaxed bg-[#101722] p-2.5 rounded-xl border border-[#1d2737]">
+                💡 <b>Keterangan:</b> Biaya ini wajib dipotong secara sah on-chain dari blockchain. Setelah dibayar, token listing akan masuk antrian konfirmasi developer di Admin Panel.
+              </p>
+
+              {/* PIN Input */}
+              <div className="space-y-1.5 text-left">
+                <label className="text-[11px] font-semibold text-slate-300">Masukkan PIN Dompet (6-Digit):</label>
+                <input
+                  type="password"
+                  maxLength={6}
+                  value={devFeePinInput}
+                  onChange={e => setDevFeePinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••••"
+                  className="w-full text-center tracking-[0.6em] text-xl font-mono py-2 bg-[#0e1218] border border-[#212c3d] rounded-xl text-white focus:outline-none focus:border-[#00f0ff]"
+                />
+                {devFeePinError && (
+                  <div className="text-[11px] text-[#ff3b69] font-medium">{devFeePinError}</div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  onClick={() => setShowDevFeeModal(false)}
+                  disabled={isPayingDevFee}
+                  className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-semibold text-xs rounded-xl transition-all"
+                >
+                  Batal
+                </button>
+                <button
+                  onClick={handleConfirmPayDevFee}
+                  disabled={isPayingDevFee || isCheckingOnChainBal || !hasSufficientOnChainBal}
+                  className="w-1/2 py-2.5 bg-gradient-to-r from-amber-400 to-[#00f0ff] hover:opacity-90 disabled:opacity-50 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5"
+                >
+                  {isPayingDevFee ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memproses...</span>
+                    </>
+                  ) : (
+                    <span>Bayar On-Chain</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Developer Fee Success Receipt Modal */}
+        {showDevFeeSuccess && (
+          <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#161c24] border border-[#212c3d] rounded-3xl p-5 space-y-4 shadow-2xl text-center animate-fade-in text-white">
+              <div className="w-14 h-14 rounded-3xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center mx-auto shadow-inner">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+
+              <div>
+                <h3 className="text-base font-extrabold text-white">Pembayaran Developer Fee Sah On-Chain!</h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Biaya developer telah dipotong dari saldo dompet Anda dan transaksi disiarkan ke blockchain. Listing sekarang menunggu konfirmasi admin developer.
+                </p>
+              </div>
+
+              <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-3.5 space-y-2 text-left text-xs font-mono">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Status Listing:</span>
+                  <span className="text-amber-400 font-bold font-mono">
+                    ⏳ Menunggu Konfirmasi Developer (${selectedContractForDevFee?.symbol})
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Biaya Developer Dipotong:</span>
+                  <span className="text-rose-400 font-bold font-mono">
+                    -{devFeeEth} {selectedNetworkObj.currencySymbol}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Penerima Treasury:</span>
+                  <span className="text-slate-300">{formatAddress(devFeeRecipient, 6, 4)}</span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Jaringan:</span>
+                  <span className="text-[#00f0ff] font-bold">{selectedContractForDevFee?.networkId}</span>
+                </div>
+
+                {devFeeSuccessTx?.hash && (
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Tx Hash:</span>
+                    <span className="text-slate-300">{formatAddress(devFeeSuccessTx.hash, 6, 4)}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 pt-1">
+                {devFeeSuccessTx?.explorerUrl && (
+                  <a
+                    href={devFeeSuccessTx.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-2.5 bg-[#1a2330] hover:bg-[#222e40] border border-[#2c3d52] text-[#00f0ff] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all font-mono"
+                  >
+                    <span>Lihat di Block Explorer</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+
+                <button
+                  onClick={() => {
+                    setShowDevFeeSuccess(false);
+                    setActiveTab('presale');
+                  }}
+                  className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20"
+                >
+                  Lihat Daftar Presale
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+};

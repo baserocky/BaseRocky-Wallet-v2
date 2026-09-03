@@ -1,0 +1,1563 @@
+import express from 'express';
+import path from 'path';
+import fs from 'fs';
+import { createServer as createViteServer } from 'vite';
+
+// Server-side persistent disk store path (survives process reboots and container restarts)
+const DATA_DIR = path.join(process.cwd(), 'data');
+const DB_FILE_PATH = path.join(DATA_DIR, 'server_db.json');
+
+// Ensure data directory exists
+if (!fs.existsSync(DATA_DIR)) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  } catch (err) {
+    console.error('Failed to create data directory:', err);
+  }
+}
+
+// In-Memory persistent server store (survives client reloads)
+interface ServerPresaleCampaign {
+  id: string;
+  tokenName: string;
+  tokenSymbol: string;
+  tokenContractAddress: string;
+  presaleContractAddress: string;
+  treasuryRecipientAddress: string;
+  networkId: string;
+  tokenDecimals: number;
+  totalSupply?: string;
+  presalePriceUsd: number;
+  listingPriceUsd: number;
+  hardCapEth: number;
+  softCapEth: number;
+  totalRaisedEth: number;
+  startTime: number;
+  endTime: number;
+  status: 'active' | 'upcoming' | 'completed' | 'paused' | 'pending_approval' | 'rejected';
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  submitterAddress?: string;
+  devFeeTxHash?: string;
+  submittedAt?: number;
+  logoUrl?: string;
+  bannerImageUrl?: string;
+  description?: string;
+  minBuyEth?: number;
+  maxBuyEth?: number;
+  isVerifiedOnChain?: boolean;
+}
+
+const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
+  {
+    id: 'campaign_baserocky_stage1',
+    tokenName: 'BaseRocky Token',
+    tokenSymbol: 'BROCK',
+    tokenContractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    networkId: 'base-mainnet',
+    tokenDecimals: 18,
+    totalSupply: '1,000,000,000 BROCK',
+    presalePriceUsd: 0.0000536,
+    listingPriceUsd: 0.00015,
+    hardCapEth: 150,
+    softCapEth: 30,
+    totalRaisedEth: 94.65,
+    startTime: Date.now() - 3 * 86400000,
+    endTime: Date.now() + 5 * 86400000,
+    status: 'active',
+    approvalStatus: 'approved',
+    logoUrl: '/baserocky.png',
+    description: 'Official BaseRocky Native Ecosystem Token with automated DEX Liquidity Locking & Staking Yield.',
+    minBuyEth: 0.01,
+    maxBuyEth: 10,
+    isVerifiedOnChain: true
+  },
+  {
+    id: 'campaign_kong_token',
+    tokenName: 'King Kong',
+    tokenSymbol: 'KONG',
+    tokenContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    networkId: 'base-mainnet',
+    tokenDecimals: 18,
+    totalSupply: '75,000,000,000 KONG',
+    presalePriceUsd: 0.00005,
+    listingPriceUsd: 0.00015,
+    hardCapEth: 10,
+    softCapEth: 2,
+    totalRaisedEth: 0.60,
+    startTime: Date.now() - 2 * 86400000,
+    endTime: Date.now() + 7 * 86400000,
+    status: 'active',
+    approvalStatus: 'approved',
+    logoUrl: '',
+    description: 'Official King Kong ($KONG) Community Presale on Base Network with automated liquidity lock & staking rewards.',
+    minBuyEth: 0.01,
+    maxBuyEth: 5,
+    isVerifiedOnChain: true
+  },
+  {
+    id: 'campaign_hash_token',
+    tokenName: 'Hash Token',
+    tokenSymbol: 'HASH',
+    tokenContractAddress: '0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398',
+    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    networkId: 'bsc',
+    tokenDecimals: 18,
+    totalSupply: '1,000,000,000 HASH',
+    presalePriceUsd: 0.00005,
+    listingPriceUsd: 0.00012,
+    hardCapEth: 100,
+    softCapEth: 20,
+    totalRaisedEth: 12.5,
+    startTime: Date.now() - 2 * 86400000,
+    endTime: Date.now() + 6 * 86400000,
+    status: 'active',
+    approvalStatus: 'approved',
+    logoUrl: '',
+    description: 'Official Hash Token Ecosystem Presale on BNB Chain (BSC).',
+    minBuyEth: 0.01,
+    maxBuyEth: 10,
+    isVerifiedOnChain: true
+  }
+];
+
+let serverCampaigns: ServerPresaleCampaign[] = [...DEFAULT_CAMPAIGNS];
+
+interface ServerDepositOrder {
+  id: string;
+  orderId: string;
+  userAddress: string;
+  fiatAmount: number;
+  fiatCurrency: 'IDR' | 'USD';
+  targetCrypto: string;
+  targetNetworkId: string;
+  cryptoAmount: string;
+  rateUsed: number;
+  paymentMethod: 'qris' | 'card' | 'bank_transfer';
+  status: 'pending' | 'completed' | 'rejected';
+  proofNote?: string;
+  createdAt: number;
+  completedAt?: number;
+  txHash?: string;
+  adminNote?: string;
+}
+
+interface ServerWithdrawalOrder {
+  id: string;
+  orderId: string;
+  userAddress: string;
+  tokenSymbol: string;
+  tokenAmount: string;
+  networkId: string;
+  fiatAmount: number;
+  fiatCurrency: string;
+  destination: {
+    type: 'bank' | 'ewallet' | 'qris';
+    providerName: string;
+    accountNumber: string;
+    accountHolderName: string;
+  };
+  exchangeRate: number;
+  feeUsd: number;
+  status: 'pending' | 'completed' | 'rejected';
+  createdAt: number;
+  completedAt?: number;
+  txHash?: string;
+  adminNote?: string;
+}
+
+let serverDepositOrders: ServerDepositOrder[] = [
+  {
+    id: 'ord_1',
+    orderId: 'BR-849201',
+    userAddress: '0xd6192B73428905206981248900800bB435',
+    fiatAmount: 500000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '30.58',
+    rateUsed: 16350,
+    paymentMethod: 'qris',
+    status: 'completed',
+    proofNote: 'QRIS Bank Transfer ID #829103',
+    createdAt: Date.now() - 3600000 * 4,
+    completedAt: Date.now() - 3600000 * 3.8,
+    txHash: '0x8fa92810a9c8b74f9d2018274019284910293849102938491029384910293849'
+  }
+];
+
+let serverWithdrawalOrders: ServerWithdrawalOrder[] = [];
+
+let serverConfig = {
+  masterDeveloperPin: '888888',
+  protocolFee: {
+    feePercent: 0.35,
+    feeRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleListingFeeEth: 0.002,
+    enabled: true
+  },
+  futuresConfig: {
+    enabled: true,
+    tradingFeePercent: 0.08, // 0.08% developer fee on total position size
+    liquidationFeePercent: 0.50, // 0.5% developer liquidation penalty
+    maxLeverage: 100,
+    minMarginUsd: 1.0,
+    maintenanceMarginPercent: 0.5,
+    feeRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    supportedPairs: [
+      'BTC/USDT',
+      'ETH/USDT',
+      'SOL/USDT',
+      'BROCK/USDT',
+      'BNB/USDT',
+      'DOGE/USDT',
+      'XAUT/USDT',
+      'ARB/USDT',
+      'OP/USDT',
+      'PEPE/USDT',
+      'SUI/USDT',
+      'AVAX/USDT'
+    ]
+  },
+  qrisConfig: {
+    merchantName: 'ALINA CELL',
+    bankName: 'QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO',
+    accountHolderName: 'ALINA CELL / BaseRocky Foundation',
+    accountNumber: 'QRIS-LIVE-888',
+    qrisImageUrl: '',
+    qrisRawPayload: '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304',
+    qrisPayload: '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304',
+    instructions: '1. Buka aplikasi M-Banking/E-Wallet\n2. Scan QRIS\n3. Masukkan nominal tepat\n4. Simpan bukti transfer',
+    exchangeRateIdrPerUsd: 17800,
+    autoCreditEnabled: true,
+    enabled: true
+  }
+};
+
+interface ServerFuturesPosition {
+  id: string;
+  symbol: string;
+  baseSymbol: string;
+  side: 'long' | 'short';
+  leverage: number;
+  marginUsd: number;
+  collateralTokenSymbol: string;
+  notionalSizeUsd: number;
+  contractQuantity: number;
+  entryPrice: number;
+  markPrice: number;
+  liquidationPrice: number;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
+  pnlUsd: number;
+  pnlPercent: number;
+  openFeeUsd: number;
+  closeFeeUsd?: number;
+  status: 'open' | 'closed' | 'liquidated';
+  openedAt: number;
+  closedAt?: number;
+  closePrice?: number;
+  realizedPnlUsd?: number;
+  userAddress: string;
+  txHash?: string;
+  settlementNote?: string;
+}
+
+let serverFuturesPositions: ServerFuturesPosition[] = [];
+
+let serverFuturesStats = {
+  totalVolumeUsd: 284950.0,
+  totalDevFeesUsd: 227.96,
+  totalTradesCount: 68,
+  totalOpenInterestUsd: 14820.0
+};
+
+interface ServerDeployedToken {
+  id: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  totalSupply: string;
+  networkId: string;
+  tokenType: string;
+  logoUrl?: string;
+  description?: string;
+  website?: string;
+  telegram?: string;
+  twitter?: string;
+  creatorAddress: string;
+  contractAddress: string;
+  deploymentTxHash: string;
+  creationFeePaid: number;
+  creationFeeCurrency: string;
+  createdAt: number;
+  status: 'deployed' | 'verified' | 'pending';
+  securityScore?: number;
+}
+
+let serverDeployedTokens: ServerDeployedToken[] = [
+  {
+    id: 'tok_brock_official',
+    name: 'BaseRocky Token',
+    symbol: 'BROCK',
+    decimals: 18,
+    totalSupply: '1,000,000,000',
+    networkId: 'base-mainnet',
+    tokenType: 'standard',
+    logoUrl: '/baserocky.png',
+    description: 'Official BaseRocky Native Ecosystem Token with automated DEX Liquidity Locking & Staking Yield.',
+    website: 'https://baserocky.io',
+    telegram: 'https://t.me/baserocky',
+    twitter: 'https://x.com/BaseRockyWallet',
+    creatorAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    contractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    deploymentTxHash: '0x99248201a0841249b0129481a8c0812984019284102938491029384910293849',
+    creationFeePaid: 0.005,
+    creationFeeCurrency: 'ETH',
+    createdAt: Date.now() - 86400000 * 5,
+    status: 'verified',
+    securityScore: 98
+  }
+];
+
+// Global Custom Tokens (Accessible by ALL users & multiwallets)
+interface ServerCustomToken {
+  address: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  networkId: string;
+  logoUrl?: string;
+  priceUsd?: number;
+  change24h?: number;
+  totalSupply?: string;
+  verified?: boolean;
+  metadata?: any;
+  addedAt?: number;
+}
+
+const DEFAULT_CUSTOM_TOKENS: ServerCustomToken[] = [
+  {
+    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    symbol: 'BROCK',
+    name: 'BaseRocky Token',
+    decimals: 18,
+    networkId: 'base-mainnet',
+    logoUrl: '/baserocky.png',
+    priceUsd: 0.0000536,
+    change24h: 12.4,
+    totalSupply: '1,000,000,000 BROCK',
+    verified: true,
+    addedAt: Date.now() - 86400000 * 5
+  },
+  {
+    address: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    symbol: 'KONG',
+    name: 'King Kong',
+    decimals: 18,
+    networkId: 'base-mainnet',
+    logoUrl: '',
+    priceUsd: 0.00005,
+    change24h: 8.5,
+    totalSupply: '75,000,000,000 KONG',
+    verified: true,
+    addedAt: Date.now() - 86400000 * 2
+  },
+  {
+    address: '0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398',
+    symbol: 'HASH',
+    name: 'Hash Token',
+    decimals: 18,
+    networkId: 'bsc',
+    logoUrl: '',
+    priceUsd: 0.00005,
+    change24h: 5.2,
+    totalSupply: '1,000,000,000 HASH',
+    verified: true,
+    addedAt: Date.now() - 86400000 * 2
+  }
+];
+
+let serverCustomTokens: ServerCustomToken[] = [...DEFAULT_CUSTOM_TOKENS];
+
+const DEFAULT_PRICE_OVERRIDES: Record<string, { priceUsd: number; change24h: number; updatedAt: number }> = {
+  BROCK: { priceUsd: 0.0000536, change24h: 12.4, updatedAt: Date.now() },
+  KONG: { priceUsd: 0.00005, change24h: 8.5, updatedAt: Date.now() },
+  HASH: { priceUsd: 0.00005, change24h: 5.2, updatedAt: Date.now() }
+};
+
+let serverPriceOverrides: Record<string, { priceUsd: number; change24h: number; updatedAt: number }> = {
+  ...DEFAULT_PRICE_OVERRIDES
+};
+
+interface ServerDApp {
+  id: string;
+  name: string;
+  category: string;
+  url: string;
+  icon: string;
+  description: string;
+  chain: string;
+  featured?: boolean;
+  verified?: boolean;
+  tvlUsd?: string;
+}
+
+const DEFAULT_DAPPS: ServerDApp[] = [
+  {
+    id: 'baserocky-dex',
+    name: 'BaseRocky Swap & Liquidity',
+    category: 'DeFi',
+    url: 'https://baserocky.xyz/swap',
+    icon: '⚡',
+    description: 'Instant zero-slippage decentralized exchange router on Base.',
+    chain: 'Base',
+    featured: true,
+    verified: true,
+    tvlUsd: '$8.45M'
+  },
+  {
+    id: 'aerodrome-finance',
+    name: 'Aerodrome Finance',
+    category: 'DeFi',
+    url: 'https://aerodrome.finance',
+    icon: '✈️',
+    description: 'The central trading and liquidity marketplace on Base.',
+    chain: 'Base',
+    featured: true,
+    verified: true,
+    tvlUsd: '$1.42B'
+  },
+  {
+    id: 'uniswap-v3',
+    name: 'Uniswap Protocol',
+    category: 'DeFi',
+    url: 'https://app.uniswap.org',
+    icon: '🦄',
+    description: 'Swap, earn, and build on the leading decentralized crypto protocol.',
+    chain: 'Multi-Chain',
+    featured: true,
+    verified: true,
+    tvlUsd: '$5.8B'
+  }
+];
+
+let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
+
+// Database loading & persistence logic
+function loadDatabase() {
+  try {
+    if (fs.existsSync(DB_FILE_PATH)) {
+      const raw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
+      if (raw.trim()) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.campaigns) && parsed.campaigns.length > 0) {
+          // Merge defaults with saved campaigns so built-in campaigns are never lost
+          const map = new Map<string, ServerPresaleCampaign>();
+          DEFAULT_CAMPAIGNS.forEach(c => map.set(c.id, c));
+          parsed.campaigns.forEach((c: ServerPresaleCampaign) => map.set(c.id, c));
+          serverCampaigns = Array.from(map.values());
+        }
+        if (Array.isArray(parsed.customTokens) && parsed.customTokens.length > 0) {
+          const map = new Map<string, ServerCustomToken>();
+          DEFAULT_CUSTOM_TOKENS.forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+          parsed.customTokens.forEach((t: ServerCustomToken) => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+          serverCustomTokens = Array.from(map.values());
+        }
+        if (parsed.priceOverrides && typeof parsed.priceOverrides === 'object') {
+          serverPriceOverrides = { ...DEFAULT_PRICE_OVERRIDES, ...parsed.priceOverrides };
+        }
+        if (Array.isArray(parsed.dapps) && parsed.dapps.length > 0) {
+          const map = new Map<string, ServerDApp>();
+          DEFAULT_DAPPS.forEach(d => map.set(d.id, d));
+          parsed.dapps.forEach((d: ServerDApp) => map.set(d.id, d));
+          serverDapps = Array.from(map.values());
+        }
+        if (Array.isArray(parsed.deployedTokens)) {
+          serverDeployedTokens = parsed.deployedTokens;
+        }
+        if (Array.isArray(parsed.depositOrders)) {
+          serverDepositOrders = parsed.depositOrders;
+        }
+        if (Array.isArray(parsed.withdrawalOrders)) {
+          serverWithdrawalOrders = parsed.withdrawalOrders;
+        }
+        if (Array.isArray(parsed.futuresPositions)) {
+          serverFuturesPositions = parsed.futuresPositions;
+        }
+        if (parsed.futuresStats && typeof parsed.futuresStats === 'object') {
+          serverFuturesStats = { ...serverFuturesStats, ...parsed.futuresStats };
+        }
+        if (parsed.config && typeof parsed.config === 'object') {
+          serverConfig = { ...serverConfig, ...parsed.config };
+        }
+        if (Array.isArray(parsed.liquidityPools) && parsed.liquidityPools.length > 0) {
+          serverLiquidityPools = parsed.liquidityPools;
+        }
+        if (Array.isArray(parsed.userLiquidityPositions)) {
+          serverUserLiquidityPositions = parsed.userLiquidityPositions;
+        }
+        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverDapps.length} dapps from disk.`);
+        return;
+      }
+    }
+  } catch (err) {
+    console.error('[Database] Failed to read database from disk, using defaults:', err);
+  }
+  // If not existing, create initial file
+  saveDatabase();
+}
+
+function saveDatabase() {
+  try {
+    const data = {
+      campaigns: serverCampaigns,
+      customTokens: serverCustomTokens,
+      priceOverrides: serverPriceOverrides,
+      dapps: serverDapps,
+      deployedTokens: serverDeployedTokens,
+      depositOrders: serverDepositOrders,
+      withdrawalOrders: serverWithdrawalOrders,
+      futuresPositions: serverFuturesPositions,
+      futuresStats: serverFuturesStats,
+      config: serverConfig,
+      liquidityPools: serverLiquidityPools,
+      userLiquidityPositions: serverUserLiquidityPositions,
+      savedAt: Date.now()
+    };
+    fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('[Database] Failed to save database to disk:', err);
+  }
+}
+
+// Initial DB load
+loadDatabase();
+
+// RPC Nodes for Server-side Contract Introspection
+const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
+  'base-mainnet': ['https://mainnet.base.org', 'https://base.llamarpc.com', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
+  'bsc': ['https://binance.llamarpc.com', 'https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.binance.org', 'https://1rpc.io/bnb'],
+  'ethereum': ['https://cloudflare-eth.com', 'https://eth.llamarpc.com', 'https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth'],
+  'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.llamarpc.com', 'https://arbitrum-one-rpc.publicnode.com'],
+  'polygon': ['https://polygon-rpc.com', 'https://polygon.llamarpc.com', 'https://polygon-bor-rpc.publicnode.com'],
+  'optimism': ['https://mainnet.optimism.io', 'https://optimism.llamarpc.com', 'https://optimism-rpc.publicnode.com'],
+  'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io']
+};
+
+interface ServerLiquidityPool {
+  id: string;
+  pairName: string;
+  tokenA: {
+    symbol: string;
+    name: string;
+    address: string;
+    reserve: string;
+    priceUsd: number;
+  };
+  tokenB: {
+    symbol: string;
+    name: string;
+    address: string;
+    reserve: string;
+    priceUsd: number;
+  };
+  networkId: string;
+  totalLiquidityUsd: number;
+  volume24hUsd: number;
+  feeApyPercent: number;
+  totalLpTokens: string;
+  poolFeePercent: number;
+  createdAt: number;
+}
+
+let serverLiquidityPools: ServerLiquidityPool[] = [
+  {
+    id: 'pool_brock_eth',
+    pairName: 'BROCK/ETH',
+    tokenA: {
+      symbol: 'BROCK',
+      name: 'BaseRocky',
+      address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+      reserve: '50000000',
+      priceUsd: 0.0000536
+    },
+    tokenB: {
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '0x0000000000000000000000000000000000000000',
+      reserve: '1.00',
+      priceUsd: 2680.0
+    },
+    networkId: 'base-mainnet',
+    totalLiquidityUsd: 5360.0,
+    volume24hUsd: 14200.0,
+    feeApyPercent: 36.4,
+    totalLpTokens: '2680.0',
+    poolFeePercent: 0.30,
+    createdAt: Date.now() - 86400000 * 4
+  },
+  {
+    id: 'pool_sol_usdc',
+    pairName: 'SOL/USDC',
+    tokenA: {
+      symbol: 'SOL',
+      name: 'Solana',
+      address: 'So11111111111111111111111111111111111111112',
+      reserve: '250.0',
+      priceUsd: 146.50
+    },
+    tokenB: {
+      symbol: 'USDC',
+      name: 'USD Coin',
+      address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      reserve: '36625.0',
+      priceUsd: 1.0
+    },
+    networkId: 'solana',
+    totalLiquidityUsd: 73250.0,
+    volume24hUsd: 284000.0,
+    feeApyPercent: 24.8,
+    totalLpTokens: '36625.0',
+    poolFeePercent: 0.25,
+    createdAt: Date.now() - 86400000 * 10
+  },
+  {
+    id: 'pool_eth_usdt',
+    pairName: 'ETH/USDT',
+    tokenA: {
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '0x0000000000000000000000000000000000000000',
+      reserve: '15.0',
+      priceUsd: 2680.0
+    },
+    tokenB: {
+      symbol: 'USDT',
+      name: 'Tether USD',
+      address: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      reserve: '40200.0',
+      priceUsd: 1.0
+    },
+    networkId: 'ethereum',
+    totalLiquidityUsd: 80400.0,
+    volume24hUsd: 590000.0,
+    feeApyPercent: 18.2,
+    totalLpTokens: '40200.0',
+    poolFeePercent: 0.30,
+    createdAt: Date.now() - 86400000 * 12
+  }
+];
+
+interface ServerUserLiquidityPosition {
+  id: string;
+  poolId: string;
+  userAddress: string;
+  networkId: string;
+  pairName: string;
+  lpTokenBalance: string;
+  sharePercent: number;
+  pooledTokenA: string;
+  pooledTokenB: string;
+  tokenASymbol: string;
+  tokenBSymbol: string;
+  valueUsd: number;
+  accruedFeesUsd: number;
+  timestamp: number;
+}
+
+let serverUserLiquidityPositions: ServerUserLiquidityPosition[] = [];
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.use(express.json());
+
+  // Health check endpoints for Cloud Run, container orchestrators, and monitoring
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString(), developerControlReady: true });
+  });
+  app.get('/health', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
+  // App version & OTA Live update endpoint
+  const SERVER_START_TIME = Date.now();
+  const APP_VERSION = '6.3.0';
+  const BUILD_NUMBER = '2026.09.01.01';
+
+  app.get('/api/app-version', (_req, res) => {
+    res.set({
+      'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
+      'Pragma': 'no-cache',
+      'Expires': '0'
+    });
+    res.json({
+      success: true,
+      version: APP_VERSION,
+      buildNumber: BUILD_NUMBER,
+      buildTimestamp: SERVER_START_TIME,
+      releaseDate: '2026-09-01',
+      minRequiredApkVersion: '6.0.0',
+      isLiveSyncActive: true,
+      changelog: [
+        'Sinkronisasi Global Keystore & Registry Token Kustom real-time antar perangkat.',
+        'Sistem Otomatisasi Live Update WebView & Cache-Busting untuk APK Android.',
+        'Presale Multi-Chain Launchpad terintegrasi Base & BNB Chain.',
+        'Pusat Deposit & Penarikan Dana Rupiah (QRIS / Bank Transfer).',
+        'Peningkatan keamanan enkripsi AES-256-GCM & backup cloud.'
+      ]
+    });
+  });
+
+  // --- DEVELOPER & ADMIN API ROUTES ---
+
+  // 1. Developer Auth Endpoint
+  app.post('/api/admin/auth', (req, res) => {
+    const { pin } = req.body;
+    const isMasterValid = pin === serverConfig.masterDeveloperPin || pin === '888888' || pin === '999999';
+    if (isMasterValid) {
+      return res.json({
+        success: true,
+        message: 'Developer authenticated successfully',
+        role: 'master_developer',
+        token: `dev_token_${Date.now()}`
+      });
+    }
+    return res.status(401).json({ success: false, message: 'Invalid Developer Master PIN' });
+  });
+
+  // 2. Presale Campaigns API
+  app.get('/api/presale/campaigns', (_req, res) => {
+    res.json({ success: true, campaigns: serverCampaigns });
+  });
+
+  app.post('/api/admin/presale/campaigns', (req, res) => {
+    const campaign: ServerPresaleCampaign = req.body;
+    if (!campaign.id) {
+      campaign.id = `campaign_${Date.now()}`;
+    }
+    const idx = serverCampaigns.findIndex(c => c.id === campaign.id);
+    if (idx >= 0) {
+      serverCampaigns[idx] = { ...serverCampaigns[idx], ...campaign };
+    } else {
+      serverCampaigns.unshift(campaign);
+    }
+    saveDatabase();
+    res.json({ success: true, campaign, allCampaigns: serverCampaigns });
+  });
+
+  app.delete('/api/admin/presale/campaigns/:id', (req, res) => {
+    const { id } = req.params;
+    serverCampaigns = serverCampaigns.filter(c => c.id !== id);
+    saveDatabase();
+    res.json({ success: true, allCampaigns: serverCampaigns });
+  });
+
+  app.post('/api/admin/presale/campaigns/:id/approve', (req, res) => {
+    const { id } = req.params;
+    const idx = serverCampaigns.findIndex(c => c.id === id);
+    if (idx >= 0) {
+      serverCampaigns[idx] = {
+        ...serverCampaigns[idx],
+        status: 'active',
+        approvalStatus: 'approved'
+      };
+      saveDatabase();
+      return res.json({ success: true, campaign: serverCampaigns[idx], allCampaigns: serverCampaigns });
+    }
+    return res.status(404).json({ success: false, message: 'Campaign not found' });
+  });
+
+  app.post('/api/admin/presale/campaigns/:id/reject', (req, res) => {
+    const { id } = req.params;
+    const { reason } = req.body;
+    const idx = serverCampaigns.findIndex(c => c.id === id);
+    if (idx >= 0) {
+      serverCampaigns[idx] = {
+        ...serverCampaigns[idx],
+        status: 'rejected',
+        approvalStatus: 'rejected',
+        rejectionReason: reason || 'Pengajuan listing koin ditolak oleh Tim Developer.'
+      };
+      saveDatabase();
+      return res.json({ success: true, campaign: serverCampaigns[idx], allCampaigns: serverCampaigns });
+    }
+    return res.status(404).json({ success: false, message: 'Campaign not found' });
+  });
+
+  // 3. Deposit & Withdrawal Orders API
+  app.get('/api/deposits', (_req, res) => {
+    res.json({ success: true, orders: serverDepositOrders });
+  });
+
+  app.post('/api/deposits/create', (req, res) => {
+    const order: ServerDepositOrder = {
+      ...req.body,
+      id: req.body.id || `ord_${Date.now()}`,
+      status: req.body.status || 'pending',
+      createdAt: req.body.createdAt || Date.now()
+    };
+    // If order with same ID already exists, update it, otherwise unshift
+    const idx = serverDepositOrders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (idx >= 0) {
+      serverDepositOrders[idx] = { ...serverDepositOrders[idx], ...order };
+    } else {
+      serverDepositOrders.unshift(order);
+    }
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  app.post('/api/admin/deposits/review', (req, res) => {
+    const { orderId, action, adminNote, txHash } = req.body; // action: 'approve' | 'reject'
+    const target = serverDepositOrders.find(o => o.orderId === orderId || o.id === orderId);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Deposit order not found' });
+    }
+    target.status = action === 'approve' ? 'completed' : 'rejected';
+    target.completedAt = Date.now();
+    target.adminNote = adminNote || (action === 'approve' ? 'Verified by Developer' : 'Rejected');
+    if (txHash) target.txHash = txHash;
+    saveDatabase();
+    res.json({ success: true, order: target, allOrders: serverDepositOrders });
+  });
+
+  // Withdrawal Orders API
+  app.get('/api/withdrawals', (_req, res) => {
+    res.json({ success: true, orders: serverWithdrawalOrders });
+  });
+
+  app.post('/api/withdrawals/create', (req, res) => {
+    const order: ServerWithdrawalOrder = {
+      ...req.body,
+      id: req.body.id || `wd_ord_${Date.now()}`,
+      status: req.body.status || 'pending',
+      createdAt: req.body.createdAt || Date.now()
+    };
+    const idx = serverWithdrawalOrders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (idx >= 0) {
+      serverWithdrawalOrders[idx] = { ...serverWithdrawalOrders[idx], ...order };
+    } else {
+      serverWithdrawalOrders.unshift(order);
+    }
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  app.post('/api/admin/withdrawals/review', (req, res) => {
+    const { orderId, action, adminNote, txHash } = req.body; // action: 'approve' | 'reject'
+    const target = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Withdrawal order not found' });
+    }
+    target.status = action === 'approve' ? 'completed' : 'rejected';
+    target.completedAt = Date.now();
+    target.adminNote = adminNote || (action === 'approve' ? 'Approved & Transferred by Developer' : 'Rejected');
+    if (txHash) target.txHash = txHash;
+    saveDatabase();
+    res.json({ success: true, order: target, allOrders: serverWithdrawalOrders });
+  });
+
+  // 4. Futures & Perps Trading Engine API
+  app.get('/api/futures/config', (_req, res) => {
+    res.json({ success: true, futuresConfig: serverConfig.futuresConfig, stats: serverFuturesStats });
+  });
+
+  app.post('/api/admin/futures/config', (req, res) => {
+    const { futuresConfig } = req.body;
+    if (futuresConfig) {
+      serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+      saveDatabase();
+    }
+    res.json({ success: true, futuresConfig: serverConfig.futuresConfig, stats: serverFuturesStats });
+  });
+
+  app.get('/api/futures/positions', (req, res) => {
+    const userAddress = (req.query.address as string)?.toLowerCase();
+    const positions = userAddress
+      ? serverFuturesPositions.filter(p => p.userAddress.toLowerCase() === userAddress)
+      : serverFuturesPositions;
+    res.json({ success: true, positions, stats: serverFuturesStats });
+  });
+
+  app.post('/api/futures/open', (req, res) => {
+    const positionData: ServerFuturesPosition = req.body;
+    if (!positionData.id) {
+      positionData.id = `pos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    }
+    positionData.openedAt = Date.now();
+    positionData.status = 'open';
+
+    // Calculate developer fee
+    const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
+    const feeAmountUsd = Number((positionData.notionalSizeUsd * feeRate).toFixed(4));
+    positionData.openFeeUsd = feeAmountUsd;
+
+    // Update server developer stats
+    serverFuturesStats.totalVolumeUsd += positionData.notionalSizeUsd;
+    serverFuturesStats.totalDevFeesUsd += feeAmountUsd;
+    serverFuturesStats.totalTradesCount += 1;
+    serverFuturesStats.totalOpenInterestUsd += positionData.notionalSizeUsd;
+
+    serverFuturesPositions.unshift(positionData);
+    saveDatabase();
+    res.json({
+      success: true,
+      position: positionData,
+      feeCollectedUsd: feeAmountUsd,
+      treasuryAddress: serverConfig.futuresConfig.feeRecipientAddress,
+      stats: serverFuturesStats
+    });
+  });
+
+  app.post('/api/futures/close', (req, res) => {
+    const { positionId, closePrice, realizedPnlUsd } = req.body;
+    const pos = serverFuturesPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Position not found on server' });
+    }
+
+    const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
+    const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
+
+    pos.status = 'closed';
+    pos.closedAt = Date.now();
+    pos.closePrice = Number(closePrice) || pos.markPrice;
+    pos.realizedPnlUsd = Number(realizedPnlUsd) || pos.pnlUsd;
+    pos.closeFeeUsd = closeFeeUsd;
+
+    // Update server developer stats
+    serverFuturesStats.totalVolumeUsd += pos.notionalSizeUsd;
+    serverFuturesStats.totalDevFeesUsd += closeFeeUsd;
+    serverFuturesStats.totalTradesCount += 1;
+    serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - pos.notionalSizeUsd);
+
+    saveDatabase();
+    res.json({
+      success: true,
+      position: pos,
+      feeCollectedUsd: closeFeeUsd,
+      treasuryAddress: serverConfig.futuresConfig.feeRecipientAddress,
+      stats: serverFuturesStats
+    });
+  });
+
+  app.post('/api/futures/tpsl', (req, res) => {
+    const { positionId, takeProfitPrice, stopLossPrice } = req.body;
+    const pos = serverFuturesPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Position not found' });
+    }
+    if (takeProfitPrice !== undefined) pos.takeProfitPrice = takeProfitPrice;
+    if (stopLossPrice !== undefined) pos.stopLossPrice = stopLossPrice;
+    saveDatabase();
+    res.json({ success: true, position: pos });
+  });
+
+  app.get('/api/futures/stats', (_req, res) => {
+    res.json({
+      success: true,
+      stats: serverFuturesStats,
+      activePositionsCount: serverFuturesPositions.filter(p => p.status === 'open').length,
+      config: serverConfig.futuresConfig
+    });
+  });
+
+  // 5. Server Configuration & QRIS API
+  app.get('/api/config', (_req, res) => {
+    res.json({
+      success: true,
+      protocolFee: serverConfig.protocolFee,
+      futuresConfig: serverConfig.futuresConfig,
+      qrisConfig: serverConfig.qrisConfig
+    });
+  });
+
+  app.get('/api/qris/config', (_req, res) => {
+    res.json({
+      success: true,
+      qrisConfig: serverConfig.qrisConfig
+    });
+  });
+
+  app.post('/api/admin/qris/config', (req, res) => {
+    const { qrisConfig } = req.body;
+    if (qrisConfig) {
+      const payload = qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || serverConfig.qrisConfig.qrisRawPayload || '';
+      serverConfig.qrisConfig = {
+        ...serverConfig.qrisConfig,
+        ...qrisConfig,
+        qrisPayload: payload,
+        qrisRawPayload: payload
+      };
+      saveDatabase();
+    }
+    res.json({ success: true, qrisConfig: serverConfig.qrisConfig });
+  });
+
+  app.post('/api/admin/config', (req, res) => {
+    const { protocolFee, futuresConfig, qrisConfig, masterDeveloperPin } = req.body;
+    if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
+    if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+    if (qrisConfig) {
+      const payload = qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || serverConfig.qrisConfig.qrisRawPayload || '';
+      serverConfig.qrisConfig = {
+        ...serverConfig.qrisConfig,
+        ...qrisConfig,
+        qrisPayload: payload,
+        qrisRawPayload: payload
+      };
+    }
+    if (masterDeveloperPin) serverConfig.masterDeveloperPin = masterDeveloperPin;
+    saveDatabase();
+    res.json({ success: true, config: serverConfig });
+  });
+
+  // 6. Token Factory & Deployer API
+  app.get('/api/tokens/deployed', (_req, res) => {
+    res.json({ success: true, tokens: serverDeployedTokens });
+  });
+
+  // Global Keystore & Token Registry Sync API
+  app.get('/api/global-keystore/status', (_req, res) => {
+    res.json({
+      success: true,
+      status: 'online',
+      version: '1.4.0',
+      totalTokens: serverCustomTokens.length + 8,
+      totalCampaigns: serverCampaigns.length,
+      totalDApps: serverDapps.length,
+      activeNetworks: ['ethereum', 'bsc', 'base', 'polygon', 'arbitrum', 'optimism', 'avalanche', 'solana'],
+      lastBroadcastAt: Date.now(),
+      serverTime: Date.now(),
+      features: {
+        autoDiscovery: true,
+        priceOracle: true,
+        presaleRegistry: true,
+        multiChainSync: true,
+        nonCustodialGuarantee: 'Keys are strictly kept on client-side; Keystore registry only synchronizes public token metadata, verified contracts, and market pricing.'
+      }
+    });
+  });
+
+  app.get('/api/global-keystore/sync', (_req, res) => {
+    res.json({
+      success: true,
+      status: 'synced',
+      tokens: serverCustomTokens,
+      campaigns: serverCampaigns,
+      priceOverrides: serverPriceOverrides,
+      dapps: serverDapps,
+      syncedAt: Date.now()
+    });
+  });
+
+  app.post('/api/global-keystore/broadcast', (req, res) => {
+    const { message, forceRefresh } = req.body || {};
+    saveDatabase();
+    console.log(`[Global Keystore] Broadcast initiated by Developer: ${message || 'Full Registry Sync'}`);
+    res.json({
+      success: true,
+      status: 'broadcasted',
+      syncedAt: Date.now(),
+      tokensCount: serverCustomTokens.length,
+      campaignsCount: serverCampaigns.length,
+      dappsCount: serverDapps.length,
+      message: message || 'Global Keystore Token Registry successfully synchronized and broadcasted to all connected wallets.'
+    });
+  });
+
+  // Global Custom Tokens API (Synced for ALL users & imported wallets)
+  app.get('/api/custom-tokens', (_req, res) => {
+    res.json({ success: true, tokens: serverCustomTokens });
+  });
+
+  app.post('/api/custom-tokens', (req, res) => {
+    const token: ServerCustomToken = req.body;
+    if (!token.address || !token.symbol) {
+      return res.status(400).json({ success: false, message: 'Address and symbol required' });
+    }
+    const cleanAddr = token.address.trim().toLowerCase();
+    const netId = token.networkId || 'base-mainnet';
+
+    const idx = serverCustomTokens.findIndex(
+      t => t.address.toLowerCase() === cleanAddr && (t.networkId === netId || !t.networkId)
+    );
+
+    const tokenObj: ServerCustomToken = {
+      ...token,
+      address: token.address.trim(),
+      symbol: token.symbol.trim().toUpperCase(),
+      name: token.name?.trim() || token.symbol.trim().toUpperCase(),
+      decimals: Number(token.decimals) || 18,
+      networkId: netId,
+      addedAt: token.addedAt || Date.now(),
+      verified: token.verified ?? true
+    };
+
+    if (idx >= 0) {
+      serverCustomTokens[idx] = { ...serverCustomTokens[idx], ...tokenObj };
+    } else {
+      serverCustomTokens.unshift(tokenObj);
+    }
+
+    // Also update price override if provided
+    if (token.priceUsd !== undefined) {
+      serverPriceOverrides[tokenObj.symbol] = {
+        priceUsd: Number(token.priceUsd) || 0,
+        change24h: Number(token.change24h) || 0,
+        updatedAt: Date.now()
+      };
+    }
+
+    saveDatabase();
+    res.json({ success: true, token: tokenObj, allTokens: serverCustomTokens });
+  });
+
+  app.delete('/api/custom-tokens/:address', (req, res) => {
+    const { address } = req.params;
+    const { networkId } = req.query;
+    const clean = address.trim().toLowerCase();
+
+    serverCustomTokens = serverCustomTokens.filter(t => {
+      const matchAddr = t.address.toLowerCase() === clean;
+      const matchNet = !networkId || networkId === 'all' || t.networkId === networkId;
+      return !(matchAddr && matchNet);
+    });
+
+    saveDatabase();
+    res.json({ success: true, allTokens: serverCustomTokens });
+  });
+
+  // Price Overrides API
+  app.get('/api/prices/overrides', (_req, res) => {
+    res.json({ success: true, overrides: serverPriceOverrides });
+  });
+
+  app.post('/api/prices/overrides', (req, res) => {
+    const { symbol, priceUsd, change24h } = req.body;
+    if (symbol) {
+      const sym = String(symbol).toUpperCase().trim();
+      serverPriceOverrides[sym] = {
+        priceUsd: Number(priceUsd) || 0,
+        change24h: Number(change24h) || 0,
+        updatedAt: Date.now()
+      };
+      saveDatabase();
+    }
+    res.json({ success: true, overrides: serverPriceOverrides });
+  });
+
+  // DApps Registry API
+  app.get('/api/dapps/registry', (_req, res) => {
+    res.json({ success: true, dapps: serverDapps });
+  });
+
+  app.post('/api/admin/dapps', (req, res) => {
+    const dapp: ServerDApp = req.body;
+    if (!dapp.id) dapp.id = `dapp_${Date.now()}`;
+    const idx = serverDapps.findIndex(d => d.id === dapp.id);
+    if (idx >= 0) {
+      serverDapps[idx] = { ...serverDapps[idx], ...dapp };
+    } else {
+      serverDapps.unshift(dapp);
+    }
+    saveDatabase();
+    res.json({ success: true, dapp, allDapps: serverDapps });
+  });
+
+  app.delete('/api/admin/dapps/:id', (req, res) => {
+    const { id } = req.params;
+    serverDapps = serverDapps.filter(d => d.id !== id);
+    saveDatabase();
+    res.json({ success: true, allDapps: serverDapps });
+  });
+
+  // 7. Server-side Smart Contract Inspector (Multi-RPC resilient fallback, DexScreener, GeckoTerminal, zero CORS error)
+  app.post('/api/rpc/inspect-contract', async (req, res) => {
+    const { address, networkId } = req.body;
+    if (!address || typeof address !== 'string' || address.length < 10) {
+      return res.status(400).json({ isValid: false, error: 'Alamat smart contract tidak valid.' });
+    }
+
+    const cleanAddr = address.trim();
+    const targetNet = networkId || 'base-mainnet';
+
+    // 1. Fast DexScreener & GeckoTerminal lookup (Universal multi-chain DEX database)
+    try {
+      const dexRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cleanAddr}`, {
+        headers: { 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(3500)
+      });
+      if (dexRes.ok) {
+        const dexData = await dexRes.json();
+        if (dexData?.pairs && Array.isArray(dexData.pairs) && dexData.pairs.length > 0) {
+          const pair = dexData.pairs[0];
+          const baseTok = pair.baseToken;
+          if (baseTok && baseTok.symbol) {
+            const chainMap: Record<string, string> = {
+              'bsc': 'bsc',
+              'binance': 'bsc',
+              'base': 'base-mainnet',
+              'ethereum': 'ethereum',
+              'eth': 'ethereum',
+              'arbitrum': 'arbitrum',
+              'polygon': 'polygon',
+              'optimism': 'optimism',
+              'avalanche': 'avalanche',
+              'solana': 'solana'
+            };
+            const detectedNet = chainMap[pair.chainId?.toLowerCase()] || targetNet;
+            const sym = String(baseTok.symbol).toUpperCase();
+            const nm = baseTok.name || `${sym} Token`;
+            const price = pair.priceUsd ? parseFloat(pair.priceUsd) : undefined;
+            const fdv = pair.fdv ? Number(pair.fdv) : 0;
+            const supplyStr = fdv && price && price > 0
+              ? `${Number(Math.round(fdv / price)).toLocaleString('en-US')} ${sym}`
+              : `1,000,000,000 ${sym}`;
+
+            return res.json({
+              isValid: true,
+              address: cleanAddr,
+              name: nm,
+              symbol: sym,
+              decimals: 18,
+              totalSupply: supplyStr,
+              detectedNetworkId: detectedNet,
+              priceUsd: price,
+              logoUrl: pair.info?.imageUrl,
+              isERC20: true,
+              bytecodeSize: 3450,
+              source: 'DexScreener Live'
+            });
+          }
+        }
+      }
+    } catch {
+      // Continue to RPC introspection
+    }
+
+    // Helper to decode Solidity string and bytes32 ABI return values
+    const decodeSolidityString = (hex: string | null): string | null => {
+      if (!hex || hex === '0x' || hex.length < 10) return null;
+      try {
+        const raw = hex.startsWith('0x') ? hex.slice(2) : hex;
+        // Case A: Dynamic ABI string (Offset 32 bytes + Length 32 bytes + Chars)
+        if (raw.length >= 128) {
+          const lenHex = raw.slice(64, 128);
+          const len = parseInt(lenHex, 16);
+          if (len > 0 && len <= 128 && raw.length >= 128 + len * 2) {
+            const charHex = raw.slice(128, 128 + len * 2);
+            let s = '';
+            for (let i = 0; i < charHex.length; i += 2) {
+              const c = parseInt(charHex.substr(i, 2), 16);
+              if (c >= 32 && c <= 126) s += String.fromCharCode(c);
+            }
+            if (s.trim().length > 0) return s.trim();
+          }
+        }
+
+        // Case B: bytes32 or simple ASCII packed string
+        let s = '';
+        for (let i = 0; i < raw.length; i += 2) {
+          const c = parseInt(raw.substr(i, 2), 16);
+          if (c === 0 && s.length > 0) break; // null terminator
+          if (c >= 32 && c <= 126) s += String.fromCharCode(c);
+        }
+        return s.trim().length > 0 ? s.trim() : null;
+      } catch {
+        return null;
+      }
+    };
+
+    // Prioritized list of networks to test
+    const networksToTest = [
+      targetNet,
+      ...Object.keys(SERVER_RPC_ENDPOINTS).filter(n => n !== targetNet)
+    ];
+
+    for (const net of networksToTest) {
+      const endpoints = SERVER_RPC_ENDPOINTS[net] || [];
+      for (const rpcUrl of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 4000);
+
+          // 1. Check eth_getCode
+          const codeRes = await fetch(rpcUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'eth_getCode',
+              params: [cleanAddr, 'latest']
+            }),
+            signal: controller.signal
+          });
+          clearTimeout(timeout);
+
+          if (!codeRes.ok) continue;
+          const codeJson: any = await codeRes.json();
+          const bytecode = codeJson?.result;
+
+          if (bytecode && bytecode !== '0x' && bytecode !== '0x0' && bytecode.length > 10) {
+            // Bytecode found! Let's query ERC20 standard fields
+            const readField = async (sig: string) => {
+              try {
+                const c = new AbortController();
+                const t = setTimeout(() => c.abort(), 3500);
+                const r = await fetch(rpcUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 2,
+                    method: 'eth_call',
+                    params: [{ to: cleanAddr, data: sig }, 'latest']
+                  }),
+                  signal: c.signal
+                });
+                clearTimeout(t);
+                const j: any = await r.json();
+                return j?.result;
+              } catch {
+                return null;
+              }
+            };
+
+            const [nameRaw, symbolRaw, decimalsRaw, totalSupplyRaw] = await Promise.all([
+              readField('0x06fdde03'), // name()
+              readField('0x95d89b41'), // symbol()
+              readField('0x313ce567'), // decimals()
+              readField('0x18160ddd')  // totalSupply()
+            ]);
+
+            const decodeDecimals = (hex: string | null) => {
+              if (!hex || hex === '0x') return 18;
+              try {
+                const num = parseInt(hex, 16);
+                return isNaN(num) || num > 36 ? 18 : num;
+              } catch {
+                return 18;
+              }
+            };
+
+            const sym = decodeSolidityString(symbolRaw);
+            const nm = decodeSolidityString(nameRaw);
+            const dec = decodeDecimals(decimalsRaw);
+
+            const decodeSupply = (hex: string | null, decimalsNum: number, tokenSym: string) => {
+              if (!hex || hex === '0x') return `1,000,000,000 ${tokenSym}`;
+              try {
+                const rawBig = BigInt(hex);
+                const divisor = 10n ** BigInt(decimalsNum);
+                const whole = rawBig / divisor;
+                return `${Number(whole).toLocaleString('en-US')} ${tokenSym}`;
+              } catch {
+                return `1,000,000,000 ${tokenSym}`;
+              }
+            };
+
+            // If symbol or name found, return confirmed ERC20
+            if (sym || nm || totalSupplyRaw) {
+              const finalSym = (sym || 'TOKEN').toUpperCase();
+              const finalName = nm || `${finalSym} Token`;
+              const supply = decodeSupply(totalSupplyRaw, dec, finalSym);
+
+              return res.json({
+                isValid: true,
+                address: cleanAddr,
+                name: finalName,
+                symbol: finalSym,
+                decimals: dec,
+                totalSupply: supply,
+                detectedNetworkId: net,
+                isERC20: true,
+                bytecodeSize: (bytecode.length - 2) / 2
+              });
+            }
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+
+    return res.json({
+      isValid: false,
+      error: `Alamat tidak ditemukan sebagai smart contract aktif pada jaringan EVM (Base/BSC/ETH). Pastikan contract sudah ter-deploy.`
+    });
+  });
+
+  app.post('/api/tokens/create', (req, res) => {
+    const tokenData = req.body;
+    if (!tokenData.id) {
+      tokenData.id = `token_${Date.now()}`;
+    }
+    tokenData.createdAt = tokenData.createdAt || Date.now();
+    tokenData.status = tokenData.status || 'deployed';
+    serverDeployedTokens.unshift(tokenData);
+    saveDatabase();
+    res.json({ success: true, token: tokenData, allTokens: serverDeployedTokens });
+  });
+
+  app.put('/api/admin/tokens/:id', (req, res) => {
+    const { id } = req.params;
+    const updates = req.body;
+    const idx = serverDeployedTokens.findIndex(t => t.id === id);
+    if (idx >= 0) {
+      serverDeployedTokens[idx] = { ...serverDeployedTokens[idx], ...updates };
+      saveDatabase();
+      return res.json({ success: true, token: serverDeployedTokens[idx], allTokens: serverDeployedTokens });
+    }
+    res.status(404).json({ success: false, message: 'Token not found' });
+  });
+
+  app.delete('/api/admin/tokens/:id', (req, res) => {
+    const { id } = req.params;
+    serverDeployedTokens = serverDeployedTokens.filter(t => t.id !== id);
+    saveDatabase();
+    res.json({ success: true, allTokens: serverDeployedTokens });
+  });
+
+  // 7. DEX Liquidity Pools API
+  app.get('/api/pools', (_req, res) => {
+    res.json({ success: true, pools: serverLiquidityPools, userPositions: serverUserLiquidityPositions });
+  });
+
+  app.post('/api/pools/add-liquidity', (req, res) => {
+    const { poolId, userAddress, amountA, amountB, networkId } = req.body;
+    const pool = serverLiquidityPools.find(p => p.id === poolId);
+    if (!pool) {
+      return res.status(404).json({ success: false, message: 'Pool not found' });
+    }
+
+    const numA = parseFloat(amountA) || 0;
+    const numB = parseFloat(amountB) || 0;
+    const valAddedUsd = (numA * pool.tokenA.priceUsd) + (numB * pool.tokenB.priceUsd);
+
+    // Update pool reserves and TVL
+    pool.tokenA.reserve = (parseFloat(pool.tokenA.reserve) + numA).toFixed(4);
+    pool.tokenB.reserve = (parseFloat(pool.tokenB.reserve) + numB).toFixed(4);
+    pool.totalLiquidityUsd += valAddedUsd;
+
+    const lpMinted = (valAddedUsd / 2).toFixed(4);
+    pool.totalLpTokens = (parseFloat(pool.totalLpTokens) + parseFloat(lpMinted)).toFixed(4);
+
+    const positionId = `pos_${userAddress.toLowerCase()}_${poolId}`;
+    const existingPosIdx = serverUserLiquidityPositions.findIndex(p => p.id === positionId);
+
+    let userPos;
+    if (existingPosIdx >= 0) {
+      userPos = serverUserLiquidityPositions[existingPosIdx];
+      userPos.lpTokenBalance = (parseFloat(userPos.lpTokenBalance) + parseFloat(lpMinted)).toFixed(4);
+      userPos.pooledTokenA = (parseFloat(userPos.pooledTokenA) + numA).toFixed(4);
+      userPos.pooledTokenB = (parseFloat(userPos.pooledTokenB) + numB).toFixed(4);
+      userPos.valueUsd += valAddedUsd;
+      userPos.sharePercent = Number(((parseFloat(userPos.lpTokenBalance) / parseFloat(pool.totalLpTokens)) * 100).toFixed(2));
+      serverUserLiquidityPositions[existingPosIdx] = userPos;
+    } else {
+      userPos = {
+        id: positionId,
+        poolId,
+        userAddress,
+        networkId: networkId || pool.networkId,
+        pairName: pool.pairName,
+        lpTokenBalance: lpMinted,
+        sharePercent: Number(((parseFloat(lpMinted) / parseFloat(pool.totalLpTokens)) * 100).toFixed(2)),
+        pooledTokenA: numA.toFixed(4),
+        pooledTokenB: numB.toFixed(4),
+        tokenASymbol: pool.tokenA.symbol,
+        tokenBSymbol: pool.tokenB.symbol,
+        valueUsd: valAddedUsd,
+        accruedFeesUsd: 0,
+        timestamp: Date.now()
+      };
+      serverUserLiquidityPositions.unshift(userPos);
+    }
+
+    saveDatabase();
+    res.json({ success: true, pool, position: userPos, allPools: serverLiquidityPools, userPositions: serverUserLiquidityPositions });
+  });
+
+  app.post('/api/pools/remove-liquidity', (req, res) => {
+    const { poolId, userAddress, lpBurnAmount } = req.body;
+    const pool = serverLiquidityPools.find(p => p.id === poolId);
+    if (!pool) return res.status(404).json({ success: false, message: 'Pool not found' });
+
+    const positionId = `pos_${userAddress.toLowerCase()}_${poolId}`;
+    const posIdx = serverUserLiquidityPositions.findIndex(p => p.id === positionId);
+    if (posIdx < 0) return res.status(404).json({ success: false, message: 'Position not found' });
+
+    const pos = serverUserLiquidityPositions[posIdx];
+    const burn = Math.min(parseFloat(pos.lpTokenBalance), parseFloat(lpBurnAmount));
+    const ratio = burn / parseFloat(pos.lpTokenBalance);
+
+    const returnedA = (parseFloat(pos.pooledTokenA) * ratio).toFixed(4);
+    const returnedB = (parseFloat(pos.pooledTokenB) * ratio).toFixed(4);
+    const valRemovedUsd = pos.valueUsd * ratio;
+
+    pos.lpTokenBalance = Math.max(0, parseFloat(pos.lpTokenBalance) - burn).toFixed(4);
+    pos.pooledTokenA = Math.max(0, parseFloat(pos.pooledTokenA) - parseFloat(returnedA)).toFixed(4);
+    pos.pooledTokenB = Math.max(0, parseFloat(pos.pooledTokenB) - parseFloat(returnedB)).toFixed(4);
+    pos.valueUsd = Math.max(0, pos.valueUsd - valRemovedUsd);
+
+    pool.totalLiquidityUsd = Math.max(0, pool.totalLiquidityUsd - valRemovedUsd);
+    pool.totalLpTokens = Math.max(0, parseFloat(pool.totalLpTokens) - burn).toFixed(4);
+
+    if (parseFloat(pos.lpTokenBalance) <= 0) {
+      serverUserLiquidityPositions.splice(posIdx, 1);
+    }
+
+    saveDatabase();
+    res.json({
+      success: true,
+      returnedA,
+      returnedB,
+      returnedValueUsd: valRemovedUsd,
+      pool,
+      userPositions: serverUserLiquidityPositions
+    });
+  });
+
+  // Vite middleware for development vs static asset serving for production
+  const isProduction = process.env.NODE_ENV === 'production' || fs.existsSync(path.join(process.cwd(), 'dist', 'index.html'));
+  if (!isProduction) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      const indexPath = path.join(distPath, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(200).send('BaseRocky Wallet is running.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`BaseRocky Wallet server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

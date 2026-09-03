@@ -128,6 +128,11 @@ export interface LandingTranslations {
     scanDesc: string;
     baseCompatible: string;
     nonCustodial: string;
+    downloadStartedTitle: string;
+    downloadStartedDesc: string;
+    reDownloadBtn: string;
+    mirrorDownloadBtn: string;
+    autoDownloadBadge: string;
   };
 }
 
@@ -305,7 +310,12 @@ const translations: Record<Language, LandingTranslations> = {
       scanTitle: 'Scan from Phone or Tablet',
       scanDesc: 'Point your camera at this QR code to instantly launch BaseRocky Wallet on your mobile device.',
       baseCompatible: 'Base Mainnet Compatible',
-      nonCustodial: '100% Non-Custodial & Open'
+      nonCustodial: '100% Non-Custodial & Open',
+      downloadStartedTitle: 'Automatic Download Started!',
+      downloadStartedDesc: 'BaseRocky-Wallet-v6.3.0.apk is downloading to your device. Check your browser notification bar!',
+      reDownloadBtn: 'Re-download APK (.apk)',
+      mirrorDownloadBtn: 'Mirror Download (GitHub Releases)',
+      autoDownloadBadge: 'Auto-Download Active'
     }
   },
   id: {
@@ -481,7 +491,12 @@ const translations: Record<Language, LandingTranslations> = {
       scanTitle: 'Pindai dari HP / Tablet',
       scanDesc: 'Arahkan kamera ponsel Anda ke kode QR ini untuk langsung membuka BaseRocky Wallet di browser ponsel Anda.',
       baseCompatible: 'Kompatibel dengan Base Mainnet',
-      nonCustodial: '100% Non-Kustodial & Terbuka'
+      nonCustodial: '100% Non-Kustodial & Terbuka',
+      downloadStartedTitle: 'Unduhan Otomatis Dimulai!',
+      downloadStartedDesc: 'File BaseRocky-Wallet-v6.3.0.apk sedang diunduh ke ponsel Anda. Periksa bilah notifikasi atas!',
+      reDownloadBtn: 'Unduh Ulang File APK (.apk)',
+      mirrorDownloadBtn: 'Unduh Mirror Resmi (GitHub Releases)',
+      autoDownloadBadge: 'Unduh Otomatis Aktif'
     }
   }
 };

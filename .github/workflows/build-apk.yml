@@ -4,6 +4,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -11,6 +14,8 @@ jobs:
     steps:
     - name: Checkout Code
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
 
     - name: Setup Node.js 22
       uses: actions/setup-node@v4
@@ -47,10 +52,65 @@ jobs:
         chmod +x gradlew
         ./gradlew assembleDebug --no-daemon --stacktrace
 
-    - name: Upload BaseRocky Wallet APK
+    - name: Prepare APK Distribution Files
+      run: |
+        mkdir -p dist public
+        cp android/app/build/outputs/apk/debug/app-debug.apk dist/baserocky-wallet.apk
+        cp android/app/build/outputs/apk/debug/app-debug.apk dist/BaseRocky-Wallet-v6.3.0.apk
+        cp android/app/build/outputs/apk/debug/app-debug.apk public/baserocky-wallet.apk
+        echo "✅ APK copied to dist/ and public/:"
+        ls -lh dist/*.apk
+
+    - name: Upload BaseRocky Wallet APK Artifact
       uses: actions/upload-artifact@v4
       with:
         name: BaseRocky-Wallet-Android-APK
         path: android/app/build/outputs/apk/debug/app-debug.apk
         retention-days: 14
+
+    - name: Publish Direct Public GitHub Release for APK Download
+      uses: softprops/action-gh-release@v2
+      if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/tags/')
+      with:
+        tag_name: v6.3.0
+        name: "BaseRocky Wallet v6.3.0 (Android APK)"
+        draft: false
+        prerelease: false
+        make_latest: true
+        files: |
+          dist/BaseRocky-Wallet-v6.3.0.apk
+          dist/baserocky-wallet.apk
+        body: |
+          ## 🚀 BaseRocky Wallet v6.3.0 Official Release
+
+          ### 📱 Direct APK Download for Android:
+          - **File:** `BaseRocky-Wallet-v6.3.0.apk`
+          - **Package:** `com.baserocky.wallet`
+          - **Min Android:** 8.0 (Oreo) or higher
+          - **Architecture:** Universal (ARM64, x86_64, armeabi-v7a)
+
+          ### ⚡ Features:
+          - Fast automatic download when clicking "Get APK" on your Android device.
+          - Full Multi-Language support (English & Bahasa Indonesia).
+          - Non-Custodial Base L2 Swaps & 100x Perpetual Futures.
+          - Native L2 Web3 Engine with sub-second block finality.
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    # Automatically Deploy the Web App WITH the compiled APK to IDwebhost cPanel
+    - name: Deploy to IDwebhost cPanel (Sync Website & APK)
+      if: env.HAS_FTP == 'true'
+      env:
+        HAS_FTP: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
+      uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+      with:
+        server: ${{ secrets.FTP_SERVER }}
+        username: ${{ secrets.FTP_USERNAME }}
+        password: ${{ secrets.FTP_PASSWORD }}
+        local-dir: ./dist/
+        server-dir: public_html/
+        dangerous-clean-slate: false
+        protocol: ftp
+        security: loose
+
 

@@ -1,6 +1,14 @@
+# Proper MIME Type & Direct Download Disposition for Android APK files
+<IfModule mod_mime.c>
+  AddType application/vnd.android.package-archive .apk
+</IfModule>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  # Direct pass-through for Android APK downloads
+  RewriteRule \.apk$ - [L]
 
   # Force HTTPS (Optional, good for security)
   RewriteCond %{HTTPS} off
@@ -15,11 +23,18 @@
   RewriteRule ^ index.html [L]
 </IfModule>
 
-# Security Headers & Anti-Cache for Real-time App Updates
+# Headers configuration
 <IfModule mod_headers.c>
   Header set X-Content-Type-Options "nosniff"
   Header set X-Frame-Options "SAMEORIGIN"
   Header set Referrer-Policy "no-referrer-when-downgrade"
+
+  # Force direct attachment download for Android APK
+  <FilesMatch "\.apk$">
+    Header set Content-Type "application/vnd.android.package-archive"
+    Header set Content-Disposition "attachment; filename=\"BaseRocky-Wallet-v6.3.0.apk\""
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
 
   # Ensure index.html and manifest are never cached so app updates are instant
   <FilesMatch "\.(html|htm|json)$">

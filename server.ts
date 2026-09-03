@@ -695,6 +695,26 @@ async function startServer() {
   const APP_VERSION = '6.3.0';
   const BUILD_NUMBER = '2026.09.01.01';
 
+  // Direct Android APK Download Route with Automatic Attachment Headers
+  app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk'], (_req, res) => {
+    const distApk = path.join(process.cwd(), 'dist', 'baserocky-wallet.apk');
+    const publicApk = path.join(process.cwd(), 'public', 'baserocky-wallet.apk');
+    const targetPath = fs.existsSync(distApk) ? distApk : publicApk;
+
+    res.set({
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Disposition': 'attachment; filename="BaseRocky-Wallet-v6.3.0.apk"',
+      'Cache-Control': 'public, max-age=86400',
+      'X-Android-Package': 'com.baserocky.wallet'
+    });
+
+    if (fs.existsSync(targetPath)) {
+      return res.sendFile(targetPath);
+    }
+    // Fallback if local file not found
+    return res.redirect('https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.3.0.apk');
+  });
+
   app.get('/api/app-version', (_req, res) => {
     res.set({
       'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',

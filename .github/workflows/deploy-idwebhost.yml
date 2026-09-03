@@ -23,6 +23,14 @@ jobs:
     - name: Build Production Web3 App
       run: npm run build
 
+    - name: Ensure Android APK is bundled in dist
+      run: |
+        if [ -f "public/baserocky-wallet.apk" ]; then
+          cp public/baserocky-wallet.apk dist/baserocky-wallet.apk
+          cp public/baserocky-wallet.apk dist/BaseRocky-Wallet-v6.3.0.apk 2>/dev/null || true
+          echo "✅ APK bundled into dist for cPanel deployment"
+        fi
+
     # Verifikasi apakah Secrets sudah disetel di GitHub Settings
     - name: Validasi GitHub Secrets
       run: |

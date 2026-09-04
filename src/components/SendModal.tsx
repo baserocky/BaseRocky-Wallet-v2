@@ -72,6 +72,7 @@ export const SendModal: React.FC<SendModalProps> = ({
     refreshBalances,
     verifyWalletPin,
     formatCurrency,
+    settings,
     t
   } = useWallet();
 
@@ -202,6 +203,10 @@ export const SendModal: React.FC<SendModalProps> = ({
   // Trigger PIN modal before executing
   const handleOpenPinVerification = () => {
     NativeBridge.hapticFeedback('medium');
+    if (settings.systemFeatures?.sendEnabled === false) {
+      setError('Fitur transfer token (Send) saat ini dinonaktifkan sementara oleh developer.');
+      return;
+    }
     const sendNum = parseFloat(amount || '0');
     if (sendNum <= 0) {
       setError('Masukkan jumlah token yang valid untuk dikirim.');

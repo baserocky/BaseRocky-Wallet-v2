@@ -194,6 +194,18 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   const isId = settings.language === 'id';
 
   const handleTrade = async () => {
+    if (settings.systemFeatures?.swapEnabled === false) {
+      NativeBridge.hapticFeedback('warning');
+      showToast({
+        type: 'error',
+        title: isId ? 'Fitur Ditutup' : 'Swap Disabled',
+        message: isId
+          ? 'Fitur Swap / Pertukaran Token dinonaktifkan sementara oleh developer.'
+          : 'Token swap is temporarily disabled by developer.'
+      });
+      return;
+    }
+
     if (!fromAmount || Number(fromAmount) <= 0) return;
     const currentFromBal = getTokenBalance(fromToken.symbol, fromToken.networkId);
     if (Number(fromAmount) > currentFromBal) {

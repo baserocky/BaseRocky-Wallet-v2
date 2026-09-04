@@ -19,9 +19,7 @@ import {
   Check,
   Sparkles,
   ShieldCheck,
-  BellRing,
-  Home,
-  Code2
+  BellRing
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
 
@@ -34,8 +32,6 @@ interface ProfileDrawerProps {
   onOpenReferrals?: () => void;
   onOpenStocks?: () => void;
   onOpenHistory?: () => void;
-  onOpenLanding?: () => void;
-  onOpenDeveloper?: () => void;
 }
 
 export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
@@ -228,50 +224,6 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 Stocks
               </span>
             </button>
-          </div>
-        </div>
-
-        {/* Card: Dedicated Portals & Routing */}
-        <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3">
-          <h3 className="text-base font-bold text-white tracking-tight">Ecosystem & Portals</h3>
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            {onOpenLanding && (
-              <button
-                onClick={() => {
-                  NativeBridge.hapticFeedback('light');
-                  onClose();
-                  onOpenLanding();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-2xl bg-[#1c2430] hover:bg-[#232f3f] border border-[#2b3749] text-left transition-all"
-              >
-                <div className="w-8 h-8 rounded-xl bg-[#00f0ff]/15 text-[#00f0ff] flex items-center justify-center shrink-0">
-                  <Home className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-white block">Landing Page</span>
-                  <span className="text-[10px] text-slate-400 font-mono">/home</span>
-                </div>
-              </button>
-            )}
-
-            {onOpenDeveloper && (
-              <button
-                onClick={() => {
-                  NativeBridge.hapticFeedback('light');
-                  onClose();
-                  onOpenDeveloper();
-                }}
-                className="flex items-center gap-2.5 p-3 rounded-2xl bg-[#1c2430] hover:bg-[#232f3f] border border-[#2b3749] text-left transition-all"
-              >
-                <div className="w-8 h-8 rounded-xl bg-amber-400/15 text-amber-300 flex items-center justify-center shrink-0">
-                  <Code2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-amber-300 block">Developer</span>
-                  <span className="text-[10px] text-slate-400 font-mono">/developer</span>
-                </div>
-              </button>
-            )}
           </div>
         </div>
 

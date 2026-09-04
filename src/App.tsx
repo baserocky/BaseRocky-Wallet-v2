@@ -30,7 +30,6 @@ import { PresaleModal } from './components/PresaleModal';
 import { FuturesTradingModal } from './components/FuturesTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
 import { ToastContainer } from './components/ToastContainer';
-import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { Token } from './types';
 import { NativeBridge } from './services/nativeBridge';
 import { BaseRockyLogo } from './components/BaseRockyLogo';
@@ -45,7 +44,7 @@ import {
 type NavTab = 'home' | 'markets' | 'trade' | 'pay' | 'wallet';
 
 const WalletAppContent: React.FC = () => {
-  const { isInitialized, isLocked, encryptedVault, t } = useWallet();
+  const { isInitialized, isLocked, encryptedVault, settings, t } = useWallet();
   const { navigate } = useAppRouter();
 
   const [activeTab, setActiveTab] = useState<NavTab>('wallet');
@@ -74,8 +73,31 @@ const WalletAppContent: React.FC = () => {
   const [futuresInitialPair, setFuturesInitialPair] = useState<string>('BTC/USDT');
 
   const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
+    if (settings.systemFeatures?.futuresEnabled === false) {
+      NativeBridge.hapticFeedback('warning');
+      alert('Fitur Futures Trading 100x sedang dinonaktifkan sementara oleh developer.');
+      return;
+    }
     setFuturesInitialPair(pairSymbol);
     setShowFuturesModal(true);
+  };
+
+  const handleOpenPresale = () => {
+    if (settings.systemFeatures?.presaleEnabled === false) {
+      NativeBridge.hapticFeedback('warning');
+      alert('Fitur Presale Launchpad sedang dinonaktifkan sementara oleh developer.');
+      return;
+    }
+    setShowPresaleModal(true);
+  };
+
+  const handleOpenDApps = () => {
+    if (settings.systemFeatures?.dappsEnabled === false) {
+      NativeBridge.hapticFeedback('warning');
+      alert('Fitur DApps Web3 Browser sedang dinonaktifkan sementara oleh developer.');
+      return;
+    }
+    setShowDAppsModal(true);
   };
 
   // Still initializing local storage
@@ -119,8 +141,20 @@ const WalletAppContent: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0d1117] text-slate-100 flex flex-col justify-between selection:bg-[#00f0ff] selection:text-black">
-      {/* App Auto-Update & Live Sync Banner */}
-      <AppUpdateBanner />
+      {/* Live Developer Announcement Ticker (Sync from Developer Control) */}
+      {settings.systemFeatures?.announcementNotice && (
+        <div className="bg-gradient-to-r from-[#00f0ff]/15 via-[#00a8ff]/20 to-[#00f0ff]/15 border-b border-[#00f0ff]/30 py-2 px-4 text-center text-xs font-semibold text-[#00f0ff] flex items-center justify-center gap-2 select-none shadow-sm">
+          <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-pulse"></span>
+          <span>{settings.systemFeatures.announcementNotice}</span>
+        </div>
+      )}
+
+      {/* Developer Global Maintenance Alert */}
+      {settings.systemFeatures?.maintenanceMode && (
+        <div className="bg-amber-500/20 border-b border-amber-500/40 py-2.5 px-4 text-center text-xs font-bold text-amber-300 flex items-center justify-center gap-2 select-none">
+          <span>⚠️ {settings.systemFeatures.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.'}</span>
+        </div>
+      )}
 
       {/* Top Header (Screenshot 1, 2, 4) */}
       <Header
@@ -128,7 +162,6 @@ const WalletAppContent: React.FC = () => {
         onOpenNetworkModal={() => setShowNetworkModal(true)}
         onOpenScan={() => setShowScanModal(true)}
         onSearchClick={() => handleTabChange('markets')}
-        onOpenLanding={() => navigate('home')}
       />
 
       {/* Main Tab Content */}
@@ -139,8 +172,8 @@ const WalletAppContent: React.FC = () => {
             onOpenDeposit={() => setShowDepositModal(true)}
             onOpenQRPay={() => setShowScanModal(true)}
             onOpenRewards={() => setShowReferralCenterModal(true)}
-            onOpenDApps={() => setShowDAppsModal(true)}
-            onOpenPresale={() => setShowPresaleModal(true)}
+            onOpenDApps={handleOpenDApps}
+            onOpenPresale={handleOpenPresale}
             onOpenFutures={(pair) => handleOpenFutures(pair)}
           />
         )}
@@ -148,7 +181,7 @@ const WalletAppContent: React.FC = () => {
         {activeTab === 'markets' && (
           <DiscoverView
             onOpenFutures={(pair) => handleOpenFutures(pair)}
-            onOpenDApps={() => setShowDAppsModal(true)}
+            onOpenDApps={handleOpenDApps}
             onOpenWeb3Connect={() => setShowWeb3ConnectModal(true)}
           />
         )}
@@ -317,14 +350,6 @@ const WalletAppContent: React.FC = () => {
           }}
           onOpenStocks={() => handleTabChange('home')}
           onOpenHistory={() => handleTabChange('pay')}
-          onOpenLanding={() => {
-            setShowProfileDrawer(false);
-            navigate('home');
-          }}
-          onOpenDeveloper={() => {
-            setShowProfileDrawer(false);
-            navigate('developer');
-          }}
         />
       )}
 

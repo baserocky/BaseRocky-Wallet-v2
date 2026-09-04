@@ -3,14 +3,10 @@ import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { formatAddress, isValidEVMAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
-import { RevenueDashboardModal } from './RevenueDashboardModal';
-import { OwnerAuthModal } from './OwnerAuthModal';
-import { AdminPanel } from './AdminPanel';
 import { ReferralCenterModal } from './ReferralCenterModal';
 import { GoogleDriveBackupModal } from './GoogleDriveBackupModal';
 import { NotificationModal } from './NotificationModal';
 import { BaseRockyLogo } from './BaseRockyLogo';
-import { appUpdateService, UpdateInfo } from '../services/appUpdateService';
 import {
   ArrowLeft,
   ChevronRight,
@@ -37,8 +33,7 @@ import {
   RefreshCw,
   ExternalLink,
   Cloud,
-  Sparkles,
-  RotateCcw
+  Sparkles
 } from 'lucide-react';
 
 interface SettingsViewProps {
@@ -49,7 +44,6 @@ type ModalType =
   | null
   | 'my_wallet'
   | 'security'
-  | 'revenue_dashboard'
   | 'global_keystore'
   | 'address_book'
   | 'notifications'
@@ -60,7 +54,6 @@ type ModalType =
   | 'beta'
   | 'bind_exchange'
   | 'about'
-  | 'live_update'
   | 'export_phrase'
   | 'export_key'
   | 'add_contact'
@@ -89,7 +82,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [secretTapCount, setSecretTapCount] = useState<number>(0);
   const [isSyncingGlobalKeystore, setIsSyncingGlobalKeystore] = useState(false);
 
   // My Wallet edit state
@@ -106,52 +98,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
   // Beta testing
   const [betaJoined, setBetaJoined] = useState(false);
-
-  // App Live Update & Cache State
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo>(appUpdateService.getStatus());
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
-  const [hasNewUpdate, setHasNewUpdate] = useState(false);
-
-  useEffect(() => {
-    const unsubscribe = appUpdateService.subscribe(info => {
-      setUpdateInfo(info);
-      setCheckingUpdate(info.isChecking);
-      setHasNewUpdate(info.hasUpdate);
-      if (info.message) {
-        setUpdateStatusMsg(info.message);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
-  const handleCheckUpdate = async () => {
-    NativeBridge.hapticFeedback('medium');
-    setCheckingUpdate(true);
-    setUpdateStatusMsg('Menghubungi server hosting & memeriksa pembaruan...');
-    
-    try {
-      const result = await appUpdateService.checkForUpdates();
-      if (result.hasUpdate) {
-        setHasNewUpdate(true);
-        setUpdateStatusMsg('Versi fitur baru tersedia di server! Klik "Muat Ulang" untuk menerapkan.');
-      } else {
-        setHasNewUpdate(false);
-        setUpdateStatusMsg('Aplikasi Anda sudah sinkron dengan versi live terbaru (v6.3.0).');
-      }
-    } catch {
-      setUpdateStatusMsg('Gagal memeriksa pembaruan (offline / koneksi terputus).');
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
-
-  const handleClearCacheAndReload = async () => {
-    NativeBridge.hapticFeedback('success');
-    setCheckingUpdate(true);
-    setUpdateStatusMsg('Membersihkan cache WebView dan memuat ulang kode live...');
-    await appUpdateService.applyUpdate();
-  };
 
   // RPC testing latency state
   const [testingRpc, setTestingRpc] = useState(false);
@@ -296,34 +242,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
       {/* 3. Main Grouped Settings List (Screenshot 2) */}
       <div className="bg-[#161c24] border border-[#212835] rounded-3xl divide-y divide-[#212835]/60 overflow-hidden">
-        {/* Developer Control & Owner Hub (Hidden if hideDeveloperMode is enabled) */}
-        {!settings.hideDeveloperMode && (
-          <div
-            onClick={() => handleOpenModal('revenue_dashboard')}
-            className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group bg-gradient-to-r from-[#0d2228]/40 to-transparent"
-          >
-            <div className="flex items-center gap-3.5">
-              <div className="w-6 h-6 rounded-full bg-[#00f0ff]/10 flex items-center justify-center text-[#00f0ff]">
-                <Shield className="w-4 h-4 text-[#00f0ff]" />
-              </div>
-              <div>
-                <span className="text-sm font-semibold text-white group-hover:text-[#00f0ff] transition-colors">
-                  {t('developerControl')}
-                </span>
-                <div className="text-[11px] text-slate-400">
-                  {t('developerControlDesc')}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold">
-                ${totalRevenueEarnedUsd.toFixed(2)}
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
-            </div>
-          </div>
-        )}
-
         {/* Global Token & Keystore Registry */}
         <div
           onClick={() => handleOpenModal('global_keystore')}
@@ -465,56 +383,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <ChevronRight className="w-4 h-4" />
           </div>
         </div>
-
-        {/* Live Update & Hosting Cache Sync */}
-        <div
-          onClick={() => handleOpenModal('live_update')}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="w-5 h-5 rounded-full bg-[#00f0ff]/20 text-[#00f0ff] flex items-center justify-center font-bold text-xs">
-              <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-            </div>
-            <div>
-              <span className="text-sm font-semibold text-white">Sinkronisasi & Pembaruan Live</span>
-              <span className="block text-[11px] text-emerald-400 font-medium">
-                {checkingUpdate ? 'Memeriksa update...' : hasNewUpdate ? 'Pembaruan Siap • Klik untuk Terapkan' : 'Auto-Sync Aktif • v6.3.0'}
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenModal('live_update');
-              handleCheckUpdate();
-            }}
-            className="px-2.5 py-1 bg-[#1c2430] group-hover:bg-[#00f0ff] text-slate-300 group-hover:text-black text-[11px] font-bold rounded-lg transition-all border border-[#2b3749]"
-          >
-            {checkingUpdate ? 'Cek...' : 'Cek Update'}
-          </button>
-        </div>
       </div>
 
-      {/* 4. About BaseRocky Wallet Card (Stealth 7-tap unlock for Owner / Developer Hub) */}
+      {/* 4. About BaseRocky Wallet Card */}
       <div
         onClick={() => {
           NativeBridge.hapticFeedback('light');
-          const next = (secretTapCount || 0) + 1;
-          setSecretTapCount(next);
-
-          if (next >= 7) {
-            setSecretTapCount(0);
-            NativeBridge.hapticFeedback('success');
-            handleOpenModal('revenue_dashboard');
-          } else {
-            // After delay without further taps, open standard About modal
-            setTimeout(() => {
-              if (secretTapCount === 0) {
-                handleOpenModal('about');
-              }
-            }, 350);
-          }
+          handleOpenModal('about');
         }}
         className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
       >
@@ -1124,59 +999,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="space-y-1">
               <div className="text-base font-bold text-white">BaseRocky Multi-Chain Wallet</div>
               <p className="text-xs text-slate-400">The premier EVM crypto wallet powered by $BROCK and Base ecosystem.</p>
-              <button
-                onClick={() => {
-                  NativeBridge.hapticFeedback('light');
-                  const next = (secretTapCount || 0) + 1;
-                  setSecretTapCount(next);
-                  if (next >= 7) {
-                    setSecretTapCount(0);
-                    NativeBridge.hapticFeedback('success');
-                    closeModal();
-                    handleOpenModal('revenue_dashboard');
-                  }
-                }}
-                className="text-xs font-mono text-slate-400 hover:text-slate-300 transition-colors cursor-pointer select-none active:scale-95 pt-1 block mx-auto"
-              >
+              <div className="text-xs font-mono text-slate-400 pt-1 select-none">
                 Version 6.3.0 (Build 2026.08.30)
-              </button>
-            </div>
-
-            {/* Update Checker & Cache Reset Actions */}
-            <div className="p-3 bg-[#0d1117] border border-[#212835] rounded-2xl space-y-2.5 text-left">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-slate-400">Status Hosting / Server</span>
-                <span className="text-[10px] bg-emerald-500/20 text-emerald-400 font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  Live Sync Aktif
-                </span>
-              </div>
-
-              {updateStatusMsg && (
-                <div className={`text-xs p-2 rounded-xl border ${hasNewUpdate ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300' : 'bg-[#161c24] border-[#2b3749] text-slate-300'}`}>
-                  {updateStatusMsg}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCheckUpdate}
-                  disabled={checkingUpdate}
-                  className="py-2 px-3 bg-[#1c2430] hover:bg-[#252e3e] text-[#00f0ff] font-bold text-xs rounded-xl border border-[#00f0ff]/30 transition-all flex items-center justify-center gap-1.5 active:scale-95"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                  <span>{checkingUpdate ? 'Memeriksa...' : 'Cek Update'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleClearCacheAndReload}
-                  className="py-2 px-3 bg-[#1c2430] hover:bg-[#252e3e] text-slate-200 font-bold text-xs rounded-xl border border-[#2b3749] transition-all flex items-center justify-center gap-1.5 active:scale-95"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Clear Cache</span>
-                </button>
               </div>
             </div>
 
@@ -1189,106 +1013,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
             >
               Done
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Live Update & Web/APK Cache Sync */}
-      {activeModal === 'live_update' && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#161c24] border border-[#212835] rounded-3xl p-6 space-y-4 shadow-2xl animate-fade-in max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-[#212835] pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <RefreshCw className={`w-4 h-4 text-[#00f0ff] ${checkingUpdate ? 'animate-spin' : ''}`} />
-                <span>Pembaruan Live & Cache Sync</span>
-              </h3>
-              <button onClick={closeModal} className="text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Server Connection Status Card */}
-            <div className="p-3 bg-[#0e131b] border border-[#212835] rounded-2xl space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-400 font-semibold">Status Server Cloud</span>
-                <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live Sync Terhubung
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="bg-[#141b26] p-2.5 rounded-xl text-left border border-[#20293a]">
-                  <div className="text-[10px] text-slate-400 font-medium">Versi Aplikasi</div>
-                  <div className="text-xs font-mono font-bold text-white mt-0.5">v{updateInfo.currentVersion}</div>
-                  <div className="text-[9px] text-slate-500">Klien Aktif</div>
-                </div>
-
-                <div className="bg-[#141b26] p-2.5 rounded-xl text-left border border-[#20293a]">
-                  <div className="text-[10px] text-slate-400 font-medium">Versi Server Live</div>
-                  <div className="text-xs font-mono font-bold text-[#00f0ff] mt-0.5">v{updateInfo.serverVersion}</div>
-                  <div className="text-[9px] text-slate-500">Build {updateInfo.serverBuildNumber || 'Latest'}</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Status Message Notification */}
-            {updateStatusMsg && (
-              <div className={`p-3 rounded-2xl border text-xs leading-relaxed flex items-start gap-2.5 ${
-                hasNewUpdate 
-                  ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300' 
-                  : 'bg-[#0f1520] border-[#222c3c] text-slate-300'
-              }`}>
-                <Sparkles className="w-4 h-4 text-[#00f0ff] shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
-                  <div className="font-bold">{hasNewUpdate ? 'Pembaruan Siap Diterapkan!' : 'Status Sinkronisasi:'}</div>
-                  <div className="text-[11px] opacity-90">{updateStatusMsg}</div>
-                </div>
-              </div>
-            )}
-
-            {/* Actions: Check Update & Hard Refresh */}
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                onClick={handleCheckUpdate}
-                disabled={checkingUpdate}
-                className="w-full py-3 bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black font-extrabold text-xs rounded-2xl shadow-lg shadow-[#00f0ff]/20 flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-4 h-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
-                <span>{checkingUpdate ? 'Sedang Memeriksa Server...' : 'Periksa Pembaruan Sekarang'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleClearCacheAndReload}
-                className="w-full py-2.5 bg-[#1a2230] hover:bg-[#222c3e] border border-[#2c394d] text-slate-200 font-bold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95"
-              >
-                <RotateCcw className="w-4 h-4 text-amber-400" />
-                <span>Muat Ulang & Bersihkan Cache WebView</span>
-              </button>
-            </div>
-
-            {/* Android APK Live Sync Guide */}
-            <div className="p-3 bg-[#0d1219] border border-[#1f2735] rounded-2xl space-y-1.5 text-left text-[11px] text-slate-400">
-              <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Panduan Update APK Android:</span>
-              </div>
-              <p className="leading-relaxed text-[10px]">
-                Aplikasi ini mendukung sinkronisasi fitur langsung (Over-The-Air) dari cloud server. Saat ada pembaruan fitur web, dompet akan memuat versi terbaru tanpa perlu instal ulang file APK.
-              </p>
-              <p className="leading-relaxed text-[10px] text-slate-500">
-                Jika fitur baru belum muncul, gunakan tombol <strong className="text-slate-300">Muat Ulang & Bersihkan Cache</strong> di atas untuk memaksa WebView mengambil file terbaru.
-              </p>
-            </div>
-
-            <button
-              onClick={closeModal}
-              className="w-full py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-full transition-all"
-            >
-              Tutup
             </button>
           </div>
         </div>
@@ -1412,20 +1136,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             )}
           </div>
         </div>
-      )}
-
-      {/* Modal: Developer Control & Admin Panel (Owner Protected) */}
-      {activeModal === 'revenue_dashboard' && (
-        !settings.developerMode && !(activeAccount && settings.protocolFee?.feeRecipientAddress && activeAccount.address.toLowerCase() === settings.protocolFee.feeRecipientAddress.toLowerCase()) ? (
-          <OwnerAuthModal
-            onSuccess={() => {
-              // developerMode is activated
-            }}
-            onClose={closeModal}
-          />
-        ) : (
-          <AdminPanel isOpen={true} onClose={closeModal} />
-        )
       )}
 
       {/* Modal: Reset / Delete Wallet */}

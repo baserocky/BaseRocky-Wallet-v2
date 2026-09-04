@@ -379,6 +379,24 @@ export interface AppNotificationItem {
   networkId?: NetworkId;
 }
 
+export interface SystemFeatureFlags {
+  depositEnabled: boolean;
+  withdrawEnabled: boolean;
+  swapEnabled: boolean;
+  futuresEnabled: boolean;
+  presaleEnabled: boolean;
+  maintenanceMode: boolean;
+  maintenanceNotice?: string;
+  announcementNotice?: string;
+  depositBankName?: string;
+  depositAccountNumber?: string;
+  depositAccountHolder?: string;
+  depositCryptoAddress?: string;
+  depositMinIdr?: number;
+  depositMaxIdr?: number;
+  withdrawMinUsd?: number;
+}
+
 export interface WalletSettings {
   autoLockMinutes: number;
   language: Language;
@@ -393,6 +411,7 @@ export interface WalletSettings {
   referralProfile?: ReferralProfile;
   qrisConfig?: QRISMerchantConfig;
   notifications?: NotificationSettings;
+  systemFeatures?: SystemFeatureFlags;
 }
 
 export interface PresaleCampaign {

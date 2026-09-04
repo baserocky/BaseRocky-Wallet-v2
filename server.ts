@@ -1,7 +1,6 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { createServer as createViteServer } from 'vite';
 
 // Server-side persistent disk store path (survives process reboots and container restarts)
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -195,6 +194,23 @@ let serverWithdrawalOrders: ServerWithdrawalOrder[] = [];
 
 let serverConfig = {
   masterDeveloperPin: '888888',
+  systemFeatures: {
+    depositEnabled: true,
+    withdrawEnabled: true,
+    swapEnabled: true,
+    futuresEnabled: true,
+    presaleEnabled: true,
+    maintenanceMode: false,
+    maintenanceNotice: 'Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.',
+    announcementNotice: '',
+    depositBankName: 'QRIS / BCA / Mandiri',
+    depositAccountNumber: 'QRIS-LIVE-888',
+    depositAccountHolder: 'ALINA CELL / BaseRocky Foundation',
+    depositCryptoAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    depositMinIdr: 50000,
+    depositMaxIdr: 50000000,
+    withdrawMinUsd: 10
+  },
   protocolFee: {
     feePercent: 0.35,
     feeRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
@@ -675,7 +691,10 @@ let serverUserLiquidityPositions: ServerUserLiquidityPosition[] = [];
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  // In dev container behind AI Studio reverse proxy, app dev server must bind to port 3000.
+  // In deployed Cloud Run production, the container must bind to process.env.PORT (e.g. 8080).
+  const isDevProxy = Boolean(process.env.NGINX_PORT) || process.env.NODE_ENV !== 'production';
+  const PORT = isDevProxy ? 3000 : (Number(process.env.PORT) || 8080);
 
   app.use(express.json());
 
@@ -997,6 +1016,7 @@ async function startServer() {
   app.get('/api/config', (_req, res) => {
     res.json({
       success: true,
+      systemFeatures: serverConfig.systemFeatures,
       protocolFee: serverConfig.protocolFee,
       futuresConfig: serverConfig.futuresConfig,
       qrisConfig: serverConfig.qrisConfig
@@ -1026,7 +1046,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/config', (req, res) => {
-    const { protocolFee, futuresConfig, qrisConfig, masterDeveloperPin } = req.body;
+    const { systemFeatures, protocolFee, futuresConfig, qrisConfig, masterDeveloperPin } = req.body;
+    if (systemFeatures) serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
     if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
     if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
     if (qrisConfig) {
@@ -1041,6 +1062,15 @@ async function startServer() {
     if (masterDeveloperPin) serverConfig.masterDeveloperPin = masterDeveloperPin;
     saveDatabase();
     res.json({ success: true, config: serverConfig });
+  });
+
+  app.post('/api/admin/features', (req, res) => {
+    const { systemFeatures } = req.body;
+    if (systemFeatures) {
+      serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
+      saveDatabase();
+    }
+    res.json({ success: true, systemFeatures: serverConfig.systemFeatures });
   });
 
   // 6. Token Factory & Deployer API
@@ -1552,8 +1582,9 @@ async function startServer() {
   });
 
   // Vite middleware for development vs static asset serving for production
-  const isProduction = process.env.NODE_ENV === 'production' || fs.existsSync(path.join(process.cwd(), 'dist', 'index.html'));
+  const isProduction = process.env.NODE_ENV === 'production';
   if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

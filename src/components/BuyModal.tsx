@@ -143,7 +143,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     qrisConfig,
     createBuyOrder,
     executeWithdrawal,
-    withdrawalOrders
+    withdrawalOrders,
+    settings
   } = useWallet();
 
   const [tradeType, setTradeType] = useState<'buy' | 'sell'>(initialTradeType);
@@ -274,9 +275,33 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const handleNext = () => {
     NativeBridge.hapticFeedback('medium');
     if (tradeType === 'buy') {
+      if (settings.systemFeatures?.depositEnabled === false) {
+        NativeBridge.hapticFeedback('warning');
+        alert('Fitur Deposit / Beli Kripto sedang dinonaktifkan sementara oleh developer.');
+        return;
+      }
+      const minDepUsd = settings.systemFeatures?.minDepositUsd ?? 1;
+      const amountInUsd = fiatCurrency === 'USD' ? numFiat : numFiat / 15850;
+      if (amountInUsd < minDepUsd) {
+        NativeBridge.hapticFeedback('warning');
+        alert(`Minimal deposit adalah $${minDepUsd} (sekitar Rp ${(minDepUsd * 15850).toLocaleString('id-ID')}).`);
+        return;
+      }
       if (numFiat <= 0) return;
       setStep('payment_qris');
     } else {
+      if (settings.systemFeatures?.withdrawEnabled === false) {
+        NativeBridge.hapticFeedback('warning');
+        alert('Fitur Penarikan Saldo (Withdraw) sedang dinonaktifkan sementara oleh developer.');
+        return;
+      }
+      const minWdUsd = settings.systemFeatures?.minWithdrawUsd ?? 2;
+      const amountInUsd = fiatCurrency === 'USD' ? sellFiatValue : sellFiatValue / 15850;
+      if (amountInUsd < minWdUsd) {
+        NativeBridge.hapticFeedback('warning');
+        alert(`Minimal penarikan adalah $${minWdUsd} (sekitar Rp ${(minWdUsd * 15850).toLocaleString('id-ID')}).`);
+        return;
+      }
       if (numSellCrypto <= 0) return;
       if (numSellCrypto > availableBalanceNum) {
         NativeBridge.hapticFeedback('error');

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress } from '../services/crypto';
@@ -9,6 +9,7 @@ import { getCustomDApps, saveCustomDApps, getAllMergedDApps, BASE_DAPPS, deleteD
 import { contractMonitorService } from '../services/contractMonitor';
 import { fetchTokenMetadata } from '../services/tokens';
 import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } from '../services/liveMarket';
+import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -110,10 +111,50 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'presale' | 'futures' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('withdrawals');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'presale' | 'futures' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('feature_toggles');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
+
+  // --- Real-time Feature Toggles State (Sync to APK) ---
+  const [featureFlags, setFeatureFlags] = useState<SystemFeatureFlags>(() => ({
+    depositEnabled: settings.systemFeatures?.depositEnabled ?? true,
+    withdrawEnabled: settings.systemFeatures?.withdrawEnabled ?? true,
+    swapEnabled: settings.systemFeatures?.swapEnabled ?? true,
+    presaleEnabled: settings.systemFeatures?.presaleEnabled ?? true,
+    futuresEnabled: settings.systemFeatures?.futuresEnabled ?? true,
+    dappsEnabled: settings.systemFeatures?.dappsEnabled ?? true,
+    qrisEnabled: settings.systemFeatures?.qrisEnabled ?? true,
+    sendEnabled: settings.systemFeatures?.sendEnabled ?? true,
+    maintenanceMode: settings.systemFeatures?.maintenanceMode ?? false,
+    maintenanceNotice: settings.systemFeatures?.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
+    announcementNotice: settings.systemFeatures?.announcementNotice || '',
+    minDepositUsd: settings.systemFeatures?.minDepositUsd ?? 1.0,
+    minWithdrawUsd: settings.systemFeatures?.minWithdrawUsd ?? 2.0,
+  }));
+  const [isSavingFeatures, setIsSavingFeatures] = useState<boolean>(false);
+  const [featureSavedSuccess, setFeatureSavedSuccess] = useState<boolean>(false);
+
+  const handleSaveFeatureFlags = async () => {
+    NativeBridge.hapticFeedback('success');
+    setIsSavingFeatures(true);
+    try {
+      updateSettings({
+        systemFeatures: featureFlags
+      });
+      await globalDeveloperSyncService.broadcastUpdate({
+        systemFeatures: featureFlags
+      });
+      setFeatureSavedSuccess(true);
+      showToast?.('Fitur berhasil disimpan & disinkronkan langsung ke seluruh APK!', 'success');
+      setTimeout(() => setFeatureSavedSuccess(false), 3000);
+    } catch (err) {
+      console.error('Failed to broadcast feature flags:', err);
+      showToast?.('Gagal menyinkronkan perubahan ke server.', 'error');
+    } finally {
+      setIsSavingFeatures(false);
+    }
+  };
 
   // --- Custom Token & Price Management State ---
   const [tokenFormNetwork, setTokenFormNetwork] = useState<NetworkId>('ethereum');
@@ -1039,6 +1080,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 bg-[#0a0e14] p-1.5 rounded-2xl border border-[#1b2330] overflow-x-auto scrollbar-none shrink-0 text-xs font-semibold">
           <button
+            onClick={() => setActiveTab('feature_toggles')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'feature_toggles'
+                ? 'bg-[#00f0ff] text-black font-extrabold shadow-md shadow-[#00f0ff]/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Kontrol Fitur & Sakelar APK</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          </button>
+
+          <button
             onClick={() => { setActiveTab('presale'); setIsEditingCampaign(false); }}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
               activeTab === 'presale'
@@ -1165,6 +1219,342 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         {/* Modal Scrollable Content */}
         <div className="flex-1 overflow-y-auto pr-1 space-y-4 scrollbar-thin">
           
+          {/* TAB 0: LIVE FEATURE TOGGLES & APK SYSTEM CONTROL */}
+          {activeTab === 'feature_toggles' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#101826] via-[#142033] to-[#0c1622] border border-[#23354f] p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-[#00f0ff]/15 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center font-bold">
+                      <Sliders className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <span>Kontrol Fitur & Sakelar Langsung APK</span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold">
+                          Terhubung Live
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur status aktif/nonaktif fitur aplikasi. Semua perubahan langsung berlaku di APK pengguna.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveFeatureFlags}
+                    disabled={isSavingFeatures}
+                    className="px-5 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 shadow-md shadow-[#00f0ff]/20 shrink-0"
+                  >
+                    {isSavingFeatures ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyinkronkan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan & Sinkronkan ke APK</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {featureSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Perubahan fitur berhasil disiarkan ke server dan diterapkan ke seluruh aplikasi APK!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Group 1: Transaksi & Finansial Toggles */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-3">
+                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                  <Banknote className="w-4 h-4 text-[#00f0ff]" />
+                  <span>Fitur Transaksi & Pembayaran</span>
+                </h4>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {/* Deposit Feature */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Fitur Deposit (QRIS & Beli Kripto)</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.depositEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {featureFlags.depositEnabled ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Izinkan pengguna mendepositkan dana dan membeli kripto via QRIS / transfer.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, depositEnabled: !prev.depositEnabled }))}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.depositEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.depositEnabled ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* Withdraw Feature */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Fitur Tarik Saldo / Withdraw</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.withdrawEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {featureFlags.withdrawEnabled ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Izinkan penarikan saldo onchain/fiat ke Bank dan E-Wallet lokal.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, withdrawEnabled: !prev.withdrawEnabled }))}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.withdrawEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.withdrawEnabled ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* Swap Feature */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Fitur Swap / Pertukaran Token (DEX)</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.swapEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {featureFlags.swapEnabled ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Router DEX multi-chain untuk swap token langsung di dalam aplikasi.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, swapEnabled: !prev.swapEnabled }))}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.swapEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.swapEnabled ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* Send Crypto Feature */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Fitur Kirim Kripto (Transfer On-Chain)</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.sendEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {featureFlags.sendEnabled ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Izinkan transfer saldo kripto antar alamat dompet web3.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, sendEnabled: !prev.sendEnabled }))}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.sendEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.sendEnabled ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* QRIS Gateway Feature */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Fitur QRIS Payment Gateway</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.qrisEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {featureFlags.qrisEnabled ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Pembuatan QRIS statis & dinamis untuk pembayaran otomatis merchant.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, qrisEnabled: !prev.qrisEnabled }))}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.qrisEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.qrisEnabled ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Group 2: Trading & Ekosistem Toggles */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-3">
+                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-[#00f0ff]" />
+                  <span>Fitur Trading & Ekosistem</span>
+                </h4>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* Futures 100x */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white">Futures Trading 100x</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Kontrak perpetual leverage</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, futuresEnabled: !prev.futuresEnabled }))}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.futuresEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.futuresEnabled ? 'left-5' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* Presale Launchpad */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white">Presale & ICO Launchpad</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Penjualan koin awal</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, presaleEnabled: !prev.presaleEnabled }))}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.presaleEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.presaleEnabled ? 'left-5' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* DApps Web3 Browser */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white">DApps Web3 Browser</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Akses portal DeFi & GameFi</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeatureFlags(prev => ({ ...prev, dappsEnabled: !prev.dappsEnabled }))}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.dappsEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.dappsEnabled ? 'left-5' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Group 3: Batas Finansial & Pengumuman */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-3">
+                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
+                  <span>Batas Transaksi & Pesan Live APK</span>
+                </h4>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                      Batas Minimal Deposit (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={featureFlags.minDepositUsd ?? 1}
+                      onChange={e => setFeatureFlags(prev => ({ ...prev, minDepositUsd: parseFloat(e.target.value) || 0 }))}
+                      className="w-full bg-[#18212e] border border-[#243144] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                      Batas Minimal Penarikan / Withdraw (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={featureFlags.minWithdrawUsd ?? 2}
+                      onChange={e => setFeatureFlags(prev => ({ ...prev, minWithdrawUsd: parseFloat(e.target.value) || 0 }))}
+                      className="w-full bg-[#18212e] border border-[#243144] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-2">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                      Pengumuman Berjalan di Header APK (Live Announcement Ticker)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: 🔥 Event $ROCKY Listing segera dimulai! Bonus Deposit 10%"
+                      value={featureFlags.announcementNotice || ''}
+                      onChange={e => setFeatureFlags(prev => ({ ...prev, announcementNotice: e.target.value }))}
+                      className="w-full bg-[#18212e] border border-[#243144] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                    />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Kosongkan bila tidak ingin menampilkan pita pengumuman di atas layar aplikasi.
+                    </p>
+                  </div>
+
+                  {/* Mode Maintenance */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Mode Pemeliharaan Global (Maintenance Mode)</span>
+                        </span>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Tampilkan peringatan pemeliharaan sistem di APK saat ada upgrade backend.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFeatureFlags(prev => ({ ...prev, maintenanceMode: !prev.maintenanceMode }))}
+                        className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.maintenanceMode ? 'bg-amber-400' : 'bg-slate-700'}`}
+                      >
+                        <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.maintenanceMode ? 'left-6' : 'left-0.5'}`} />
+                      </button>
+                    </div>
+
+                    {featureFlags.maintenanceMode && (
+                      <input
+                        type="text"
+                        placeholder="Pesan pemeliharaan: Sistem BaseRocky sedang dalam pemeliharaan terencana..."
+                        value={featureFlags.maintenanceNotice || ''}
+                        onChange={e => setFeatureFlags(prev => ({ ...prev, maintenanceNotice: e.target.value }))}
+                        className="w-full bg-[#101620] border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Save Button Bottom */}
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={handleSaveFeatureFlags}
+                  disabled={isSavingFeatures}
+                  className="w-full sm:w-auto px-7 py-3 bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 shadow-lg shadow-[#00f0ff]/25 cursor-pointer"
+                >
+                  {isSavingFeatures ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Menyinkronkan ke Seluruh APK...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-5 h-5 stroke-[3]" />
+                      <span>Simpan & Terapkan Perubahan ke Seluruh APK (Live Sync)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* TAB 1: PRESALE MANAGEMENT */}
           {activeTab === 'presale' && (
             <div className="space-y-4">

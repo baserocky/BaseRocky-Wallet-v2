@@ -14,15 +14,13 @@ interface HeaderProps {
   onOpenNetworkModal: () => void;
   onOpenScan?: () => void;
   onSearchClick?: () => void;
-  onOpenLanding?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onOpenProfileDrawer,
   onOpenNetworkModal,
   onOpenScan,
-  onSearchClick,
-  onOpenLanding
+  onSearchClick
 }) => {
   const {
     lock,
@@ -68,21 +66,8 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right: Landing Page (Web only) + Globe Network Selector Button + Lock */}
+        {/* Right: Globe Network Selector Button + Lock */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {onOpenLanding && !NativeBridge.isNativeApp() && (
-            <button
-              onClick={() => {
-                NativeBridge.hapticFeedback('light');
-                onOpenLanding();
-              }}
-              className="w-10 h-10 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] flex items-center justify-center text-slate-300 hover:text-[#00f0ff] transition-all"
-              title="Landing Page / Home"
-            >
-              <Home className="w-4 h-4" />
-            </button>
-          )}
-
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');

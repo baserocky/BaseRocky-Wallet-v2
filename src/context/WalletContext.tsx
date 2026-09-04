@@ -4539,11 +4539,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
 
     // Global real-time broadcast for Developer Control parameters
-    if (newSettings.protocolFee || typeof newSettings.hideDeveloperMode === 'boolean') {
+    if (newSettings.protocolFee || typeof newSettings.hideDeveloperMode === 'boolean' || newSettings.systemFeatures) {
       broadcastDeveloperControlGlobally({
         protocolFee: updated.protocolFee,
         hideDeveloperMode: updated.hideDeveloperMode,
-        masterDeveloperPin: updated.protocolFee?.ownerMasterPin
+        masterDeveloperPin: updated.protocolFee?.ownerMasterPin,
+        systemFeatures: updated.systemFeatures
       }).catch(err => {
         console.warn('[Developer Control] Failed to broadcast settings globally:', err);
       });

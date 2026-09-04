@@ -1,7 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { QRISMerchantConfig, ProtocolFeeConfig, FuturesConfig, PresaleCampaign, DAppItem, Token } from '../types';
+import { QRISMerchantConfig, ProtocolFeeConfig, FuturesConfig, PresaleCampaign, DAppItem, Token, SystemFeatureFlags } from '../types';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 let db: any = null;
@@ -12,6 +12,7 @@ try {
 }
 
 export interface GlobalDeveloperControlPayload {
+  systemFeatures?: SystemFeatureFlags;
   qrisConfig?: QRISMerchantConfig;
   protocolFee?: ProtocolFeeConfig;
   futuresConfig?: FuturesConfig;
@@ -25,6 +26,7 @@ export interface GlobalDeveloperControlPayload {
   lastUpdatedBy?: string;
 }
 
+const STORAGE_SYSTEM_FEATURES_KEY = 'baserocky_system_features_v1';
 const STORAGE_QRIS_KEY = 'baserocky_qris_config_v2';
 const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v2';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
@@ -46,6 +48,9 @@ export const subscribeToDeveloperControl = (
             const data = snapshot.data() as GlobalDeveloperControlPayload;
             if (data) {
               // Persist locally for offline instant loading
+              if (data.systemFeatures) {
+                localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
+              }
               if (data.qrisConfig) {
                 localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
               }
@@ -88,6 +93,7 @@ export const subscribeToDeveloperControl = (
           const data = await res.json();
           if (data && data.success) {
             onUpdate({
+              systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
               protocolFee: data.protocolFee,
               futuresConfig: data.futuresConfig
@@ -155,12 +161,13 @@ export const broadcastDeveloperControlGlobally = async (
   try {
     const postRequests: Promise<any>[] = [];
 
-    if (payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
+    if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
       postRequests.push(
         fetch('/api/admin/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            systemFeatures: payload.systemFeatures,
             qrisConfig: payload.qrisConfig,
             protocolFee: payload.protocolFee,
             futuresConfig: payload.futuresConfig,
@@ -194,4 +201,9 @@ export const broadcastDeveloperControlGlobally = async (
   } catch (e) {
     console.warn('[Global Dev Sync] Server REST save failed:', e);
   }
+};
+
+export const globalDeveloperSyncService = {
+  broadcastUpdate: broadcastDeveloperControlGlobally,
+  subscribe: subscribeToDeveloperControl
 };

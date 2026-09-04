@@ -146,9 +146,9 @@ const translations: Record<Language, LandingTranslations> = {
       security: 'Security',
       faq: 'FAQ',
       getApp: 'GET BASEROCKY',
-      openWallet: 'Open Web3 Wallet',
+      openWallet: 'Download APK Android',
       downloadApk: 'Download APK Android',
-      launchWebApp: 'Launch Web App',
+      launchWebApp: 'Download APK Android',
       nonCustodialTag: 'Non-custodial • You own your private keys',
       language: 'Language'
     },
@@ -156,8 +156,8 @@ const translations: Record<Language, LandingTranslations> = {
       line1: 'WHERE',
       line2: 'YOUR MONEY',
       line3: 'LIVES',
-      getRocky: 'GET BASEROCKY',
-      launchWebApp: 'Launch Web App',
+      getRocky: 'GET BASEROCKY APK',
+      launchWebApp: 'Download APK (Android)',
       mascotHint: '🥊 Fighter Rocky • Tap/Click for sparring punch'
     },
     earn: {
@@ -327,9 +327,9 @@ const translations: Record<Language, LandingTranslations> = {
       security: 'Keamanan',
       faq: 'Tanya Jawab',
       getApp: 'UNDUH BASEROCKY',
-      openWallet: 'Buka Web3 Wallet',
+      openWallet: 'Unduh APK Android',
       downloadApk: 'Unduh APK Android',
-      launchWebApp: 'Buka Aplikasi Web',
+      launchWebApp: 'Unduh APK Android',
       nonCustodialTag: 'Non-kustodial • Anda memegang kunci pribadi Anda',
       language: 'Bahasa'
     },
@@ -337,8 +337,8 @@ const translations: Record<Language, LandingTranslations> = {
       line1: 'TEMPAT',
       line2: 'UANG ANDA',
       line3: 'BERADA',
-      getRocky: 'UNDUH BASEROCKY',
-      launchWebApp: 'Buka Web App',
+      getRocky: 'UNDUH BASEROCKY APK',
+      launchWebApp: 'Unduh APK (Android)',
       mascotHint: '🥊 Petarung Rocky • Sentuh untuk latihan pukulan'
     },
     earn: {

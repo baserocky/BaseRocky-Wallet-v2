@@ -1,7 +1,7 @@
 import React from 'react';
 import { RockyFighter } from './RockyFighter';
 import { NativeBridge } from '../../services/nativeBridge';
-import { ExternalLink, ArrowRight } from 'lucide-react';
+import { ArrowRight, Download } from 'lucide-react';
 import { useLandingLanguage } from '../../context/LandingLanguageContext';
 
 interface MetaMaskHeroSectionProps {
@@ -12,7 +12,7 @@ interface MetaMaskHeroSectionProps {
 
 export const MetaMaskHeroSection: React.FC<MetaMaskHeroSectionProps> = ({
   onOpenDownloadModal,
-  onLaunchWallet,
+  onLaunchWallet: _onLaunchWallet,
   brandName = 'BASEROCKY'
 }) => {
   const { t } = useLandingLanguage();
@@ -79,7 +79,7 @@ export const MetaMaskHeroSection: React.FC<MetaMaskHeroSectionProps> = ({
 
         </div>
 
-        {/* Capsule Button: GET BASEROCKY + Launch Wallet */}
+        {/* Capsule Button: GET BASEROCKY + Unduh APK Android */}
         <div className="pt-2 sm:pt-4 flex flex-wrap items-center justify-center gap-3">
           <button
             onClick={() => {
@@ -95,10 +95,11 @@ export const MetaMaskHeroSection: React.FC<MetaMaskHeroSectionProps> = ({
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('medium');
-              onLaunchWallet();
+              onOpenDownloadModal();
             }}
-            className="py-3 px-6 sm:py-3.5 sm:px-8 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-extrabold text-xs sm:text-sm tracking-wide uppercase transition-all shadow-[0_4px_20px_rgba(16,185,129,0.3)] active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            className="py-3 px-6 sm:py-3.5 sm:px-8 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-extrabold text-xs sm:text-sm tracking-wide uppercase transition-all shadow-[0_4px_20px_rgba(16,185,129,0.3)] active:scale-95 flex items-center gap-2 cursor-pointer"
           >
+            <Download className="w-4 h-4 stroke-[2.5]" />
             <span>{t.hero.launchWebApp}</span>
           </button>
         </div>
@@ -124,22 +125,12 @@ export const MetaMaskHeroSection: React.FC<MetaMaskHeroSectionProps> = ({
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('light');
-            onLaunchWallet();
-          }}
-          className="hover:text-white transition-colors underline underline-offset-4 flex items-center gap-1 cursor-pointer"
-        >
-          <span>{t.nav.openWallet}</span>
-          <ExternalLink className="w-3.5 h-3.5" />
-        </button>
-        <span>&bull;</span>
-        <button
-          onClick={() => {
-            NativeBridge.hapticFeedback('light');
             onOpenDownloadModal();
           }}
-          className="hover:text-white transition-colors underline underline-offset-4 cursor-pointer"
+          className="hover:text-white transition-colors underline underline-offset-4 flex items-center gap-1.5 cursor-pointer"
         >
-          {t.nav.downloadApk}
+          <Download className="w-3.5 h-3.5" />
+          <span>{t.nav.downloadApk}</span>
         </button>
       </div>
     </section>

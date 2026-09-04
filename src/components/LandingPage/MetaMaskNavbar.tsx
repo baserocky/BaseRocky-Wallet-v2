@@ -215,17 +215,17 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                 <button
                   onClick={() => {
                     setMenuOpen(false);
-                    onLaunchWallet();
+                    onOpenDownloadModal();
                   }}
                   className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-[#5eead4]">
-                      <Zap className="w-4 h-4" />
+                      <Download className="w-4 h-4" />
                     </div>
                     <span>{t.nav.openWallet}</span>
                   </div>
-                  <ExternalLink className="w-4 h-4 text-emerald-400" />
+                  <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
                 </button>
               </nav>
             </div>
@@ -239,12 +239,12 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                 onClick={() => {
                   NativeBridge.hapticFeedback('medium');
                   setMenuOpen(false);
-                  onLaunchWallet();
+                  onOpenDownloadModal();
                 }}
                 className="w-full py-3.5 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer"
               >
+                <Download className="w-4 h-4 stroke-[2.5]" />
                 <span>{t.nav.launchWebApp}</span>
-                <ExternalLink className="w-4 h-4 stroke-[2.5]" />
               </button>
             </div>
           </div>

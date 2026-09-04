@@ -15,7 +15,7 @@ const RouterContext = createContext<RouterContextType>({
 
 function resolveRouteFromPath(pathname: string, search: string): AppRoute {
   // 1. In Native Android APK (Capacitor / Android WebView / Native app):
-  // ALWAYS default to 'wallet'! Only the wallet exists in the APK.
+  // The Web3 Wallet is ALWAYS served!
   if (NativeBridge.isNativeApp()) {
     const params = new URLSearchParams(search);
     if (params.get('page') === 'developer' || pathname.startsWith('/developer')) {
@@ -24,33 +24,31 @@ function resolveRouteFromPath(pathname: string, search: string): AppRoute {
     return 'wallet';
   }
 
-  // 2. Explicit query parameters (?page=wallet, ?page=developer, ?page=home)
-  const params = new URLSearchParams(search);
-  const explicitRoute =
-    params.get('page')?.toLowerCase() ||
-    params.get('app')?.toLowerCase() ||
-    params.get('view')?.toLowerCase() ||
-    params.get('tab')?.toLowerCase();
-
-  if (explicitRoute === 'wallet') return 'wallet';
-  if (explicitRoute === 'developer' || explicitRoute === 'admin') return 'developer';
-  if (explicitRoute === 'home' || explicitRoute === 'landing') return 'home';
-
-  // 3. Explicit URL Pathname
+  // 2. On the Web Browser:
+  // The wallet is EXCLUSIVELY available in the APK.
+  // Developer portal can be accessed if explicitly navigated
   const cleanPath = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(search);
+  const explicitRoute = params.get('page')?.toLowerCase();
 
-  if (cleanPath === '/developer' || cleanPath.startsWith('/developer')) {
+  if (cleanPath === '/developer' || explicitRoute === 'developer') {
     return 'developer';
   }
-  if (cleanPath === '/wallet' || cleanPath.startsWith('/wallet')) {
-    return 'wallet';
-  }
-  if (cleanPath === '/home' || cleanPath.startsWith('/home')) {
+
+  // If visitor opens /wallet or ?page=wallet on the web:
+  // Redirect to landing page and prompt them to download the APK
+  if (cleanPath === '/wallet' || explicitRoute === 'wallet') {
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState({}, '', '/?download=apk&from=wallet');
+      } catch {
+        // ignore
+      }
+    }
     return 'home';
   }
 
-  // 4. Default for Web Front Page (https://baserocky.com/ or '/'):
-  // ALWAYS THE LANDING PAGE!
+  // 3. All web visitors see the Landing Page
   return 'home';
 }
 
@@ -75,25 +73,31 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const navigate = (target: AppRoute | string) => {
     let nextRoute: AppRoute = 'home';
     let targetPath = '/';
+    const isNative = NativeBridge.isNativeApp();
 
-    if (target === 'wallet' || target === '/wallet') {
-      nextRoute = 'wallet';
-      targetPath = '/wallet';
-    } else if (target === 'developer' || target === '/developer') {
+    if (target === 'developer' || target === '/developer') {
       nextRoute = 'developer';
       targetPath = '/developer';
+    } else if (target === 'wallet' || target === '/wallet') {
+      if (isNative) {
+        nextRoute = 'wallet';
+        targetPath = '/wallet';
+      } else {
+        // On web browser, wallet is not accessible directly - prompt APK download
+        nextRoute = 'home';
+        targetPath = '/?download=apk';
+      }
     } else if (target === 'home' || target === '/home' || target === '/') {
-      nextRoute = 'home';
-      targetPath = target === '/home' ? '/home' : '/';
+      if (isNative) {
+        nextRoute = 'wallet';
+        targetPath = '/wallet';
+      } else {
+        nextRoute = 'home';
+        targetPath = '/';
+      }
     } else {
       nextRoute = resolveRouteFromPath(target, '');
       targetPath = target;
-    }
-
-    // If inside Native Android APK, landing page is disabled - keep user in wallet
-    if (NativeBridge.isNativeApp() && nextRoute === 'home') {
-      nextRoute = 'wallet';
-      targetPath = '/wallet';
     }
 
     if (typeof window !== 'undefined') {

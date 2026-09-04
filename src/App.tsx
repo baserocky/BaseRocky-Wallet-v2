@@ -438,24 +438,21 @@ const GlobalToastManager: React.FC = () => {
 
 const MainAppRouter: React.FC = () => {
   const { currentRoute } = useAppRouter();
+  const isNative = NativeBridge.isNativeApp();
 
-  // In the native Android APK, only the Web3 Wallet is available (no landing page in APK)
-  if (NativeBridge.isNativeApp()) {
-    if (currentRoute === 'developer') {
-      return <DeveloperPortalView />;
-    }
-    return <WalletAppContent />;
-  }
-
-  if (currentRoute === 'home') {
-    return <LandingPageView />;
-  }
-
+  // Developer portal is accessible if route is developer
   if (currentRoute === 'developer') {
     return <DeveloperPortalView />;
   }
 
-  return <WalletAppContent />;
+  // WALLET IS STRICTLY EXCLUSIVE TO THE DOWNLOADED APK!
+  // In the native Android APK, the Web3 Wallet is always served
+  if (isNative) {
+    return <WalletAppContent />;
+  }
+
+  // ALL web visitors (including /wallet in web browser) ALWAYS see the Landing Page
+  return <LandingPageView />;
 };
 
 export default function App() {

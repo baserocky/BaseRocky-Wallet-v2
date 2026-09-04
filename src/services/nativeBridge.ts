@@ -115,6 +115,55 @@ export const NativeBridge = {
   },
 
   /**
+   * Check if running inside Capacitor / Cordova / Native Android APK or Standalone PWA
+   */
+  isNativeApp(): boolean {
+    if (typeof window === 'undefined') return false;
+
+    // 1. Capacitor native platform flag
+    const cap = (window as any).Capacitor;
+    if (cap) {
+      if (typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+        return true;
+      }
+      if (cap.platform === 'android' || cap.platform === 'ios') {
+        return true;
+      }
+    }
+
+    // 2. Custom protocols used by Capacitor or Cordova
+    const proto = window.location.protocol;
+    if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:') {
+      return true;
+    }
+
+    // 3. User-Agent checks for Capacitor or Android WebView
+    const ua = navigator.userAgent || '';
+    if (/Capacitor|Cordova/i.test(ua)) {
+      return true;
+    }
+    // Android WebView pattern
+    if (/Android.*wv/i.test(ua) || (/(Android|Linux)/i.test(ua) && /Version\/[0-9.]+/i.test(ua) && /Chrome\/[0-9.]+/i.test(ua) && !/Mobile Safari/i.test(ua))) {
+      return true;
+    }
+
+    // 4. Standalone Display Mode (Installed PWA / WebAPK / TWA)
+    const isStandalone =
+      (window.navigator as any).standalone === true ||
+      (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
+    if (isStandalone) {
+      return true;
+    }
+
+    // 5. Hostname check for local embedded Capacitor server on mobile
+    if ((window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && /Android|iPhone|iPad/i.test(ua)) {
+      return true;
+    }
+
+    return false;
+  },
+
+  /**
    * Get device environment info
    */
   getDeviceInfo(): DeviceInfo {

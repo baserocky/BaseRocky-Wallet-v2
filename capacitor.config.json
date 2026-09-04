@@ -3,7 +3,7 @@
   "appName": "BaseRocky Wallet",
   "webDir": "dist",
   "server": {
-    "url": "https://baserocky.com",
+    "url": "https://baserocky.com/wallet",
     "cleartext": false,
     "androidScheme": "https"
   }

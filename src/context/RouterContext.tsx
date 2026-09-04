@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { NativeBridge } from '../services/nativeBridge';
 
 export type AppRoute = 'home' | 'wallet' | 'developer';
 
@@ -8,19 +9,24 @@ interface RouterContextType {
 }
 
 const RouterContext = createContext<RouterContextType>({
-  currentRoute: 'home',
+  currentRoute: 'wallet',
   navigate: () => {}
 });
 
 function resolveRouteFromPath(pathname: string, search: string): AppRoute {
-  // Check URL query parameters first (?page=wallet, ?page=developer, ?page=home)
+  // 1. Check URL query parameters first (?page=wallet, ?app=wallet, ?view=wallet)
   const params = new URLSearchParams(search);
-  const pageParam = params.get('page')?.toLowerCase();
-  if (pageParam === 'wallet') return 'wallet';
-  if (pageParam === 'developer' || pageParam === 'admin') return 'developer';
-  if (pageParam === 'home' || pageParam === 'landing') return 'home';
+  const explicitRoute =
+    params.get('page')?.toLowerCase() ||
+    params.get('app')?.toLowerCase() ||
+    params.get('view')?.toLowerCase() ||
+    params.get('tab')?.toLowerCase();
 
-  // Normalize pathname
+  if (explicitRoute === 'wallet') return 'wallet';
+  if (explicitRoute === 'developer' || explicitRoute === 'admin') return 'developer';
+  if (explicitRoute === 'home' || explicitRoute === 'landing') return 'home';
+
+  // 2. Normalize pathname
   const cleanPath = pathname.toLowerCase().replace(/\/+$/, '') || '/';
 
   if (cleanPath === '/developer' || cleanPath.startsWith('/developer')) {
@@ -33,7 +39,34 @@ function resolveRouteFromPath(pathname: string, search: string): AppRoute {
     return 'home';
   }
 
-  // Default root '/' is the Landing Page (MetaMask-style home)
+  // 3. Native Android APK (Capacitor) or Standalone PWA environment check:
+  // When running inside the Android APK, ALWAYS default directly to the Web3 Wallet!
+  if (NativeBridge.isNativeApp()) {
+    return 'wallet';
+  }
+
+  // 4. Returning User & Local Storage State:
+  // If the user already created/imported a wallet, open the wallet directly
+  if (typeof window !== 'undefined') {
+    const lastSavedRoute = localStorage.getItem('baserocky_last_route') as AppRoute | null;
+    if (lastSavedRoute === 'wallet') {
+      return 'wallet';
+    }
+    if (lastSavedRoute === 'developer') {
+      return 'developer';
+    }
+
+    const hasVault =
+      localStorage.getItem('baserocky_vault_v1') ||
+      localStorage.getItem('baserocky_active_wallet') ||
+      localStorage.getItem('baserocky_wallets');
+
+    if (hasVault && lastSavedRoute !== 'home') {
+      return 'wallet';
+    }
+  }
+
+  // 5. Default for public web visitors to root domain '/': Landing Page
   return 'home';
 }
 
@@ -74,6 +107,11 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('baserocky_last_route', nextRoute);
+      } catch {
+        // ignore
+      }
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }

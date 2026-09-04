@@ -14,7 +14,17 @@ const RouterContext = createContext<RouterContextType>({
 });
 
 function resolveRouteFromPath(pathname: string, search: string): AppRoute {
-  // 1. Check URL query parameters first (?page=wallet, ?app=wallet, ?view=wallet)
+  // 1. In Native Android APK (Capacitor / Android WebView / Native app):
+  // ALWAYS default to 'wallet'! Only the wallet exists in the APK.
+  if (NativeBridge.isNativeApp()) {
+    const params = new URLSearchParams(search);
+    if (params.get('page') === 'developer' || pathname.startsWith('/developer')) {
+      return 'developer';
+    }
+    return 'wallet';
+  }
+
+  // 2. Explicit query parameters (?page=wallet, ?page=developer, ?page=home)
   const params = new URLSearchParams(search);
   const explicitRoute =
     params.get('page')?.toLowerCase() ||
@@ -26,7 +36,7 @@ function resolveRouteFromPath(pathname: string, search: string): AppRoute {
   if (explicitRoute === 'developer' || explicitRoute === 'admin') return 'developer';
   if (explicitRoute === 'home' || explicitRoute === 'landing') return 'home';
 
-  // 2. Normalize pathname
+  // 3. Explicit URL Pathname
   const cleanPath = pathname.toLowerCase().replace(/\/+$/, '') || '/';
 
   if (cleanPath === '/developer' || cleanPath.startsWith('/developer')) {
@@ -39,34 +49,8 @@ function resolveRouteFromPath(pathname: string, search: string): AppRoute {
     return 'home';
   }
 
-  // 3. Native Android APK (Capacitor) or Standalone PWA environment check:
-  // When running inside the Android APK, ALWAYS default directly to the Web3 Wallet!
-  if (NativeBridge.isNativeApp()) {
-    return 'wallet';
-  }
-
-  // 4. Returning User & Local Storage State:
-  // If the user already created/imported a wallet, open the wallet directly
-  if (typeof window !== 'undefined') {
-    const lastSavedRoute = localStorage.getItem('baserocky_last_route') as AppRoute | null;
-    if (lastSavedRoute === 'wallet') {
-      return 'wallet';
-    }
-    if (lastSavedRoute === 'developer') {
-      return 'developer';
-    }
-
-    const hasVault =
-      localStorage.getItem('baserocky_vault_v1') ||
-      localStorage.getItem('baserocky_active_wallet') ||
-      localStorage.getItem('baserocky_wallets');
-
-    if (hasVault && lastSavedRoute !== 'home') {
-      return 'wallet';
-    }
-  }
-
-  // 5. Default for public web visitors to root domain '/': Landing Page
+  // 4. Default for Web Front Page (https://baserocky.com/ or '/'):
+  // ALWAYS THE LANDING PAGE!
   return 'home';
 }
 
@@ -104,6 +88,12 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } else {
       nextRoute = resolveRouteFromPath(target, '');
       targetPath = target;
+    }
+
+    // If inside Native Android APK, landing page is disabled - keep user in wallet
+    if (NativeBridge.isNativeApp() && nextRoute === 'home') {
+      nextRoute = 'wallet';
+      targetPath = '/wallet';
     }
 
     if (typeof window !== 'undefined') {

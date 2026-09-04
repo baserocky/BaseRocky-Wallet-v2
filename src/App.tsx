@@ -439,6 +439,14 @@ const GlobalToastManager: React.FC = () => {
 const MainAppRouter: React.FC = () => {
   const { currentRoute } = useAppRouter();
 
+  // In the native Android APK, only the Web3 Wallet is available (no landing page in APK)
+  if (NativeBridge.isNativeApp()) {
+    if (currentRoute === 'developer') {
+      return <DeveloperPortalView />;
+    }
+    return <WalletAppContent />;
+  }
+
   if (currentRoute === 'home') {
     return <LandingPageView />;
   }

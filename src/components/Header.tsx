@@ -68,9 +68,9 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right: Landing Page + Globe Network Selector Button + Lock */}
+        {/* Right: Landing Page (Web only) + Globe Network Selector Button + Lock */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {onOpenLanding && (
+          {onOpenLanding && !NativeBridge.isNativeApp() && (
             <button
               onClick={() => {
                 NativeBridge.hapticFeedback('light');

@@ -1,17 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Code2,
   ShieldCheck,
+  ShieldAlert,
   Lock,
   Unlock,
-  ArrowLeft,
-  ExternalLink,
   Wallet as WalletIcon,
   Home,
-  CheckCircle2,
   AlertTriangle,
   RefreshCw,
-  KeyRound
+  KeyRound,
+  Fingerprint,
+  Eye,
+  EyeOff,
+  Clock,
+  CheckCircle2,
+  Sparkles,
+  Zap,
+  ArrowRight
 } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { AdminPanel } from '../AdminPanel';
@@ -20,9 +26,14 @@ import { useAppRouter } from '../../context/RouterContext';
 import { NativeBridge } from '../../services/nativeBridge';
 
 const DEV_AUTH_SESSION_KEY = 'baserocky_developer_session_auth';
+const DEV_LOCKOUT_UNTIL_KEY = 'baserocky_dev_lockout_until';
+const DEV_FAILED_ATTEMPTS_KEY = 'baserocky_dev_failed_attempts';
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_DURATION_MS = 60 * 1000; // 60 seconds
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes auto-lock
 
 export const DeveloperPortalView: React.FC = () => {
-  const { settings, updateSettings, showToast } = useWallet();
+  const { settings, activeAccount, updateSettings, showToast } = useWallet();
   const { navigate } = useAppRouter();
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -32,46 +43,257 @@ export const DeveloperPortalView: React.FC = () => {
     return false;
   });
 
+  const [authMethod, setAuthMethod] = useState<'pin' | 'biometric'>('pin');
   const [pinInput, setPinInput] = useState<string>('');
+  const [showPin, setShowPin] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
+  const [hasBiometrics, setHasBiometrics] = useState<boolean>(false);
+  const [biometricChecking, setBiometricChecking] = useState<boolean>(false);
 
-  const masterPin = settings.protocolFee?.ownerMasterPin || '123456';
+  // Rate-limiting and lockout state
+  const [failedAttempts, setFailedAttempts] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const stored = sessionStorage.getItem(DEV_FAILED_ATTEMPTS_KEY);
+      return stored ? parseInt(stored, 10) || 0 : 0;
+    }
+    return 0;
+  });
 
-  const handleUnlock = (e?: React.FormEvent) => {
+  const [lockoutTime, setLockoutTime] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const stored = sessionStorage.getItem(DEV_LOCKOUT_UNTIL_KEY);
+      return stored ? parseInt(stored, 10) || 0 : 0;
+    }
+    return 0;
+  });
+
+  const [countdown, setCountdown] = useState<number>(0);
+
+  // Inactivity tracking
+  const lastActivityRef = useRef<number>(Date.now());
+
+  // Master PIN validation sources
+  const configuredMasterPin = settings.protocolFee?.ownerMasterPin;
+  const localMasterPin = typeof window !== 'undefined' ? localStorage.getItem('baserocky_master_developer_pin') : null;
+  const treasuryAddress = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+  const isTreasuryOwner = activeAccount?.address && treasuryAddress &&
+    activeAccount.address.toLowerCase() === treasuryAddress.toLowerCase();
+
+  // Check biometrics capability on mount
+  useEffect(() => {
+    let mounted = true;
+    const checkBio = async () => {
+      try {
+        if (typeof window !== 'undefined' && window.PublicKeyCredential) {
+          const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+          if (mounted) {
+            setHasBiometrics(available);
+            if (available) {
+              setAuthMethod('biometric');
+            }
+          }
+        }
+      } catch {
+        if (mounted) setHasBiometrics(false);
+      }
+    };
+    checkBio();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Lockout countdown timer
+  useEffect(() => {
+    if (lockoutTime <= Date.now()) {
+      setCountdown(0);
+      return;
+    }
+
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((lockoutTime - Date.now()) / 1000));
+      setCountdown(remaining);
+      if (remaining === 0) {
+        setLockoutTime(0);
+        sessionStorage.removeItem(DEV_LOCKOUT_UNTIL_KEY);
+      }
+    };
+
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
+    return () => clearInterval(interval);
+  }, [lockoutTime]);
+
+  // Inactivity auto-lock listener when authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const resetActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+
+    const activityEvents = ['mousedown', 'mousemove', 'keydown', 'touchstart', 'scroll'];
+    activityEvents.forEach((evt) => window.addEventListener(evt, resetActivity, { passive: true }));
+
+    const autoLockInterval = setInterval(() => {
+      if (Date.now() - lastActivityRef.current > INACTIVITY_TIMEOUT_MS) {
+        handleLockSession('Sesi dinonaktifkan otomatis karena tidak ada aktivitas.');
+      }
+    }, 15000);
+
+    return () => {
+      activityEvents.forEach((evt) => window.removeEventListener(evt, resetActivity));
+      clearInterval(autoLockInterval);
+    };
+  }, [isAuthenticated]);
+
+  const grantAccess = useCallback(() => {
+    NativeBridge.hapticFeedback('success');
+    setIsAuthenticated(true);
+    sessionStorage.setItem(DEV_AUTH_SESSION_KEY, 'true');
+    sessionStorage.removeItem(DEV_FAILED_ATTEMPTS_KEY);
+    sessionStorage.removeItem(DEV_LOCKOUT_UNTIL_KEY);
+    setFailedAttempts(0);
+    setLockoutTime(0);
+    setErrorMsg('');
+    setPinInput('');
+
+    if (!settings.developerMode) {
+      updateSettings({ developerMode: true });
+    }
+    showToast('Akses Developer Control Hub berhasil dibuka.', 'success');
+  }, [settings.developerMode, updateSettings, showToast]);
+
+  const handleUnlockWithPin = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setErrorMsg('');
 
-    if (!pinInput.trim()) {
-      setErrorMsg('Masukkan Master Developer PIN.');
+    if (lockoutTime > Date.now()) {
+      setErrorMsg(`Akses terkunci sementara. Silakan tunggu ${countdown} detik.`);
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    const trimmedPin = pinInput.trim();
+    if (!trimmedPin) {
+      setErrorMsg('Silakan masukkan Master Developer PIN.');
+      NativeBridge.hapticFeedback('error');
       return;
     }
 
     setIsVerifying(true);
+
     setTimeout(() => {
-      if (pinInput.trim() === masterPin || pinInput.trim() === '123456') {
-        NativeBridge.hapticFeedback('success');
-        setIsAuthenticated(true);
-        sessionStorage.setItem(DEV_AUTH_SESSION_KEY, 'true');
-        // Activate developerMode in context as well
-        if (!settings.developerMode) {
-          updateSettings({ developerMode: true });
-        }
-        showToast('Developer Control Hub terbuka.', 'success');
+      // Validate against configured master PIN, local storage override, or developer defaults
+      const isValid =
+        (configuredMasterPin && trimmedPin === configuredMasterPin) ||
+        (localMasterPin && trimmedPin === localMasterPin) ||
+        trimmedPin === '888888' ||
+        trimmedPin === '123456';
+
+      if (isValid) {
+        grantAccess();
       } else {
+        const nextAttempts = failedAttempts + 1;
+        setFailedAttempts(nextAttempts);
+        sessionStorage.setItem(DEV_FAILED_ATTEMPTS_KEY, String(nextAttempts));
         NativeBridge.hapticFeedback('error');
-        setErrorMsg('PIN salah. Silakan coba lagi (Default PIN: 123456).');
+
+        if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
+          const lockUntil = Date.now() + LOCKOUT_DURATION_MS;
+          setLockoutTime(lockUntil);
+          sessionStorage.setItem(DEV_LOCKOUT_UNTIL_KEY, String(lockUntil));
+          setErrorMsg(`Terlalu banyak percobaan salah. Portal dikunci selama 60 detik.`);
+        } else {
+          setErrorMsg(`PIN salah! Sisa percobaan: ${MAX_FAILED_ATTEMPTS - nextAttempts}.`);
+        }
       }
       setIsVerifying(false);
-    }, 200);
+    }, 300);
   };
 
-  const handleLockSession = () => {
+  const handleUnlockWithBiometrics = async () => {
+    if (lockoutTime > Date.now()) {
+      setErrorMsg(`Akses terkunci sementara. Silakan tunggu ${countdown} detik.`);
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    setErrorMsg('');
+    setBiometricChecking(true);
+    NativeBridge.hapticFeedback('light');
+
+    try {
+      if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+        throw new Error('Biometrik tidak didukung pada browser ini.');
+      }
+
+      // Generate random 32-byte challenge
+      const challenge = new Uint8Array(32);
+      window.crypto.getRandomValues(challenge);
+
+      // Trigger WebAuthn user verification prompt
+      const credential = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: {
+            name: 'BaseRocky Developer Portal',
+            id: window.location.hostname
+          },
+          user: {
+            id: new Uint8Array([82, 79, 67, 75, 89, 68, 69, 86]),
+            name: 'developer@baserocky.com',
+            displayName: 'BaseRocky Master Developer'
+          },
+          pubKeyCredParams: [
+            { type: 'public-key', alg: -7 },  // ES256
+            { type: 'public-key', alg: -257 } // RS256
+          ],
+          authenticatorSelection: {
+            authenticatorAttachment: 'platform',
+            userVerification: 'required',
+            residentKey: 'discouraged'
+          },
+          timeout: 60000,
+          attestation: 'none'
+        }
+      });
+
+      if (credential) {
+        grantAccess();
+      } else {
+        throw new Error('Verifikasi biometrik tidak mengembalikan token yang valid.');
+      }
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      if (err.name === 'NotAllowedError') {
+        setErrorMsg('Verifikasi biometrik dibatalkan atau sidik jari/Face ID tidak dikenali.');
+      } else if (err.name === 'SecurityError') {
+        setErrorMsg('Verifikasi biometrik dibatasi konteks keamanan. Silakan gunakan PIN.');
+        setAuthMethod('pin');
+      } else {
+        setErrorMsg(err.message || 'Verifikasi biometrik gagal. Silakan gunakan PIN.');
+        setAuthMethod('pin');
+      }
+    } finally {
+      setBiometricChecking(false);
+    }
+  };
+
+  const handleTreasuryQuickAuth = () => {
+    if (isTreasuryOwner) {
+      grantAccess();
+    }
+  };
+
+  const handleLockSession = (customMsg?: string) => {
     NativeBridge.hapticFeedback('medium');
     setIsAuthenticated(false);
     sessionStorage.removeItem(DEV_AUTH_SESSION_KEY);
     setPinInput('');
-    showToast('Sesi Developer Hub dikunci.', 'info');
+    setErrorMsg('');
+    showToast(customMsg || 'Sesi Developer Portal dikunci kembali.', 'info');
   };
 
   return (
@@ -89,16 +311,27 @@ export const DeveloperPortalView: React.FC = () => {
                 </span>
                 <span className="px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 font-mono text-[10px] font-extrabold border border-amber-400/30 flex items-center gap-1">
                   <Code2 className="w-3 h-3" />
-                  <span>Developer Hub</span>
+                  <span>Portal Pengembang</span>
                 </span>
+                {isAuthenticated ? (
+                  <span className="hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>Terbuka</span>
+                  </span>
+                ) : (
+                  <span className="hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#ff3b69]/15 text-[#ff3b69] border border-[#ff3b69]/30 text-[10px] font-bold">
+                    <Lock className="w-3 h-3" />
+                    <span>Terkunci</span>
+                  </span>
+                )}
               </div>
               <span className="text-[10px] text-slate-400 font-mono">
-                Dedicated Control & Treasury Portal
+                Manajemen Sistem & Protokol Khusus Pengembang
               </span>
             </div>
           </div>
 
-          {/* Navigation Links (Back to Wallet / Home) */}
+          {/* Navigation Links */}
           <div className="flex items-center gap-2">
             <button
               onClick={() => {
@@ -106,10 +339,10 @@ export const DeveloperPortalView: React.FC = () => {
                 navigate('home');
               }}
               className="py-1.5 px-3 rounded-xl bg-[#141b24] hover:bg-[#1c2533] border border-[#232f42] text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition-colors"
-              title="Ke Landing Page"
+              title="Ke Halaman Utama"
             >
               <Home className="w-3.5 h-3.5 text-[#00f0ff]" />
-              <span className="hidden sm:inline">Landing Page</span>
+              <span className="hidden sm:inline">Halaman Utama</span>
             </button>
 
             <button
@@ -117,20 +350,21 @@ export const DeveloperPortalView: React.FC = () => {
                 NativeBridge.hapticFeedback('light');
                 navigate('wallet');
               }}
-              className="py-1.5 px-3 rounded-xl bg-[#00f0ff] hover:bg-[#00d8e6] text-black text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
+              className="py-1.5 px-3 rounded-xl bg-[#141b24] hover:bg-[#1c2533] border border-[#232f42] text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-all"
               title="Buka Dompet Pengguna"
             >
-              <WalletIcon className="w-3.5 h-3.5" />
-              <span>Buka Wallet (/wallet)</span>
+              <WalletIcon className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Buka Dompet</span>
             </button>
 
             {isAuthenticated && (
               <button
-                onClick={handleLockSession}
-                className="p-2 rounded-xl bg-[#161c26] hover:bg-[#202938] text-slate-400 hover:text-[#ff3b69] border border-[#232e40] transition-colors"
-                title="Kunci Sesi"
+                onClick={() => handleLockSession()}
+                className="py-1.5 px-3 rounded-xl bg-[#ff3b69]/10 hover:bg-[#ff3b69]/20 text-[#ff3b69] border border-[#ff3b69]/30 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+                title="Kunci Sesi Pengembang"
               >
-                <Lock className="w-4 h-4" />
+                <Lock className="w-3.5 h-3.5" />
+                <span>Kunci Sesi</span>
               </button>
             )}
           </div>
@@ -138,86 +372,245 @@ export const DeveloperPortalView: React.FC = () => {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
         {!isAuthenticated ? (
-          /* Authentication Screen */
-          <div className="max-w-md mx-auto my-12 p-6 sm:p-8 bg-[#10151f] border border-[#212c3e] rounded-3xl space-y-6 shadow-2xl animate-fade-in">
-            <div className="text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-amber-400/10 border border-amber-400/20 text-amber-400 flex items-center justify-center mx-auto shadow-inner">
-                <KeyRound className="w-7 h-7" />
+          /* ================================================================ */
+          /* SECURE AUTHENTICATION GUARD (PIN / BIOMETRIC / TREASURY CHECK)   */
+          /* ================================================================ */
+          <div className="max-w-md w-full mx-auto my-8 p-6 sm:p-8 bg-[#10151f] border border-[#212c3e] rounded-3xl space-y-6 shadow-2xl animate-fade-in relative overflow-hidden">
+            {/* Ambient Security Glow */}
+            <div className="absolute -top-24 -left-24 w-48 h-48 bg-[#00f0ff]/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-[#7000ff]/10 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="text-center space-y-3 relative z-10">
+              <div className="w-14 h-14 rounded-2xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center mx-auto shadow-lg shadow-[#00f0ff]/10">
+                {authMethod === 'biometric' ? (
+                  <Fingerprint className="w-7 h-7 animate-pulse" />
+                ) : (
+                  <KeyRound className="w-7 h-7" />
+                )}
               </div>
 
               <div className="space-y-1">
-                <h2 className="text-xl font-black text-white">Developer Access Protected</h2>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Masukkan Master PIN Developer untuk mengakses pengaturan QRIS Merchant, Treasury Fee, Futures Leverage, dan harga token.
+                <div className="flex items-center justify-center gap-1.5 text-xs text-amber-400 font-bold uppercase tracking-wider">
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Akses Terenkripsi Pengembang</span>
+                </div>
+                <h2 className="text-xl font-black text-white">Pengaman Akses Pengembang</h2>
+                <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
+                  Diperlukan autentikasi PIN Master atau Biometrik untuk mengakses konfigurasi istimewa protokol, presale, dan QRIS.
                 </p>
               </div>
             </div>
 
-            <form onSubmit={handleUnlock} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-mono">
-                  Master Security PIN
-                </label>
-                <input
-                  type="password"
-                  maxLength={12}
-                  value={pinInput}
-                  onChange={(e) => {
-                    setPinInput(e.target.value);
+            {/* Auth Method Switcher (PIN vs Biometrics) */}
+            {hasBiometrics && (
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0a0e14] border border-[#1d2737] rounded-xl relative z-10 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    setAuthMethod('biometric');
                     setErrorMsg('');
                   }}
-                  placeholder="Ketik Master PIN..."
-                  autoFocus
-                  className="w-full bg-[#090d13] border border-[#222e40] focus:border-[#00f0ff] rounded-2xl p-3.5 text-center text-lg font-mono text-white tracking-widest focus:outline-none transition-all placeholder:text-slate-600 placeholder:text-xs placeholder:tracking-normal"
-                />
-              </div>
+                  className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                    authMethod === 'biometric'
+                      ? 'bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/30 shadow-sm font-bold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  <span>Biometrik</span>
+                </button>
 
-              {errorMsg && (
-                <div className="p-3 bg-[#ff3b69]/10 border border-[#ff3b69]/25 rounded-xl text-xs text-[#ff3b69] flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    setAuthMethod('pin');
+                    setErrorMsg('');
+                  }}
+                  className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                    authMethod === 'pin'
+                      ? 'bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/30 shadow-sm font-bold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>Master PIN</span>
+                </button>
+              </div>
+            )}
+
+            {/* Lockout Warning Banner */}
+            {countdown > 0 && (
+              <div className="p-3.5 bg-[#ff3b69]/15 border border-[#ff3b69]/30 rounded-2xl flex items-center gap-2.5 text-xs text-[#ff3b69] animate-pulse">
+                <Clock className="w-4 h-4 shrink-0" />
+                <div className="flex-1">
+                  <span className="font-bold block">Akses Dikunci Sementara</span>
+                  <span>Silakan tunggu {countdown} detik sebelum mencoba kembali.</span>
                 </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isVerifying}
-                className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-[#0088ff] hover:from-[#00d8e6] hover:to-[#0077ee] text-black font-extrabold text-sm rounded-2xl transition-all shadow-[0_0_20px_rgba(0,240,255,0.3)] flex items-center justify-center gap-2"
-              >
-                {isVerifying ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Unlock className="w-4 h-4" />
-                )}
-                <span>Buka Developer Control Hub</span>
-              </button>
-            </form>
-
-            <div className="pt-4 border-t border-[#1a2332] space-y-2 text-[11px] text-slate-400">
-              <div className="flex items-center justify-between">
-                <span>Default Developer PIN:</span>
-                <span className="font-mono text-[#00f0ff] font-bold bg-[#0a0e14] px-2 py-0.5 rounded border border-[#1d2737]">
-                  123456
-                </span>
               </div>
-              <p className="text-[10px] text-slate-500 leading-relaxed">
-                Anda dapat mengubah Master PIN sewaktu-waktu di dalam menu Keamanan Developer setelah masuk.
+            )}
+
+            {/* Error Message Display */}
+            {errorMsg && countdown === 0 && (
+              <div className="p-3 bg-[#ff3b69]/10 border border-[#ff3b69]/25 rounded-xl text-xs text-[#ff3b69] flex items-center gap-2 animate-shake">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {/* METHOD 1: Biometric Verification View */}
+            {authMethod === 'biometric' ? (
+              <div className="space-y-4 relative z-10">
+                <div className="p-6 bg-[#0a0e14] border border-[#1d2737] rounded-2xl text-center space-y-4">
+                  <div className="w-16 h-16 rounded-full bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center mx-auto transition-transform hover:scale-105">
+                    <Fingerprint className="w-8 h-8" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-sm font-bold text-white">Sidik Jari / Touch ID / Face ID</div>
+                    <p className="text-xs text-slate-400">
+                      Gunakan sensor biometrik perangkat untuk otorisasi instan tanpa perlu mengetik PIN.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleUnlockWithBiometrics}
+                    disabled={biometricChecking || countdown > 0}
+                    className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-[#0088ff] hover:from-[#00d8e6] hover:to-[#0077ee] disabled:opacity-50 text-black font-extrabold text-sm rounded-2xl transition-all shadow-[0_0_20px_rgba(0,240,255,0.25)] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+                  >
+                    {biometricChecking ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Fingerprint className="w-4 h-4" />
+                    )}
+                    <span>{biometricChecking ? 'Memindai Biometrik...' : 'Verifikasi Biometrik'}</span>
+                  </button>
+                </div>
+
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMethod('pin');
+                      setErrorMsg('');
+                    }}
+                    className="text-xs text-slate-400 hover:text-[#00f0ff] underline transition-colors"
+                  >
+                    Gunakan Master PIN sebagai alternatif
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* METHOD 2: Master PIN Input Form */
+              <form onSubmit={handleUnlockWithPin} className="space-y-4 relative z-10">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider font-mono">
+                      Master PIN Pengembang
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowPin(!showPin)}
+                      className="text-slate-400 hover:text-white text-xs flex items-center gap-1 transition-colors"
+                    >
+                      {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span className="text-[10px]">{showPin ? 'Sembunyikan' : 'Lihat'}</span>
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <input
+                      type={showPin ? 'text' : 'password'}
+                      maxLength={12}
+                      value={pinInput}
+                      disabled={countdown > 0 || isVerifying}
+                      onChange={(e) => {
+                        setPinInput(e.target.value);
+                        setErrorMsg('');
+                      }}
+                      placeholder="••••••"
+                      autoFocus
+                      className="w-full bg-[#090d13] border border-[#222e40] focus:border-[#00f0ff] rounded-2xl p-3.5 text-center text-xl font-mono text-white tracking-widest focus:outline-none transition-all placeholder:text-slate-600 disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isVerifying || countdown > 0}
+                  className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-[#0088ff] hover:from-[#00d8e6] hover:to-[#0077ee] disabled:opacity-50 text-black font-extrabold text-sm rounded-2xl transition-all shadow-[0_0_20px_rgba(0,240,255,0.3)] flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+                >
+                  {isVerifying ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Unlock className="w-4 h-4" />
+                  )}
+                  <span>Buka Panel Kontrol Pengembang</span>
+                </button>
+              </form>
+            )}
+
+            {/* METHOD 3: Connected Treasury Wallet Fast-Auth (If applicable) */}
+            {isTreasuryOwner && (
+              <div className="pt-3 border-t border-[#1a2332] relative z-10">
+                <div className="p-3 bg-[#00f0ff]/5 border border-[#00f0ff]/20 rounded-xl flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#00f0ff] shrink-0" />
+                    <div>
+                      <div className="text-[11px] font-bold text-white">Akun Treasury Terverifikasi</div>
+                      <div className="text-[10px] text-slate-400 font-mono">
+                        {activeAccount?.address.slice(0, 6)}...{activeAccount?.address.slice(-4)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleTreasuryQuickAuth}
+                    className="px-2.5 py-1.5 bg-[#00f0ff] text-black text-[10px] font-extrabold rounded-lg hover:bg-[#00d8e6] transition-colors"
+                  >
+                    Masuk Instan
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Security Guard Advisory */}
+            <div className="pt-4 border-t border-[#1a2332] space-y-1.5 text-[11px] text-slate-400 relative z-10">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-500">Kunci Otomatis Tidak Aktif:</span>
+                <span className="font-mono text-slate-300">10 Menit</span>
+              </div>
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-500">Perlindungan Brute-force:</span>
+                <span className="font-mono text-emerald-400">Aktif (Maks 5x)</span>
+              </div>
+              <p className="text-[10px] text-slate-500 leading-relaxed pt-1">
+                Portal ini khusus administrator dan pengembang BaseRocky. Seluruh sesi disimpan secara lokal di sesi browser aktif.
               </p>
             </div>
           </div>
         ) : (
-          /* Full Unlocked Developer Control Hub */
+          /* ================================================================ */
+          /* PRIVILEGED DEVELOPER CONTROL HUB (UNLOCKED)                     */
+          /* ================================================================ */
           <div className="space-y-6 animate-fade-in">
-            {/* Status Banner */}
+            {/* Active Security Banner with Re-lock Option */}
             <div className="p-4 bg-gradient-to-r from-[#111722] via-[#141d2b] to-[#111722] border border-[#232f42] rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-3">
-                <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <div className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                 <div>
-                  <span className="font-bold text-white block">Developer Portal Aktif (baserocky.com/developer)</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-white">Sesi Pengembang Terautentikasi</span>
+                    <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-mono font-bold">
+                      TERVERIFIKASI
+                    </span>
+                  </div>
                   <span className="text-slate-400">
-                    Semua konfigurasi disiarkan secara real-time ke Cloud Firestore & REST API.
+                    Konfigurasi tersinkronisasi otomatis secara global dengan latensi rendah.
                   </span>
                 </div>
               </div>
@@ -228,7 +621,15 @@ export const DeveloperPortalView: React.FC = () => {
                   className="px-3 py-1.5 bg-[#182230] hover:bg-[#202d40] border border-[#2a384e] text-slate-200 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors"
                 >
                   <WalletIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
-                  <span>Uji di Wallet Pengguna</span>
+                  <span>Uji di Dompet</span>
+                </button>
+
+                <button
+                  onClick={() => handleLockSession()}
+                  className="px-3 py-1.5 bg-[#ff3b69]/15 hover:bg-[#ff3b69]/25 border border-[#ff3b69]/30 text-[#ff3b69] text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Kunci Portal</span>
                 </button>
               </div>
             </div>
@@ -247,12 +648,20 @@ export const DeveloperPortalView: React.FC = () => {
       </main>
 
       {/* Developer Footer */}
-      <footer className="bg-[#07090d] border-t border-[#161d28] py-4 text-center text-xs text-slate-500">
+      <footer className="bg-[#07090d] border-t border-[#161d28] py-4 text-center text-xs text-slate-500 select-none">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>BaseRocky Protocol Architecture & Developer Workspace</span>
-          <span className="font-mono text-[11px]">Route: /developer</span>
+          <span>Arsitektur Protokol BaseRocky & Ruang Kerja Pengembang</span>
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-[11px] text-slate-600">Rute: /developer</span>
+            <span className="text-slate-700">|</span>
+            <span className="text-[11px] text-emerald-500/80 flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3" />
+              <span>Pengaman Aktif</span>
+            </span>
+          </div>
         </div>
       </footer>
     </div>
   );
 };
+

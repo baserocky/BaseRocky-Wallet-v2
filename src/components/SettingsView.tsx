@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { formatAddress, isValidEVMAddress } from '../services/crypto';
@@ -100,11 +100,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   // Beta testing
   const [betaJoined, setBetaJoined] = useState(false);
 
-  // In-APK Developer Control Hub state
+  // Hidden In-APK Developer Control Hub (Secret Easter Egg: 7 taps on Version or About)
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showDevPinModal, setShowDevPinModal] = useState(false);
   const [devPinInput, setDevPinInput] = useState('');
   const [devPinError, setDevPinError] = useState('');
+  const [devTapCount, setDevTapCount] = useState(0);
+  const lastTapTimeRef = useRef<number>(0);
+
+  const handleSecretDevTap = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const now = Date.now();
+    if (now - lastTapTimeRef.current > 2500) {
+      setDevTapCount(1);
+    } else {
+      const nextCount = devTapCount + 1;
+      setDevTapCount(nextCount);
+      if (nextCount >= 7) {
+        setDevTapCount(0);
+        closeModal();
+        NativeBridge.hapticFeedback('success');
+        setDevPinInput('');
+        setDevPinError('');
+        setShowDevPinModal(true);
+        return;
+      }
+      if (nextCount >= 4) {
+        NativeBridge.hapticFeedback('light');
+      }
+    }
+    lastTapTimeRef.current = now;
+  };
 
   const handleDevPinSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -407,10 +433,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
       </div>
 
-      {/* 4. About BaseRocky Wallet Card */}
+      {/* 4. About BaseRocky Wallet Card (Tapping 7x quickly unlocks Developer PIN prompt secretly) */}
       <div
         onClick={() => {
           NativeBridge.hapticFeedback('light');
+          handleSecretDevTap();
           handleOpenModal('about');
         }}
         className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
@@ -423,34 +450,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
 
         <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
-      </div>
-
-      {/* 5. Developer Control Hub (Direct In-APK Admin Access) */}
-      <div
-        onClick={() => {
-          NativeBridge.hapticFeedback('medium');
-          setDevPinInput('');
-          setDevPinError('');
-          setShowDevPinModal(true);
-        }}
-        className="p-4 bg-gradient-to-r from-[#141d2b] to-[#121924] hover:from-[#192436] hover:to-[#162030] border border-[#00f0ff]/30 rounded-3xl flex items-center justify-between cursor-pointer transition-all group shadow-sm shadow-[#00f0ff]/5"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="w-9 h-9 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center">
-            <SlidersHorizontal className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-white">Developer Control Hub</span>
-              <span className="text-[10px] bg-[#00f0ff]/20 text-[#00f0ff] font-mono px-2 py-0.5 rounded-full font-bold">
-                ADMIN
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">Atur QRIS, fitur APK, presale, fees, dan saldo</p>
-          </div>
-        </div>
-
-        <ChevronRight className="w-4 h-4 text-[#00f0ff] group-hover:translate-x-0.5 transition-all" />
       </div>
 
       {/* ================================================================ */}
@@ -1042,14 +1041,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               </button>
             </div>
 
-            <div className="flex justify-center mx-auto">
+            <div
+              onClick={handleSecretDevTap}
+              className="flex justify-center mx-auto cursor-pointer active:scale-95 transition-transform select-none"
+            >
               <BaseRockyLogo size={68} showGlow={true} />
             </div>
 
             <div className="space-y-1">
               <div className="text-base font-bold text-white">BaseRocky Multi-Chain Wallet</div>
               <p className="text-xs text-slate-400">The premier EVM crypto wallet powered by $BROCK and Base ecosystem.</p>
-              <div className="text-xs font-mono text-slate-400 pt-1 select-none">
+              <div
+                onClick={handleSecretDevTap}
+                className="text-xs font-mono text-slate-400 pt-1 select-none cursor-pointer active:text-[#00f0ff] transition-colors"
+              >
                 Version 6.3.0 (Build 2026.08.30)
               </div>
             </div>

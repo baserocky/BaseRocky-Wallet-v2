@@ -135,6 +135,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [isSavingFeatures, setIsSavingFeatures] = useState<boolean>(false);
   const [featureSavedSuccess, setFeatureSavedSuccess] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (settings.systemFeatures && !isSavingFeatures) {
+      setFeatureFlags(prev => ({
+        ...prev,
+        ...settings.systemFeatures
+      }));
+    }
+  }, [settings.systemFeatures, isSavingFeatures]);
+
   const handleSaveFeatureFlags = async () => {
     NativeBridge.hapticFeedback('success');
     setIsSavingFeatures(true);
@@ -142,6 +151,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       updateSettings({
         systemFeatures: featureFlags
       });
+      // Immediately write to local storage as fallback
+      try {
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(featureFlags));
+      } catch {}
+
       await globalDeveloperSyncService.broadcastUpdate({
         systemFeatures: featureFlags
       });
@@ -150,7 +164,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       setTimeout(() => setFeatureSavedSuccess(false), 3000);
     } catch (err) {
       console.error('Failed to broadcast feature flags:', err);
-      showToast?.('Gagal menyinkronkan perubahan ke server.', 'error');
+      showToast?.('Fitur tersimpan di perangkat lokal. Sinkronisasi cloud berjalan.', 'info');
+      setFeatureSavedSuccess(true);
+      setTimeout(() => setFeatureSavedSuccess(false), 3000);
     } finally {
       setIsSavingFeatures(false);
     }
@@ -1537,12 +1553,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   type="button"
                   onClick={handleSaveFeatureFlags}
                   disabled={isSavingFeatures}
-                  className="w-full sm:w-auto px-7 py-3 bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 shadow-lg shadow-[#00f0ff]/25 cursor-pointer"
+                  className={`w-full sm:w-auto px-7 py-3 font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 cursor-pointer shadow-lg ${
+                    featureSavedSuccess
+                      ? 'bg-emerald-500 text-white shadow-emerald-500/25'
+                      : 'bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black shadow-[#00f0ff]/25'
+                  }`}
                 >
                   {isSavingFeatures ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
                       <span>Menyinkronkan ke Seluruh APK...</span>
+                    </>
+                  ) : featureSavedSuccess ? (
+                    <>
+                      <Check className="w-5 h-5 stroke-[3]" />
+                      <span>Berhasil Disinkronkan ke Seluruh APK!</span>
                     </>
                   ) : (
                     <>

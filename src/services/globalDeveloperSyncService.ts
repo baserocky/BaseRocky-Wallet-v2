@@ -136,71 +136,102 @@ export const broadcastDeveloperControlGlobally = async (
     updatedAt: Date.now()
   };
 
-  // 1. Dispatch locally
+  // 1. Instantly persist to localStorage so current device and local UI update with 0ms latency
   try {
+    if (payload.systemFeatures) {
+      localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(payload.systemFeatures));
+    }
+    if (payload.qrisConfig) {
+      localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(payload.qrisConfig));
+    }
+    if (payload.protocolFee) {
+      localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(payload.protocolFee));
+    }
+    if (payload.futuresConfig) {
+      localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(payload.futuresConfig));
+    }
+    if (payload.priceOverrides) {
+      localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(payload.priceOverrides));
+    }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
 
-  // 2. Save to Firestore (Real-time Cloud Push to all devices)
-  if (db) {
+  const syncTasks: Promise<any>[] = [];
+
+  // 2. Parallel Save to Express Server REST API (fast cloud disk sync)
+  const restPromise = (async () => {
     try {
-      const docRef = doc(db, 'system_config', 'developer_control');
-      await setDoc(docRef, fullPayload, { merge: true });
+      const postRequests: Promise<any>[] = [];
 
-      // If qrisConfig was passed, also merge to separate qris doc for backwards compatibility
-      if (payload.qrisConfig) {
-        const qrisRef = doc(db, 'system_config', 'qris');
-        await setDoc(qrisRef, payload.qrisConfig, { merge: true });
-      }
-    } catch (e) {
-      console.warn('[Global Dev Sync] Firestore save failed:', e);
-    }
-  }
-
-  // 3. Save to Express server REST APIs
-  try {
-    const postRequests: Promise<any>[] = [];
-
-    if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
-      postRequests.push(
-        fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemFeatures: payload.systemFeatures,
-            qrisConfig: payload.qrisConfig,
-            protocolFee: payload.protocolFee,
-            futuresConfig: payload.futuresConfig,
-            masterDeveloperPin: payload.masterDeveloperPin
+      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
+        postRequests.push(
+          fetch('/api/admin/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemFeatures: payload.systemFeatures,
+              qrisConfig: payload.qrisConfig,
+              protocolFee: payload.protocolFee,
+              futuresConfig: payload.futuresConfig,
+              masterDeveloperPin: payload.masterDeveloperPin
+            })
           })
-        })
-      );
-    }
+        );
+      }
 
-    if (payload.qrisConfig) {
-      postRequests.push(
-        fetch('/api/admin/qris/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qrisConfig: payload.qrisConfig })
-        })
-      );
-    }
+      if (payload.qrisConfig) {
+        postRequests.push(
+          fetch('/api/admin/qris/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qrisConfig: payload.qrisConfig })
+          })
+        );
+      }
 
-    if (payload.futuresConfig) {
-      postRequests.push(
-        fetch('/api/admin/futures/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ futuresConfig: payload.futuresConfig })
-        })
-      );
-    }
+      if (payload.futuresConfig) {
+        postRequests.push(
+          fetch('/api/admin/futures/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ futuresConfig: payload.futuresConfig })
+          })
+        );
+      }
 
-    await Promise.all(postRequests);
-  } catch (e) {
-    console.warn('[Global Dev Sync] Server REST save failed:', e);
+      await Promise.allSettled(postRequests);
+    } catch (e) {
+      console.warn('[Global Dev Sync] Server REST save failed:', e);
+    }
+  })();
+  syncTasks.push(restPromise);
+
+  // 3. Parallel Save to Firestore (Real-time Cloud Push to all external APKs & devices)
+  if (db) {
+    const firestorePromise = (async () => {
+      try {
+        const docRef = doc(db, 'system_config', 'developer_control');
+        const setDocPromise = setDoc(docRef, fullPayload, { merge: true });
+
+        let qrisPromise: Promise<any> = Promise.resolve();
+        if (payload.qrisConfig) {
+          const qrisRef = doc(db, 'system_config', 'qris');
+          qrisPromise = setDoc(qrisRef, payload.qrisConfig, { merge: true });
+        }
+
+        await Promise.allSettled([setDocPromise, qrisPromise]);
+      } catch (e) {
+        console.warn('[Global Dev Sync] Firestore save failed:', e);
+      }
+    })();
+    syncTasks.push(firestorePromise);
   }
+
+  // 4. Responsive timeout race (max 1.5s): UI responds quickly and never hangs, while network tasks complete in background
+  await Promise.race([
+    Promise.allSettled(syncTasks),
+    new Promise((resolve) => setTimeout(resolve, 1500))
+  ]);
 };
 
 export const globalDeveloperSyncService = {

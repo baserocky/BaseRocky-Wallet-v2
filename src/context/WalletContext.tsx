@@ -28,7 +28,8 @@ import {
   WithdrawalOrderRecord,
   WithdrawalDestination,
   WithdrawalMethodType,
-  GlobalKeystoreStatus
+  GlobalKeystoreStatus,
+  SystemFeatureFlags
 } from '../types';
 import {
   createNewMnemonicWallet,
@@ -689,13 +690,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
+      let initialFeatures: SystemFeatureFlags | undefined = undefined;
+      const savedFeaturesStr = localStorage.getItem('baserocky_system_features_v1');
+      if (savedFeaturesStr) {
+        try {
+          initialFeatures = JSON.parse(savedFeaturesStr);
+        } catch {}
+      }
+
       const savedSettingsStr = localStorage.getItem(STORAGE_SETTINGS_KEY);
       if (savedSettingsStr) {
         const parsedSettings: WalletSettings = JSON.parse(savedSettingsStr);
         if (parsedSettings && typeof parsedSettings === 'object') {
-          setSettings(parsedSettings);
+          setSettings({
+            ...parsedSettings,
+            systemFeatures: initialFeatures || parsedSettings.systemFeatures
+          });
           setActiveNetworkId(parsedSettings.activeNetworkId || 'ethereum');
         }
+      } else if (initialFeatures) {
+        setSettings(prev => ({
+          ...prev,
+          systemFeatures: initialFeatures
+        }));
       }
 
       const savedTxsStr = localStorage.getItem(STORAGE_TX_KEY);
@@ -864,6 +881,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       const unsubDevControl = subscribeToDeveloperControl((latest) => {
+        if (latest.systemFeatures) {
+          setSettings(prev => {
+            const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
+            try {
+              localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
+            } catch {}
+            return {
+              ...prev,
+              systemFeatures: merged
+            };
+          });
+        }
         if (latest.qrisConfig) {
           setQrisConfig(prev => {
             const prevStr = JSON.stringify(prev);
@@ -884,17 +913,43 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...latest.futuresConfig
           }));
         }
+        if (latest.customTokens && Array.isArray(latest.customTokens) && latest.customTokens.length > 0) {
+          setCustomTokens(prev => {
+            const tokenMap = new Map<string, Token>();
+            prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+            latest.customTokens!.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+            return Array.from(tokenMap.values());
+          });
+        }
+        if (latest.presaleCampaigns && Array.isArray(latest.presaleCampaigns) && latest.presaleCampaigns.length > 0) {
+          setPresaleCampaigns(latest.presaleCampaigns);
+        }
       });
 
-      // Sync server Global Gateway settings & protocol fee
+      // Sync server Global Gateway settings, systemFeatures & protocol fee
       fetch('/api/config')
         .then(res => res.json())
         .then(data => {
-          if (data.success && data.protocolFee) {
-            setSettings(prev => ({
-              ...prev,
-              protocolFee: { ...prev.protocolFee, ...data.protocolFee }
-            }));
+          if (data && data.success) {
+            setSettings(prev => {
+              const updatedFeatures = data.systemFeatures ? { ...prev.systemFeatures, ...data.systemFeatures } : prev.systemFeatures;
+              if (data.systemFeatures) {
+                try {
+                  localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updatedFeatures));
+                } catch {}
+              }
+              return {
+                ...prev,
+                protocolFee: data.protocolFee ? { ...prev.protocolFee, ...data.protocolFee } : prev.protocolFee,
+                systemFeatures: updatedFeatures
+              };
+            });
+            if (data.qrisConfig) {
+              setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
+            }
+            if (data.futuresConfig) {
+              setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+            }
           }
         })
         .catch(() => {});
@@ -4537,6 +4592,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updated = { ...settings, ...newSettings };
     setSettings(updated);
     localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+    if (newSettings.systemFeatures) {
+      try {
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(newSettings.systemFeatures));
+      } catch {}
+    }
 
     // Global real-time broadcast for Developer Control parameters
     if (newSettings.protocolFee || typeof newSettings.hideDeveloperMode === 'boolean' || newSettings.systemFeatures) {

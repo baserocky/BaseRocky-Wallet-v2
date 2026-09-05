@@ -10,6 +10,7 @@ import { OwnerAuthModal } from './OwnerAuthModal';
 import { CreateTokenModal } from './CreateTokenModal';
 import { PriceChart } from './PriceChart';
 import { TokenMetadataCard } from './TokenMetadataCard';
+import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
   fetchServerPools,
   getLocalPools,
@@ -388,7 +389,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-slate-400">{isId ? 'Tukar Aset Multi-Chain' : 'Multi-Chain Asset Swap'}</span>
             <div className="flex items-center gap-1.5">
-              {(!settings.hideDeveloperMode || settings.developerMode) && (
+              {isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress) && (!settings.hideDeveloperMode || settings.developerMode) && (
                 <button
                   onClick={() => {
                     NativeBridge.hapticFeedback('medium');

@@ -8,6 +8,7 @@ import { GoogleDriveBackupModal } from './GoogleDriveBackupModal';
 import { NotificationModal } from './NotificationModal';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { AdminPanel } from './AdminPanel';
+import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
   ArrowLeft,
   ChevronRight,
@@ -110,6 +111,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
   const handleSecretDevTap = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+
+    // STRICT CHECK: Hanya alamat dompet pengembang yang sah yang dapat memicu Easter Egg ini
+    const isDevWallet = isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress);
+    if (!isDevWallet) {
+      // User global tidak diberikan respon atau petunjuk apapun sama sekali
+      return;
+    }
+
     const now = Date.now();
     if (now - lastTapTimeRef.current > 2500) {
       setDevTapCount(1);
@@ -134,15 +143,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
   const handleDevPinSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const storedPin = localStorage.getItem('baserocky_master_developer_pin') || '888888';
-    if (devPinInput === storedPin || devPinInput === '888888' || devPinInput === '123456') {
+
+    // Re-verifikasi alamat wallet developer
+    const isDevWallet = isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress);
+    if (!isDevWallet) {
+      setDevPinError('Akses Ditolak: Alamat dompet tidak terdaftar dalam whitelist pengembang.');
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    const configuredPin = settings.protocolFee?.ownerMasterPin;
+    const storedPin = localStorage.getItem('baserocky_master_developer_pin') || configuredPin || '888888';
+    if (devPinInput === storedPin || (configuredPin && devPinInput === configuredPin)) {
       setShowDevPinModal(false);
       setDevPinInput('');
       setDevPinError('');
       setShowAdminModal(true);
       NativeBridge.hapticFeedback('success');
     } else {
-      setDevPinError('PIN Developer tidak valid. Gunakan 888888');
+      setDevPinError('PIN Pengembang tidak valid.');
       NativeBridge.hapticFeedback('error');
     }
   };
@@ -1238,9 +1257,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <div className="space-y-1">
-              <h3 className="text-base font-bold text-white">Developer Control PIN</h3>
+              <h3 className="text-base font-bold text-white">PIN Pengembang</h3>
               <p className="text-xs text-slate-400">
-                Masukkan Master Developer PIN untuk membuka Developer Control Hub langsung di dalam APK.
+                Masukkan Master PIN Pengembang untuk membuka Panel Kontrol langsung di dalam aplikasi.
               </p>
             </div>
 
@@ -1253,7 +1272,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   setDevPinInput(e.target.value);
                   setDevPinError('');
                 }}
-                placeholder="Default: 888888"
+                placeholder="••••••"
                 autoFocus
                 className="w-full py-3 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-lg font-mono tracking-widest text-white outline-none"
               />

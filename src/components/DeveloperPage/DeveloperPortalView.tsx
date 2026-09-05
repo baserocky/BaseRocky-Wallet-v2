@@ -3,6 +3,7 @@ import {
   Code2,
   ShieldCheck,
   ShieldAlert,
+  ShieldBan,
   Lock,
   Unlock,
   Wallet as WalletIcon,
@@ -17,13 +18,21 @@ import {
   CheckCircle2,
   Sparkles,
   Zap,
-  ArrowRight
+  ArrowRight,
+  Users
 } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { AdminPanel } from '../AdminPanel';
+import { DeveloperWalletWhitelistModal } from './DeveloperWalletWhitelistModal';
 import { useWallet } from '../../context/WalletContext';
 import { useAppRouter } from '../../context/RouterContext';
 import { NativeBridge } from '../../services/nativeBridge';
+import {
+  isAuthorizedDeveloperWallet,
+  isMasterDeveloperWallet,
+  MASTER_DEVELOPER_WALLET,
+  getAuthorizedDeveloperWallets
+} from '../../services/developerAuth';
 
 const DEV_AUTH_SESSION_KEY = 'baserocky_developer_session_auth';
 const DEV_LOCKOUT_UNTIL_KEY = 'baserocky_dev_lockout_until';
@@ -50,6 +59,8 @@ export const DeveloperPortalView: React.FC = () => {
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
   const [hasBiometrics, setHasBiometrics] = useState<boolean>(false);
   const [biometricChecking, setBiometricChecking] = useState<boolean>(false);
+  const [showWhitelistModal, setShowWhitelistModal] = useState<boolean>(false);
+  const [whitelistVersion, setWhitelistVersion] = useState<number>(0);
 
   // Rate-limiting and lockout state
   const [failedAttempts, setFailedAttempts] = useState<number>(() => {
@@ -73,12 +84,33 @@ export const DeveloperPortalView: React.FC = () => {
   // Inactivity tracking
   const lastActivityRef = useRef<number>(Date.now());
 
-  // Master PIN validation sources
+  // Master PIN validation sources & Wallet Whitelist Verification
   const configuredMasterPin = settings.protocolFee?.ownerMasterPin;
   const localMasterPin = typeof window !== 'undefined' ? localStorage.getItem('baserocky_master_developer_pin') : null;
-  const treasuryAddress = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
-  const isTreasuryOwner = activeAccount?.address && treasuryAddress &&
-    activeAccount.address.toLowerCase() === treasuryAddress.toLowerCase();
+  const feeRecipient = settings.protocolFee?.feeRecipientAddress;
+  
+  // Strict Cryptographic Wallet Whitelist Check
+  const isWalletAuthorized = isAuthorizedDeveloperWallet(activeAccount?.address, feeRecipient);
+  const isTreasuryOwner = isMasterDeveloperWallet(activeAccount?.address) || 
+    (activeAccount?.address && feeRecipient && activeAccount.address.toLowerCase() === feeRecipient.toLowerCase());
+
+  // Listen to whitelist changes
+  useEffect(() => {
+    const handleWhitelistUpdate = () => {
+      setWhitelistVersion(prev => prev + 1);
+    };
+    window.addEventListener('developer_whitelist_updated', handleWhitelistUpdate);
+    return () => window.removeEventListener('developer_whitelist_updated', handleWhitelistUpdate);
+  }, []);
+
+  // Revoke session immediately if wallet is disconnected or switched to unauthorized address
+  useEffect(() => {
+    if (!isWalletAuthorized && isAuthenticated) {
+      setIsAuthenticated(false);
+      sessionStorage.removeItem(DEV_AUTH_SESSION_KEY);
+      showToast('Akses ditutup: Alamat dompet bukan akun pengembang terdaftar.', 'error');
+    }
+  }, [isWalletAuthorized, isAuthenticated, showToast]);
 
   // Check biometrics capability on mount
   useEffect(() => {
@@ -358,14 +390,31 @@ export const DeveloperPortalView: React.FC = () => {
             </button>
 
             {isAuthenticated && (
-              <button
-                onClick={() => handleLockSession()}
-                className="py-1.5 px-3 rounded-xl bg-[#ff3b69]/10 hover:bg-[#ff3b69]/20 text-[#ff3b69] border border-[#ff3b69]/30 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
-                title="Kunci Sesi Pengembang"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Kunci Sesi</span>
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    setShowWhitelistModal(true);
+                  }}
+                  className="py-1.5 px-3 rounded-xl bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/30 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+                  title="Kelola Whitelist Alamat Pengembang"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Whitelist Wallet</span>
+                  <span className="px-1.5 py-0.2 rounded bg-[#00f0ff]/20 text-[10px] font-mono">
+                    {getAuthorizedDeveloperWallets(feeRecipient).length}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => handleLockSession()}
+                  className="py-1.5 px-3 rounded-xl bg-[#ff3b69]/10 hover:bg-[#ff3b69]/20 text-[#ff3b69] border border-[#ff3b69]/30 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+                  title="Kunci Sesi Pengembang"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Kunci Sesi</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -373,7 +422,81 @@ export const DeveloperPortalView: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
-        {!isAuthenticated ? (
+        {!isWalletAuthorized ? (
+          /* ================================================================ */
+          /* SCREEN 1: 403 FORBIDDEN - UNAUTHORIZED WALLET (ZERO ACCESS)      */
+          /* User global diblokir total tanpa form PIN atau biometrik         */
+          /* ================================================================ */
+          <div className="max-w-md w-full mx-auto my-8 p-6 sm:p-8 bg-[#10151f] border border-[#ff3b69]/40 rounded-3xl space-y-6 shadow-2xl animate-fade-in text-center relative overflow-hidden">
+            {/* Ambient Danger Glow */}
+            <div className="absolute -top-24 -left-24 w-48 h-48 bg-[#ff3b69]/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="w-16 h-16 rounded-2xl bg-[#ff3b69]/10 border border-[#ff3b69]/30 text-[#ff3b69] flex items-center justify-center mx-auto shadow-lg shadow-[#ff3b69]/10">
+              <ShieldBan className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#ff3b69]/15 text-[#ff3b69] border border-[#ff3b69]/30 text-[10px] font-extrabold uppercase tracking-wider font-mono">
+                <Lock className="w-3 h-3" />
+                <span>Akses Terbatas • 403 Ditolak</span>
+              </div>
+              <h2 className="text-xl font-black text-white">Khusus Alamat Pengembang Resmi</h2>
+              <p className="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
+                Portal kontrol ini diproteksi secara kriptografis. Hanya alamat wallet pengembang yang terdaftar dalam whitelist resmi protokol yang diizinkan untuk mengakses menu ini. Pengguna global tidak memiliki akses dan tidak diberikan celah masuk.
+              </p>
+            </div>
+
+            {/* Wallet Status Box */}
+            <div className="p-4 bg-[#0a0d13] border border-[#1b2330] rounded-2xl space-y-2.5 text-left">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-mono text-slate-400 font-bold uppercase tracking-wider">Status Dompet:</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#ff3b69]/20 text-[#ff3b69] border border-[#ff3b69]/30 font-mono">
+                  Bukan Pengembang
+                </span>
+              </div>
+
+              <div className="p-2.5 bg-[#121822] border border-[#1e2736] rounded-xl flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] text-slate-400 font-mono">Alamat Aktif Saat Ini:</div>
+                  <div className="text-xs font-mono text-slate-200 truncate">
+                    {activeAccount?.address || 'Belum Menghubungkan Dompet'}
+                  </div>
+                </div>
+                <WalletIcon className="w-4 h-4 text-slate-500 shrink-0" />
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Silakan ganti akun dompet Anda ke alamat pengembang utama (<span className="font-mono text-amber-300">{MASTER_DEVELOPER_WALLET.slice(0, 6)}...{MASTER_DEVELOPER_WALLET.slice(-4)}</span>) atau minta izin pendaftaran whitelist.
+              </p>
+            </div>
+
+            {/* Navigation Actions */}
+            <div className="space-y-2 pt-2">
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  navigate('wallet');
+                }}
+                className="w-full py-3 bg-[#182230] hover:bg-[#202d40] border border-[#2b3749] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm"
+              >
+                <WalletIcon className="w-4 h-4 text-amber-400" />
+                <span>Ganti / Hubungkan Dompet Pengembang</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  navigate('home');
+                }}
+                className="w-full py-3 bg-transparent hover:bg-white/5 text-slate-400 hover:text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>Kembali ke Halaman Utama</span>
+              </button>
+            </div>
+          </div>
+        ) : !isAuthenticated ? (
           /* ================================================================ */
           /* SECURE AUTHENTICATION GUARD (PIN / BIOMETRIC / TREASURY CHECK)   */
           /* ================================================================ */
@@ -661,6 +784,12 @@ export const DeveloperPortalView: React.FC = () => {
           </div>
         </div>
       </footer>
+
+      {/* Developer Wallet Whitelist Management Modal */}
+      <DeveloperWalletWhitelistModal
+        isOpen={showWhitelistModal}
+        onClose={() => setShowWhitelistModal(false)}
+      />
     </div>
   );
 };

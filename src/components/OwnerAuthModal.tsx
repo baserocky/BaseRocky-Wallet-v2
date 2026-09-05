@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
+import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import { Lock, ShieldCheck, X, KeyRound, AlertCircle, Sparkles } from 'lucide-react';
 
 interface OwnerAuthModalProps {
@@ -24,6 +25,13 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
   const remainingLockSeconds = Math.ceil((lockoutTime - Date.now()) / 1000);
 
   const handleVerifyPin = () => {
+    const isDevWallet = isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress);
+    if (!isDevWallet) {
+      setError('Akses Ditolak: Alamat dompet Anda tidak terdaftar dalam whitelist pengembang.');
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
     if (isLockedOut) {
       setError(`Terlalu banyak percobaan gagal. Silakan tunggu ${remainingLockSeconds} detik.`);
       NativeBridge.hapticFeedback('error');
@@ -64,6 +72,13 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
   };
 
   const handleTreasuryQuickAuth = () => {
+    const isDevWallet = isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress);
+    if (!isDevWallet) {
+      setError('Akses Ditolak: Alamat dompet Anda tidak terdaftar dalam whitelist.');
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
     if (isMatchingTreasuryAddress) {
       NativeBridge.hapticFeedback('success');
       updateSettings({ developerMode: true });

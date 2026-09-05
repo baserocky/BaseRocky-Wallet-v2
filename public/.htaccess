@@ -7,6 +7,11 @@
   RewriteEngine On
   RewriteBase /
 
+  # Route API endpoints directly to PHP backend without rewriting to index.html
+  RewriteRule ^api/config(\.php)?/?$ api/config.php [L,QSA]
+  RewriteRule ^api/admin/config/?$ api/config.php [L,QSA]
+  RewriteRule ^api/admin/qris/config/?$ api/config.php [L,QSA]
+
   # Direct pass-through for Android APK downloads
   RewriteRule \.apk$ - [L]
 

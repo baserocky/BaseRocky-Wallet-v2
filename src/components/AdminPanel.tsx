@@ -996,12 +996,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const handleSaveQRIS = () => {
     NativeBridge.hapticFeedback('success');
+    const effectiveMerchant = merchantName.trim() || qrisConfig.merchantName || 'ALINA CEL';
     const newConfig: QRISMerchantConfig = {
-      merchantName: merchantName.trim() || qrisConfig.merchantName || 'ALINA CELL',
+      merchantName: effectiveMerchant,
       qrisImageUrl: qrisImageUrl.trim(),
       qrisPayload: qrisPayload.trim() || qrisConfig.qrisPayload || '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304',
       bankName: bankName.trim() || qrisConfig.bankName || 'QRIS All Payment',
-      accountHolderName: 'ALINA CELL / BaseRocky Treasury',
+      accountHolderName: `${effectiveMerchant} / BaseRocky Treasury`,
       accountNumber: accountNumber.trim() || qrisConfig.accountNumber || 'QRIS-LIVE-888',
       instructions: qrisInstructions.trim() || qrisConfig.instructions,
       exchangeRateIdrPerUsd: Math.max(1000, Number(exchangeRate) || qrisConfig.exchangeRateIdrPerUsd || 17800),

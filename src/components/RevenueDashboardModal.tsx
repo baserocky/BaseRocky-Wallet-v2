@@ -137,11 +137,12 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
 
   const handleSaveQRIS = () => {
     NativeBridge.hapticFeedback('success');
+    const effectiveMerchant = merchantName.trim() || qrisConfig.merchantName || 'ALINA CEL';
     const newConfig: QRISMerchantConfig = {
-      merchantName: merchantName.trim() || qrisConfig.merchantName || 'ALINA CELL',
+      merchantName: effectiveMerchant,
       bankName: bankName.trim() || qrisConfig.bankName || 'QRIS All Payment',
       accountNumber: accountNumber.trim() || qrisConfig.accountNumber || 'QRIS-LIVE-888',
-      accountHolderName: 'ALINA CELL / BaseRocky Treasury',
+      accountHolderName: `${effectiveMerchant} / BaseRocky Treasury`,
       qrisPayload: qrisPayload.trim() || qrisConfig.qrisPayload || '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304',
       qrisImageUrl: qrisImageUrl.trim(),
       exchangeRateIdrPerUsd: Number(exchangeRate) || qrisConfig.exchangeRateIdrPerUsd || 17800,

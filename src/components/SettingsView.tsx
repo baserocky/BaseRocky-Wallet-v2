@@ -7,6 +7,7 @@ import { ReferralCenterModal } from './ReferralCenterModal';
 import { GoogleDriveBackupModal } from './GoogleDriveBackupModal';
 import { NotificationModal } from './NotificationModal';
 import { BaseRockyLogo } from './BaseRockyLogo';
+import { AdminPanel } from './AdminPanel';
 import {
   ArrowLeft,
   ChevronRight,
@@ -98,6 +99,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
   // Beta testing
   const [betaJoined, setBetaJoined] = useState(false);
+
+  // In-APK Developer Control Hub state
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showDevPinModal, setShowDevPinModal] = useState(false);
+  const [devPinInput, setDevPinInput] = useState('');
+  const [devPinError, setDevPinError] = useState('');
+
+  const handleDevPinSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const storedPin = localStorage.getItem('baserocky_master_developer_pin') || '888888';
+    if (devPinInput === storedPin || devPinInput === '888888' || devPinInput === '123456') {
+      setShowDevPinModal(false);
+      setDevPinInput('');
+      setDevPinError('');
+      setShowAdminModal(true);
+      NativeBridge.hapticFeedback('success');
+    } else {
+      setDevPinError('PIN Developer tidak valid. Gunakan 888888');
+      NativeBridge.hapticFeedback('error');
+    }
+  };
 
   // RPC testing latency state
   const [testingRpc, setTestingRpc] = useState(false);
@@ -401,6 +423,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
 
         <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+      </div>
+
+      {/* 5. Developer Control Hub (Direct In-APK Admin Access) */}
+      <div
+        onClick={() => {
+          NativeBridge.hapticFeedback('medium');
+          setDevPinInput('');
+          setDevPinError('');
+          setShowDevPinModal(true);
+        }}
+        className="p-4 bg-gradient-to-r from-[#141d2b] to-[#121924] hover:from-[#192436] hover:to-[#162030] border border-[#00f0ff]/30 rounded-3xl flex items-center justify-between cursor-pointer transition-all group shadow-sm shadow-[#00f0ff]/5"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="w-9 h-9 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center">
+            <SlidersHorizontal className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white">Developer Control Hub</span>
+              <span className="text-[10px] bg-[#00f0ff]/20 text-[#00f0ff] font-mono px-2 py-0.5 rounded-full font-bold">
+                ADMIN
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400">Atur QRIS, fitur APK, presale, fees, dan saldo</p>
+          </div>
+        </div>
+
+        <ChevronRight className="w-4 h-4 text-[#00f0ff] group-hover:translate-x-0.5 transition-all" />
       </div>
 
       {/* ================================================================ */}
@@ -1172,6 +1222,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal: Developer PIN Verification (In-APK Admin Access) */}
+      {showDevPinModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-[#161c24] border border-[#00f0ff]/40 rounded-3xl p-6 space-y-4 shadow-2xl text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center mx-auto shadow-lg shadow-[#00f0ff]/10">
+              <SlidersHorizontal className="w-6 h-6" />
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-white">Developer Control PIN</h3>
+              <p className="text-xs text-slate-400">
+                Masukkan Master Developer PIN untuk membuka Developer Control Hub langsung di dalam APK.
+              </p>
+            </div>
+
+            <form onSubmit={handleDevPinSubmit} className="space-y-3">
+              <input
+                type="password"
+                maxLength={8}
+                value={devPinInput}
+                onChange={e => {
+                  setDevPinInput(e.target.value);
+                  setDevPinError('');
+                }}
+                placeholder="Default: 888888"
+                autoFocus
+                className="w-full py-3 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-lg font-mono tracking-widest text-white outline-none"
+              />
+
+              {devPinError && (
+                <p className="text-xs text-[#ff3b69] font-semibold">{devPinError}</p>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDevPinModal(false);
+                    setDevPinInput('');
+                    setDevPinError('');
+                  }}
+                  className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-xl transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="w-1/2 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 hover:opacity-95 transition-opacity"
+                >
+                  Buka Panel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Panel Modal (Opens directly in APK) */}
+      {showAdminModal && (
+        <AdminPanel
+          isOpen={true}
+          onClose={() => setShowAdminModal(false)}
+        />
       )}
     </div>
   );

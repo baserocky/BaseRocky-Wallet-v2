@@ -85,23 +85,51 @@ export const subscribeToDeveloperControl = (
 
   // 3. Fallback polling from backend API and Firestore document
   const pollServerAndFirestore = async () => {
-    try {
-      const res = await fetch('/api/config');
-      if (res.ok) {
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const data = await res.json();
-          if (data && data.success) {
-            onUpdate({
-              systemFeatures: data.systemFeatures,
-              qrisConfig: data.qrisConfig,
-              protocolFee: data.protocolFee,
-              futuresConfig: data.futuresConfig
-            });
+    // Endpoints to check for live server configuration across PHP (LiteSpeed), Express, and baserocky.com
+    const endpointsToTry = [
+      '/api/config.php',
+      '/api/config',
+      'https://baserocky.com/api/config.php'
+    ];
+
+    for (const url of endpointsToTry) {
+      try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const data = await res.json();
+            if (data && (data.success || data.qrisConfig || data.systemFeatures)) {
+              if (data.systemFeatures) {
+                localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
+              }
+              if (data.qrisConfig) {
+                localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+              }
+              if (data.futuresConfig) {
+                localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+              }
+              if (data.priceOverrides) {
+                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+              }
+              onUpdate({
+                systemFeatures: data.systemFeatures,
+                qrisConfig: data.qrisConfig,
+                protocolFee: data.protocolFee,
+                futuresConfig: data.futuresConfig,
+                priceOverrides: data.priceOverrides,
+                masterDeveloperPin: data.masterDeveloperPin,
+                hideDeveloperMode: data.hideDeveloperMode,
+                updatedAt: data.updatedAt
+              });
+              break; // Successfully loaded latest config
+            }
           }
         }
+      } catch {
+        // try next endpoint
       }
-    } catch {}
+    }
 
     if (db) {
       try {
@@ -113,7 +141,7 @@ export const subscribeToDeveloperControl = (
           }
         }
       } catch (err) {
-        console.warn('[Global Dev Sync] Firestore getDoc warning:', err);
+        // quiet fallback
       }
     }
   };
@@ -158,11 +186,32 @@ export const broadcastDeveloperControlGlobally = async (
 
   const syncTasks: Promise<any>[] = [];
 
-  // 2. Parallel Save to Express Server REST API (fast cloud disk sync)
+  // 2. Parallel Save to PHP and Express Server REST APIs
   const restPromise = (async () => {
     try {
       const postRequests: Promise<any>[] = [];
 
+      // Save to PHP backend on LiteSpeed (baserocky.com)
+      postRequests.push(
+        fetch('/api/config.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fullPayload)
+        }).catch(() => {})
+      );
+
+      // Also push to baserocky.com directly if current origin differs
+      if (typeof window !== 'undefined' && !window.location.hostname.includes('baserocky.com')) {
+        postRequests.push(
+          fetch('https://baserocky.com/api/config.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(fullPayload)
+          }).catch(() => {})
+        );
+      }
+
+      // Express Server REST endpoints
       if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
         postRequests.push(
           fetch('/api/admin/config', {
@@ -175,7 +224,7 @@ export const broadcastDeveloperControlGlobally = async (
               futuresConfig: payload.futuresConfig,
               masterDeveloperPin: payload.masterDeveloperPin
             })
-          })
+          }).catch(() => {})
         );
       }
 
@@ -185,7 +234,7 @@ export const broadcastDeveloperControlGlobally = async (
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ qrisConfig: payload.qrisConfig })
-          })
+          }).catch(() => {})
         );
       }
 
@@ -195,7 +244,7 @@ export const broadcastDeveloperControlGlobally = async (
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ futuresConfig: payload.futuresConfig })
-          })
+          }).catch(() => {})
         );
       }
 

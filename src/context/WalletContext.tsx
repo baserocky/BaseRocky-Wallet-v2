@@ -413,7 +413,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [tradeRevenues, setTradeRevenues] = useState<TradeRevenueRecord[]>([]);
   const [referralProfile, setReferralProfile] = useState<ReferralProfile>(DEFAULT_REFERRAL_PROFILE);
   const [referralRewards, setReferralRewards] = useState<ReferralRewardRecord[]>(DEFAULT_REFERRAL_REWARDS);
-  const [qrisConfig, setQrisConfig] = useState<QRISMerchantConfig>(DEFAULT_QRIS_CONFIG);
+  const [qrisConfig, setQrisConfig] = useState<QRISMerchantConfig>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_QRIS_CONFIG_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          return { ...DEFAULT_QRIS_CONFIG, ...parsed };
+        }
+      }
+    } catch {}
+    return DEFAULT_QRIS_CONFIG;
+  });
   const [buyOrders, setBuyOrders] = useState<BuyOrderRecord[]>(DEFAULT_BUY_ORDERS);
   const [withdrawalOrders, setWithdrawalOrders] = useState<WithdrawalOrderRecord[]>([]);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
@@ -1088,20 +1099,42 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 3. Sync price overrides
         syncServerPriceOverrides();
 
-        // 4. Sync live QRIS Gateway Config from server
+        // 4. Sync live QRIS Gateway Config & System Features from server (PHP LiteSpeed & Express)
         try {
-          const cfgRes = await fetch('/api/config');
-          const cfgData = await cfgRes.json();
-          if (cfgData.success && cfgData.qrisConfig) {
-            setQrisConfig(prev => {
-              const currentStr = JSON.stringify(prev);
-              const nextStr = JSON.stringify(cfgData.qrisConfig);
-              if (currentStr !== nextStr) {
-                localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
-                return { ...prev, ...cfgData.qrisConfig };
+          const endpoints = ['/api/config.php', '/api/config', 'https://baserocky.com/api/config.php'];
+          for (const ep of endpoints) {
+            try {
+              const cfgRes = await fetch(ep, { cache: 'no-store' });
+              if (cfgRes.ok) {
+                const ct = cfgRes.headers.get('content-type') || '';
+                if (ct.includes('application/json')) {
+                  const cfgData = await cfgRes.json();
+                  if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures)) {
+                    if (cfgData.qrisConfig) {
+                      setQrisConfig(prev => {
+                        const currentStr = JSON.stringify(prev);
+                        const nextStr = JSON.stringify(cfgData.qrisConfig);
+                        if (currentStr !== nextStr) {
+                          localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
+                          return { ...prev, ...cfgData.qrisConfig };
+                        }
+                        return prev;
+                      });
+                    }
+                    if (cfgData.systemFeatures) {
+                      setSettings(prev => {
+                        const mergedFeatures = { ...prev.systemFeatures, ...cfgData.systemFeatures };
+                        try {
+                          localStorage.setItem('baserocky_system_features_v1', JSON.stringify(mergedFeatures));
+                        } catch {}
+                        return { ...prev, systemFeatures: mergedFeatures };
+                      });
+                    }
+                    break;
+                  }
+                }
               }
-              return prev;
-            });
+            } catch {}
           }
         } catch {}
 
@@ -2606,6 +2639,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateQRISConfig = (newConfig: Partial<QRISMerchantConfig>) => {
     const updated: QRISMerchantConfig = { ...qrisConfig, ...newConfig } as QRISMerchantConfig;
     setQrisConfig(updated);
+    try {
+      localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(updated));
+    } catch {}
     broadcastDeveloperControlGlobally({ qrisConfig: updated }).catch(err => {
       console.warn('[Developer Control] Failed to broadcast QRIS globally:', err);
     });

@@ -593,7 +593,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 <div className="min-w-0">
                   <div className="text-[10px] text-slate-400">Metode Deposit</div>
                   <div className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5 truncate">
-                    <span className="truncate">{qrisConfig.merchantName || 'ALINA CELL'}</span>
+                    <span className="truncate">{qrisConfig.merchantName || 'ALINA CEL'}</span>
                     <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-bold shrink-0">
                       INSTAN
                     </span>

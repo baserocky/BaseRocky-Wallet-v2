@@ -241,9 +241,9 @@ let serverConfig = {
     ]
   },
   qrisConfig: {
-    merchantName: 'ALINA CELL',
+    merchantName: 'ALINA CEL',
     bankName: 'QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO',
-    accountHolderName: 'ALINA CELL / BaseRocky Foundation',
+    accountHolderName: 'ALINA CEL / BaseRocky Foundation',
     accountNumber: 'QRIS-LIVE-888',
     qrisImageUrl: '',
     qrisRawPayload: '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304',

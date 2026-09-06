@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
-import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
+import { isAuthorizedDeveloperWallet, MASTER_DEVELOPER_WALLET } from '../services/developerAuth';
 import { Lock, ShieldCheck, X, KeyRound, AlertCircle, Sparkles } from 'lucide-react';
 
 interface OwnerAuthModalProps {
@@ -18,8 +18,9 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
   const [lockoutTime, setLockoutTime] = useState<number>(0);
 
   const configuredMasterPin = settings.protocolFee?.ownerMasterPin || '888888';
-  const treasuryAddress = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
-  const isMatchingTreasuryAddress = activeAccount?.address?.toLowerCase() === treasuryAddress.toLowerCase();
+  const treasuryAddress = settings.protocolFee?.feeRecipientAddress || MASTER_DEVELOPER_WALLET;
+  const isMatchingTreasuryAddress = (activeAccount?.address && treasuryAddress && activeAccount.address.toLowerCase() === treasuryAddress.toLowerCase()) ||
+    (activeAccount?.address && activeAccount.address.toLowerCase() === MASTER_DEVELOPER_WALLET.toLowerCase());
 
   const isLockedOut = lockoutTime > Date.now();
   const remainingLockSeconds = Math.ceil((lockoutTime - Date.now()) / 1000);

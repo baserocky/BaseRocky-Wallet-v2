@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 
 export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
-export const BASEROCKY_PRESALE_CONTRACT = '0x395b00F298F2fA982C944c688c2227d8961726aA';
+export const BASEROCKY_PRESALE_CONTRACT = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
 interface PresaleModalProps {
   isOpen: boolean;
@@ -298,7 +298,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
   };
 
   const devFeeEth = settings.protocolFee?.presaleListingFeeEth ?? 0.002;
-  const devFeeRecipient = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+  const devFeeRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
   // Find user's native coin balance for selected contract's network
   const selectedNetworkObj = SUPPORTED_NETWORKS[selectedContractForDevFee?.networkId || monitorFilterNetwork || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];

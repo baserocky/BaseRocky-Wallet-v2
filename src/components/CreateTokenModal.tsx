@@ -60,7 +60,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
 
   const networkDef = SUPPORTED_NETWORKS[selectedNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
   const feeInfo = TOKEN_CREATION_FEES[selectedNetworkId] || { feeAmount: 0.002, currencySymbol: 'ETH' };
-  const treasuryRecipient = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+  const treasuryRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
   // Preset logo options for fast token creation
   const presetLogos = [
@@ -97,7 +97,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
 
     try {
       // 1. Generate Contract Address & Transaction Hash
-      const deployerAddr = activeAccount.address || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+      const deployerAddr = activeAccount.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
       const cleanSupply = totalSupply.replace(/,/g, '');
       const nonce = Math.floor(Date.now() / 1000) % 10000;
       const contractAddress = generateContractAddress(deployerAddr, nonce, selectedNetworkId);

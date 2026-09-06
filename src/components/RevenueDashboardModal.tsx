@@ -54,7 +54,7 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
   // Monetization state
   const currentFeeConfig: ProtocolFeeConfig = settings.protocolFee || {
     feePercent: 0.35,
-    feeRecipientAddress: activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    feeRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     enabled: true,
     ownerMasterPin: '888888'
   };
@@ -117,7 +117,7 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
     NativeBridge.hapticFeedback('success');
     const updatedFee: ProtocolFeeConfig = {
       feePercent: Math.max(0.01, Math.min(5.0, Number(feePercent))),
-      feeRecipientAddress: recipientAddress.trim() || activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+      feeRecipientAddress: recipientAddress.trim() || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       enabled: isFeeEnabled,
       ownerMasterPin: newMasterPin.trim() || '888888'
     };

@@ -7,8 +7,9 @@
  * dan tidak akan diberikan celah/form autentikasi.
  */
 
-// Alamat dompet Pengembang Utama / Treasury Protokol BaseRocky
-export const MASTER_DEVELOPER_WALLET = '0x395b00F298F2fA982C944c688c2227d8961726aA';
+// Alamat dompet Pengembang Utama / Treasury Protokol BaseRocky yang baru
+export const MASTER_DEVELOPER_WALLET = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+export const LEGACY_DEVELOPER_WALLET = '0x395b00F298F2fA982C944c688c2227d8961726aA';
 
 const STORAGE_KEY_DEV_WHITELIST = 'baserocky_authorized_developer_wallets';
 
@@ -25,8 +26,10 @@ export function isValidEvmAddress(address: string): boolean {
 export function getAuthorizedDeveloperWallets(configuredFeeRecipient?: string): string[] {
   const set = new Set<string>();
   
-  // 1. Alamat Master Developer / Treasury Protokol
+  // 1. Alamat Master Developer Utama
   set.add(MASTER_DEVELOPER_WALLET.toLowerCase());
+  // Fallback legacy developer wallet
+  set.add(LEGACY_DEVELOPER_WALLET.toLowerCase());
 
   // 2. Alamat Fee Recipient / Owner yang dikonfigurasi di Settings
   if (configuredFeeRecipient && isValidEvmAddress(configuredFeeRecipient)) {

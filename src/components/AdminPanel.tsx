@@ -210,7 +210,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // --- Futures Protocol Config state ---
   const [futuresFeePercent, setFuturesFeePercent] = useState<number>(futuresConfig?.tradingFeePercent ?? 0.08);
-  const [futuresFeeRecipient, setFuturesFeeRecipient] = useState<string>(futuresConfig?.feeRecipientAddress || activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA');
+  const [futuresFeeRecipient, setFuturesFeeRecipient] = useState<string>(futuresConfig?.feeRecipientAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435');
   const [futuresMaxLeverage, setFuturesMaxLeverage] = useState<number>(futuresConfig?.maxLeverage ?? 100);
   const [futuresMinMarginUsd, setFuturesMinMarginUsd] = useState<number>(futuresConfig?.minMarginUsd ?? 1.0);
   const [futuresMaintenanceMargin, setFuturesMaintenanceMargin] = useState<number>(futuresConfig?.maintenanceMarginPercent ?? 0.5);
@@ -225,7 +225,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     tokenSymbol: '',
     tokenContractAddress: '',
     presaleContractAddress: '',
-    treasuryRecipientAddress: activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    treasuryRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
     totalSupply: '1,000,000,000',
@@ -264,7 +264,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   // --- Monetization state ---
   const currentFeeConfig: ProtocolFeeConfig = settings.protocolFee || {
     feePercent: 0.35,
-    feeRecipientAddress: activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    feeRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     presaleListingFeeEth: 0.002,
     enabled: true,
     ownerMasterPin: '888888'
@@ -614,8 +614,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       tokenName: '',
       tokenSymbol: '',
       tokenContractAddress: '',
-      presaleContractAddress: activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
-      treasuryRecipientAddress: activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+      presaleContractAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+      treasuryRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       networkId: 'base-mainnet',
       tokenDecimals: 18,
       totalSupply: '1,000,000,000',
@@ -980,7 +980,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const updatedFee: ProtocolFeeConfig = {
       feePercent: Math.max(0.01, Math.min(5.0, Number(feePercent))),
       presaleListingFeeEth: Math.max(0, Number(presaleListingFeeEth) || 0.002),
-      feeRecipientAddress: recipientAddress.trim() || activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+      feeRecipientAddress: recipientAddress.trim() || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       enabled: isFeeEnabled,
       ownerMasterPin: newMasterPin.trim() || '888888'
     };
@@ -2305,7 +2305,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className="flex-1 bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                     <button
-                      onClick={() => setFuturesFeeRecipient(activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA')}
+                      onClick={() => setFuturesFeeRecipient(activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435')}
                       className="px-3 py-2 bg-[#1d2736] hover:bg-[#253245] text-slate-300 text-xs rounded-xl font-semibold shrink-0"
                     >
                       Gunakan Wallet Saya

@@ -118,7 +118,7 @@ export const DEFAULT_FUTURES_CONFIG: FuturesConfig = {
   maxLeverage: 100,
   minMarginUsd: 1.0,
   maintenanceMarginPercent: 0.5,
-  feeRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+  feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
   supportedPairs: [
     'BTC/USDT',
     'ETH/USDT',
@@ -143,8 +143,8 @@ export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
     tokenName: 'BaseRocky Token',
     tokenSymbol: 'BROCK',
     tokenContractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
     totalSupply: '1,000,000,000 BROCK',
@@ -166,9 +166,9 @@ export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
     id: 'campaign_kong_token',
     tokenName: 'King Kong',
     tokenSymbol: 'KONG',
-    tokenContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    tokenContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
     totalSupply: '75,000,000,000 KONG',
@@ -192,8 +192,8 @@ export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
     tokenName: 'Hash Token',
     tokenSymbol: 'HASH',
     tokenContractAddress: '0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398',
-    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-    treasuryRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'bsc',
     tokenDecimals: 18,
     totalSupply: '1,000,000,000 HASH',
@@ -617,7 +617,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     hapticsEnabled: true,
     protocolFee: {
       feePercent: 0.35,
-      feeRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+      feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       enabled: true
     }
   });
@@ -713,6 +713,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (savedSettingsStr) {
         const parsedSettings: WalletSettings = JSON.parse(savedSettingsStr);
         if (parsedSettings && typeof parsedSettings === 'object') {
+          // Automatic migration from legacy developer address to new developer address
+          if (parsedSettings.protocolFee?.feeRecipientAddress?.toLowerCase() === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
+            parsedSettings.protocolFee.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+          }
+
           setSettings({
             ...parsedSettings,
             systemFeatures: initialFeatures || parsedSettings.systemFeatures
@@ -842,6 +847,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (savedFuturesConfigStr) {
         try {
           const loadedCfg = JSON.parse(savedFuturesConfigStr);
+          if (loadedCfg?.feeRecipientAddress?.toLowerCase() === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
+            loadedCfg.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+          }
           setFuturesConfig(loadedCfg);
         } catch {
           // ignore
@@ -3575,7 +3583,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const devFeeEth = customFeeEth !== undefined
       ? customFeeEth
       : (settings.protocolFee?.presaleListingFeeEth ?? 0.002);
-    const devFeeRecipient = settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+    const devFeeRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
     const toastId = showToast({
       type: 'pending',
@@ -3679,8 +3687,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         tokenName: contract.name,
         tokenSymbol: contract.symbol,
         tokenContractAddress: contract.address,
-        presaleContractAddress: contract.deployerAddress || activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
-        treasuryRecipientAddress: contract.deployerAddress || activeAccount?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+        presaleContractAddress: contract.deployerAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+        treasuryRecipientAddress: contract.deployerAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
         networkId: contract.networkId || activeNetworkId,
         tokenDecimals: contract.decimals,
         totalSupply: contract.totalSupply,
@@ -3803,7 +3811,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const onChainBalEth = parseFloat(ethers.formatEther(onChainBalWei));
 
       const existingAccountBalances = getAccountBalances(userAddress, network.id);
-      const targetRecipient = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+      const targetRecipient = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
       let txHash = '';
       let gasUsedFormatted = `<0.0001 ${network.currencySymbol}`;
@@ -4048,7 +4056,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: `lp_add_${Date.now()}`,
         hash: txHash,
         from: userAddress,
-        to: pool.tokenA.address || '0x395b00F298F2fA982C944c688c2227d8961726aA',
+        to: pool.tokenA.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
         amount: `-${numA} ${pool.tokenA.symbol} & -${numB} ${pool.tokenB.symbol}`,
         symbol: pool.pairName,
         type: 'contract',
@@ -4172,7 +4180,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const newTxRecord: TransactionRecord = {
         id: `lp_rem_${Date.now()}`,
         hash: txHash,
-        from: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+        from: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
         to: userAddress,
         amount: `+${data.returnedA} ${position.tokenASymbol} & +${data.returnedB} ${position.tokenBSymbol}`,
         symbol: position.pairName,
@@ -4299,7 +4307,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
 
     // Accrue developer revenue & directly credit fee to Admin Treasury wallet
-    const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+    const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
     const newRevenueRecord: TradeRevenueRecord = {
       id: `fut_fee_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       timestamp: Date.now(),
@@ -4446,7 +4454,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const returnedMarginUsd = Math.max(0, pos.marginUsd + realizedPnlUsd - closeFeeUsd);
 
     // Accrue developer revenue
-    const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
+    const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
     const newRevenueRecord: TradeRevenueRecord = {
       id: `fut_close_fee_${Date.now()}`,
       timestamp: Date.now(),

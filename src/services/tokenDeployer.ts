@@ -29,7 +29,7 @@ export const DEFAULT_DEPLOYED_TOKENS: DeployedTokenRecord[] = [
     website: 'https://baserocky.io',
     telegram: 'https://t.me/baserocky',
     twitter: 'https://x.com/BaseRockyWallet',
-    creatorAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    creatorAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     contractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
     deploymentTxHash: '0x99248201a0841249b0129481a8c0812984019284102938491029384910293849',
     creationFeePaid: 0.002,

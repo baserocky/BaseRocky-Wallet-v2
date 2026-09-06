@@ -208,7 +208,7 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       networkId: 'base-mainnet'
     },
     {
-      address: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+      address: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       symbol: 'KONG',
       name: 'King Kong',
       decimals: 18,

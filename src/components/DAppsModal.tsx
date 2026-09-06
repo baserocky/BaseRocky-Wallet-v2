@@ -149,7 +149,7 @@ export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Conne
         name: activeDApp?.name || 'BaseRocky DApp',
         version: '1',
         chainId: activeNetwork.chainId,
-        verifyingContract: '0x395b00F298F2fA982C944c688c2227d8961726aA'
+        verifyingContract: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
       };
       const types = {
         Permit: [
@@ -162,7 +162,7 @@ export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Conne
       };
       const value = {
         owner: activeAccount.address,
-        spender: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+        spender: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
         value: '1000000000000000000',
         nonce: 0,
         deadline: Math.floor(Date.now() / 1000) + 3600
@@ -665,7 +665,7 @@ export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Conne
                     <div className="p-3 bg-[#0e1218] border border-[#212835] rounded-xl font-mono text-[10px] text-cyan-300 space-y-1">
                       <div><strong>Domain:</strong> {activeDApp.name} (Chain #{activeNetwork.chainId})</div>
                       <div><strong>Type:</strong> Permit(address owner, address spender, uint256 value)</div>
-                      <div><strong>Spender:</strong> 0x395b...26aA (BaseRocky Protocol)</div>
+                      <div><strong>Spender:</strong> 0xd619...B435 (BaseRocky Protocol)</div>
                     </div>
 
                     <button

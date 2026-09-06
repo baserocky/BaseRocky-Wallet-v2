@@ -483,6 +483,257 @@ export const TOKEN_METADATA_CATALOG: Record<string, TokenMetadata> = {
 };
 
 /**
+ * Network-specific contextual metadata overrides for coins and tokens
+ */
+const NETWORK_TOKEN_OVERRIDES: Record<string, Record<string, Partial<TokenMetadata>>> = {
+  ETH: {
+    'robinhood-chain': {
+      name: 'Robinhood Ether (ETH)',
+      description:
+        'Robinhood Ether (ETH) adalah mata uang kripto dan aset gas native resmi pada jaringan Robinhood Chain (Arbitrum Nitro Layer 2 Rollup). Digunakan untuk eksekusi smart contract berbiaya gas hemat, transaksi instan, dan likuiditas DeFi di ekosistem Robinhood.',
+      standard: 'Native Gas Coin (Robinhood Chain L2)',
+      tags: ['Robinhood Chain', 'Layer 2', 'Arbitrum Nitro', 'Native Gas', 'Rollup', 'DeFi'],
+      securityAudit: 'Arbitrum Nitro L2 Rollup Engine & Audited Robinhood Gateway',
+      officialWebsite: 'https://robinhood.com',
+      holdersCount: '48,500+ Wallets',
+      circulatingSupply: 'L2 Bridge Pool / Gas Reserve',
+      dexScreenerUrl: 'https://dexscreener.com',
+      contractAddress: 'native'
+    },
+    'base-mainnet': {
+      name: 'Base Ether (ETH)',
+      description:
+        'Ether (ETH) pada Base Mainnet adalah aset gas native resmi untuk ekosistem Base (Layer 2 OP Stack yang diinkubasi oleh Coinbase). Menyediakan biaya transaksi sub-sen dan keamanan setara Ethereum L1.',
+      standard: 'Native Gas Coin (Base OP Stack L2)',
+      tags: ['Base Ecosystem', 'Layer 2', 'OP Stack', 'Native Gas', 'Rollup', 'Coinbase'],
+      securityAudit: 'Optimism OP Stack Security & Coinbase Infrastructure',
+      officialWebsite: 'https://base.org',
+      holdersCount: '18,500,000+ Wallets',
+      dexScreenerUrl: 'https://dexscreener.com/base',
+      contractAddress: 'native'
+    },
+    arbitrum: {
+      name: 'Arbitrum Ether (ETH)',
+      description:
+        'Ether (ETH) pada Arbitrum One adalah aset gas native resmi untuk ekosistem Arbitrum Nitro L2 Rollup. Menghadirkan throughput transaksi tinggi dan finalitas cepat dengan biaya gas rendah.',
+      standard: 'Native Gas Coin (Arbitrum Nitro L2)',
+      tags: ['Arbitrum One', 'Layer 2', 'Arbitrum Nitro', 'Native Gas', 'Rollup', 'DeFi'],
+      securityAudit: 'Offchain Labs Multi-Audited Fraud Proof Engine',
+      officialWebsite: 'https://arbitrum.io',
+      holdersCount: '22,400,000+ Wallets',
+      dexScreenerUrl: 'https://dexscreener.com/arbitrum',
+      contractAddress: 'native'
+    },
+    optimism: {
+      name: 'Optimism Ether (ETH)',
+      description:
+        'Ether (ETH) pada OP Mainnet adalah aset gas native resmi Superchain Optimism, mendukung transaksi cepat dan hemat energi dengan keamanan L1 Ethereum.',
+      standard: 'Native Gas Coin (OP Stack L2)',
+      tags: ['OP Mainnet', 'Layer 2', 'Superchain', 'Native Gas', 'Rollup', 'DeFi'],
+      securityAudit: 'Optimism Collective Audited Protocol',
+      officialWebsite: 'https://optimism.io',
+      holdersCount: '9,800,000+ Wallets',
+      dexScreenerUrl: 'https://dexscreener.com/optimism',
+      contractAddress: 'native'
+    },
+    morph: {
+      name: 'Morph Ether (ETH)',
+      description:
+        'Ether (ETH) pada Morph L2 adalah aset gas native resmi consumer rollup yang didukung zkEVM dan decentralized sequencer untuk aplikasi skala massal.',
+      standard: 'Native Gas Coin (Morph zkEVM L2)',
+      tags: ['Morph L2', 'Consumer Rollup', 'zkEVM', 'Native Gas', 'Rollup'],
+      securityAudit: 'Morph zkEVM & Decentralized Sequencer Architecture',
+      officialWebsite: 'https://morphl2.io',
+      holdersCount: '125,000+ Wallets',
+      contractAddress: 'native'
+    },
+    ethereum: {
+      name: 'Ethereum (ETH)',
+      description:
+        'Ethereum adalah platform komputasi global terdesentralisasi yang mengeksekusi smart contract dan mendukung ribuan aplikasi terdesentralisasi (DApps) serta DeFi.',
+      standard: 'Native Coin (Ethereum L1 PoS)',
+      tags: ['Layer 1', 'Smart Contracts', 'PoS', 'DeFi', 'Infrastructure'],
+      securityAudit: 'Tier 1 Multi-Audited (OpenZeppelin, ConsenSys Diligence)',
+      officialWebsite: 'https://ethereum.org',
+      holdersCount: '115,000,000+',
+      contractAddress: 'native'
+    }
+  },
+  USDT: {
+    'robinhood-chain': {
+      name: 'Tether USD (Robinhood Chain)',
+      description:
+        'Tether (USDT) yang dijembatani dan beroperasi di Robinhood Chain (Arbitrum Nitro Layer 2), dipatok 1:1 dengan Dolar AS untuk transfer instan dan biaya gas minimal.',
+      standard: 'Robinhood Chain ERC-20',
+      tags: ['Robinhood Chain', 'Stablecoin', 'USD Pegged', 'DeFi', 'Layer 2'],
+      securityAudit: 'Audited Tether Smart Contract Gateway',
+      holdersCount: '15,000+ Wallets'
+    },
+    bsc: {
+      name: 'Tether USD (BSC)',
+      description:
+        'Tether (USDT) versi BEP-20 resmi di BNB Smart Chain, dipatok 1:1 dengan Dolar AS untuk transaksi cepat dan hemat gas di ekosistem DeFi Binance.',
+      standard: 'BNB BEP-20',
+      tags: ['BNB Chain', 'BEP-20', 'Stablecoin', 'USD Pegged', 'DeFi'],
+      holdersCount: '5,200,000+ Wallets'
+    },
+    polygon: {
+      name: 'Tether USD (Polygon)',
+      description:
+        'Tether (USDT) pada jaringan Polygon PoS, menghadirkan likuiditas stablecoin global dengan biaya gas terjangkau.',
+      standard: 'Polygon ERC-20',
+      tags: ['Polygon PoS', 'Stablecoin', 'ERC-20', 'DeFi', 'USD Pegged'],
+      holdersCount: '2,100,000+ Wallets'
+    },
+    solana: {
+      name: 'Tether USD (Solana SPL)',
+      description:
+        'Tether (USDT) native versi SPL token di jaringan Solana, menyediakan transaksi sub-detik berbiaya mikro untuk ekosistem DeFi dan Web3.',
+      standard: 'Solana SPL Token',
+      tags: ['Solana Ecosystem', 'Stablecoin', 'SPL', 'DeFi', 'USD Pegged'],
+      holdersCount: '3,800,000+ Wallets'
+    },
+    arbitrum: {
+      name: 'Tether USD (Arbitrum)',
+      standard: 'Arbitrum ERC-20',
+      tags: ['Arbitrum One', 'Layer 2', 'Stablecoin', 'ERC-20', 'DeFi']
+    },
+    optimism: {
+      name: 'Tether USD (Optimism)',
+      standard: 'Optimism ERC-20',
+      tags: ['OP Mainnet', 'Layer 2', 'Stablecoin', 'ERC-20', 'Superchain']
+    },
+    'base-mainnet': {
+      name: 'Tether USD (Base)',
+      standard: 'Base ERC-20',
+      tags: ['Base Ecosystem', 'Layer 2', 'Stablecoin', 'ERC-20', 'DeFi']
+    },
+    avalanche: {
+      name: 'Tether USD (Avalanche)',
+      standard: 'Avalanche ERC-20',
+      tags: ['Avalanche C-Chain', 'Stablecoin', 'ERC-20', 'DeFi']
+    }
+  },
+  USDC: {
+    'base-mainnet': {
+      name: 'USD Coin (Base)',
+      description:
+        'Native USD Coin (USDC) resmi yang diterbitkan langsung oleh Circle di jaringan Base (OP Stack Layer 2), dipatok 1:1 dengan Dolar AS.',
+      standard: 'Base ERC-20 (Circle Native)',
+      tags: ['Base Ecosystem', 'Circle Native', 'Stablecoin', 'USD Pegged', 'Layer 2'],
+      securityAudit: 'Circle Internet Financial Audited Reserves'
+    },
+    'robinhood-chain': {
+      name: 'USD Coin (Robinhood Chain)',
+      description:
+        'USD Coin (USDC) pada Robinhood Chain (Arbitrum Nitro Layer 2), menyediakan likuiditas dolar digital yang stabil, aman, dan efisien.',
+      standard: 'Robinhood Chain ERC-20',
+      tags: ['Robinhood Chain', 'Stablecoin', 'USD Pegged', 'Layer 2', 'DeFi']
+    },
+    solana: {
+      name: 'USD Coin (Solana SPL)',
+      description:
+        'Native USD Coin (USDC) yang diterbitkan resmi oleh Circle di blockchain Solana (SPL Token), mendukung penyelesaian transaksi instan.',
+      standard: 'Solana SPL Token (Circle Native)',
+      tags: ['Solana Ecosystem', 'Circle Native', 'Stablecoin', 'SPL', 'DeFi']
+    },
+    arbitrum: {
+      name: 'USD Coin (Arbitrum)',
+      description:
+        'Native USD Coin (USDC) resmi oleh Circle di Arbitrum One L2, menyediakan penyelesaian instan berbiaya rendah.',
+      standard: 'Arbitrum ERC-20 (Circle Native)',
+      tags: ['Arbitrum One', 'Circle Native', 'Stablecoin', 'Layer 2']
+    },
+    polygon: {
+      name: 'USD Coin (Polygon)',
+      standard: 'Polygon ERC-20 (Circle Native)',
+      tags: ['Polygon PoS', 'Circle Native', 'Stablecoin', 'ERC-20']
+    },
+    avalanche: {
+      name: 'USD Coin (Avalanche)',
+      standard: 'Avalanche ERC-20 (Circle Native)',
+      tags: ['Avalanche C-Chain', 'Circle Native', 'Stablecoin', 'ERC-20']
+    }
+  },
+  BNB: {
+    bsc: {
+      name: 'BNB Chain (BNB)',
+      description:
+        'BNB adalah aset gas native resmi ekosistem BNB Chain (BEP-20 / BEP-2), digunakan untuk biaya gas jaringan, staking validator, tata kelola, dan diskon perdagangan.',
+      standard: 'Native Coin (BNB Smart Chain)',
+      tags: ['BNB Chain', 'BEP-20', 'Layer 1', 'Auto-Burn', 'DeFi', 'CEX Utility'],
+      contractAddress: 'native'
+    }
+  },
+  SOL: {
+    solana: {
+      name: 'Solana (SOL)',
+      description:
+        'Solana adalah blockchain layer-1 berkecepatan tinggi dengan throughput hingga 65.000 TPS dan finalitas sub-detik berkat konsensus Proof of History (PoH) dan Proof of Stake (PoS).',
+      standard: 'Native Coin (Solana PoH / PoS)',
+      tags: ['Solana Ecosystem', 'Layer 1', 'High Speed PoH', 'SPL', 'DeFi'],
+      contractAddress: 'native'
+    }
+  },
+  AVAX: {
+    avalanche: {
+      name: 'Avalanche (AVAX)',
+      description:
+        'AVAX adalah aset gas native jaringan Avalanche C-Chain, mendukung smart contract EVM dengan finalitas instan di bawah 1 detik dan keamanan multi-subnet.',
+      standard: 'Native Coin (Avalanche C-Chain)',
+      tags: ['Avalanche C-Chain', 'Layer 1', 'Subnets', 'Snowman PoS', 'DeFi'],
+      contractAddress: 'native'
+    }
+  },
+  POL: {
+    polygon: {
+      name: 'Polygon (POL)',
+      description:
+        'POL adalah aset gas dan staking native resmi jaringan Polygon PoS, berevolusi dari MATIC untuk menggerakkan ekosistem AggLayer dan transaksi berbiaya murah.',
+      standard: 'Native Coin (Polygon PoS)',
+      tags: ['Polygon PoS', 'Layer 1 / Sidechain', 'POL Native', 'EVM', 'DeFi'],
+      contractAddress: 'native'
+    }
+  },
+  ARB: {
+    arbitrum: {
+      name: 'Arbitrum (ARB)',
+      description:
+        'ARB adalah token tata kelola resmi Arbitrum One dan Nova, memberi hak suara kepada pemegangnya dalam Arbitrum DAO.',
+      standard: 'Arbitrum ERC-20 (Governance)',
+      tags: ['Arbitrum One', 'Layer 2', 'Governance', 'DAO', 'Rollup']
+    }
+  },
+  OP: {
+    optimism: {
+      name: 'Optimism (OP)',
+      description:
+        'OP adalah token tata kelola resmi Superchain Optimism, menggerakkan Collective Optimism dan pendanaan RetroPGF.',
+      standard: 'Optimism ERC-20 (Governance)',
+      tags: ['OP Mainnet', 'Layer 2', 'Governance', 'Superchain', 'DAO']
+    }
+  },
+  WBTC: {
+    'robinhood-chain': {
+      name: 'Wrapped Bitcoin (Robinhood Chain)',
+      description: 'Bitcoin (BTC) yang dijembatani di Robinhood Chain (Arbitrum Nitro Layer 2), memadukan likuiditas emas digital dengan eksekusi transaksi instan berbiaya hemat.',
+      standard: 'Robinhood Chain ERC-20',
+      tags: ['Robinhood Chain', 'Layer 2', 'Wrapped BTC', 'DeFi']
+    },
+    arbitrum: {
+      name: 'Wrapped BTC (Arbitrum)',
+      standard: 'Arbitrum ERC-20',
+      tags: ['Arbitrum One', 'Layer 2', 'Wrapped BTC', 'DeFi']
+    },
+    'base-mainnet': {
+      name: 'cbBTC / WBTC (Base)',
+      standard: 'Base ERC-20',
+      tags: ['Base Ecosystem', 'Coinbase BTC', 'Layer 2', 'DeFi']
+    }
+  }
+};
+
+/**
  * Resolves complete rich token metadata for any symbol, network, or custom user-created token
  */
 export function getTokenMetadata(
@@ -492,45 +743,90 @@ export function getTokenMetadata(
 ): TokenMetadata {
   const sym = symbol.toUpperCase();
   const catalogEntry = TOKEN_METADATA_CATALOG[sym];
+  const netKey = networkId || 'ethereum';
+  const net = SUPPORTED_NETWORKS[netKey];
 
-  const net = networkId ? SUPPORTED_NETWORKS[networkId] : undefined;
-  const standardName = networkId === 'solana'
-    ? 'Solana SPL Token'
-    : networkId === 'bsc'
-    ? 'BNB BEP-20'
-    : networkId === 'polygon'
-    ? 'Polygon ERC-20'
-    : networkId === 'arbitrum'
-    ? 'Arbitrum ERC-20'
-    : networkId === 'optimism'
-    ? 'Optimism ERC-20'
-    : networkId === 'base-mainnet'
-    ? 'Base ERC-20'
-    : 'ERC-20 Standard';
+  const standardName =
+    netKey === 'solana'
+      ? 'Solana SPL Token'
+      : netKey === 'bsc'
+      ? 'BNB BEP-20'
+      : netKey === 'polygon'
+      ? 'Polygon ERC-20'
+      : netKey === 'arbitrum'
+      ? 'Arbitrum ERC-20'
+      : netKey === 'optimism'
+      ? 'Optimism ERC-20'
+      : netKey === 'base-mainnet'
+      ? 'Base ERC-20'
+      : netKey === 'robinhood-chain'
+      ? 'Robinhood Chain ERC-20'
+      : netKey === 'morph'
+      ? 'Morph ERC-20'
+      : netKey === 'avalanche'
+      ? 'Avalanche ERC-20'
+      : 'ERC-20 Standard';
+
+  // Check network-specific overrides
+  const netOverride = NETWORK_TOKEN_OVERRIDES[sym]?.[netKey] || {};
+
+  // Check if token is native gas coin
+  const isNativeToken =
+    customInfo?.contractAddress === 'native' ||
+    customInfo?.contractAddress === '0x0000000000000000000000000000000000000000' ||
+    (!customInfo?.contractAddress && (
+      (sym === 'ETH' && ['ethereum', 'base-mainnet', 'arbitrum', 'optimism', 'robinhood-chain', 'morph'].includes(netKey)) ||
+      (sym === 'SOL' && netKey === 'solana') ||
+      (sym === 'BNB' && netKey === 'bsc') ||
+      (sym === 'AVAX' && netKey === 'avalanche') ||
+      (sym === 'POL' && netKey === 'polygon')
+    ));
 
   if (catalogEntry) {
+    const mergedContract = isNativeToken
+      ? 'native'
+      : customInfo?.contractAddress || netOverride.contractAddress || catalogEntry.contractAddress;
+
+    const blockExpUrl = isNativeToken
+      ? net?.blockExplorerUrl
+      : mergedContract && mergedContract !== 'native' && net
+      ? `${net.blockExplorerUrl}/token/${mergedContract}`
+      : catalogEntry.blockExplorerUrl;
+
     return {
       ...catalogEntry,
+      ...netOverride,
       ...customInfo,
-      contractAddress: customInfo?.contractAddress || catalogEntry.contractAddress,
-      blockExplorerUrl:
-        customInfo?.contractAddress && net
-          ? `${net.blockExplorerUrl}/token/${customInfo.contractAddress}`
-          : catalogEntry.contractAddress && net
-          ? `${net.blockExplorerUrl}/token/${catalogEntry.contractAddress}`
-          : undefined
+      name: customInfo?.name || netOverride.name || catalogEntry.name,
+      description: customInfo?.description || netOverride.description || catalogEntry.description,
+      standard: customInfo?.standard || netOverride.standard || (isNativeToken ? `Native Protocol Coin (${net?.name || 'L1/L2'})` : standardName),
+      tags: customInfo?.tags || netOverride.tags || catalogEntry.tags,
+      securityAudit: customInfo?.securityAudit || netOverride.securityAudit || catalogEntry.securityAudit,
+      holdersCount: customInfo?.holdersCount || netOverride.holdersCount || catalogEntry.holdersCount,
+      circulatingSupply: customInfo?.circulatingSupply || netOverride.circulatingSupply || catalogEntry.circulatingSupply,
+      contractAddress: mergedContract,
+      blockExplorerUrl: blockExpUrl,
+      officialWebsite: customInfo?.officialWebsite || netOverride.officialWebsite || catalogEntry.officialWebsite,
+      dexScreenerUrl: customInfo?.dexScreenerUrl || netOverride.dexScreenerUrl || catalogEntry.dexScreenerUrl
     };
   }
 
   // Fallback for custom or uncataloged tokens
+  const customContract = isNativeToken ? 'native' : customInfo?.contractAddress;
+  const customExplorerUrl = isNativeToken
+    ? net?.blockExplorerUrl
+    : customContract && customContract !== 'native' && net
+    ? `${net.blockExplorerUrl}/token/${customContract}`
+    : undefined;
+
   return {
     symbol: sym,
     name: customInfo?.name || `${sym} Token`,
     description:
       customInfo?.description ||
       `Token ${sym} adalah aset digital terdesentralisasi yang beroperasi di jaringan ${net?.name || 'Blockchain'}.`,
-    standard: customInfo?.standard || standardName,
-    contractAddress: customInfo?.contractAddress,
+    standard: customInfo?.standard || (isNativeToken ? `Native Protocol Coin (${net?.name || 'L1/L2'})` : standardName),
+    contractAddress: customContract,
     decimals: customInfo?.decimals ?? 18,
     totalSupply: customInfo?.totalSupply || '1,000,000,000 ' + sym,
     circulatingSupply: customInfo?.circulatingSupply || '750,000,000 ' + sym,
@@ -542,16 +838,13 @@ export function getTokenMetadata(
     rank: customInfo?.rank || 850,
     holdersCount: customInfo?.holdersCount || '1,250+',
     verified: customInfo?.verified ?? true,
-    securityAudit: customInfo?.securityAudit || 'Audited Smart Contract Standard',
+    securityAudit: customInfo?.securityAudit || `${net?.name || 'EVM'} Smart Contract Verified`,
     officialWebsite: customInfo?.officialWebsite,
     twitterUrl: customInfo?.twitterUrl,
     telegramUrl: customInfo?.telegramUrl,
     coingeckoId: customInfo?.coingeckoId,
     dexScreenerUrl: customInfo?.dexScreenerUrl,
-    blockExplorerUrl:
-      customInfo?.contractAddress && net
-        ? `${net.blockExplorerUrl}/token/${customInfo.contractAddress}`
-        : undefined,
+    blockExplorerUrl: customExplorerUrl,
     features: customInfo?.features,
     tags: customInfo?.tags || [net?.name || 'Web3', 'DeFi', 'Utility Token']
   };

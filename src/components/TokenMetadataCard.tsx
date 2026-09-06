@@ -29,7 +29,7 @@ import { useWallet } from '../context/WalletContext';
 interface TokenMetadataCardProps {
   symbol: string;
   networkId?: NetworkId;
-  customMetadata?: Partial<TokenMetadata>;
+  customMetadata?: Partial<TokenMetadata> & { isNative?: boolean };
   currentPriceUsd?: number;
 }
 
@@ -45,8 +45,15 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
   const [copiedAddr, setCopiedAddr] = useState(false);
   const network = networkId ? SUPPORTED_NETWORKS[networkId] : undefined;
 
+  const isNativeAsset =
+    !meta.contractAddress ||
+    meta.contractAddress === 'native' ||
+    meta.contractAddress === '0x0000000000000000000000000000000000000000' ||
+    customMetadata?.isNative ||
+    meta.standard?.toLowerCase().includes('native');
+
   const handleCopyContract = () => {
-    if (!meta.contractAddress) return;
+    if (!meta.contractAddress || isNativeAsset) return;
     NativeBridge.copyToClipboard(meta.contractAddress);
     NativeBridge.hapticFeedback('success');
     setCopiedAddr(true);
@@ -179,10 +186,30 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
             <span className="text-white font-mono font-semibold">{meta.totalSupply || '—'}</span>
           </div>
 
-          {/* Contract Address row */}
-          {meta.contractAddress && (
-            <div className="flex justify-between items-center py-1 border-t border-[#212835]/60 pt-2">
-              <span className="text-slate-400">{t('contractAddress')}</span>
+          {/* Contract Address / Protocol Asset Row */}
+          <div className="flex justify-between items-center py-1 border-t border-[#212835]/60 pt-2">
+            <span className="text-slate-400">
+              {isNativeAsset ? (isId ? 'Tipe Kontrak' : 'Contract Type') : t('contractAddress')}
+            </span>
+            {isNativeAsset ? (
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-emerald-400 text-[11px] bg-emerald-500/15 px-2.5 py-0.5 rounded-lg border border-emerald-500/20 flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  {isId ? 'Koin Protokol Native' : 'Native Protocol Coin'}
+                </span>
+                {network?.blockExplorerUrl && (
+                  <a
+                    href={network.blockExplorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-1 text-slate-400 hover:text-[#00f0ff] rounded bg-[#1c2430]"
+                    title={isId ? `Buka Explorer ${network.name}` : `Open ${network.name} Explorer`}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            ) : meta.contractAddress && meta.contractAddress !== 'native' ? (
               <div className="flex items-center gap-1.5">
                 <span className="font-mono text-white text-[11px] bg-[#161c24] px-2 py-0.5 rounded-lg border border-[#212835]">
                   {formatAddress(meta.contractAddress, 6, 4)}
@@ -207,6 +234,17 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
                   </a>
                 )}
               </div>
+            ) : null}
+          </div>
+
+          {isNativeAsset && (
+            <div className="text-[10px] text-slate-400 bg-[#161c24]/90 p-2 rounded-xl border border-[#212835] flex items-start gap-1.5 leading-relaxed">
+              <Info className="w-3.5 h-3.5 text-[#00f0ff] shrink-0 mt-0.5" />
+              <span>
+                {isId
+                  ? `Aset ini merupakan koin gas bawaan langsung protokol ${network?.name || 'blockchain'} (tanpa smart contract perantara). Digunakan untuk eksekusi biaya gas dan transfer on-chain.`
+                  : `This asset is the native protocol gas coin on ${network?.name || 'blockchain'} (no intermediary smart contract). Used directly for on-chain gas and transfers.`}
+              </span>
             </div>
           )}
 

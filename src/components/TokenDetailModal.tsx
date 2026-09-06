@@ -274,6 +274,8 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               height={250}
               showControls={true}
               showIndicators={true}
+              networkId={effectiveNetworkId}
+              networkName={network?.name}
             />
 
             {/* Quick Market Overview cards */}
@@ -314,8 +316,9 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               networkId={effectiveNetworkId}
               customMetadata={{
                 name: token.name,
-                contractAddress: token.address,
-                decimals: token.decimals
+                contractAddress: token.isNative ? 'native' : token.address,
+                decimals: token.decimals,
+                isNative: token.isNative
               }}
               currentPriceUsd={livePriceInfo.priceUsd}
             />

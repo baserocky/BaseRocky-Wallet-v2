@@ -5,8 +5,6 @@ import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
 import {
-  CreditCard,
-  PiggyBank,
   SlidersHorizontal,
   Copy,
   Check,
@@ -23,7 +21,7 @@ interface WalletDashboardProps {
   onOpenSend: (token?: Token) => void;
   onOpenReceive: () => void;
   onOpenSwap: (token?: Token) => void;
-  onOpenBuy: () => void;
+  onOpenBuy?: () => void;
   onOpenDeposit: () => void;
   onOpenAddToken: () => void;
   onOpenSigner: () => void;
@@ -36,7 +34,6 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   onOpenSend,
   onOpenReceive,
   onOpenSwap,
-  onOpenBuy,
   onOpenDeposit,
   onOpenAddToken,
   onOpenSigner,
@@ -122,8 +119,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
         </div>
       </div>
 
-      {/* 2. Top Action Buttons: Deposit, Send, Swap, Card */}
-      <div className="grid grid-cols-4 gap-2">
+      {/* 2. Top Action Buttons: Deposit, Send, Swap */}
+      <div className="grid grid-cols-3 gap-2.5">
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
@@ -161,19 +158,6 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
             <Zap className="w-4 h-4" />
           </div>
           <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Swap</span>
-        </button>
-
-        <button
-          onClick={() => {
-            NativeBridge.hapticFeedback('medium');
-            onOpenBuy();
-          }}
-          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
-        >
-          <div className="w-8 h-8 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform">
-            <CreditCard className="w-4 h-4" />
-          </div>
-          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Beli/QRIS</span>
         </button>
       </div>
 

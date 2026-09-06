@@ -132,7 +132,8 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
     { id: 'polygon', name: 'Polygon', symbol: 'POL', networkId: 'polygon' },
     { id: 'arbitrum', name: 'Arbitrum', symbol: 'ARB', networkId: 'arbitrum' },
     { id: 'optimism', name: 'Optimism', symbol: 'OP', networkId: 'optimism' },
-    { id: 'avalanche', name: 'Avalanche', symbol: 'AVAX', networkId: 'avalanche' }
+    { id: 'avalanche', name: 'Avalanche', symbol: 'AVAX', networkId: 'avalanche' },
+    { id: 'robinhood-chain', name: 'Robinhood Chain', symbol: 'ETH', networkId: 'robinhood-chain' }
   ];
 
   // Append any extra custom networks added by user

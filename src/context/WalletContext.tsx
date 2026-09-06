@@ -29,7 +29,8 @@ import {
   WithdrawalDestination,
   WithdrawalMethodType,
   GlobalKeystoreStatus,
-  SystemFeatureFlags
+  SystemFeatureFlags,
+  DeployedTokenRecord
 } from '../types';
 import {
   createNewMnemonicWallet,
@@ -63,6 +64,7 @@ import {
   fetchAllSolanaSplTokens
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
+import { executeOnChainTokenDeployment } from '../services/tokenDeployer';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
 import { DEFAULT_TOKENS, fetchTokenMetadata } from '../services/tokens';
@@ -275,6 +277,20 @@ interface WalletContextType {
   refreshActiveCampaignOnChainData: () => Promise<void>;
   applyMonitoredContractToPresale: (contract: MonitoredContract, customFeeEth?: number) => Promise<TransactionRecord>;
   executePresaleBuy: (campaign: PresaleCampaign, payAmount: string, payCurrency: string, pin?: string) => Promise<TransactionRecord>;
+  deployTokenOnChain: (params: {
+    name: string;
+    symbol: string;
+    decimals: number;
+    totalSupply: string;
+    networkId: NetworkId;
+    tokenType: 'standard' | 'mintable' | 'burnable' | 'tax_token' | 'solana_spl';
+    logoUrl?: string;
+    description?: string;
+    website?: string;
+    telegram?: string;
+    twitter?: string;
+    onProgress?: (stage: string, msg: string) => void;
+  }) => Promise<DeployedTokenRecord>;
   fetchServerPresaleCampaigns: () => Promise<void>;
   fetchServerDepositOrders: () => Promise<void>;
   futuresPositions: FuturesPosition[];
@@ -3745,6 +3761,92 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  // Direct On-Chain ERC-20 Token Deployment (Factory-less Bytecode Deployment)
+  const deployTokenOnChain = async (params: {
+    name: string;
+    symbol: string;
+    decimals: number;
+    totalSupply: string;
+    networkId: NetworkId;
+    tokenType: 'standard' | 'mintable' | 'burnable' | 'tax_token' | 'solana_spl';
+    logoUrl?: string;
+    description?: string;
+    website?: string;
+    telegram?: string;
+    twitter?: string;
+    onProgress?: (stage: string, msg: string) => void;
+  }): Promise<DeployedTokenRecord> => {
+    const decryptedAccounts = memoryVaultRef.current?.accounts;
+    const vaultAccounts = encryptedVault?.accounts || [];
+    const currentAcc = decryptedAccounts?.find(a => a.id === activeAccountId) ||
+                       decryptedAccounts?.[0] ||
+                       vaultAccounts.find(a => a.id === activeAccountId) ||
+                       vaultAccounts[0];
+
+    if (!currentAcc) {
+      throw new Error('Akun dompet tidak ditemukan atau dompet masih terkunci. Harap buka kunci dompet Anda.');
+    }
+
+    const privateKey = (currentAcc as any).privateKey;
+    const treasuryRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+
+    const result = await executeOnChainTokenDeployment({
+      ...params,
+      creatorAddress: currentAcc.address,
+      privateKey,
+      treasuryRecipientAddress: treasuryRecipient,
+      onProgress: (stage, msg) => {
+        params.onProgress?.(stage, msg);
+      }
+    });
+
+    // Auto add newly deployed token to custom tokens list
+    try {
+      await addCustomToken(
+        result.contractAddress,
+        result.tokenRecord.symbol,
+        result.tokenRecord.decimals,
+        result.tokenRecord.name,
+        result.tokenRecord.networkId,
+        result.tokenRecord.logoUrl
+      );
+    } catch (e) {
+      console.warn('Auto add custom token notice:', e);
+    }
+
+    // Set initial token supply balance in creator local balance
+    try {
+      const cleanSupply = params.totalSupply.replace(/,/g, '').trim();
+      saveAccountTokenBalance(
+        currentAcc.address,
+        result.tokenRecord.networkId,
+        result.tokenRecord.symbol,
+        cleanSupply
+      );
+    } catch (e) {
+      console.warn('Set initial balance notice:', e);
+    }
+
+    // Record deployment transaction in history
+    const deployTxRecord: TransactionRecord = {
+      id: `deploy_${Date.now()}`,
+      hash: result.deploymentTxHash,
+      from: currentAcc.address,
+      to: result.contractAddress,
+      amount: params.totalSupply,
+      symbol: result.tokenRecord.symbol,
+      type: 'send',
+      status: 'confirmed',
+      timestamp: Date.now(),
+      networkId: result.tokenRecord.networkId,
+      gasFee: result.tokenRecord.creationFeePaid ? `${result.tokenRecord.creationFeePaid} ${result.tokenRecord.creationFeeCurrency}` : undefined
+    };
+
+    setTransactions(prev => [deployTxRecord, ...prev]);
+
+    return result.tokenRecord;
+  };
+
   // Real On-Chain Presale Execution (with robust PIN auth & Account Balance Isolation)
   const executePresaleBuy = async (
     campaign: PresaleCampaign,
@@ -5118,6 +5220,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         refreshActiveCampaignOnChainData,
         applyMonitoredContractToPresale,
         executePresaleBuy,
+        deployTokenOnChain,
         fetchServerPresaleCampaigns,
         fetchServerDepositOrders,
         futuresPositions,

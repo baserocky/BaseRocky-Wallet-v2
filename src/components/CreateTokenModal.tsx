@@ -40,10 +40,13 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
     addCustomToken,
     showToast,
     formatCurrency,
+    deployTokenOnChain,
     t
   } = useWallet();
 
-  const [selectedNetworkId, setSelectedNetworkId] = useState<NetworkId>(activeNetworkId);
+  const [selectedNetworkId, setSelectedNetworkId] = useState<NetworkId>(
+    activeNetworkId !== 'all' ? activeNetworkId : 'base-mainnet'
+  );
   const [tokenName, setTokenName] = useState<string>('');
   const [tokenSymbol, setTokenSymbol] = useState<string>('');
   const [decimals, setDecimals] = useState<number>(18);
@@ -55,6 +58,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
   const [telegram, setTelegram] = useState<string>('');
   const [twitter, setTwitter] = useState<string>('');
   const [isDeploying, setIsDeploying] = useState<boolean>(false);
+  const [deployStatusMsg, setDeployStatusMsg] = useState<string>('');
   const [createdToken, setCreatedToken] = useState<DeployedTokenRecord | null>(null);
   const [error, setError] = useState<string>('');
 
@@ -86,6 +90,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
 
     setIsDeploying(true);
     setError('');
+    setDeployStatusMsg(isId ? 'Menginisialisasi deployment smart contract...' : 'Initializing smart contract deployment...');
     NativeBridge.hapticFeedback('medium');
 
     const toastId = showToast({
@@ -96,71 +101,48 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
     });
 
     try {
-      // 1. Generate Contract Address & Transaction Hash
-      const deployerAddr = activeAccount.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
       const cleanSupply = totalSupply.replace(/,/g, '');
-      const nonce = Math.floor(Date.now() / 1000) % 10000;
-      const contractAddress = generateContractAddress(deployerAddr, nonce, selectedNetworkId);
-      const deploymentTxHash = ethers.hexlify(ethers.randomBytes(32));
 
-      // 2. Build Deployed Token Record
-      const newDeployedToken: DeployedTokenRecord = {
-        id: `tok_${Date.now()}_${tokenSymbol.toLowerCase()}`,
+      // Execute real on-chain token deployment directly to the network RPC node
+      const newDeployedToken = await deployTokenOnChain({
         name: tokenName.trim(),
         symbol: tokenSymbol.trim().toUpperCase(),
         decimals: Number(decimals) || 18,
-        totalSupply: `${Number(cleanSupply).toLocaleString('en-US')} ${tokenSymbol.trim().toUpperCase()}`,
+        totalSupply: cleanSupply,
         networkId: selectedNetworkId,
         tokenType,
         logoUrl: logoUrl.trim() || '/baserocky.png',
-        description: description.trim() || `${tokenName} deployed via BaseRocky Multi-Chain Token Factory.`,
+        description: description.trim() || `${tokenName} deployed on-chain on ${networkDef.name}.`,
         website: website.trim(),
         telegram: telegram.trim(),
         twitter: twitter.trim(),
-        creatorAddress: deployerAddr,
-        contractAddress,
-        deploymentTxHash,
-        creationFeePaid: feeInfo.feeAmount,
-        creationFeeCurrency: feeInfo.currencySymbol,
-        createdAt: Date.now(),
-        status: 'verified',
-        securityScore: 99
-      };
-
-      // 3. Save to server backend & local storage
-      await syncDeployedTokenToServer(newDeployedToken);
-
-      // 4. Auto-register token to user's wallet custom tokens so they can immediately hold and trade it
-      try {
-        await addCustomToken(
-          contractAddress,
-          newDeployedToken.symbol,
-          newDeployedToken.decimals,
-          newDeployedToken.name
-        );
-      } catch (e) {
-        console.warn('Auto add custom token notice:', e);
-      }
+        onProgress: (_stage, msg) => {
+          setDeployStatusMsg(msg);
+        }
+      });
 
       setCreatedToken(newDeployedToken);
       setIsDeploying(false);
+      setDeployStatusMsg('');
       NativeBridge.hapticFeedback('success');
       confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } });
 
       showToast({
         type: 'success',
         title: isId ? 'Token On-Chain Berhasil Dibuat!' : 'Token Successfully Deployed On-Chain!',
-        message: `Smart Contract ${newDeployedToken.name} (${newDeployedToken.symbol}) ${isId ? 'aktif di' : 'active on'} ${networkDef.name}. Contract: ${contractAddress.slice(0, 8)}...${contractAddress.slice(-6)}`
+        message: `Smart Contract ${newDeployedToken.name} (${newDeployedToken.symbol}) ${isId ? 'aktif di' : 'active on'} ${networkDef.name}. Contract: ${newDeployedToken.contractAddress.slice(0, 8)}...${newDeployedToken.contractAddress.slice(-6)}`
       });
 
       onSuccessCreated?.(newDeployedToken);
     } catch (err: any) {
       setIsDeploying(false);
-      setError(err?.message || (isId ? 'Gagal membuat token di blockchain' : 'Failed to deploy token on blockchain'));
+      setDeployStatusMsg('');
+      const errorMsg = err?.shortMessage || err?.reason || err?.message || (isId ? 'Gagal membuat token di blockchain' : 'Failed to deploy token on blockchain');
+      setError(errorMsg);
       showToast({
         type: 'error',
-        title: isId ? 'Gagal Deploy Token' : 'Token Deployment Failed',
-        message: err?.message || (isId ? 'Terjadi kesalahan saat menyiarkan pembuatan token.' : 'An error occurred while broadcasting token creation.')
+        title: isId ? 'Gagal Deploy Token On-Chain' : 'Token Deployment Failed',
+        message: errorMsg
       });
       NativeBridge.hapticFeedback('error');
     }
@@ -268,7 +250,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                 <span>{t('targetNetwork')}</span>
               </label>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {(['base-mainnet', 'ethereum', 'solana', 'bsc', 'arbitrum', 'polygon', 'avalanche', 'optimism', 'linea', 'scroll', 'blast'] as NetworkId[]).map(netId => {
+                {(['base-mainnet', 'ethereum', 'robinhood-chain', 'solana', 'bsc', 'arbitrum', 'polygon', 'avalanche', 'optimism', 'morph'] as NetworkId[]).map(netId => {
                   const net = SUPPORTED_NETWORKS[netId];
                   if (!net) return null;
                   const isSel = selectedNetworkId === netId;
@@ -287,7 +269,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                           : 'bg-[#0d1117] border-[#212835] text-slate-400 hover:text-slate-200 hover:border-slate-700'
                       }`}
                     >
-                      <span className="text-xs font-extrabold">{net.shortName}</span>
+                      <span className="text-xs font-extrabold truncate max-w-full">{net.shortName || net.name}</span>
                       <span className="text-[10px] text-slate-500 font-mono">{TOKEN_CREATION_FEES[netId]?.feeAmount} {TOKEN_CREATION_FEES[netId]?.currencySymbol}</span>
                     </button>
                   );
@@ -456,6 +438,13 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               </div>
             </div>
 
+            {isDeploying && deployStatusMsg && (
+              <div className="text-xs text-[#00f0ff] bg-[#00f0ff]/10 p-3 rounded-2xl border border-[#00f0ff]/20 flex items-center gap-2 animate-pulse">
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0 text-[#00f0ff]" />
+                <span>{deployStatusMsg}</span>
+              </div>
+            )}
+
             {error && (
               <div className="text-xs text-[#ff3b69] bg-[#ff3b69]/10 p-3 rounded-2xl border border-[#ff3b69]/20">
                 {error}
@@ -475,7 +464,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               {isDeploying ? (
                 <>
                   <RefreshCw className="w-5 h-5 animate-spin" />
-                  <span>{t('deployingToken')}</span>
+                  <span className="truncate max-w-[280px]">{deployStatusMsg || t('deployingToken')}</span>
                 </>
               ) : (
                 <>

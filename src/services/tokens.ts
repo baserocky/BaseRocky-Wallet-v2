@@ -409,6 +409,19 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       change24h: -0.01,
       networkId: 'avalanche'
     }
+  ],
+  'robinhood-chain': [
+    {
+      address: '0x0000000000000000000000000000000000000000',
+      symbol: 'ETH',
+      name: 'Robinhood Ether',
+      decimals: 18,
+      balance: '0.00',
+      priceUsd: 2684.50,
+      change24h: 3.82,
+      isNative: true,
+      networkId: 'robinhood-chain'
+    }
   ]
 };
 

@@ -1087,7 +1087,7 @@ async function startServer() {
       totalTokens: serverCustomTokens.length + 8,
       totalCampaigns: serverCampaigns.length,
       totalDApps: serverDapps.length,
-      activeNetworks: ['ethereum', 'bsc', 'base', 'polygon', 'arbitrum', 'optimism', 'avalanche', 'solana'],
+      activeNetworks: ['ethereum', 'bsc', 'base', 'polygon', 'arbitrum', 'optimism', 'avalanche', 'robinhood-chain', 'solana'],
       lastBroadcastAt: Date.now(),
       serverTime: Date.now(),
       features: {

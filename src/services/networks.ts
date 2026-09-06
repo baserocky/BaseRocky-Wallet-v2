@@ -20,6 +20,7 @@ export const normalizeNetworkId = (netId?: string): string => {
   if (low === 'solana' || low === 'sol') return 'solana';
   if (low === 'morph' || low === 'morph-mainnet') return 'morph';
   if (low === 'avalanche' || low === 'avax') return 'avalanche';
+  if (low === 'robinhood' || low === 'robinhood-chain' || low === 'rh') return 'robinhood-chain';
   return low;
 };
 
@@ -166,6 +167,22 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     blockExplorerUrl: 'https://snowtrace.io',
     logo: '🔺',
     color: '#E84142'
+  },
+  'robinhood-chain': {
+    id: 'robinhood-chain',
+    name: 'Robinhood Chain',
+    shortName: 'Robinhood',
+    chainId: 4663,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://rpc.mainnet.chain.robinhood.com',
+      'https://robinhood.drpc.org'
+    ],
+    blockExplorerUrl: 'https://robinhoodchain.blockscout.com',
+    logo: '🏹',
+    color: '#00C805'
   },
   'base-sepolia': {
     id: 'base-sepolia',

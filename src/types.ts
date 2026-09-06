@@ -10,6 +10,7 @@ export type NetworkId =
   | 'solana'
   | 'morph'
   | 'avalanche'
+  | 'robinhood-chain'
   | string;
 
 export interface CreatedTokenInfo {

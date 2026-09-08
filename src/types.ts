@@ -387,6 +387,7 @@ export interface AutoSniperConfig {
   lastSnipedAt?: number;
   autoSnipeOnSignal?: boolean; // Instant execution when 100x alpha signal triggers
   soundAlertsEnabled?: boolean; // Audio chime on new signal
+  showInAppPopupBanner?: boolean; // Tampilkan popup alert banner di atas layar aplikasi (default true, bisa dimatikan jika mengganggu)
   microChallengeMode?: boolean; // Mode Modal $10 -> $1000
   walletBalanceIntegration?: boolean; // Real on-chain balance deduction on trade entry & profit credit on TP
   takeProfitTargetPercent?: number; // Configurable TP Target (e.g. 50%, 100%, 500%, 1000%)

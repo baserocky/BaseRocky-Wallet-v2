@@ -21,7 +21,9 @@ import {
   ShieldCheck,
   BellRing,
   Download,
-  Smartphone
+  Smartphone,
+  CheckCircle2,
+  Info
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
 
@@ -51,6 +53,8 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   const { activeAccount, tokens, activeNetworkId, settings, formatCurrency, totalPortfolioUsd, t } = useWallet();
   const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  const [showApkModal, setShowApkModal] = useState(false);
+  const [installSuccess, setInstallSuccess] = useState(false);
 
   const currentNetwork = (activeNetworkId !== 'all' ? SUPPORTED_NETWORKS[activeNetworkId] : undefined) || SUPPORTED_NETWORKS['ethereum'];
 
@@ -171,31 +175,35 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
           </div>
         </div>
 
-        {/* APK & PWA Install Section */}
-        <div className="p-4 bg-gradient-to-r from-[#0d1f2d] via-[#102a3a] to-[#0d1829] border border-cyan-500/30 rounded-3xl flex items-center justify-between gap-3 shadow-lg">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center shrink-0">
-              <Smartphone className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
-                <span>Aplikasi Android (APK / PWA)</span>
-                <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-mono">v6.3</span>
+        {/* APK & PWA Install Section with Official Cyber Shiba Logo */}
+        <div className="p-4 bg-gradient-to-r from-[#0d1f2d] via-[#102a3a] to-[#0d1829] border border-cyan-500/40 rounded-3xl flex items-center justify-between gap-3 shadow-lg">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/baserocky-192.png"
+              alt="BaseRocky Logo"
+              className="w-12 h-12 rounded-2xl border border-cyan-500/50 object-cover shrink-0 shadow-md bg-[#0a101d]"
+            />
+            <div className="min-w-0">
+              <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                <span>BaseRocky App (APK / PWA)</span>
+                <span className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-300 font-mono border border-cyan-500/30">Logo Resmi Aktif</span>
               </h4>
-              <p className="text-[11px] text-slate-300">
-                Instal ke layar HP untuk notifikasi push alert & swap cepat
+              <p className="text-[11px] text-slate-300 truncate">
+                Instal ke layar utama HP untuk push alert & swap cepat
               </p>
             </div>
           </div>
-          <a
-            href="/baserocky-wallet.apk"
-            download="BaseRocky-Wallet.apk"
-            onClick={() => NativeBridge.hapticFeedback('medium')}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 hover:opacity-90 text-black font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95 shrink-0"
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              setShowApkModal(true);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 hover:opacity-90 text-black font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95 shrink-0 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Unduh APK</span>
-          </a>
+            <Smartphone className="w-3.5 h-3.5" />
+            <span>Pasang App</span>
+          </button>
         </div>
 
         {/* Card 2: Recently Used (Screenshot 1) */}
@@ -332,6 +340,82 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             >
               {t('done')}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* APK & PWA Official Logo Installation Modal */}
+      {showApkModal && (
+        <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#121721] border border-cyan-500/40 rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl relative text-left">
+            <button
+              onClick={() => setShowApkModal(false)}
+              className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-white bg-slate-800/80 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-3.5 pt-1">
+              <img
+                src="/baserocky-192.png"
+                alt="BaseRocky Official Mascot"
+                className="w-14 h-14 rounded-2xl border-2 border-cyan-400 object-cover shadow-lg shadow-cyan-500/20"
+              />
+              <div>
+                <h3 className="text-base font-black text-white flex items-center gap-1.5">
+                  <span>BaseRocky Wallet</span>
+                </h3>
+                <span className="text-xs text-emerald-400 font-medium flex items-center gap-1 mt-0.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Logo Resmi Cyber Shiba Aktif
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 text-xs text-cyan-200 space-y-2">
+              <div className="font-bold flex items-center gap-1.5 text-cyan-300">
+                <Info className="w-4 h-4 shrink-0" />
+                <span>Mengapa logo belum muncul di HP Anda?</span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                Jika Anda memasang shortcut sebelumnya saat file gambar masih dalam pembaharuan, Android menyimpan cache ikon lama.
+              </p>
+              <div className="text-[11px] text-slate-200 bg-black/40 p-2.5 rounded-xl border border-slate-700/60 space-y-1">
+                <div className="font-semibold text-white">Cara Memasang / Memperbarui:</div>
+                <div>1. Hapus ikon BaseRocky lama dari layar utama HP Anda (jika ada).</div>
+                <div>2. Klik tombol <strong>Pasang Sekarang</strong> di bawah atau buka menu browser Chrome (titik tiga) ➔ <strong>Tambahkan ke Layar Utama</strong> (Install App).</div>
+                <div>3. Ikon resmi BaseRocky (Cyber Shiba dengan kacamata neon) akan langsung tampil di menu aplikasi HP Anda!</div>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  NativeBridge.hapticFeedback('medium');
+                  const installed = await NativeBridge.promptInstallPWA();
+                  if (installed) {
+                    setInstallSuccess(true);
+                    setTimeout(() => setShowApkModal(false), 2000);
+                  } else {
+                    // Fallback to direct instructions
+                    alert("Untuk memasang di Android:\n1. Ketuk titik tiga di pojok kanan atas browser\n2. Pilih 'Tambahkan ke Layar Utama' / 'Install App'\nLogo resmi BaseRocky akan otomatis terpasang!");
+                  }
+                }}
+                className="w-full py-3 bg-gradient-to-r from-emerald-400 via-cyan-400 to-teal-400 text-black font-black text-xs rounded-2xl shadow-lg hover:opacity-90 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>{installSuccess ? 'Berhasil Terpasang!' : 'Pasang Sekarang ke Layar Utama'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowApkModal(false)}
+                className="w-full py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-2xl transition-colors cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}

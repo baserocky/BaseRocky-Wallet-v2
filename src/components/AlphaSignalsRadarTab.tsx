@@ -499,12 +499,25 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
             <button
               type="button"
+              onClick={() => onUpdateConfig({ showInAppPopupBanner: autoSniperConfig.showInAppPopupBanner === false })}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all active:scale-95 flex items-center gap-1.5 ${
+                autoSniperConfig.showInAppPopupBanner !== false
+                  ? 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
+                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+              }`}
+              title="Matikan atau hidupkan popup banner di atas layar aplikasi"
+            >
+              <span>{autoSniperConfig.showInAppPopupBanner !== false ? '🔔 Banner Layar: Aktif' : '🔕 Banner Layar: Senyap'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleTriggerTestPushAlert}
               className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-cyan-400 border border-cyan-500/30 flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
               title="Kirim uji notifikasi ke status bar HP"
             >
               <Smartphone className="w-3.5 h-3.5" />
-              <span>🔔 Uji Push Alert HP</span>
+              <span>Uji Push HP</span>
             </button>
           </div>
         </div>

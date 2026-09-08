@@ -236,7 +236,7 @@ export const NativeBridge = {
       return false;
     }
 
-    const defaultIcon = icon || '/baserocky.png';
+    const defaultIcon = icon || '/baserocky-192.png';
 
     // Utamakan Service Worker showNotification untuk kompatibilitas Android & latar belakang
     if ('serviceWorker' in navigator) {
@@ -246,8 +246,8 @@ export const NativeBridge = {
             body: body || 'BaseRocky Web3 Notification',
             icon: defaultIcon,
             badge: defaultIcon,
+            silent: true,
             tag: 'baserocky-' + Date.now(),
-            vibrate: [150, 80, 150],
             data: { url: window.location.origin },
             actions: [
               { action: 'open_radar', title: '🔍 Buka Radar' },
@@ -291,5 +291,30 @@ export const NativeBridge = {
   playNotificationSound(_type: 'success' | 'alert' | 'receive' | 'warning' = 'success'): void {
     // Silent mode: Audio notifikasi dimatikan sepenuhnya atas permintaan pengguna
     return;
+  },
+
+  deferredInstallPrompt: null as any,
+
+  initInstallPromptListener(): void {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeinstallprompt', (e: any) => {
+        e.preventDefault();
+        (NativeBridge as any).deferredInstallPrompt = e;
+        window.dispatchEvent(new CustomEvent('pwa-installable'));
+      });
+    }
+  },
+
+  async promptInstallPWA(): Promise<boolean> {
+    const promptEvent = (NativeBridge as any).deferredInstallPrompt;
+    if (promptEvent && promptEvent.prompt) {
+      promptEvent.prompt();
+      const choiceResult = await promptEvent.userChoice;
+      (NativeBridge as any).deferredInstallPrompt = null;
+      return choiceResult.outcome === 'accepted';
+    }
+    return false;
   }
 };
+
+NativeBridge.initInstallPromptListener();

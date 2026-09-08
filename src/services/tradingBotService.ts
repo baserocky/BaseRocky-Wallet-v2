@@ -581,6 +581,7 @@ const DEFAULT_AUTO_SNIPER_CONFIG: AutoSniperConfig = {
   totalMoonshotProfitUsd: 2840.50,
   autoSnipeOnSignal: true,
   soundAlertsEnabled: false, // Audio notifikasi dimatikan default agar tidak mengganggu
+  showInAppPopupBanner: true, // Popup banner ringkas (bisa dimatikan jika tidak ingin ada popup di layar)
   microChallengeMode: true,
   walletBalanceIntegration: true, // Saldo wallet on-chain terpotong otomatis saat trade & bertambah saat TP
   takeProfitTargetPercent: 500, // Target TP default 500% (bisa 50%, 100%, 500%, 1000%)

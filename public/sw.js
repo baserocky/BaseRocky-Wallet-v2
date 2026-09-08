@@ -1,9 +1,11 @@
-const CACHE_NAME = 'baserocky-wallet-v2';
+const CACHE_NAME = 'baserocky-wallet-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/baserocky.png'
+  '/baserocky.png',
+  '/baserocky-192.png',
+  '/baserocky-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -75,9 +77,9 @@ self.addEventListener('push', (event) => {
   const title = data.title || '🎯 BaseRocky: Sinyal 100x On-Chain Terdeteksi!';
   const options = {
     body: data.body || 'Token memecoin baru dengan dev aman (0 rug) ditemukan di DEX!',
-    icon: '/baserocky.png',
-    badge: '/baserocky.png',
-    vibrate: [200, 100, 200],
+    icon: '/baserocky-192.png',
+    badge: '/baserocky-192.png',
+    silent: true, // Tidak berbunyi agar tidak mengganggu suara handphone
     tag: data.tag || 'baserocky-signal-' + Date.now(),
     renotify: true,
     data: {

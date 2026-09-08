@@ -22,6 +22,8 @@ interface HomeViewProps {
   onOpenDApps?: () => void;
   onOpenPresale?: () => void;
   onOpenFutures?: (pairSymbol?: string) => void;
+  onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
+  onOpenAddFuturesPair?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -31,7 +33,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenRewards,
   onOpenDApps,
   onOpenPresale,
-  onOpenFutures
+  onOpenFutures,
+  onOpenTradingBot,
+  onOpenAddFuturesPair
 }) => {
   const { totalPortfolioUsd, livePrices, formatCurrency, t } = useWallet();
   const [showPromo, setShowPromo] = useState(true);
@@ -104,10 +108,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <span className="text-sm">📈</span>
           <span className="flex items-center gap-1">
-            <span>Trading Futures</span>
+            <span>Futures</span>
             <span className="text-[10px] bg-amber-400 text-black px-1.5 py-0.2 rounded font-black">100x</span>
           </span>
         </button>
+
+        {/* Bot Trading Memecoin */}
+        {onOpenTradingBot && (
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              onOpenTradingBot('memecoin');
+            }}
+            className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-purple-500/20 to-pink-500/20 hover:from-purple-500/30 hover:to-pink-500/30 active:scale-95 border border-purple-500/50 rounded-full text-xs font-extrabold text-purple-300 transition-all shrink-0 shadow-lg shadow-purple-500/10 group cursor-pointer"
+          >
+            <span className="text-sm">🤖</span>
+            <span className="flex items-center gap-1">
+              <span>Bot Memecoin</span>
+              <span className="text-[9px] bg-purple-500 text-white px-1.5 py-0.2 rounded font-black">AI</span>
+            </span>
+          </button>
+        )}
 
         {/* QR pay */}
         <button

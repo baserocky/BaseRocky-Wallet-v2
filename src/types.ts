@@ -266,6 +266,234 @@ export interface FuturesMarketPair {
   openInterestUsd: number;
   pricePrecision: number;
   isPopular?: boolean;
+  networkId?: string;
+  contractAddress?: string;
+  isCustom?: boolean;
+  createdAt?: number;
+}
+
+export interface CustomFuturesPairInput {
+  symbol: string;
+  baseSymbol: string;
+  name: string;
+  networkId: string;
+  contractAddress?: string;
+  maxLeverage: number;
+  fundingRate: number;
+  initialPriceUsd: number;
+  pricePrecision: number;
+  volume24hUsd?: string;
+  openInterestUsd?: number;
+}
+
+export interface ChartBotConfig {
+  id: string;
+  name: string;
+  symbol: string;
+  pairSymbol: string;
+  networkId: string;
+  mode: 'bullish_pump' | 'organic_mm' | 'high_volatility' | 'consolidation';
+  intensity: 'slow' | 'medium' | 'fast';
+  targetPriceUsd?: number;
+  volatilityPercent: number;
+  volumePerTickUsd: number;
+  isRunning: boolean;
+  totalTicks: number;
+  totalVolumeSimulatedUsd: number;
+  lastRunAt?: number;
+  startedAt?: number;
+}
+
+export interface OnChainDevHistory {
+  pastTokensCreated: number;
+  rugCount: number;
+  status: 'SAFE_DEV' | 'CLEAN_HISTORY' | 'SUSPICIOUS' | 'SERIAL_RUGGER';
+  verifiedDev: boolean;
+  notes?: string;
+}
+
+export interface OnChainMemecoinToken {
+  id: string;
+  symbol: string;
+  name: string;
+  networkId: string;
+  address: string;
+  devAddress: string;
+  createdAt: number;
+  initialLiquidityUsd: number;
+  currentPriceUsd: number;
+  initialPriceUsd: number;
+  currentMcapUsd: number;
+  targetMultiplier: number; // e.g. 10 for 1000%, 100 for 10,000%
+  gainPercent: number; // e.g. +1450%
+  safetyScore: number; // 0 to 100
+  safetyStatus: 'SAFE' | 'CAUTION' | 'RUGPULL_DETECTED';
+  mintAuthorityRevoked: boolean;
+  freezeAuthorityDisabled: boolean;
+  lpBurnedPercent: number;
+  top10HoldersPercent: number;
+  devHistory: OnChainDevHistory;
+  dexPlatform: string; // Raydium, Pump.fun, Uniswap v3, Aerodrome, etc.
+  isTrending?: boolean;
+}
+
+export interface MemecoinAlphaSignal {
+  id: string;
+  tokenSymbol: string;
+  tokenName: string;
+  networkId: string;
+  networkName: string;
+  dexPlatform: string;
+  contractAddress: string;
+  devAddress: string;
+  detectedAt: number;
+  initialPriceUsd: number;
+  currentPriceUsd: number;
+  targetMultiplier: number; // e.g. 10x, 25x, 50x, 100x (+1,000% to +10,000%)
+  projectedProfitUsd: number; // e.g. 10 -> 1000
+  confidenceScore: number; // 90 - 99%
+  safetyScore: number; // 85 - 100
+  safetyStatus: 'SAFE' | 'VERIFIED_AUDIT';
+  liquidityVelocity: 'ULTRA_FAST' | 'HIGH' | 'EXPLOSIVE';
+  smartMoneyInflowUsd: number;
+  signalsTriggered: string[];
+  status: 'ACTIVE_CALL' | 'SNIPED' | 'TARGET_HIT' | 'EXPIRED';
+  peakMultiplierReached?: number;
+  gainPercent: number;
+  microToMoonshotPlan: {
+    initialUsd: number; // 10
+    targetUsd: number; // 1000
+    tier1FreeRide: number; // 2x ($20)
+    tier2Harvest: number; // 10x ($100)
+    tier3Apex: number; // 100x ($1,000)
+  };
+}
+
+export interface AutoSniperConfig {
+  enabled: boolean;
+  selectedNetworks: string[]; // ['solana', 'base-mainnet', 'arbitrum', 'bsc', 'ethereum']
+  autoFilterRugs: boolean;
+  minSafetyScore: number; // e.g. 80
+  capitalTier: 'micro' | 'standard' | 'whale' | 'custom';
+  tradeAmountUsd: number; // e.g. 10, 50, 250, 1000
+  targetMultiplier: number; // e.g. 10 (1000%), 50 (5000%), 100 (10,000%)
+  autoTakeProfitTier1: number; // 100% for 2x risk-free initial capital recovery
+  autoTakeProfitTier2: number; // 1000% for 10x harvest
+  autoTakeProfitTier3: number; // 5000% - 10000% for moonbag
+  autoTrailingStop: boolean;
+  trailingStopPercent: number; // e.g. 12%
+  totalSnipedTokens: number;
+  totalMoonshotProfitUsd: number;
+  lastSnipedAt?: number;
+  autoSnipeOnSignal?: boolean; // Instant execution when 100x alpha signal triggers
+  soundAlertsEnabled?: boolean; // Audio chime on new signal
+  microChallengeMode?: boolean; // Mode Modal $10 -> $1000
+  walletBalanceIntegration?: boolean; // Real on-chain balance deduction on trade entry & profit credit on TP
+  takeProfitTargetPercent?: number; // Configurable TP Target (e.g. 50%, 100%, 500%, 1000%)
+  autoReinvestOnTp?: boolean; // Automatically buy next high-potential coin when target TP (50%/500%) is reached
+  reinvestMode?: 'CAPITAL_PLUS_PROFIT' | 'PROFIT_ONLY' | 'FIXED_CAPITAL';
+  preferredReinvestNetwork?: string; // e.g. 'arbitrum' (Robinhood), 'solana', 'all'
+  executionMode?: 'SIMULATION' | 'ONCHAIN_LIVE'; // 'SIMULATION' (Sandbox) atau 'ONCHAIN_LIVE' (DEX Router On-Chain)
+  dexRoutingConfig?: {
+    slippageTolerance: number; // 0.5% - 5.0%
+    gasPriority: 'low' | 'standard' | 'fast' | 'ultra';
+    preferredDex: string; // 'Aerodrome' | 'Camelot' | 'Jupiter' | 'PancakeSwap' | 'Auto'
+    serverVaultActive: boolean;
+  };
+}
+
+export interface BotSwapQuote {
+  networkId: string;
+  dexName: string;
+  routerAddress: string;
+  tokenIn: string;
+  tokenOut: string;
+  amountIn: number;
+  amountInUsd: number;
+  expectedOut: string;
+  minOutWithSlippage: string;
+  executionPriceUsd: number;
+  priceImpactPercent: number;
+  estimatedGasGwei: number;
+  estimatedGasUsd: number;
+  routePath: string[];
+  timestamp: number;
+  isLiveRouter: boolean;
+}
+
+export interface BotSwapExecuteResult {
+  success: boolean;
+  executionMode: 'SIMULATION' | 'ONCHAIN_LIVE';
+  status: 'CONFIRMED_ONCHAIN' | 'COMPOSED_FOR_WALLET' | 'SIMULATED';
+  txHash: string;
+  networkId: string;
+  routerAddress: string;
+  dexName: string;
+  tokenIn: string;
+  tokenOut: string;
+  amountIn: number;
+  amountOut: string;
+  explorerUrl: string;
+  gasUsedUsd?: number;
+  calldata?: string;
+  to?: string;
+  value?: string;
+  message: string;
+  serverTimestamp?: number;
+}
+
+export interface MemecoinBotConfig {
+  id: string;
+  name: string;
+  networkId: string;
+  tokenSymbol: string;
+  tokenAddress?: string;
+  strategy: 'sniper' | 'grid_dca' | 'momentum';
+  tradeAmountUsd: number;
+  takeProfitPercent: number;
+  stopLossPercent: number;
+  trailingStop: boolean;
+  autoReinvest: boolean;
+  speedIntervalSeconds: number;
+  isRunning: boolean;
+  tradesCount: number;
+  totalProfitUsd: number;
+  winRate: number;
+  activePosition?: {
+    entryPrice: number;
+    amountToken: number;
+    amountUsd: number;
+    openedAt: number;
+    highestPrice: number;
+  } | null;
+  createdAt: number;
+}
+
+export interface BotDevFeeConfig {
+  feePercent: number; // Take profit developer fee percentage, e.g. 5%
+  feeRecipientAddress: string;
+  totalCollectedUsd: number;
+}
+
+export interface BotTradeLog {
+  id: string;
+  botId: string;
+  botName: string;
+  timestamp: number;
+  networkId: string;
+  tokenSymbol: string;
+  action: 'BUY' | 'SELL';
+  priceUsd: number;
+  amountToken: number;
+  amountUsd: number;
+  pnlUsd?: number;
+  pnlPercent?: number;
+  devFeeUsd?: number;
+  netPnlUsd?: number;
+  txHash: string;
+  reason?: string;
+  walletDeductedAmount?: string;
+  walletCreditedAmount?: string;
 }
 
 export interface FuturesConfig {
@@ -356,6 +584,7 @@ export interface NotificationSettings {
   pushNotifications: boolean;
   transactionAlerts: boolean;
   priceAlerts: boolean;
+  signalAlerts?: boolean; // New memecoin 100x signals on Solana / Robinhood / Base
   qrisAlerts: boolean;
   securityAlerts: boolean;
   rewardAlerts: boolean;
@@ -363,21 +592,22 @@ export interface NotificationSettings {
   vibrationEnabled: boolean;
 }
 
-export type NotificationCategory = 'all' | 'tx' | 'price' | 'qris' | 'security' | 'reward';
+export type NotificationCategory = 'all' | 'tx' | 'price' | 'signal' | 'qris' | 'security' | 'reward';
 
 export interface AppNotificationItem {
   id: string;
-  type: 'tx_incoming' | 'tx_outgoing' | 'price_alert' | 'qris_deposit' | 'security' | 'reward' | 'system';
+  type: 'tx_incoming' | 'tx_outgoing' | 'price_alert' | 'memecoin_signal' | 'qris_deposit' | 'security' | 'reward' | 'system';
   title: string;
   body: string;
   timestamp: number;
   read: boolean;
-  category: 'tx' | 'price' | 'qris' | 'security' | 'reward';
+  category: 'tx' | 'price' | 'signal' | 'qris' | 'security' | 'reward';
   actionUrl?: string;
   txHash?: string;
   tokenSymbol?: string;
   amount?: string;
   networkId?: NetworkId;
+  signalData?: any;
 }
 
 export interface SystemFeatureFlags {

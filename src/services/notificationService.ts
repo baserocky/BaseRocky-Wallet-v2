@@ -8,10 +8,11 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   pushNotifications: true,
   transactionAlerts: true,
   priceAlerts: true,
+  signalAlerts: true,
   qrisAlerts: true,
   securityAlerts: true,
   rewardAlerts: true,
-  soundEnabled: true,
+  soundEnabled: false, // Default audio dimatikan agar tidak mengganggu suara pengguna
   vibrationEnabled: true
 };
 
@@ -133,6 +134,7 @@ export class NotificationService {
     let categoryAllowed = true;
     if (item.category === 'tx' && !effectiveSettings.transactionAlerts) categoryAllowed = false;
     if (item.category === 'price' && !effectiveSettings.priceAlerts) categoryAllowed = false;
+    if (item.category === 'signal' && effectiveSettings.signalAlerts === false) categoryAllowed = false;
     if (item.category === 'qris' && !effectiveSettings.qrisAlerts) categoryAllowed = false;
     if (item.category === 'security' && !effectiveSettings.securityAlerts) categoryAllowed = false;
     if (item.category === 'reward' && !effectiveSettings.rewardAlerts) categoryAllowed = false;
@@ -149,7 +151,9 @@ export class NotificationService {
     if (categoryAllowed) {
       // Audio chime
       if (effectiveSettings.soundEnabled) {
-        if (item.type === 'tx_incoming' || item.type === 'qris_deposit' || item.type === 'reward') {
+        if (item.type === 'memecoin_signal') {
+          NativeBridge.playNotificationSound('receive');
+        } else if (item.type === 'tx_incoming' || item.type === 'qris_deposit' || item.type === 'reward') {
           NativeBridge.playNotificationSound('receive');
         } else if (item.type === 'security') {
           NativeBridge.playNotificationSound('warning');

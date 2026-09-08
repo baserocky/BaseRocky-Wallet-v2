@@ -34,12 +34,17 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   SlidersVertical,
-  Briefcase
+  Briefcase,
+  Bot
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
 import { ChartTimeframe } from '../services/chartData';
 import { PriceChart } from './PriceChart';
+import { getAllFuturesPairs } from '../services/tradingBotService';
+import { AddFuturesPairModal } from './AddFuturesPairModal';
+import { TradingBotModal } from './TradingBotModal';
+import { FuturesMarketPair } from '../types';
 
 interface FuturesTradingModalProps {
   isOpen: boolean;
@@ -162,12 +167,25 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   // Primary view screen: 'chart' (Bitget Overview & Chart) or 'trade' (Bitget Trade screen with Orderbook & Controls)
   const [viewMode, setViewMode] = useState<'chart' | 'trade'>('chart');
 
-  // Selected trading pair
+  // Selected trading pair & custom listing support
+  const [futuresPairsList, setFuturesPairsList] = useState<FuturesMarketPair[]>(() => getAllFuturesPairs());
   const [selectedPairSymbol, setSelectedPairSymbol] = useState<string>(initialPair);
   const [isPairDropdownOpen, setIsPairDropdownOpen] = useState<boolean>(false);
   const [pairSearchQuery, setPairSearchQuery] = useState<string>('');
   const [isFavorite, setIsFavorite] = useState<boolean>(false);
   const [isStatsExpanded, setIsStatsExpanded] = useState<boolean>(false);
+  const [isAddPairModalOpen, setIsAddPairModalOpen] = useState<boolean>(false);
+  const [isBotModalOpen, setIsBotModalOpen] = useState<boolean>(false);
+  const [botModalTab, setBotModalTab] = useState<'memecoin' | 'chart_bot'>('chart_bot');
+
+  // Listen to custom pairs additions/removals
+  useEffect(() => {
+    const handleUpdate = () => {
+      setFuturesPairsList(getAllFuturesPairs());
+    };
+    window.addEventListener('futures-pairs-updated', handleUpdate);
+    return () => window.removeEventListener('futures-pairs-updated', handleUpdate);
+  }, []);
 
   // Main page tab on chart screen: 'overview' | 'positions'
   const [activeTab, setActiveTab] = useState<'overview' | 'positions'>('overview');
@@ -223,8 +241,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   // Current pair details from catalog
   const currentPairMeta = useMemo(() => {
-    return FUTURES_PAIRS_CATALOG.find(p => p.symbol === selectedPairSymbol) || FUTURES_PAIRS_CATALOG[0];
-  }, [selectedPairSymbol]);
+    return futuresPairsList.find(p => p.symbol === selectedPairSymbol) || futuresPairsList[0] || FUTURES_PAIRS_CATALOG[0];
+  }, [selectedPairSymbol, futuresPairsList]);
 
   // Current live market price of base asset
   const basePriceData: LivePriceData = useMemo(() => {
@@ -380,13 +398,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   // Filtered pairs for dropdown
   const filteredPairs = useMemo(() => {
-    return FUTURES_PAIRS_CATALOG.filter(
+    return futuresPairsList.filter(
       p =>
         p.symbol.toLowerCase().includes(pairSearchQuery.toLowerCase()) ||
         p.name.toLowerCase().includes(pairSearchQuery.toLowerCase()) ||
         p.baseSymbol.toLowerCase().includes(pairSearchQuery.toLowerCase())
     );
-  }, [pairSearchQuery]);
+  }, [pairSearchQuery, futuresPairsList]);
 
   // Slider change handler
   const handleSliderChange = (pct: number) => {
@@ -629,8 +647,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
               </div>
 
-              {/* Right action icons: Wallet/portfolio, Candlestick Chart (switches back to chart), More */}
-              <div className="flex items-center gap-2 text-neutral-300">
+              {/* Right action icons: Bot Trading, Wallet/portfolio, Candlestick Chart, More */}
+              <div className="flex items-center gap-1.5 sm:gap-2 text-neutral-300">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBotModalTab('memecoin');
+                    setIsBotModalOpen(true);
+                  }}
+                  title="Buka Bot Trading Memecoin"
+                  className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-all"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Bot Meme</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setTradeBottomTab('positions')}
@@ -1197,8 +1227,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
               </div>
 
-              {/* Right Action: Favorite Star */}
-              <div className="flex items-center gap-2">
+              {/* Right Action: Bot Trading, Favorite Star */}
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBotModalTab('memecoin');
+                    setIsBotModalOpen(true);
+                  }}
+                  title="Buka Bot Trading Memecoin"
+                  className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-all"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Bot Meme</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsFavorite(!isFavorite)}
@@ -1781,6 +1823,23 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
             </div>
           </div>
         )}
+
+        {/* Add Futures Pair Modal */}
+        <AddFuturesPairModal
+          isOpen={isAddPairModalOpen}
+          onClose={() => setIsAddPairModalOpen(false)}
+          onPairAdded={(newSym) => {
+            setSelectedPairSymbol(newSym);
+          }}
+        />
+
+        {/* Trading Bot & Market Maker Modal */}
+        <TradingBotModal
+          isOpen={isBotModalOpen}
+          onClose={() => setIsBotModalOpen(false)}
+          initialTab={botModalTab}
+          onOpenListingModal={() => setIsAddPairModalOpen(true)}
+        />
 
       </div>
     </div>

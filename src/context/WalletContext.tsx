@@ -1527,6 +1527,53 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return acc + (isNaN(balNum) ? 0 : balNum * liveP);
   }, 0);
 
+  // Synchronize in-memory tokens and transactions state when external services (e.g. trading bot) update storage
+  useEffect(() => {
+    const handleBalancesUpdated = (e: any) => {
+      const detail = e.detail;
+      if (!detail) {
+        refreshBalances(true);
+        return;
+      }
+      const vaultAccounts = encryptedVault?.accounts || [];
+      const activeAcc = vaultAccounts.find(a => a.id === activeAccountId) || vaultAccounts[0];
+      const currentAddr = activeAcc?.address?.toLowerCase();
+      const targetAcc = (detail.account || '').toLowerCase();
+
+      // If target matches active account or no specific account specified
+      if (!targetAcc || !currentAddr || targetAcc === currentAddr) {
+        if (detail.symbol && detail.balance !== undefined) {
+          setTokens(prev =>
+            prev.map(t => {
+              if (t.symbol.toUpperCase() === detail.symbol.toUpperCase()) {
+                return { ...t, balance: detail.balance };
+              }
+              return t;
+            })
+          );
+        } else {
+          refreshBalances(false);
+        }
+      }
+    };
+
+    const handleTxsUpdated = () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_TX_KEY);
+        if (raw) {
+          setTransactions(JSON.parse(raw));
+        }
+      } catch {}
+    };
+
+    window.addEventListener('baserocky_balances_updated', handleBalancesUpdated);
+    window.addEventListener('baserocky_transactions_updated', handleTxsUpdated);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', handleBalancesUpdated);
+      window.removeEventListener('baserocky_transactions_updated', handleTxsUpdated);
+    };
+  }, [activeAccountId, encryptedVault]);
+
   // Auto-lock timer handler
   const resetAutoLockTimer = useCallback(() => {
     if (autoLockTimerRef.current) {

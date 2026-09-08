@@ -1,0 +1,340 @@
+import React, { useState } from 'react';
+import {
+  X,
+  PlusCircle,
+  Sparkles,
+  TrendingUp,
+  ShieldCheck,
+  Coins,
+  CheckCircle2,
+  Info,
+  Layers,
+  ArrowRight
+} from 'lucide-react';
+import { SUPPORTED_NETWORKS } from '../services/networks';
+import { NetworkId } from '../types';
+import { addCustomFuturesPair } from '../services/tradingBotService';
+import { useWallet } from '../context/WalletContext';
+
+interface AddFuturesPairModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onPairAdded?: (symbol: string) => void;
+}
+
+export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
+  isOpen,
+  onClose,
+  onPairAdded
+}) => {
+  const { currentNetworkId, showToast } = useWallet();
+
+  const [symbol, setSymbol] = useState('');
+  const [name, setName] = useState('');
+  const [networkId, setNetworkId] = useState<NetworkId>(currentNetworkId || 'base-mainnet');
+  const [contractAddress, setContractAddress] = useState('');
+  const [initialPrice, setInitialPrice] = useState('0.000085');
+  const [maxLeverage, setMaxLeverage] = useState(50);
+  const [fundingRate, setFundingRate] = useState('0.00015');
+  const [volume24h, setVolume24h] = useState('$2.4M');
+  const [openInterest, setOpenInterest] = useState('450000');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  if (!isOpen) return null;
+
+  const cleanBase = symbol.trim().toUpperCase().replace('/USDT', '');
+  const pairSymbol = cleanBase ? `${cleanBase}/USDT` : 'TOKEN/USDT';
+  const network = SUPPORTED_NETWORKS[networkId];
+
+  const handleQuickPreset = (presetSymbol: string, presetName: string, presetPrice: string, net: NetworkId, lev: number) => {
+    setSymbol(presetSymbol);
+    setName(presetName);
+    setInitialPrice(presetPrice);
+    setNetworkId(net);
+    setMaxLeverage(lev);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cleanBase) {
+      showToast({ type: 'error', title: 'Simbol Wajib Diisi', message: 'Masukkan simbol koin (misal: BONK, FLOKI).' });
+      return;
+    }
+
+    const priceNum = parseFloat(initialPrice);
+    if (isNaN(priceNum) || priceNum <= 0) {
+      showToast({ type: 'error', title: 'Harga Tidak Valid', message: 'Masukkan harga awal koin yang valid.' });
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const added = addCustomFuturesPair({
+        symbol: pairSymbol,
+        baseSymbol: cleanBase,
+        name: name.trim() || `${cleanBase} Perpetual`,
+        networkId,
+        contractAddress: contractAddress.trim() || undefined,
+        maxLeverage,
+        fundingRate: parseFloat(fundingRate) || 0.00015,
+        initialPriceUsd: priceNum,
+        pricePrecision: priceNum < 0.001 ? 7 : priceNum < 1 ? 4 : 2,
+        volume24hUsd: volume24h.trim() || '$1.5M',
+        openInterestUsd: parseFloat(openInterest) || 250000
+      });
+
+      showToast({
+        type: 'success',
+        title: 'Listing Berhasil!',
+        message: `${added.symbol} kini aktif dan dapat diperdagangkan di Market Futures dengan leverage hingga ${added.maxLeverage}x.`
+      });
+
+      if (onPairAdded) {
+        onPairAdded(added.symbol);
+      }
+      onClose();
+    } catch (err) {
+      console.error(err);
+      showToast({ type: 'error', title: 'Gagal Listing', message: 'Terjadi kesalahan saat menambahkan pair futures.' });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
+      <div className="relative w-full max-w-lg bg-[#0e1218] border border-neutral-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        
+        {/* Modal Header */}
+        <div className="px-6 py-4 border-b border-neutral-800/80 flex items-center justify-between bg-[#121720]">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 rounded-xl border border-[#00f0ff]/30 text-[#00f0ff]">
+              <PlusCircle className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-1.5">
+                Listing Koin di Futures Market
+                <span className="px-2 py-0.5 text-[10px] font-extrabold bg-[#00f0ff]/15 text-[#00f0ff] rounded-md border border-[#00f0ff]/20">
+                  Custom Perp
+                </span>
+              </h3>
+              <p className="text-xs text-neutral-400">Tambahkan token atau memecoin baru untuk trading leverage</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-800 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Form Content */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-4">
+          
+          {/* Quick Presets */}
+          <div>
+            <label className="text-xs font-semibold text-neutral-400 mb-1.5 block flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5 text-[#00f0ff]" />
+              Preset Populer Cepat (Klik untuk Mengisi)
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => handleQuickPreset('BONK', 'Bonk Memecoin', '0.0000215', 'solana', 50)}
+                className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
+              >
+                <div className="text-xs font-bold text-white">BONK/USDT</div>
+                <div className="text-[10px] text-neutral-400">Solana • 50x</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickPreset('WIF', 'dogwifhat', '2.45', 'solana', 50)}
+                className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
+              >
+                <div className="text-xs font-bold text-white">WIF/USDT</div>
+                <div className="text-[10px] text-neutral-400">Solana • 50x</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickPreset('BRETT', 'Brett Meme', '0.084', 'base-mainnet', 50)}
+                className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
+              >
+                <div className="text-xs font-bold text-white">BRETT/USDT</div>
+                <div className="text-[10px] text-neutral-400">Base • 50x</div>
+              </button>
+            </div>
+          </div>
+
+          {/* Symbol & Name */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold text-neutral-300 mb-1 block">
+                Simbol Token <span className="text-[#fa3481]">*</span>
+              </label>
+              <input
+                type="text"
+                placeholder="misal: BONK"
+                value={symbol}
+                onChange={e => setSymbol(e.target.value.toUpperCase())}
+                required
+                className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-sm text-white font-mono placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-neutral-300 mb-1 block">Nama Pasar</label>
+              <input
+                type="text"
+                placeholder="misal: Bonk Perpetual"
+                value={name}
+                onChange={e => setName(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+              />
+            </div>
+          </div>
+
+          {/* Network Selection */}
+          <div>
+            <label className="text-xs font-semibold text-neutral-300 mb-1 block flex items-center justify-between">
+              <span>Jaringan Asal Token</span>
+              <span className="text-[10px] text-neutral-400">{network?.name}</span>
+            </label>
+            <select
+              value={networkId}
+              onChange={e => setNetworkId(e.target.value as NetworkId)}
+              className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-sm text-white focus:outline-none focus:border-[#00f0ff]"
+            >
+              {Object.entries(SUPPORTED_NETWORKS).map(([id, net]) => (
+                <option key={id} value={id} className="bg-[#141922] text-white">
+                  {net.name} ({net.currencySymbol})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Contract Address */}
+          <div>
+            <label className="text-xs font-semibold text-neutral-300 mb-1 block">
+              Alamat Smart Contract <span className="text-neutral-500 font-normal">(Opsional)</span>
+            </label>
+            <input
+              type="text"
+              placeholder="0x... atau mint address (Solana)"
+              value={contractAddress}
+              onChange={e => setContractAddress(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+            />
+          </div>
+
+          {/* Initial Price & Leverage */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold text-neutral-300 mb-1 block">
+                Harga Awal (USD) <span className="text-[#fa3481]">*</span>
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-2.5 text-xs text-neutral-500 font-mono">$</span>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder="0.000025"
+                  value={initialPrice}
+                  onChange={e => setInitialPrice(e.target.value)}
+                  required
+                  className="w-full pl-7 pr-3 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-sm font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-neutral-300 mb-1 block flex items-center justify-between">
+                <span>Maksimal Leverage</span>
+                <span className="text-[#00f0ff] font-bold font-mono">{maxLeverage}x</span>
+              </label>
+              <select
+                value={maxLeverage}
+                onChange={e => setMaxLeverage(Number(e.target.value))}
+                className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-sm font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+              >
+                <option value={10}>10x Leverage</option>
+                <option value={20}>20x Leverage</option>
+                <option value={50}>50x Leverage</option>
+                <option value={75}>75x Leverage</option>
+                <option value={100}>100x Leverage (Maksimal)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Market Stats Simulation (Volume & Open Interest) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-semibold text-neutral-300 mb-1 block">Estimasi Volume 24H</label>
+              <input
+                type="text"
+                placeholder="$2.5M"
+                value={volume24h}
+                onChange={e => setVolume24h(e.target.value)}
+                className="w-full px-3.5 py-2 bg-[#141922] border border-neutral-800 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-neutral-300 mb-1 block">Initial Open Interest ($)</label>
+              <input
+                type="text"
+                placeholder="500000"
+                value={openInterest}
+                onChange={e => setOpenInterest(e.target.value)}
+                className="w-full px-3.5 py-2 bg-[#141922] border border-neutral-800 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+              />
+            </div>
+          </div>
+
+          {/* Pair Preview Card */}
+          <div className="p-3.5 bg-gradient-to-r from-[#121822] to-[#18202d] border border-neutral-800/80 rounded-2xl">
+            <div className="text-[11px] font-semibold text-neutral-400 mb-2 flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#00f0ff]" />
+              Pratinjau Listing di Market Futures:
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/20 flex items-center justify-center font-extrabold text-[#00f0ff] text-sm">
+                  {cleanBase ? cleanBase.slice(0, 3) : 'TOK'}
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-white text-sm">{pairSymbol}</span>
+                    <span className="px-1.5 py-0.2 text-[9px] font-bold bg-[#00f0ff]/15 text-[#00f0ff] rounded border border-[#00f0ff]/20">
+                      Perp {maxLeverage}x
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-neutral-400">{name || `${cleanBase || 'Token'} Perpetual`}</div>
+                </div>
+              </div>
+              <div className="text-right font-mono">
+                <div className="font-bold text-white text-sm">${initialPrice || '0.00'}</div>
+                <div className="text-[10px] text-neutral-400">{network?.name}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Submit Button */}
+          <button
+            type="submit"
+            disabled={isSubmitting || !cleanBase}
+            className="w-full py-3.5 px-4 bg-gradient-to-r from-[#00e5ff] to-[#00a3ff] hover:from-[#33ebff] hover:to-[#1ab0ff] text-black font-extrabold text-sm rounded-2xl shadow-lg shadow-[#00e5ff]/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isSubmitting ? (
+              <span>Memproses Listing...</span>
+            ) : (
+              <>
+                <span>Listing di Futures Sekarang</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};

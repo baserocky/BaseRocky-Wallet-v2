@@ -235,61 +235,10 @@ export const NativeBridge = {
 
   /**
    * Synthesize clean audio chimes for notification events using Web Audio API
+   * Dinonaktifkan (Silent) sesuai permintaan pengguna agar audio notifikasi tidak mengganggu
    */
-  playNotificationSound(type: 'success' | 'alert' | 'receive' | 'warning' = 'success'): void {
-    if (typeof window === 'undefined') return;
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      if (type === 'success') {
-        // High ascending double chime (E6 -> A6)
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(1318.51, now);
-        osc.frequency.exponentialRampToValueAtTime(1760.00, now + 0.12);
-        gain.gain.setValueAtTime(0.2, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-        osc.start(now);
-        osc.stop(now + 0.35);
-      } else if (type === 'receive') {
-        // Coin receive bright melodic chime (C6 -> G6 -> C7)
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(1046.50, now);
-        osc.frequency.setValueAtTime(1567.98, now + 0.08);
-        osc.frequency.setValueAtTime(2093.00, now + 0.16);
-        gain.gain.setValueAtTime(0.25, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-        osc.start(now);
-        osc.stop(now + 0.45);
-      } else if (type === 'alert') {
-        // Pulsed warm prompt (A5 -> F#5)
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880.00, now);
-        osc.frequency.exponentialRampToValueAtTime(739.99, now + 0.15);
-        gain.gain.setValueAtTime(0.18, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-        osc.start(now);
-        osc.stop(now + 0.3);
-      } else if (type === 'warning') {
-        // Low cautionary double beep
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(440.00, now);
-        osc.frequency.setValueAtTime(370.00, now + 0.1);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-        osc.start(now);
-        osc.stop(now + 0.28);
-      }
-    } catch {
-      // Audio context blocked or unavailable in background
-    }
+  playNotificationSound(_type: 'success' | 'alert' | 'receive' | 'warning' = 'success'): void {
+    // Silent mode: Audio notifikasi dimatikan sepenuhnya atas permintaan pengguna
+    return;
   }
 };

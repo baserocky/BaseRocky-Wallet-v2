@@ -58,8 +58,26 @@ import {
   CreditCard,
   ChevronRight,
   User,
-  AlertTriangle
+  AlertTriangle,
+  Bot,
+  Play,
+  Pause,
+  Flame,
+  SlidersHorizontal
 } from 'lucide-react';
+import {
+  getBotDevFeeConfig,
+  saveBotDevFeeConfig,
+  getCustomFuturesPairs,
+  addCustomFuturesPair,
+  removeCustomFuturesPair,
+  getAllFuturesPairs,
+  getChartBots,
+  saveChartBot,
+  deleteChartBot,
+  toggleChartBot
+} from '../services/tradingBotService';
+import { FuturesMarketPair, ChartBotConfig, BotDevFeeConfig, CustomFuturesPairInput } from '../types';
 
 interface AdminPanelProps {
   isOpen: boolean;
@@ -111,7 +129,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'presale' | 'futures' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('feature_toggles');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -216,6 +234,151 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [futuresMaintenanceMargin, setFuturesMaintenanceMargin] = useState<number>(futuresConfig?.maintenanceMarginPercent ?? 0.5);
   const [futuresEnabled, setFuturesEnabled] = useState<boolean>(futuresConfig?.enabled ?? true);
   const [futuresSavedSuccess, setFuturesSavedSuccess] = useState<boolean>(false);
+
+  // --- Bot Memecoin Dev Fee & Market Maker & Listing State (Developer Control) ---
+  const [botDevFeeConfigState, setBotDevFeeConfigState] = useState<BotDevFeeConfig>(() => getBotDevFeeConfig());
+  const [botDevFeePercent, setBotDevFeePercent] = useState<number>(() => getBotDevFeeConfig().feePercent);
+  const [botDevFeeRecipient, setBotDevFeeRecipient] = useState<string>(() => getBotDevFeeConfig().feeRecipientAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435');
+  const [botDevFeeSavedSuccess, setBotDevFeeSavedSuccess] = useState<boolean>(false);
+
+  // Listing Pairs State
+  const [listedPairs, setListedPairs] = useState<FuturesMarketPair[]>(() => getAllFuturesPairs());
+  const [isListingFormOpen, setIsListingFormOpen] = useState<boolean>(false);
+  const [listingForm, setListingForm] = useState<CustomFuturesPairInput>({
+    symbol: '',
+    baseSymbol: '',
+    name: '',
+    initialPriceUsd: 0.005,
+    networkId: 'solana',
+    contractAddress: '',
+    maxLeverage: 50,
+    volume24hUsd: '$850K',
+    openInterestUsd: 250000,
+    fundingRate: 0.00015
+  });
+
+  // Chart Bots State
+  const [chartBotsList, setChartBotsList] = useState<ChartBotConfig[]>(() => getChartBots());
+  const [isChartBotFormOpen, setIsChartBotFormOpen] = useState<boolean>(false);
+  const [chartBotForm, setChartBotForm] = useState<{
+    pairSymbol: string;
+    symbol: string;
+    name: string;
+    networkId: string;
+    mode: 'bullish_pump' | 'organic_mm' | 'high_volatility' | 'sideways_range';
+    intensity: 'slow' | 'medium' | 'fast';
+    volatilityPercent: number;
+    volumePerTickUsd: number;
+    targetPriceUsd?: number;
+  }>({
+    pairSymbol: 'BROCK/USDT',
+    symbol: 'BROCK',
+    name: 'BaseRocky Market Maker',
+    networkId: 'base-mainnet',
+    mode: 'organic_mm',
+    intensity: 'medium',
+    volatilityPercent: 2.0,
+    volumePerTickUsd: 2500
+  });
+
+  useEffect(() => {
+    const handlePairs = () => setListedPairs(getAllFuturesPairs());
+    const handleBots = () => setChartBotsList(getChartBots());
+    const handleFee = () => {
+      const cfg = getBotDevFeeConfig();
+      setBotDevFeeConfigState(cfg);
+      setBotDevFeePercent(cfg.feePercent);
+      setBotDevFeeRecipient(cfg.feeRecipientAddress);
+    };
+
+    window.addEventListener('futures-pairs-updated', handlePairs);
+    window.addEventListener('chart-bots-updated', handleBots);
+    window.addEventListener('bot-dev-fee-updated', handleFee);
+
+    return () => {
+      window.removeEventListener('futures-pairs-updated', handlePairs);
+      window.removeEventListener('chart-bots-updated', handleBots);
+      window.removeEventListener('bot-dev-fee-updated', handleFee);
+    };
+  }, []);
+
+  const handleSaveBotDevFee = () => {
+    NativeBridge.hapticFeedback('success');
+    const updated: BotDevFeeConfig = {
+      ...botDevFeeConfigState,
+      feePercent: Math.max(0, Math.min(50, botDevFeePercent)),
+      feeRecipientAddress: botDevFeeRecipient.trim() || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+    };
+    saveBotDevFeeConfig(updated);
+    setBotDevFeeConfigState(updated);
+    setBotDevFeeSavedSuccess(true);
+    showToast?.(`Fee developer bot memecoin berhasil diset ke ${updated.feePercent}%!`, 'success');
+    setTimeout(() => setBotDevFeeSavedSuccess(false), 3000);
+  };
+
+  const handleAddPairSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!listingForm.baseSymbol.trim()) {
+      showToast?.('Symbol koin wajib diisi!', 'error');
+      return;
+    }
+    const cleanBase = listingForm.baseSymbol.toUpperCase().trim();
+    const cleanSymbol = listingForm.symbol.trim() || `${cleanBase}/USDT`;
+
+    const added = addCustomFuturesPair({
+      ...listingForm,
+      symbol: cleanSymbol,
+      baseSymbol: cleanBase,
+      name: listingForm.name.trim() || `${cleanBase} Perpetual`
+    });
+
+    setListedPairs(getAllFuturesPairs());
+    setIsListingFormOpen(false);
+    confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
+    showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif untuk seluruh pengguna.`, 'success');
+  };
+
+  const handleDeletePair = (pairSymbol: string) => {
+    removeCustomFuturesPair(pairSymbol);
+    setListedPairs(getAllFuturesPairs());
+    showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing.`, 'info');
+  };
+
+  const handleToggleChartBot = (botId: string) => {
+    const nextState = toggleChartBot(botId);
+    setChartBotsList(getChartBots());
+    showToast?.(`Bot Chart ${nextState ? 'Dinyalakan (Active)' : 'Dihentikan (Paused)'}`, 'info');
+  };
+
+  const handleDeleteChartBot = (botId: string) => {
+    deleteChartBot(botId);
+    setChartBotsList(getChartBots());
+    showToast?.('Bot Chart berhasil dihapus.', 'info');
+  };
+
+  const handleAddChartBotSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanSymbol = chartBotForm.symbol.toUpperCase().trim();
+    const newBot: ChartBotConfig = {
+      id: `chart-bot-${Date.now()}`,
+      name: chartBotForm.name.trim() || `${cleanSymbol} MM Engine`,
+      symbol: cleanSymbol,
+      pairSymbol: chartBotForm.pairSymbol.trim() || `${cleanSymbol}/USDT`,
+      networkId: chartBotForm.networkId,
+      mode: chartBotForm.mode,
+      intensity: chartBotForm.intensity,
+      volatilityPercent: chartBotForm.volatilityPercent,
+      volumePerTickUsd: chartBotForm.volumePerTickUsd,
+      isRunning: true,
+      totalTicks: 0,
+      totalVolumeSimulatedUsd: 0,
+      startedAt: Date.now()
+    };
+    saveChartBot(newBot);
+    setChartBotsList(getChartBots());
+    setIsChartBotFormOpen(false);
+    showToast?.(`Bot Chart ${newBot.name} berhasil dibuat & diaktifkan!`, 'success');
+  };
 
   // --- Presale Campaign Management State ---
   const [isEditingCampaign, setIsEditingCampaign] = useState<boolean>(false);
@@ -1131,6 +1294,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           >
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Futures Control & Kas Dev ({(futuresPositions || []).filter(p => p.status === 'open').length} Aktif)</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('bot_market_maker')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'bot_market_maker'
+                ? 'bg-gradient-to-r from-[#7000ff] to-[#00f0ff] text-white font-extrabold shadow-md shadow-[#7000ff]/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Bot className="w-3.5 h-3.5 text-[#00f0ff]" />
+            <span>Listing Koin & Market Maker & Dev Fee ({listedPairs.filter(p => p.isCustom).length} Custom)</span>
           </button>
 
           <button
@@ -2185,6 +2360,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           {/* TAB 2: FUTURES TRADING CONTROL & DEVELOPER PROTOCOL REVENUE */}
           {activeTab === 'futures' && (
             <div className="space-y-4">
+              {/* Quick Jump Banner to Listing Koin & Bot Market Maker */}
+              <div className="p-3.5 bg-gradient-to-r from-[#7000ff]/20 to-[#00f0ff]/10 border border-[#7000ff]/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-[#7000ff]/30 text-[#00f0ff] rounded-xl border border-[#7000ff]/40 shrink-0">
+                    <Bot className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span>Listing Koin & Bot Market Maker & Dev Fee Take Profit</span>
+                      <span className="px-1.5 py-0.2 text-[9px] bg-purple-500/20 text-purple-300 rounded font-bold">
+                        Eksklusif Dev
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Kelola listing koin baru, jalankan bot chart volume 24 jam, dan atur potongan fee kas pengembang saat take profit ({botDevFeeConfigState.feePercent}%).
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('bot_market_maker')}
+                  className="px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow transition-all shrink-0 flex items-center gap-1 self-start sm:self-auto"
+                >
+                  <span>Buka Kontrol Bot & Listing</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
               {/* Summary Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl">
@@ -2376,7 +2579,481 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             </div>
           )}
 
-          {/* TAB: WITHDRAWAL ORDERS MANAGEMENT & MANUAL PROCESS (NO FAKE CLAIMS) */}
+          {/* TAB: LISTING KOIN & BOT MARKET MAKER & BOT MEMECOIN DEV FEE (DEVELOPER CONTROL EXCLUSIVE) */}
+          {activeTab === 'bot_market_maker' && (
+            <div className="space-y-6">
+              {/* SECTION 1: BOT MEMECOIN TAKE PROFIT FEE SETTING (DEV REVENUE) */}
+              <div className="p-5 bg-gradient-to-br from-[#121926] to-[#0c1018] border border-[#00f0ff]/30 rounded-2xl shadow-xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-800 pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 border border-[#00f0ff]/40 flex items-center justify-center text-[#00f0ff]">
+                      <DollarSign className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <span>Pengaturan Fee Developer Bot Memecoin (Take Profit)</span>
+                        <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-[#00f0ff]/20 text-[#00f0ff] rounded-full border border-[#00f0ff]/30">
+                          {botDevFeeConfigState.feePercent}% Dev Fee
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Potongan fee developer otomatis disetor ke Kas Pengembang setiap kali bot trading memecoin user mencatatkan Take Profit (untung).
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="px-3.5 py-2 bg-[#162030] border border-neutral-700/80 rounded-xl text-right shrink-0">
+                    <div className="text-[10px] text-slate-400">Total Kas Dev dari Bot Memecoin</div>
+                    <div className="text-sm font-mono font-black text-emerald-400">
+                      ${(botDevFeeConfigState.totalCollectedUsd || 0).toFixed(2)} USD
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                      <span>Persentase Fee Developer Saat Take Profit (%)</span>
+                      <span className="text-[10px] text-neutral-400 font-mono">Disarankan: 3% - 10%</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="50"
+                        value={botDevFeePercent}
+                        onChange={e => setBotDevFeePercent(parseFloat(e.target.value) || 0)}
+                        className="w-full bg-[#090d14] border border-[#212c3d] rounded-xl py-2.5 px-3 pr-10 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                      <span className="absolute right-3 top-2.5 text-xs text-neutral-500 font-bold">%</span>
+                    </div>
+                    <span className="text-[10px] text-slate-500">
+                      Hanya dipotong saat trade profit. Posisi rugi/stop loss 100% bebas biaya (0%).
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-300">
+                      Alamat Wallet Kas Developer (Penerima Fee Bot)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={botDevFeeRecipient}
+                        onChange={e => setBotDevFeeRecipient(e.target.value)}
+                        placeholder="0x... atau Solana public key"
+                        className="flex-1 bg-[#090d14] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBotDevFeeRecipient(activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435')}
+                        className="px-3 py-2 bg-[#1d2736] hover:bg-[#253245] text-slate-300 text-xs rounded-xl font-semibold shrink-0"
+                      >
+                        Wallet Saya
+                      </button>
+                    </div>
+                    <span className="text-[10px] text-slate-500">
+                      Fee take profit dari semua jaringan akan diakumulasikan ke rekening kas ini.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={handleSaveBotDevFee}
+                    className="px-5 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] hover:brightness-110 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98 flex items-center gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-black" />
+                    <span>{botDevFeeSavedSuccess ? '✓ Fee Developer Berhasil Disimpan!' : 'Simpan Pengaturan Fee Dev Bot'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* SECTION 2: LISTING KOIN BARU KE FUTURES & MARKET (EKSKLUSIF DEVELOPER) */}
+              <div className="p-5 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#212c3d] pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Coins className="w-4 h-4 text-[#00f0ff]" />
+                      <span>Manajemen Listing Koin (Eksklusif Developer)</span>
+                      <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">
+                        Khusus Dev
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Hanya Developer yang dapat menambah/menghapus listing koin. Seluruh pengguna biasa hanya dapat melihat dan memperdagangkan koin yang telah terdaftar.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsListingFormOpen(!isListingFormOpen)}
+                    className="px-3.5 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 transition-all flex items-center gap-1.5 shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{isListingFormOpen ? 'Tutup Formulir' : '+ Listing Koin Baru'}</span>
+                  </button>
+                </div>
+
+                {/* Inline Form Listing Koin */}
+                {isListingFormOpen && (
+                  <form onSubmit={handleAddPairSubmit} className="p-4 bg-[#0d121a] border border-[#00f0ff]/30 rounded-xl space-y-3">
+                    <div className="text-xs font-bold text-[#00f0ff] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Formulir Listing Koin Baru ke Futures & Market</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Simbol Koin (misal: BROCK, PEPE)</label>
+                        <input
+                          type="text"
+                          required
+                          value={listingForm.baseSymbol}
+                          onChange={e => setListingForm({ ...listingForm, baseSymbol: e.target.value.toUpperCase() })}
+                          placeholder="PEPE"
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Nama Pasangan (misal: Pepe Perpetual)</label>
+                        <input
+                          type="text"
+                          value={listingForm.name}
+                          onChange={e => setListingForm({ ...listingForm, name: e.target.value })}
+                          placeholder="Pepe Perpetual"
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Harga Awal Listing (USD)</label>
+                        <input
+                          type="number"
+                          step="0.0000001"
+                          required
+                          value={listingForm.initialPriceUsd}
+                          onChange={e => setListingForm({ ...listingForm, initialPriceUsd: parseFloat(e.target.value) || 0 })}
+                          placeholder="0.005"
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Jaringan Blockchain</label>
+                        <select
+                          value={listingForm.networkId}
+                          onChange={e => setListingForm({ ...listingForm, networkId: e.target.value })}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                        >
+                          <option value="solana">Solana Mainnet</option>
+                          <option value="base-mainnet">Base Mainnet</option>
+                          <option value="bsc-mainnet">BNB Smart Chain</option>
+                          <option value="ethereum">Ethereum Mainnet</option>
+                          <option value="arbitrum">Arbitrum One</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Maksimum Leverage</label>
+                        <select
+                          value={listingForm.maxLeverage}
+                          onChange={e => setListingForm({ ...listingForm, maxLeverage: parseInt(e.target.value) })}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                        >
+                          <option value="10">10x</option>
+                          <option value="20">20x</option>
+                          <option value="50">50x</option>
+                          <option value="100">100x</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Contract Address (Opsional)</label>
+                        <input
+                          type="text"
+                          value={listingForm.contractAddress || ''}
+                          onChange={e => setListingForm({ ...listingForm, contractAddress: e.target.value })}
+                          placeholder="0x... atau token mint"
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsListingFormOpen(false)}
+                        className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs rounded-xl font-semibold"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-5 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md transition-all active:scale-98"
+                      >
+                        Listing Koin Sekarang
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Daftar Koin Listing */}
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    Daftar Koin Aktif ({listedPairs.length} Pasangan Tersedia)
+                  </div>
+                  {listedPairs.map(pair => (
+                    <div
+                      key={pair.symbol}
+                      className="p-3 bg-[#0d121a] border border-[#212c3d] hover:border-neutral-700 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-7 h-7 rounded-lg bg-neutral-800 flex items-center justify-center font-bold text-white text-[11px]">
+                          {pair.baseSymbol.slice(0, 3)}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-white font-extrabold">{pair.symbol}</span>
+                            {pair.isCustom ? (
+                              <span className="px-1.5 py-0.2 text-[9px] bg-purple-500/20 text-purple-300 rounded font-sans font-bold border border-purple-500/30">
+                                Listed by Dev
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.2 text-[9px] bg-neutral-800 text-neutral-400 rounded font-sans">
+                                Official Pair
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-neutral-400 font-sans">{pair.name} • Max {pair.maxLeverage}x</div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <div className="text-white font-bold">Vol: {pair.volume24hUsd || '$1.2M'}</div>
+                          <div className="text-[10px] text-emerald-400">Status: Aktif untuk User</div>
+                        </div>
+                        {pair.isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePair(pair.symbol)}
+                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-all"
+                            title="Hapus / Delist Koin"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* SECTION 3: BOT CHART & MARKET MAKER 24H (EKSKLUSIF DEVELOPER) */}
+              <div className="p-5 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#212c3d] pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <TrendingUp className="w-4 h-4 text-[#7000ff]" />
+                      <span>Bot Chart & Market Maker Otomatis (Eksklusif Developer)</span>
+                      <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-[#7000ff]/20 text-purple-300 rounded-full border border-[#7000ff]/30">
+                        MM Engine
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Menghasilkan volume trading dinamis dan pola grafik candle real-time untuk koin-koin listing. Hanya dapat diakses dan diatur oleh Developer.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsChartBotFormOpen(!isChartBotFormOpen)}
+                    className="px-3.5 py-2 bg-gradient-to-r from-[#7000ff] to-[#00f0ff] hover:brightness-110 text-white font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{isChartBotFormOpen ? 'Tutup Formulir' : '+ Buat Bot Chart Baru'}</span>
+                  </button>
+                </div>
+
+                {/* Inline Form Add Chart Bot */}
+                {isChartBotFormOpen && (
+                  <form onSubmit={handleAddChartBotSubmit} className="p-4 bg-[#0d121a] border border-[#7000ff]/40 rounded-xl space-y-3">
+                    <div className="text-xs font-bold text-purple-300 flex items-center gap-1.5">
+                      <Bot className="w-3.5 h-3.5" />
+                      <span>Konfigurasi Bot Market Maker Baru</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Pilih Pasangan Koin</label>
+                        <select
+                          value={chartBotForm.pairSymbol}
+                          onChange={e => {
+                            const val = e.target.value;
+                            const base = val.split('/')[0] || val;
+                            setChartBotForm({
+                              ...chartBotForm,
+                              pairSymbol: val,
+                              symbol: base,
+                              name: `${base} Market Maker`
+                            });
+                          }}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#7000ff]"
+                        >
+                          {listedPairs.map(p => (
+                            <option key={p.symbol} value={p.symbol}>
+                              {p.symbol} ({p.name})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Mode Market Maker</label>
+                        <select
+                          value={chartBotForm.mode}
+                          onChange={e => setChartBotForm({ ...chartBotForm, mode: e.target.value as any })}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#7000ff]"
+                        >
+                          <option value="organic_mm">Organic Market Maker (Seimbang)</option>
+                          <option value="bullish_pump">Bullish Pump & Trend Naik</option>
+                          <option value="high_volatility">High Volatility (Ayunan Ekstrem)</option>
+                          <option value="sideways_range">Sideways Range (Konsolidasi)</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Kecepatan Eksekusi Tick</label>
+                        <select
+                          value={chartBotForm.intensity}
+                          onChange={e => setChartBotForm({ ...chartBotForm, intensity: e.target.value as any })}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#7000ff]"
+                        >
+                          <option value="slow">Lambat (Tiap 10-15 Detik)</option>
+                          <option value="medium">Normal (Tiap 5-8 Detik)</option>
+                          <option value="fast">Cepat / High-Frequency (Tiap 2-3 Detik)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Volatilitas Harga per Siklus (%)</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0.2"
+                          max="15"
+                          value={chartBotForm.volatilityPercent}
+                          onChange={e => setChartBotForm({ ...chartBotForm, volatilityPercent: parseFloat(e.target.value) || 1.5 })}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#7000ff]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold">Volume Simulasi per Eksekusi ($ USD)</label>
+                        <input
+                          type="number"
+                          step="500"
+                          min="100"
+                          value={chartBotForm.volumePerTickUsd}
+                          onChange={e => setChartBotForm({ ...chartBotForm, volumePerTickUsd: parseFloat(e.target.value) || 2000 })}
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#7000ff]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsChartBotFormOpen(false)}
+                        className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs rounded-xl font-semibold"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-5 py-2 bg-gradient-to-r from-[#7000ff] to-[#00f0ff] text-white font-extrabold text-xs rounded-xl shadow-md transition-all active:scale-98"
+                      >
+                        Aktifkan Bot Market Maker
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Daftar Chart Bots */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {chartBotsList.map(bot => (
+                    <div
+                      key={bot.id}
+                      className="p-4 bg-[#0d121a] border border-[#212c3d] rounded-xl space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div className={`w-3 h-3 rounded-full ${bot.isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-600'}`} />
+                          <span className="text-white font-bold text-xs">{bot.name}</span>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase font-mono ${
+                          bot.isRunning ? 'bg-emerald-500/20 text-emerald-400' : 'bg-neutral-800 text-neutral-400'
+                        }`}>
+                          {bot.isRunning ? 'RUNNING' : 'PAUSED'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-[11px] font-mono bg-[#141b26] p-2 rounded-lg">
+                        <div>
+                          <span className="text-neutral-500">Pair: </span>
+                          <span className="text-white font-bold">{bot.pairSymbol}</span>
+                        </div>
+                        <div>
+                          <span className="text-neutral-500">Mode: </span>
+                          <span className="text-purple-300">{bot.mode}</span>
+                        </div>
+                        <div>
+                          <span className="text-neutral-500">Volatilitas: </span>
+                          <span className="text-amber-400">{bot.volatilityPercent}%</span>
+                        </div>
+                        <div>
+                          <span className="text-neutral-500">Total Vol: </span>
+                          <span className="text-emerald-400">${(bot.totalVolumeSimulatedUsd || 0).toLocaleString()}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleChartBot(bot.id)}
+                          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                            bot.isRunning
+                              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30'
+                              : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30'
+                          }`}
+                        >
+                          {bot.isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                          <span>{bot.isRunning ? 'Pause Bot' : 'Start Bot'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteChartBot(bot.id)}
+                          className="p-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-all"
+                          title="Hapus Bot"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           {activeTab === 'withdrawals' && (
             <div className="space-y-4">
               {/* ADMIN TREASURY WALLET RECIPIENT CARD */}

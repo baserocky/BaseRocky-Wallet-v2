@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { WalletProvider, useWallet } from './context/WalletContext';
 import { RouterProvider, useAppRouter } from './context/RouterContext';
 import { LandingPageView } from './components/LandingPage/LandingPageView';
@@ -29,6 +29,10 @@ import { GoogleDriveBackupModal } from './components/GoogleDriveBackupModal';
 import { PresaleModal } from './components/PresaleModal';
 import { FuturesTradingModal } from './components/FuturesTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
+import { TradingBotModal } from './components/TradingBotModal';
+import { AddFuturesPairModal } from './components/AddFuturesPairModal';
+import { AlphaSignalAlert } from './components/AlphaSignalAlert';
+import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
 import { NativeBridge } from './services/nativeBridge';
@@ -71,6 +75,14 @@ const WalletAppContent: React.FC = () => {
   const [showFuturesModal, setShowFuturesModal] = useState<boolean>(false);
   const [showWeb3ConnectModal, setShowWeb3ConnectModal] = useState<boolean>(false);
   const [futuresInitialPair, setFuturesInitialPair] = useState<string>('BTC/USDT');
+  const [showTradingBotModal, setShowTradingBotModal] = useState<boolean>(false);
+  const [showAddFuturesPairModal, setShowAddFuturesPairModal] = useState<boolean>(false);
+  const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
+
+  // Initialize automated background engines (Chart Bot MM & Memecoin Trading Bot)
+  useEffect(() => {
+    initTradingBotEngines();
+  }, []);
 
   const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
     if (settings.systemFeatures?.futuresEnabled === false) {
@@ -175,6 +187,11 @@ const WalletAppContent: React.FC = () => {
             onOpenDApps={handleOpenDApps}
             onOpenPresale={handleOpenPresale}
             onOpenFutures={(pair) => handleOpenFutures(pair)}
+            onOpenTradingBot={(tab) => {
+              setBotInitialTab(tab || 'memecoin');
+              setShowTradingBotModal(true);
+            }}
+            onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
           />
         )}
 
@@ -183,6 +200,11 @@ const WalletAppContent: React.FC = () => {
             onOpenFutures={(pair) => handleOpenFutures(pair)}
             onOpenDApps={handleOpenDApps}
             onOpenWeb3Connect={() => setShowWeb3ConnectModal(true)}
+            onOpenTradingBot={(tab) => {
+              setBotInitialTab(tab || 'memecoin');
+              setShowTradingBotModal(true);
+            }}
+            onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
           />
         )}
 
@@ -441,6 +463,24 @@ const WalletAppContent: React.FC = () => {
         onClose={() => setShowFuturesModal(false)}
       />
 
+      {/* Automated Trading Bot & Market Maker Modal */}
+      <TradingBotModal
+        isOpen={showTradingBotModal}
+        onClose={() => setShowTradingBotModal(false)}
+        initialTab={botInitialTab}
+        onOpenListingModal={() => setShowAddFuturesPairModal(true)}
+      />
+
+      {/* Add Custom Futures Market Listing Modal */}
+      <AddFuturesPairModal
+        isOpen={showAddFuturesPairModal}
+        onClose={() => setShowAddFuturesPairModal(false)}
+        onPairAdded={(newSym) => {
+          setFuturesInitialPair(newSym);
+          setShowFuturesModal(true);
+        }}
+      />
+
       {/* BaseRocky Referral Center */}
       <ReferralCenterModal
         isOpen={showReferralCenterModal}
@@ -451,6 +491,14 @@ const WalletAppContent: React.FC = () => {
       <GoogleDriveBackupModal
         isOpen={showGoogleDriveModal}
         onClose={() => setShowGoogleDriveModal(false)}
+      />
+
+      {/* Real-Time 100x Alpha Signal Interactive Floating Alert Banner */}
+      <AlphaSignalAlert
+        onOpenSignalRadar={() => {
+          setBotInitialTab('signals');
+          setShowTradingBotModal(true);
+        }}
       />
     </div>
   );

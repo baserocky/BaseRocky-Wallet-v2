@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
 import { FUTURES_PAIRS_CATALOG } from '../services/liveMarket';
 import { formatAddress } from '../services/crypto';
+import { getAllFuturesPairs } from '../services/tradingBotService';
 import {
   Search,
   Scan,
@@ -20,19 +21,25 @@ import {
   Flame,
   Percent,
   Wallet,
-  Globe
+  Globe,
+  Bot,
+  PlusCircle
 } from 'lucide-react';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
   onOpenDApps?: () => void;
   onOpenWeb3Connect?: () => void;
+  onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
+  onOpenAddFuturesPair?: () => void;
 }
 
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenFutures,
   onOpenDApps,
-  onOpenWeb3Connect
+  onOpenWeb3Connect,
+  onOpenTradingBot,
+  onOpenAddFuturesPair
 }) => {
   const {
     livePrices,
@@ -48,11 +55,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [activeCategory, setActiveCategory] = useState<'crypto' | 'perps' | 'stocks' | 'hot'>('crypto');
   const [searchQuery, setSearchQuery] = useState('');
   const [showBanner, setShowBanner] = useState(true);
+  const [futuresMarketsList, setFuturesMarketsList] = useState(() => getAllFuturesPairs());
+
+  useEffect(() => {
+    const handleUpdate = () => {
+      setFuturesMarketsList(getAllFuturesPairs());
+    };
+    window.addEventListener('futures-pairs-updated', handleUpdate);
+    return () => window.removeEventListener('futures-pairs-updated', handleUpdate);
+  }, []);
 
   const isId = settings?.language === 'id';
 
   // Filter pairs based on search and category
-  const filteredMarkets = FUTURES_PAIRS_CATALOG.filter(m => {
+  const filteredMarkets = futuresMarketsList.filter(m => {
     const matchesSearch =
       m.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
       m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -280,6 +296,47 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       )}
 
+      {/* 3.5 Bot Trading Memecoin Card */}
+      {onOpenTradingBot && (
+        <div className="p-3.5 bg-gradient-to-r from-[#10141d] to-[#151b27] border border-[#212835] rounded-3xl space-y-2.5 shadow-md">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-purple-500/15 text-purple-400 rounded-2xl border border-purple-500/30">
+                <Bot className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <span>Bot Trading Memecoin Multi-Chain</span>
+                  <span className="px-1.5 py-0.2 text-[9px] font-bold bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
+                    AI Auto Trade
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Solana, Base, BSC, Ethereum — Eksekusi Sniper, Grid DCA & Trend Momentum
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onOpenTradingBot('memecoin');
+            }}
+            className="w-full py-2.5 px-3.5 bg-[#171e2a] hover:bg-[#1f2838] border border-purple-500/30 hover:border-purple-500/60 rounded-2xl flex items-center justify-between text-xs font-bold text-white transition-all cursor-pointer group"
+          >
+            <div className="flex items-center gap-2">
+              <Zap className="w-3.5 h-3.5 text-purple-400 group-hover:scale-110 transition-transform" />
+              <span>Buka Console Bot Memecoin</span>
+            </div>
+            <span className="text-[10px] text-purple-300 flex items-center gap-1 font-semibold">
+              Mulai Auto Trade <ChevronRight className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* 4. Filter Category Pills */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
         <button
@@ -294,7 +351,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           }`}
         >
           <TrendingUp className="w-3.5 h-3.5 text-[#00f0ff]" />
-          <span>{t('allCoins')} ({FUTURES_PAIRS_CATALOG.length})</span>
+          <span>{t('allCoins')} ({futuresMarketsList.length})</span>
         </button>
 
         <button
@@ -353,15 +410,30 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </span>
           </div>
 
-          {openPositionsCount > 0 && (
-            <button
-              onClick={() => onOpenFutures?.()}
-              className="text-xs text-emerald-400 font-bold flex items-center gap-1 hover:underline"
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>{openPositionsCount} {t('activePositions')}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {onOpenTradingBot && (
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  onOpenTradingBot('memecoin');
+                }}
+                className="px-2.5 py-1 bg-[#1a2332] hover:bg-[#223044] text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+              >
+                <Bot className="w-3 h-3" />
+                <span>Bot Meme</span>
+              </button>
+            )}
+            {openPositionsCount > 0 && (
+              <button
+                onClick={() => onOpenFutures?.()}
+                className="text-xs text-emerald-400 font-bold flex items-center gap-1 hover:underline"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>{openPositionsCount} {t('activePositions')}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Rows with Real-Time Prices & One-Click Futures Launch */}
@@ -391,11 +463,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-white group-hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 truncate">
                       <span className="truncate">{item.symbol}</span>
-                      {item.isPopular && (
+                      {item.isCustom ? (
+                        <span className="text-[9px] bg-[#00f0ff]/20 text-[#00f0ff] px-1.5 py-0.2 rounded font-bold shrink-0 border border-[#00f0ff]/40">
+                          CUSTOM
+                        </span>
+                      ) : item.isPopular ? (
                         <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-bold shrink-0">
                           HOT
                         </span>
-                      )}
+                      ) : null}
                       <span className="text-[10px] text-slate-500 font-mono shrink-0">
                         {item.maxLeverage}x
                       </span>

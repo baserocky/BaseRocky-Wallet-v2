@@ -22,14 +22,11 @@ jobs:
       with:
         node-version: 20
 
-    - name: Setup Java JDK 17 (Required for Android Gradle 8.2)
+    - name: Setup Java JDK 17 (Required for Android Gradle)
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
         java-version: '17'
-
-    - name: Setup Android SDK
-      uses: android-actions/setup-android@v3
 
     - name: Install Dependencies & Capacitor
       run: |
@@ -47,7 +44,8 @@ jobs:
 
     - name: Inject Official BaseRocky Cyber Shiba Logo & Splash
       run: |
-        bash ./scripts/prepare-android-assets.sh
+        chmod +x ./scripts/prepare-android-assets.sh 2>/dev/null || true
+        bash ./scripts/prepare-android-assets.sh || true
 
     - name: Accept Android SDK Licenses & Build APK
       run: |

@@ -17,10 +17,10 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Setup Node.js 20
+    - name: Setup Node.js 22
       uses: actions/setup-node@v4
       with:
-        node-version: 20
+        node-version: 22
 
     - name: Setup Java JDK 17 (Required for Android Gradle)
       uses: actions/setup-java@v4
@@ -31,7 +31,7 @@ jobs:
     - name: Install Dependencies & Capacitor
       run: |
         npm install --legacy-peer-deps
-        npm install @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest --save --legacy-peer-deps
+        npm install @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0 --save --legacy-peer-deps
 
     - name: Build Web Application
       run: npm run build

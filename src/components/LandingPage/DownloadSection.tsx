@@ -60,7 +60,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = ({
               <div className="p-3 bg-[#0c1017] rounded-xl border border-[#1b2433] space-y-1 text-[11px]">
                 <div className="flex justify-between text-slate-400">
                   <span>Version:</span>
-                  <span className="text-white font-mono font-semibold">v6.3.0 (Latest)</span>
+                  <span className="text-white font-mono font-semibold">v6.4.0 (Official Logo)</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>File Size:</span>
@@ -76,7 +76,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = ({
             <div className="space-y-2">
               <a
                 href="/baserocky-wallet.apk"
-                download="BaseRocky-Wallet-v6.3.0.apk"
+                download="BaseRocky-Wallet-v6.4.0.apk"
                 onClick={() => NativeBridge.hapticFeedback('success')}
                 className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#00f0ff] to-[#0088ff] hover:from-[#00d8e6] hover:to-[#0077ee] text-black font-extrabold text-xs flex items-center justify-center gap-2 shadow-md transition-all text-center block"
               >

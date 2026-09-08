@@ -11,11 +11,11 @@ export interface ApkDownloadInfo {
 }
 
 export const APK_INFO: ApkDownloadInfo = {
-  version: '6.3.0',
-  fileName: 'BaseRocky-Wallet-v6.3.0.apk',
+  version: '6.4.0',
+  fileName: 'BaseRocky-Wallet-v6.4.0.apk',
   packageName: 'com.baserocky.wallet',
   primaryUrl: '/baserocky-wallet.apk',
-  mirrorUrl: 'https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.3.0.apk',
+  mirrorUrl: 'https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk',
   sizeMb: '~15.4 MB',
   minAndroid: '8.0 (Oreo) or Higher'
 };

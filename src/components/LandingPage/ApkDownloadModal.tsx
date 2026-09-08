@@ -88,8 +88,8 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-lg font-extrabold text-white">BaseRocky Wallet APK</h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30">
-                v6.3.0
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30 font-mono">
+                v{APK_INFO.version}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">

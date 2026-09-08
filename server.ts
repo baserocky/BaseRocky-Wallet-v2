@@ -831,8 +831,8 @@ async function startServer() {
 
   // App version & OTA Live update endpoint
   const SERVER_START_TIME = Date.now();
-  const APP_VERSION = '6.3.0';
-  const BUILD_NUMBER = '2026.09.01.01';
+  const APP_VERSION = '6.4.0';
+  const BUILD_NUMBER = '2026.09.08.01';
 
   // Direct Android APK Download Route with Automatic Attachment Headers
   app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk'], (_req, res) => {
@@ -842,16 +842,24 @@ async function startServer() {
 
     res.set({
       'Content-Type': 'application/vnd.android.package-archive',
-      'Content-Disposition': 'attachment; filename="BaseRocky-Wallet-v6.3.0.apk"',
+      'Content-Disposition': 'attachment; filename="BaseRocky-Wallet-v6.4.0.apk"',
       'Cache-Control': 'public, max-age=86400',
       'X-Android-Package': 'com.baserocky.wallet'
     });
 
     if (fs.existsSync(targetPath)) {
-      return res.sendFile(targetPath);
+      try {
+        const stats = fs.statSync(targetPath);
+        // Only send if it's a real compiled APK binary (> 1MB), not a placeholder stub
+        if (stats.size > 1000000) {
+          return res.sendFile(targetPath);
+        }
+      } catch {
+        // Fallback to release mirror below
+      }
     }
-    // Fallback if local file not found
-    return res.redirect('https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.3.0.apk');
+    // Fallback to official GitHub Release for compiled APK
+    return res.redirect('https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk');
   });
 
   app.get('/api/app-version', (_req, res) => {

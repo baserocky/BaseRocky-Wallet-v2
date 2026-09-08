@@ -45,6 +45,10 @@ jobs:
         npx cap add android
         npx cap sync android
 
+    - name: Inject Official BaseRocky Cyber Shiba Logo & Splash
+      run: |
+        bash ./scripts/prepare-android-assets.sh
+
     - name: Accept Android SDK Licenses & Build APK
       run: |
         yes | sdkmanager --licenses || true
@@ -56,7 +60,7 @@ jobs:
       run: |
         mkdir -p dist public
         cp android/app/build/outputs/apk/debug/app-debug.apk dist/baserocky-wallet.apk
-        cp android/app/build/outputs/apk/debug/app-debug.apk dist/BaseRocky-Wallet-v6.3.0.apk
+        cp android/app/build/outputs/apk/debug/app-debug.apk dist/BaseRocky-Wallet-v6.4.0.apk
         cp android/app/build/outputs/apk/debug/app-debug.apk public/baserocky-wallet.apk
         echo "✅ APK copied to dist/ and public/:"
         ls -lh dist/*.apk
@@ -72,19 +76,21 @@ jobs:
       uses: softprops/action-gh-release@v2
       if: startsWith(github.ref, 'refs/heads/main') || startsWith(github.ref, 'refs/tags/')
       with:
-        tag_name: v6.3.0
-        name: "BaseRocky Wallet v6.3.0 (Android APK)"
+        tag_name: v6.4.0
+        name: "BaseRocky Wallet v6.4.0 (Android APK - Official Cyber Shiba)"
         draft: false
         prerelease: false
         make_latest: true
         files: |
-          dist/BaseRocky-Wallet-v6.3.0.apk
+          dist/BaseRocky-Wallet-v6.4.0.apk
           dist/baserocky-wallet.apk
         body: |
-          ## 🚀 BaseRocky Wallet v6.3.0 Official Release
+          ## 🚀 BaseRocky Wallet v6.4.0 Official Release
 
           ### 📱 Direct APK Download for Android:
-          - **File:** `BaseRocky-Wallet-v6.3.0.apk`
+          - **File:** `BaseRocky-Wallet-v6.4.0.apk`
+          - **Icon:** Official Cyber Shiba Mascot (High DPI)
+          - **Splash:** Dark Web3 Theme (#0a0d14)
           - **Package:** `com.baserocky.wallet`
           - **Min Android:** 8.0 (Oreo) or higher
           - **Architecture:** Universal (ARM64, x86_64, armeabi-v7a)

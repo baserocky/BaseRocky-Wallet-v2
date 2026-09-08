@@ -17,24 +17,24 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Setup Node.js 22
+    - name: Setup Node.js 20
       uses: actions/setup-node@v4
       with:
-        node-version: 22
+        node-version: 20
 
-    - name: Setup Java JDK 21
+    - name: Setup Java JDK 17 (Required for Android Gradle 8.2)
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
-        java-version: '21'
+        java-version: '17'
 
     - name: Setup Android SDK
       uses: android-actions/setup-android@v3
 
     - name: Install Dependencies & Capacitor
       run: |
-        npm install
-        npm install @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest --save
+        npm install --legacy-peer-deps
+        npm install @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest --save --legacy-peer-deps
 
     - name: Build Web Application
       run: npm run build
@@ -51,7 +51,7 @@ jobs:
 
     - name: Accept Android SDK Licenses & Build APK
       run: |
-        yes | sdkmanager --licenses || true
+        yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
         cd android
         chmod +x gradlew
         ./gradlew assembleDebug --no-daemon --stacktrace
@@ -81,6 +81,7 @@ jobs:
         draft: false
         prerelease: false
         make_latest: true
+        fail_on_unmatched_files: false
         files: |
           dist/BaseRocky-Wallet-v6.4.0.apk
           dist/baserocky-wallet.apk

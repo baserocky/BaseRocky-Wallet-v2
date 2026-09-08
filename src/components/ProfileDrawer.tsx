@@ -19,7 +19,9 @@ import {
   Check,
   Sparkles,
   ShieldCheck,
-  BellRing
+  BellRing,
+  Download,
+  Smartphone
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
 
@@ -167,6 +169,33 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             </div>
             <span className="text-[#00f0ff] text-[11px] font-semibold">Active</span>
           </div>
+        </div>
+
+        {/* APK & PWA Install Section */}
+        <div className="p-4 bg-gradient-to-r from-[#0d1f2d] via-[#102a3a] to-[#0d1829] border border-cyan-500/30 rounded-3xl flex items-center justify-between gap-3 shadow-lg">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                <span>Aplikasi Android (APK / PWA)</span>
+                <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-mono">v6.3</span>
+              </h4>
+              <p className="text-[11px] text-slate-300">
+                Instal ke layar HP untuk notifikasi push alert & swap cepat
+              </p>
+            </div>
+          </div>
+          <a
+            href="/baserocky-wallet.apk"
+            download="BaseRocky-Wallet.apk"
+            onClick={() => NativeBridge.hapticFeedback('medium')}
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 hover:opacity-90 text-black font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95 shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Unduh APK</span>
+          </a>
         </div>
 
         {/* Card 2: Recently Used (Screenshot 1) */}

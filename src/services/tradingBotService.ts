@@ -997,6 +997,114 @@ export async function executeServerSwap(params: {
   };
 }
 
+export interface ServerBotVaultStatus {
+  address: string;
+  solanaAddress: string;
+  isAutonomous24h: boolean;
+  antiMevEnabled: boolean;
+  maxSnipeUsd: number;
+  currentAllocatedCapitalUsd: number;
+  availableBalanceUsd: number;
+  totalProfitHarvestedUsd: number;
+  totalExecutedSwaps: number;
+  createdAt: number;
+  lastExecutionAt: number;
+}
+
+/**
+ * Mengambil status Hot-Wallet Sub-Vault & Bot Mandiri 24/7 di server
+ */
+export async function fetchServerBotVault(): Promise<{
+  success: boolean;
+  vault: ServerBotVaultStatus;
+  antiMevEnabled: boolean;
+  isAutonomous24h: boolean;
+} | null> {
+  try {
+    const res = await fetch('/api/bot/vault');
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (e) {
+    console.error('Failed to fetch server bot vault:', e);
+  }
+  return null;
+}
+
+/**
+ * Toggle mode otonom 24/7 di server background
+ */
+export async function toggleServerBotAutonomous(state?: boolean): Promise<boolean> {
+  try {
+    const res = await fetch('/api/bot/vault/toggle-auto', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isAutonomous24h: state })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return !!data.isAutonomous24h;
+    }
+  } catch (e) {
+    console.error('Failed to toggle autonomous mode:', e);
+  }
+  return false;
+}
+
+/**
+ * Toggle proteksi Anti-MEV / Flashbots
+ */
+export async function toggleServerBotAntiMev(state?: boolean): Promise<boolean> {
+  try {
+    const res = await fetch('/api/bot/vault/anti-mev', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ antiMevEnabled: state })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return !!data.antiMevEnabled;
+    }
+  } catch (e) {
+    console.error('Failed to toggle anti-mev:', e);
+  }
+  return false;
+}
+
+/**
+ * Mengalokasikan dana modal ke Sub-Vault Bot di server
+ */
+export async function allocateServerBotVault(amountUsd: number): Promise<boolean> {
+  try {
+    const res = await fetch('/api/bot/vault/allocate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amountUsd })
+    });
+    return res.ok;
+  } catch (e) {
+    console.error('Failed to allocate server bot vault:', e);
+    return false;
+  }
+}
+
+/**
+ * Menarik dana dari Sub-Vault Bot kembali ke dompet utama
+ */
+export async function withdrawServerBotVault(amountUsd?: number): Promise<boolean> {
+  try {
+    const res = await fetch('/api/bot/vault/withdraw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amountUsd })
+    });
+    return res.ok;
+  } catch (e) {
+    console.error('Failed to withdraw server bot vault:', e);
+    return false;
+  }
+}
+
 /* =========================================================================
    6. AI ALPHA SIGNAL RADAR & 100X MOONSHOT NOTIFICATION SYSTEM
    ========================================================================= */

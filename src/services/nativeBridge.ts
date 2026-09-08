@@ -209,7 +209,24 @@ export const NativeBridge = {
   },
 
   /**
-   * Dispatch a browser system push/banner notification
+   * Register Service Worker for PWA and Background Push Notifications
+   */
+  registerServiceWorker(): void {
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then((registration) => {
+          console.log('[BaseRocky SW] Registered with scope:', registration.scope);
+        })
+        .catch((err) => {
+          console.warn('[BaseRocky SW] Registration failed:', err);
+        });
+    }
+  },
+
+  /**
+   * Dispatch a browser / Android OS system push notification
+   * Menggunakan ServiceWorkerRegistration agar notifikasi muncul di Notification Tray HP & Layar Kunci
    */
   sendSystemNotification(title: string, body?: string, icon?: string): boolean {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -219,12 +236,46 @@ export const NativeBridge = {
       return false;
     }
 
+    const defaultIcon = icon || '/baserocky.png';
+
+    // Utamakan Service Worker showNotification untuk kompatibilitas Android & latar belakang
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((registration) => {
+          registration.showNotification(title, {
+            body: body || 'BaseRocky Web3 Notification',
+            icon: defaultIcon,
+            badge: defaultIcon,
+            tag: 'baserocky-' + Date.now(),
+            vibrate: [150, 80, 150],
+            data: { url: window.location.origin },
+            actions: [
+              { action: 'open_radar', title: '🔍 Buka Radar' },
+              { action: 'snipe', title: '⚡ Snipe $10' }
+            ]
+          } as any);
+        })
+        .catch(() => {
+          try {
+            new Notification(title, {
+              body: body || 'BaseRocky Web3 Notification',
+              icon: defaultIcon,
+              badge: defaultIcon,
+              silent: true
+            });
+          } catch (e) {
+            console.warn('Fallback notification failed:', e);
+          }
+        });
+      return true;
+    }
+
     try {
       new Notification(title, {
         body: body || 'BaseRocky Web3 Notification',
-        icon: icon || 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png',
-        badge: 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/info/logo.png',
-        silent: false
+        icon: defaultIcon,
+        badge: defaultIcon,
+        silent: true
       });
       return true;
     } catch (e) {

@@ -9,11 +9,16 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-// Register PWA Service Worker for Mobile / Offline Capabilities
-if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
+// Register PWA Service Worker for Mobile, Offline, & Background Push Notifications
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
-      console.log('SW registration skipped:', err);
-    });
+    navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .then((reg) => {
+        console.log('[BaseRocky SW] Service worker active:', reg.scope);
+      })
+      .catch((err) => {
+        console.log('[BaseRocky SW] Registration notice:', err);
+      });
   });
 }

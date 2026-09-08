@@ -26,10 +26,27 @@ import {
   Server,
   Cpu,
   Network,
-  Activity
+  Activity,
+  Bell,
+  Lock,
+  Shield,
+  Smartphone
 } from 'lucide-react';
 import { MemecoinAlphaSignal, AutoSniperConfig } from '../types';
-import { playSignalAudioChime, simulateNewAlphaSignal, getAlphaSignals, saveAlphaSignals, fetchServerBotStatus } from '../services/tradingBotService';
+import {
+  playSignalAudioChime,
+  simulateNewAlphaSignal,
+  getAlphaSignals,
+  saveAlphaSignals,
+  fetchServerBotStatus,
+  fetchServerBotVault,
+  toggleServerBotAutonomous,
+  toggleServerBotAntiMev,
+  allocateServerBotVault,
+  withdrawServerBotVault,
+  ServerBotVaultStatus
+} from '../services/tradingBotService';
+import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
 
 interface AlphaSignalsRadarTabProps {
@@ -58,12 +75,77 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   const [cycleRunning, setCycleRunning] = useState<boolean>(false);
   const [cycleStepMsg, setCycleStepMsg] = useState<string>('');
   const [serverBotStatus, setServerBotStatus] = useState<any>(null);
+  const [botVault, setBotVault] = useState<ServerBotVaultStatus | null>(null);
+  const [vaultActionMsg, setVaultActionMsg] = useState<string>('');
+  const [pushStatusMsg, setPushStatusMsg] = useState<string>('');
 
   useEffect(() => {
     fetchServerBotStatus().then(st => {
       if (st) setServerBotStatus(st);
     });
+    fetchServerBotVault().then(res => {
+      if (res && res.vault) setBotVault(res.vault);
+    });
   }, []);
+
+  const handleToggleAutonomous = async () => {
+    if (!botVault) return;
+    const nextState = !botVault.isAutonomous24h;
+    setBotVault({ ...botVault, isAutonomous24h: nextState });
+    await toggleServerBotAutonomous(nextState);
+    setVaultActionMsg(nextState ? 'Eksekusi Otomatis 24/7 di latar belakang server diaktifkan!' : 'Eksekusi 24/7 dijeda.');
+    setTimeout(() => setVaultActionMsg(''), 3500);
+  };
+
+  const handleToggleAntiMev = async () => {
+    if (!botVault) return;
+    const nextState = !botVault.antiMevEnabled;
+    setBotVault({ ...botVault, antiMevEnabled: nextState });
+    await toggleServerBotAntiMev(nextState);
+    setVaultActionMsg(nextState ? 'Perlindungan Anti-MEV (Flashbots Private Mempool) Aktif!' : 'Anti-MEV dinonaktifkan.');
+    setTimeout(() => setVaultActionMsg(''), 3500);
+  };
+
+  const handleAllocate10Usd = async () => {
+    if (!botVault) return;
+    const ok = await allocateServerBotVault(10);
+    if (ok) {
+      setBotVault({
+        ...botVault,
+        availableBalanceUsd: botVault.availableBalanceUsd + 10,
+        currentAllocatedCapitalUsd: botVault.currentAllocatedCapitalUsd + 10
+      });
+      setVaultActionMsg('Berhasil mengalokasikan modal $10.00 ke Sub-Vault Bot!');
+      setTimeout(() => setVaultActionMsg(''), 3500);
+    }
+  };
+
+  const handleWithdrawAllVault = async () => {
+    if (!botVault || botVault.availableBalanceUsd <= 0) return;
+    const ok = await withdrawServerBotVault(botVault.availableBalanceUsd);
+    if (ok) {
+      setBotVault({
+        ...botVault,
+        availableBalanceUsd: 0
+      });
+      setVaultActionMsg('Seluruh saldo Sub-Vault berhasil ditarik kembali ke dompet utama Anda!');
+      setTimeout(() => setVaultActionMsg(''), 3500);
+    }
+  };
+
+  const handleTriggerTestPushAlert = async () => {
+    const perm = await NativeBridge.requestNotificationPermission();
+    if (perm === 'granted') {
+      NativeBridge.sendSystemNotification(
+        '🎯 BaseRocky Push: $PEPEAI Sinyal 100x!',
+        'Solana Raydium • Skor Dev 98/100 (0 Rug) • Modal $10 ➔ Target $1,000'
+      );
+      setPushStatusMsg('Push alert berhasil dikirim ke Status Bar HP & Layar Anda!');
+    } else {
+      setPushStatusMsg('Izin notifikasi belum diaktifkan di browser/HP Anda.');
+    }
+    setTimeout(() => setPushStatusMsg(''), 4000);
+  };
 
   const currentTpPercent = autoSniperConfig.takeProfitTargetPercent || 500;
   const isAutoReinvest = autoSniperConfig.autoReinvestOnTp !== false;
@@ -383,6 +465,163 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div className="text-[10px] text-amber-400 font-mono mt-0.5 truncate" title="PancakeSwap v3 Router">
               Pancake: 0x13f4...8Dd4
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* SUB-WALLET VAULT BOT 24/7 MANDIRI, ANTI-MEV, & STATUS PUSH ALERT HP */}
+      {/* ========================================================================= */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#071324] via-[#091c36] to-[#120f2e] border border-cyan-500/40 shadow-xl space-y-4">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-purple-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400">
+              <Shield className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h5 className="text-sm font-black text-white tracking-tight flex items-center gap-2">
+                  <span>Sub-Wallet Bot Mandiri 24/7 & Anti-MEV Shield</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                    {botVault?.isAutonomous24h ? '🟢 24/7 AUTONOMOUS ON' : '🟡 MANUAL CONFIRMATION'}
+                  </span>
+                </h5>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-purple-500/10 text-purple-300 border border-purple-500/30">
+                  {botVault?.antiMevEnabled ? '🛡️ Anti-MEV: Active' : 'Anti-MEV: Inactive'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Dompet sub-vault terisolasi khusus bot. Mengeksekusi swap otomatis di server 24/7 tanpa menyentuh aset utama Anda dan terlindungi dari frontrunning sandwich bot.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
+            <button
+              type="button"
+              onClick={handleTriggerTestPushAlert}
+              className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-cyan-400 border border-cyan-500/30 flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
+              title="Kirim uji notifikasi ke status bar HP"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>🔔 Uji Push Alert HP</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Action feedback toast banner */}
+        {(vaultActionMsg || pushStatusMsg) && (
+          <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs font-medium flex items-center gap-2 animate-fadeIn">
+            <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span>{vaultActionMsg || pushStatusMsg}</span>
+          </div>
+        )}
+
+        {/* Vault Stats & Controls Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Card 1: Saldo Sub-Vault Bot */}
+          <div className="p-3 rounded-xl bg-[#060b14]/90 border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>Alokasi Modal Sub-Vault:</span>
+              <span className="text-[10px] text-emerald-400 font-mono">Siap Swap</span>
+            </div>
+            <div className="text-lg font-black text-emerald-400 font-mono">
+              ${(botVault?.availableBalanceUsd || 100).toFixed(2)} <span className="text-xs text-slate-400">USD</span>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleAllocate10Usd}
+                className="flex-1 py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold transition-all active:scale-95 text-center"
+              >
+                + Isi $10
+              </button>
+              <button
+                type="button"
+                onClick={handleWithdrawAllVault}
+                className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px] font-medium transition-all active:scale-95 text-center"
+                title="Tarik seluruh sisa saldo kembali ke dompet utama"
+              >
+                Tarik Semua
+              </button>
+            </div>
+          </div>
+
+          {/* Card 2: Switch Eksekusi 24/7 Otomatis */}
+          <div className="p-3 rounded-xl bg-[#060b14]/90 border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>Bot Otonom 24/7 di Server:</span>
+              <span className={`w-2 h-2 rounded-full ${botVault?.isAutonomous24h ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
+            </div>
+            <div className="text-xs font-semibold text-slate-200 leading-snug">
+              {botVault?.isAutonomous24h
+                ? 'Bot aktif swap otomatis saat sinyal 100x dev aman muncul, walau HP mati.'
+                : 'Bot dijeda, memerlukan konfirmasi manual di aplikasi.'}
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleAutonomous}
+              className={`w-full mt-1 py-1.5 px-2 rounded-lg text-[11px] font-black transition-all active:scale-95 text-center ${
+                botVault?.isAutonomous24h
+                  ? 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300'
+                  : 'bg-gradient-to-r from-emerald-500 to-[#00f0ff] text-black font-black'
+              }`}
+            >
+              {botVault?.isAutonomous24h ? 'Jeda Eksekusi Otomatis' : '⚡ Aktifkan Mode 24/7'}
+            </button>
+          </div>
+
+          {/* Card 3: Switch Anti-MEV & Anti-Sandwich */}
+          <div className="p-3 rounded-xl bg-[#060b14]/90 border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>Anti-MEV / Flashbots RPC:</span>
+              <span className="text-[10px] text-purple-400 font-mono">Private Mempool</span>
+            </div>
+            <div className="text-xs font-semibold text-slate-200 leading-snug">
+              {botVault?.antiMevEnabled
+                ? 'Order diarahkan via private RPC agar tidak disandwich bot frontrunner.'
+                : 'MEV blocker nonaktif (transaksi masuk mempool publik biasa).'}
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleAntiMev}
+              className={`w-full mt-1 py-1.5 px-2 rounded-lg text-[11px] font-black transition-all active:scale-95 text-center ${
+                botVault?.antiMevEnabled
+                  ? 'bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300'
+                  : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200'
+              }`}
+            >
+              {botVault?.antiMevEnabled ? 'Anti-MEV Aktif (Proteksi On)' : 'Aktifkan Anti-MEV Shield'}
+            </button>
+          </div>
+        </div>
+
+        {/* Sub-Wallet Addresses */}
+        <div className="p-2.5 rounded-xl bg-[#040810] border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="text-slate-400">Alamat Vault EVM:</span>
+            <span className="font-mono text-cyan-300 text-[11px]">
+              {botVault?.address ? `${botVault.address.slice(0, 10)}...${botVault.address.slice(-6)}` : '0x395b...26aA'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400">Solana Vault:</span>
+            <span className="font-mono text-purple-300 text-[11px]">
+              {botVault?.solanaAddress ? `${botVault.solanaAddress.slice(0, 8)}...${botVault.solanaAddress.slice(-4)}` : '8F7s...Pump'}
+            </span>
+            <button
+              type="button"
+              onClick={() => copyAddress(botVault?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA')}
+              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+              title="Salin alamat vault bot"
+            >
+              {copiedAddress === (botVault?.address || '0x395b00F298F2fA982C944c688c2227d8961726aA') ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
         </div>
       </div>

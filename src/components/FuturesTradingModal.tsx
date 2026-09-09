@@ -494,10 +494,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   };
 
   // Helper for Coin Icon
-  const renderCoinIcon = (symbol: string, showTetherBadge = false) => {
+  const renderCoinIcon = (symbol: string, showTetherBadge = false, customLogoUrl?: string) => {
+    const resolvedLogo = customLogoUrl || (currentPairMeta?.baseSymbol === symbol ? currentPairMeta?.logoUrl : futuresPairsList.find(p => p.baseSymbol === symbol)?.logoUrl);
     return (
       <div className="relative inline-flex items-center justify-center">
-        <CryptoIcon symbol={symbol} size={24} className="rounded-full shrink-0" />
+        <CryptoIcon symbol={symbol} logoUrl={resolvedLogo} size={24} className="rounded-full shrink-0" />
         {showTetherBadge && (
           <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#26a17b] border border-[#0c0e12] flex items-center justify-center text-[8px] font-bold text-white shadow">
             ₮

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   X,
   PlusCircle,
@@ -9,12 +9,17 @@ import {
   CheckCircle2,
   Info,
   Layers,
-  ArrowRight
+  ArrowRight,
+  Upload,
+  Image as ImageIcon,
+  Trash2,
+  Check
 } from 'lucide-react';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId } from '../types';
 import { addCustomFuturesPair } from '../services/tradingBotService';
 import { useWallet } from '../context/WalletContext';
+import { CryptoIcon } from './CryptoIcon';
 
 interface AddFuturesPairModalProps {
   isOpen: boolean;
@@ -28,6 +33,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   onPairAdded
 }) => {
   const { currentNetworkId, showToast } = useWallet();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [symbol, setSymbol] = useState('');
   const [name, setName] = useState('');
@@ -38,6 +44,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const [fundingRate, setFundingRate] = useState('0.00015');
   const [volume24h, setVolume24h] = useState('$2.4M');
   const [openInterest, setOpenInterest] = useState('450000');
+  const [logoUrl, setLogoUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -46,12 +53,28 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const pairSymbol = cleanBase ? `${cleanBase}/USDT` : 'TOKEN/USDT';
   const network = SUPPORTED_NETWORKS[networkId];
 
-  const handleQuickPreset = (presetSymbol: string, presetName: string, presetPrice: string, net: NetworkId, lev: number) => {
+  const handleQuickPreset = (presetSymbol: string, presetName: string, presetPrice: string, net: NetworkId, lev: number, presetLogo?: string) => {
     setSymbol(presetSymbol);
     setName(presetName);
     setInitialPrice(presetPrice);
     setNetworkId(net);
     setMaxLeverage(lev);
+    if (presetLogo) setLogoUrl(presetLogo);
+  };
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      showToast({ type: 'error', title: 'File Terlalu Besar', message: 'Ukuran file gambar maksimal 3MB.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setLogoUrl(reader.result as string);
+      showToast({ type: 'success', title: 'Logo Terunggah', message: 'Logo token berhasil dimuat!' });
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -80,7 +103,8 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         initialPriceUsd: priceNum,
         pricePrecision: priceNum < 0.001 ? 7 : priceNum < 1 ? 4 : 2,
         volume24hUsd: volume24h.trim() || '$1.5M',
-        openInterestUsd: parseFloat(openInterest) || 250000
+        openInterestUsd: parseFloat(openInterest) || 250000,
+        logoUrl: logoUrl.trim() || undefined
       });
 
       showToast({
@@ -139,29 +163,37 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
               <Sparkles className="w-3.5 h-3.5 text-[#00f0ff]" />
               Preset Populer Cepat (Klik untuk Mengisi)
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-2">
               <button
                 type="button"
-                onClick={() => handleQuickPreset('BONK', 'Bonk Memecoin', '0.0000215', 'solana', 50)}
+                onClick={() => handleQuickPreset('PEPE', 'Pepe Perpetual', '0.0000108', 'ethereum', 50, 'https://assets.coingecko.com/coins/images/29850/standard/pepe-token.png')}
                 className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
               >
-                <div className="text-xs font-bold text-white">BONK/USDT</div>
+                <div className="text-xs font-bold text-white">PEPE</div>
+                <div className="text-[10px] text-neutral-400">50x • Perp</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickPreset('BONK', 'Bonk Memecoin', '0.0000215', 'solana', 50, 'https://assets.coingecko.com/coins/images/28600/standard/bonk.jpg')}
+                className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
+              >
+                <div className="text-xs font-bold text-white">BONK</div>
                 <div className="text-[10px] text-neutral-400">Solana • 50x</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickPreset('WIF', 'dogwifhat', '2.45', 'solana', 50)}
+                onClick={() => handleQuickPreset('WIF', 'dogwifhat', '2.45', 'solana', 50, 'https://assets.coingecko.com/coins/images/33566/standard/dogwifhat.jpg')}
                 className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
               >
-                <div className="text-xs font-bold text-white">WIF/USDT</div>
+                <div className="text-xs font-bold text-white">WIF</div>
                 <div className="text-[10px] text-neutral-400">Solana • 50x</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickPreset('BRETT', 'Brett Meme', '0.084', 'base-mainnet', 50)}
+                onClick={() => handleQuickPreset('BRETT', 'Brett Meme', '0.084', 'base-mainnet', 50, 'https://assets.coingecko.com/coins/images/35480/standard/brett.png')}
                 className="p-2 bg-[#161c26] hover:bg-[#1f2735] border border-neutral-800 rounded-xl text-left transition-all"
               >
-                <div className="text-xs font-bold text-white">BRETT/USDT</div>
+                <div className="text-xs font-bold text-white">BRETT</div>
                 <div className="text-[10px] text-neutral-400">Base • 50x</div>
               </button>
             </div>
@@ -290,6 +322,56 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
             </div>
           </div>
 
+          {/* Logo & Ikon Koin (Upload Gambar / URL) */}
+          <div className="p-3.5 bg-[#121822] border border-neutral-800 rounded-2xl space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-neutral-300 flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
+                <span>Logo & Ikon Koin (Upload Gambar / URL)</span>
+              </label>
+              <span className="text-[10px] text-neutral-400">Opsional</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  placeholder="Paste URL gambar (https://...) atau klik Upload"
+                  value={logoUrl}
+                  onChange={e => setLogoUrl(e.target.value)}
+                  className="w-full pl-3 pr-8 py-2 bg-[#141922] border border-neutral-800 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                />
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLogoUrl('')}
+                    className="absolute right-2 top-2 text-neutral-400 hover:text-[#fa3481]"
+                    title="Hapus Logo"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="file"
+                ref={fileInputRef}
+                accept="image/*"
+                className="hidden"
+                onChange={handleLogoUpload}
+              />
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-2 bg-[#1b2330] hover:bg-[#242e3f] border border-neutral-700 hover:border-[#00f0ff]/50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#00f0ff]" />
+                <span>Pilih File</span>
+              </button>
+            </div>
+          </div>
+
           {/* Pair Preview Card */}
           <div className="p-3.5 bg-gradient-to-r from-[#121822] to-[#18202d] border border-neutral-800/80 rounded-2xl">
             <div className="text-[11px] font-semibold text-neutral-400 mb-2 flex items-center gap-1.5">
@@ -298,8 +380,8 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
             </div>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/20 flex items-center justify-center font-extrabold text-[#00f0ff] text-sm">
-                  {cleanBase ? cleanBase.slice(0, 3) : 'TOK'}
+                <div className="w-10 h-10 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/20 flex items-center justify-center overflow-hidden shrink-0">
+                  <CryptoIcon symbol={cleanBase || 'TOK'} logoUrl={logoUrl} size={36} />
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5">
@@ -307,6 +389,11 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
                     <span className="px-1.5 py-0.2 text-[9px] font-bold bg-[#00f0ff]/15 text-[#00f0ff] rounded border border-[#00f0ff]/20">
                       Perp {maxLeverage}x
                     </span>
+                    {logoUrl && (
+                      <span className="px-1.5 py-0.2 text-[9px] font-bold bg-emerald-500/20 text-emerald-400 rounded border border-emerald-500/30 flex items-center gap-0.5">
+                        <Check className="w-2.5 h-2.5" /> Logo
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-neutral-400">{name || `${cleanBase || 'Token'} Perpetual`}</div>
                 </div>

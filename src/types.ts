@@ -270,6 +270,7 @@ export interface FuturesMarketPair {
   contractAddress?: string;
   isCustom?: boolean;
   createdAt?: number;
+  logoUrl?: string;
 }
 
 export interface CustomFuturesPairInput {
@@ -281,9 +282,10 @@ export interface CustomFuturesPairInput {
   maxLeverage: number;
   fundingRate: number;
   initialPriceUsd: number;
-  pricePrecision: number;
+  pricePrecision?: number;
   volume24hUsd?: string;
   openInterestUsd?: number;
+  logoUrl?: string;
 }
 
 export interface ChartBotConfig {

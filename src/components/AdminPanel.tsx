@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
@@ -242,6 +242,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [botDevFeeSavedSuccess, setBotDevFeeSavedSuccess] = useState<boolean>(false);
 
   // Listing Pairs State
+  const listingFileInputRef = useRef<HTMLInputElement>(null);
   const [listedPairs, setListedPairs] = useState<FuturesMarketPair[]>(() => getAllFuturesPairs());
   const [isListingFormOpen, setIsListingFormOpen] = useState<boolean>(false);
   const [listingForm, setListingForm] = useState<CustomFuturesPairInput>({
@@ -254,7 +255,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     maxLeverage: 50,
     volume24hUsd: '$850K',
     openInterestUsd: 250000,
-    fundingRate: 0.00015
+    fundingRate: 0.00015,
+    logoUrl: ''
   });
 
   // Chart Bots State
@@ -316,6 +318,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setTimeout(() => setBotDevFeeSavedSuccess(false), 3000);
   };
 
+  const POPULAR_COIN_LOGOS = [
+    { symbol: 'PEPE', name: 'Pepe', logoUrl: 'https://assets.coingecko.com/coins/images/29850/standard/pepe-token.png' },
+    { symbol: 'BONK', name: 'Bonk', logoUrl: 'https://assets.coingecko.com/coins/images/28600/standard/bonk.jpg' },
+    { symbol: 'WIF', name: 'dogwifhat', logoUrl: 'https://assets.coingecko.com/coins/images/33566/standard/dogwifhat.jpg' },
+    { symbol: 'FLOKI', name: 'Floki', logoUrl: 'https://assets.coingecko.com/coins/images/16746/standard/PNG_image.png' },
+    { symbol: 'BRETT', name: 'Brett', logoUrl: 'https://assets.coingecko.com/coins/images/35480/standard/brett.png' },
+    { symbol: 'DOGE', name: 'Dogecoin', logoUrl: 'https://assets.coingecko.com/coins/images/5/standard/dogecoin.png' },
+    { symbol: 'SHIB', name: 'Shiba Inu', logoUrl: 'https://assets.coingecko.com/coins/images/11939/standard/shiba.png' },
+  ];
+
+  const handleListingLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      showToast?.('Ukuran file logo maksimal 3MB', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      setListingForm(prev => ({ ...prev, logoUrl: result }));
+      showToast?.('Logo koin berhasil diunggah!', 'success');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleAddPairSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!listingForm.baseSymbol.trim()) {
@@ -329,11 +357,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       ...listingForm,
       symbol: cleanSymbol,
       baseSymbol: cleanBase,
-      name: listingForm.name.trim() || `${cleanBase} Perpetual`
+      name: listingForm.name.trim() || `${cleanBase} Perpetual`,
+      logoUrl: listingForm.logoUrl?.trim() || undefined
     });
 
     setListedPairs(getAllFuturesPairs());
     setIsListingFormOpen(false);
+    setListingForm({
+      symbol: '',
+      baseSymbol: '',
+      name: '',
+      initialPriceUsd: 0.005,
+      networkId: 'solana',
+      contractAddress: '',
+      maxLeverage: 50,
+      volume24hUsd: '$850K',
+      openInterestUsd: 250000,
+      fundingRate: 0.00015,
+      logoUrl: ''
+    });
     confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
     showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif untuk seluruh pengguna.`, 'success');
   };
@@ -2785,6 +2827,111 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </div>
                     </div>
 
+                    {/* Logo & Ikon Koin (Upload Gambar / URL) */}
+                    <div className="p-3 bg-[#111722] border border-[#1f2a3a] rounded-xl space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                          <ImageIcon className="w-3.5 h-3.5 text-[#00f0ff]" />
+                          <span>Logo & Ikon Koin (Upload Gambar / URL)</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400">
+                          Tampil di market futures, orderbook, dan chart
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                        {/* Preview Box */}
+                        <div className="sm:col-span-4 flex items-center gap-3 p-2.5 bg-[#0a0e14] border border-[#1d2737] rounded-xl">
+                          <CryptoIcon
+                            symbol={listingForm.baseSymbol || 'COIN'}
+                            logoUrl={listingForm.logoUrl}
+                            size={40}
+                            className="rounded-full shrink-0 shadow-md"
+                          />
+                          <div className="overflow-hidden min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {listingForm.baseSymbol ? `${listingForm.baseSymbol}/USDT` : 'TOKEN/USDT'}
+                            </div>
+                            <div className="text-[10px]">
+                              {listingForm.logoUrl ? (
+                                <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                                  <Check className="w-3 h-3" /> Logo Kustom
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Ikon Algoritmik</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Input URL & Upload File */}
+                        <div className="sm:col-span-8 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <div className="relative flex-1">
+                              <input
+                                type="text"
+                                value={listingForm.logoUrl || ''}
+                                onChange={e => setListingForm({ ...listingForm, logoUrl: e.target.value })}
+                                placeholder="Paste URL gambar (https://...) atau klik Pilih File"
+                                className="w-full bg-[#161d29] border border-[#243042] rounded-lg py-2 pl-3 pr-8 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                              />
+                              {listingForm.logoUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setListingForm({ ...listingForm, logoUrl: '' })}
+                                  className="absolute right-2 top-2 text-slate-400 hover:text-[#fa3481]"
+                                  title="Hapus Logo"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+
+                            <input
+                              type="file"
+                              ref={listingFileInputRef}
+                              accept="image/*"
+                              className="hidden"
+                              onChange={handleListingLogoFileUpload}
+                            />
+
+                            <button
+                              type="button"
+                              onClick={() => listingFileInputRef.current?.click()}
+                              className="px-3 py-2 bg-[#1c2432] hover:bg-[#253043] border border-[#2f3e55] hover:border-[#00f0ff]/50 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+                            >
+                              <Upload className="w-3.5 h-3.5 text-[#00f0ff]" />
+                              <span>Pilih File</span>
+                            </button>
+                          </div>
+
+                          {/* Preset Logo Cepat */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] text-slate-400 font-medium">Preset Cepat:</span>
+                            {POPULAR_COIN_LOGOS.map(pop => (
+                              <button
+                                key={pop.symbol}
+                                type="button"
+                                onClick={() => {
+                                  setListingForm(prev => ({
+                                    ...prev,
+                                    baseSymbol: prev.baseSymbol || pop.symbol,
+                                    name: prev.name || `${pop.name} Perpetual`,
+                                    logoUrl: pop.logoUrl
+                                  }));
+                                  showToast?.(`Logo preset ${pop.symbol} dipilih!`, 'info');
+                                }}
+                                className="px-2 py-0.5 bg-[#161d28] hover:bg-[#202b3c] border border-neutral-700/60 rounded-md text-[10px] font-mono text-slate-300 hover:text-white flex items-center gap-1 transition-all"
+                              >
+                                <img src={pop.logoUrl} alt={pop.symbol} className="w-3 h-3 rounded-full object-cover" />
+                                <span>{pop.symbol}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="flex justify-end gap-2 pt-2">
                       <button
                         type="button"
@@ -2814,9 +2961,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className="p-3 bg-[#0d121a] border border-[#212c3d] hover:border-neutral-700 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono"
                     >
                       <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-neutral-800 flex items-center justify-center font-bold text-white text-[11px]">
-                          {pair.baseSymbol.slice(0, 3)}
-                        </div>
+                        <CryptoIcon
+                          symbol={pair.baseSymbol}
+                          logoUrl={pair.logoUrl}
+                          size={28}
+                          className="rounded-full shrink-0 shadow-sm"
+                        />
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="text-white font-extrabold">{pair.symbol}</span>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 
 interface CryptoIconProps {
@@ -20,6 +20,10 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
 }) => {
   const [imageError, setImageError] = useState<boolean>(false);
   const sym = (symbol || '').toUpperCase().trim();
+
+  useEffect(() => {
+    setImageError(false);
+  }, [logoUrl]);
   
   // Resolve size safely for numbers, named size aliases, or explicit CSS units
   let dimension = '40px';

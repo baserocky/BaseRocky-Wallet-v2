@@ -102,7 +102,8 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
     networkId: input.networkId,
     contractAddress: input.contractAddress,
     isCustom: true,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    logoUrl: input.logoUrl?.trim() || undefined
   };
 
   const current = getCustomFuturesPairs().filter(p => p.symbol !== cleanSymbol);

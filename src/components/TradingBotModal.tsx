@@ -34,7 +34,6 @@ import {
 } from 'lucide-react';
 import {
   MemecoinBotConfig,
-  ChartBotConfig,
   BotTradeLog,
   BotDevFeeConfig,
   OnChainMemecoinToken,
@@ -46,10 +45,6 @@ import {
   saveMemecoinBot,
   deleteMemecoinBot,
   toggleMemecoinBot,
-  getChartBots,
-  saveChartBot,
-  deleteChartBot,
-  toggleChartBot,
   getBotTradeLogs,
   clearBotTradeLogs,
   getAllFuturesPairs,
@@ -79,7 +74,7 @@ interface TradingBotModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenListingModal?: () => void;
-  initialTab?: 'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot' | 'listing';
+  initialTab?: 'signals' | 'onchain_sniper' | 'memecoin' | 'listing';
   isDeveloper?: boolean;
 }
 
@@ -94,10 +89,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
   const isDev = isDeveloper || isAuthorizedDeveloperWallet(activeAccount?.address);
 
-  const [activeTab, setActiveTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>(
-    isDev && initialTab === 'chart_bot'
-      ? 'chart_bot'
-      : initialTab === 'memecoin'
+  const [activeTab, setActiveTab] = useState<'signals' | 'onchain_sniper' | 'memecoin'>(
+    initialTab === 'memecoin'
       ? 'memecoin'
       : initialTab === 'onchain_sniper'
       ? 'onchain_sniper'
@@ -119,13 +112,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
   // Data states
   const [memecoinBots, setMemecoinBots] = useState<MemecoinBotConfig[]>(() => getMemecoinBots());
-  const [chartBots, setChartBots] = useState<ChartBotConfig[]>(() => getChartBots());
   const [tradeLogs, setTradeLogs] = useState<BotTradeLog[]>(() => getBotTradeLogs());
   const [availablePairs, setAvailablePairs] = useState(() => getAllFuturesPairs());
 
   // Form toggles
   const [showAddMemeForm, setShowAddMemeForm] = useState(false);
-  const [showAddChartForm, setShowAddChartForm] = useState(false);
 
   // New Memecoin Bot Form State
   const [newBotName, setNewBotName] = useState('');
@@ -137,21 +128,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const [newBotSl, setNewBotSl] = useState('15');
   const [newBotTrailing, setNewBotTrailing] = useState(true);
 
-  // New Chart Bot Form State
-  const [newChartBotName, setNewChartBotName] = useState('');
-  const [newChartSymbol, setNewChartSymbol] = useState('BROCK');
-  const [newChartMode, setNewChartMode] = useState<'bullish_pump' | 'organic_mm' | 'high_volatility' | 'consolidation'>('bullish_pump');
-  const [newChartSpeed, setNewChartSpeed] = useState<'slow' | 'medium' | 'fast'>('medium');
-  const [newChartVol, setNewChartVol] = useState('2.0');
-  const [newChartVolumeUsd, setNewChartVolumeUsd] = useState('3500');
-
   // Real-time event listeners
   useEffect(() => {
     const handleBotsUpdated = () => {
       setMemecoinBots(getMemecoinBots());
-    };
-    const handleChartBotsUpdated = () => {
-      setChartBots(getChartBots());
     };
     const handleLogAdded = () => {
       setTradeLogs(getBotTradeLogs());
@@ -178,7 +158,6 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     };
 
     window.addEventListener('memecoin-bots-updated', handleBotsUpdated);
-    window.addEventListener('chart-bots-updated', handleChartBotsUpdated);
     window.addEventListener('bot-log-added', handleLogAdded);
     window.addEventListener('futures-pairs-updated', handlePairsUpdated);
     window.addEventListener('bot-dev-fee-updated', handleDevFeeUpdated);
@@ -191,7 +170,6 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     const interval = setInterval(() => {
       setTradeLogs(getBotTradeLogs());
       setMemecoinBots(getMemecoinBots());
-      setChartBots(getChartBots());
       setDevFeeConfig(getBotDevFeeConfig());
       setOnchainTokens(getOnChainTokens());
       setAutoSniperConfig(getAutoSniperConfig());
@@ -200,7 +178,6 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
     return () => {
       window.removeEventListener('memecoin-bots-updated', handleBotsUpdated);
-      window.removeEventListener('chart-bots-updated', handleChartBotsUpdated);
       window.removeEventListener('bot-log-added', handleLogAdded);
       window.removeEventListener('futures-pairs-updated', handlePairsUpdated);
       window.removeEventListener('bot-dev-fee-updated', handleDevFeeUpdated);
@@ -429,26 +406,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     });
   };
 
-  const handleToggleChartBot = (botId: string) => {
-    const isNowRunning = toggleChartBot(botId);
-    setChartBots(getChartBots());
-    showToast({
-      type: 'info',
-      title: isNowRunning ? 'Bot Chart Berjalan' : 'Bot Chart Dijeda',
-      message: isNowRunning ? 'Mesin market maker sedang aktif memompa volume & pergerakan candle.' : 'Market maker dijeda.'
-    });
-  };
-
   const handleDeleteMemeBot = (botId: string) => {
     deleteMemecoinBot(botId);
     setMemecoinBots(getMemecoinBots());
     showToast({ type: 'info', title: 'Bot Dihapus', message: 'Konfigurasi bot telah dihapus.' });
-  };
-
-  const handleDeleteChartBot = (botId: string) => {
-    deleteChartBot(botId);
-    setChartBots(getChartBots());
-    showToast({ type: 'info', title: 'Bot Chart Dihapus', message: 'Konfigurasi chart bot telah dihapus.' });
   };
 
   // Submit New Memecoin Bot
@@ -488,39 +449,6 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     });
   };
 
-  // Submit New Chart Bot
-  const handleCreateChartBot = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanSym = newChartSymbol.toUpperCase().trim();
-    if (!cleanSym) return;
-
-    const newBot: ChartBotConfig = {
-      id: 'chart-bot-' + Date.now(),
-      name: newChartBotName.trim() || `${cleanSym} Market Maker Engine`,
-      symbol: cleanSym,
-      pairSymbol: `${cleanSym}/USDT`,
-      networkId: currentNetworkId || 'base-mainnet',
-      mode: newChartMode,
-      intensity: newChartSpeed,
-      volatilityPercent: parseFloat(newChartVol) || 2.0,
-      volumePerTickUsd: parseFloat(newChartVolumeUsd) || 3500,
-      isRunning: true,
-      totalTicks: 0,
-      totalVolumeSimulatedUsd: 0
-    };
-
-    saveChartBot(newBot);
-    setChartBots(getChartBots());
-    setShowAddChartForm(false);
-    setNewChartBotName('');
-
-    showToast({
-      type: 'success',
-      title: 'Bot Chart Aktif!',
-      message: `Mesin Market Maker untuk ${cleanSym}/USDT (${newBot.mode}) kini aktif menghasilkan pergerakan harga dan volume real-time.`
-    });
-  };
-
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-4 animate-in fade-in duration-200">
       <div className="relative w-full max-w-4xl bg-[#0b0e14] border border-neutral-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[92vh] max-h-[880px]">
@@ -534,7 +462,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-extrabold text-white tracking-tight">
-                  Bot Trading & Market Maker Console
+                  Bot Trading & Auto-Sniper Console
                 </h3>
                 <span className="px-2 py-0.5 text-[10px] font-extrabold bg-emerald-500/15 text-emerald-400 rounded-full border border-emerald-500/20 flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -542,7 +470,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-neutral-400">
-                Eksekusi otomatis bot memecoin multi-chain dan algoritma market maker chart
+                Eksekusi otomatis bot memecoin multi-chain dan sinyal alpha radar on-chain 24/7
               </p>
             </div>
           </div>
@@ -571,7 +499,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
           </div>
         </div>
 
-        {/* Tab Switcher (Chart Bot tab strictly reserved for authorized developers) */}
+        {/* Tab Switcher */}
         <div className="px-5 py-2.5 bg-[#0e121a] border-b border-neutral-800/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -621,24 +549,6 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 {memecoinBots.length}
               </span>
             </button>
-
-            {isDev && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('chart_bot')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  activeTab === 'chart_bot'
-                    ? 'bg-gradient-to-r from-[#7000ff] to-[#00f0ff] text-white shadow-lg shadow-[#7000ff]/20'
-                    : 'bg-[#151a24] text-neutral-400 hover:text-white hover:bg-[#1c2331]'
-                }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5" />
-                <span>Bot Chart & Market Maker (Dev)</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'chart_bot' ? 'bg-white/20 text-white' : 'bg-neutral-800 text-neutral-300'}`}>
-                  {chartBots.length}
-                </span>
-              </button>
-            )}
           </div>
 
           <div className="text-[11px] text-neutral-400 hidden md:flex items-center gap-2">
@@ -1525,246 +1435,6 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   })
                 )}
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* ========================================================================= */}
-        {/* TAB 2: BOT CHART & MARKET MAKER                                           */}
-        {/* ========================================================================= */}
-        {activeTab === 'chart_bot' && (
-          <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-5">
-            
-            {/* Header Description */}
-            <div className="p-4 bg-gradient-to-r from-[#171324] to-[#141b27] border border-[#7000ff]/30 rounded-2xl flex items-start gap-3">
-              <div className="p-2 bg-[#7000ff]/20 text-[#7000ff] rounded-xl shrink-0 mt-0.5">
-                <TrendingUp className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h4 className="text-sm font-bold text-white">Mesin Market Maker & Generator Chart Real-Time</h4>
-                <p className="text-xs text-neutral-400 leading-relaxed">
-                  Bot chart otomatis menggerakkan harga tick-by-tick, menghasilkan pergerakan candlestick hijau/merah realistis,
-                  dan memompa volume 24 jam untuk koin kustom Anda atau pasangan futures apa pun.
-                </p>
-              </div>
-            </div>
-
-            {/* Action Bar */}
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-extrabold text-white flex items-center gap-2">
-                <span>Daftar Market Maker Aktif</span>
-                <span className="text-xs font-normal text-neutral-400">
-                  (Mengendalikan harga di PriceChart & Orderbook)
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowAddChartForm(!showAddChartForm)}
-                className="px-3 py-1.5 bg-[#1a2332] hover:bg-[#233044] text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{showAddChartForm ? 'Tutup Form' : '+ Tambah Bot Chart'}</span>
-              </button>
-            </div>
-
-            {/* Create Chart Bot Accordion Form */}
-            {showAddChartForm && (
-              <form onSubmit={handleCreateChartBot} className="p-4 bg-[#121722] border border-[#7000ff]/30 rounded-2xl space-y-4 animate-in fade-in">
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#7000ff]" />
-                  <span>Konfigurasi Bot Chart / Market Maker Baru</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Nama Bot</label>
-                    <input
-                      type="text"
-                      placeholder="misal: BROCK Bullish Pump Engine"
-                      value={newChartBotName}
-                      onChange={e => setNewChartBotName(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#7000ff]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Pasangan Koin (Target)</label>
-                    <select
-                      value={newChartSymbol}
-                      onChange={e => setNewChartSymbol(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white focus:outline-none focus:border-[#7000ff]"
-                    >
-                      {availablePairs.map(p => (
-                        <option key={p.symbol} value={p.baseSymbol} className="bg-[#161c27] text-white">
-                          {p.symbol} ({p.name})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Mode Pergerakan</label>
-                    <select
-                      value={newChartMode}
-                      onChange={e => setNewChartMode(e.target.value as any)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white focus:outline-none focus:border-[#7000ff]"
-                    >
-                      <option value="bullish_pump">🟢 Bullish Pump (Green Candle Maker)</option>
-                      <option value="organic_mm">🌊 Organic Market Maker (Dua Arah)</option>
-                      <option value="high_volatility">⚡ High Volatility (Whale Waves)</option>
-                      <option value="consolidation">📊 Consolidation (Sideways)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Kecepatan Tick</label>
-                    <select
-                      value={newChartSpeed}
-                      onChange={e => setNewChartSpeed(e.target.value as any)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white focus:outline-none focus:border-[#7000ff]"
-                    >
-                      <option value="fast">Cepat (1 Detik)</option>
-                      <option value="medium">Sedang (2 Detik)</option>
-                      <option value="slow">Halus (5 Detik)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Volatilitas Per Tick (%)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={newChartVol}
-                      onChange={e => setNewChartVol(e.target.value)}
-                      min="0.2"
-                      max="10"
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#7000ff]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Injeksi Volume per Tick ($)</label>
-                    <input
-                      type="number"
-                      step="500"
-                      value={newChartVolumeUsd}
-                      onChange={e => setNewChartVolumeUsd(e.target.value)}
-                      min="500"
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#7000ff]"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-gradient-to-r from-[#7000ff] to-[#00f0ff] text-white font-extrabold text-xs rounded-xl shadow-md hover:opacity-90 transition-all cursor-pointer"
-                  >
-                    Mulai Market Maker
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Chart Bots Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {chartBots.map(bot => {
-                return (
-                  <div
-                    key={bot.id}
-                    className={`p-4 rounded-2xl border transition-all ${
-                      bot.isRunning
-                        ? 'bg-[#121622] border-[#7000ff]/40 shadow-md shadow-[#7000ff]/5'
-                        : 'bg-[#0f131a] border-neutral-800 opacity-75'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between mb-3">
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-extrabold text-white text-sm">{bot.pairSymbol}</span>
-                          <span
-                            className={`px-1.5 py-0.2 text-[9px] font-bold rounded ${
-                              bot.mode === 'bullish_pump'
-                                ? 'bg-emerald-500/20 text-emerald-400'
-                                : bot.mode === 'high_volatility'
-                                ? 'bg-[#fa3481]/20 text-[#fa3481]'
-                                : 'bg-[#00e5ff]/20 text-[#00e5ff]'
-                            }`}
-                          >
-                            {bot.mode.replace('_', ' ').toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-neutral-400 font-medium truncate max-w-[170px]">
-                          {bot.name}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleChartBot(bot.id)}
-                          className={`p-1.5 rounded-lg font-bold text-xs transition-all ${
-                            bot.isRunning
-                              ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
-                              : 'bg-neutral-800 text-neutral-400 hover:text-white'
-                          }`}
-                          title={bot.isRunning ? 'Jeda Bot Chart' : 'Jalankan Bot Chart'}
-                        >
-                          {bot.isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteChartBot(bot.id)}
-                          className="p-1.5 text-neutral-500 hover:text-[#fa3481] rounded-lg hover:bg-neutral-800 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Bot Parameters */}
-                    <div className="grid grid-cols-2 gap-2 text-xs font-mono py-2 border-y border-neutral-800/80 mb-3">
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Total Tick Engine</span>
-                        <span className="text-white font-bold">{bot.totalTicks} Ticks</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Volatilitas / Tick</span>
-                        <span className="text-[#00f0ff] font-bold">±{bot.volatilityPercent}%</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Volume Market Maker 24H</span>
-                        <span className="text-emerald-400 font-bold">
-                          ${((bot.totalVolumeSimulatedUsd || 0) / 1000).toFixed(1)}k
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Kecepatan Eksekusi</span>
-                        <span className="text-neutral-300 font-bold capitalize">{bot.intensity}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] font-mono">
-                      <span className="text-neutral-400 flex items-center gap-1.5">
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            bot.isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-600'
-                          }`}
-                        />
-                        {bot.isRunning ? 'Sedang Memompa Chart...' : 'Dijeda'}
-                      </span>
-                      {bot.targetPriceUsd && (
-                        <span className="text-[10px] text-neutral-500">
-                          Target: ${bot.targetPriceUsd}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </div>
         )}

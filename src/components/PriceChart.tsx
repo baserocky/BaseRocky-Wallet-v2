@@ -57,7 +57,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   
   // Initialize with immediate deterministic candles so chart is NEVER blank on Android APK
   const [candles, setCandles] = useState<ChartCandle[]>(() => 
-    generateDeterministicPriceSeries(symbol || 'BTC', currentPrice || 100, change24h || 0, activeTimeframe)
+    generateDeterministicPriceSeries(symbol || 'TOKEN', (currentPrice && currentPrice > 0) ? currentPrice : 1, change24h || 0, activeTimeframe)
   );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   
@@ -68,13 +68,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Load candles when symbol, timeframe, or price changes
   useEffect(() => {
     let isMounted = true;
+    const safePrice = (currentPrice && currentPrice > 0) ? currentPrice : 1;
     // Set fallback immediately
-    const fallback = generateDeterministicPriceSeries(symbol || 'BTC', currentPrice || 100, change24h || 0, activeTimeframe);
+    const fallback = generateDeterministicPriceSeries(symbol || 'TOKEN', safePrice, change24h || 0, activeTimeframe);
     if (!candles.length) {
       setCandles(fallback);
     }
     
-    fetchTokenKlineData(symbol, currentPrice, change24h, activeTimeframe).then(data => {
+    fetchTokenKlineData(symbol, safePrice, change24h, activeTimeframe).then(data => {
       if (isMounted && data && data.length > 0) {
         setCandles(data);
         setIsLoading(false);
@@ -170,8 +171,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     if (!val || val <= 0) return '$0.00';
     if (val >= 1000) return '$' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     if (val >= 1) return '$' + val.toFixed(2);
-    if (val >= 0.001) return '$' + val.toFixed(4);
-    return '$' + val.toFixed(6);
+    if (val >= 0.01) return '$' + val.toFixed(4);
+    if (val >= 0.0001) return '$' + val.toFixed(6);
+    return '$' + val.toFixed(8);
   };
 
   // SVG dimensions

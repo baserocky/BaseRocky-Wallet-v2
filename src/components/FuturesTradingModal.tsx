@@ -41,6 +41,7 @@ import { useWallet } from '../context/WalletContext';
 import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
 import { ChartTimeframe } from '../services/chartData';
 import { PriceChart } from './PriceChart';
+import { CryptoIcon } from './CryptoIcon';
 import { getAllFuturesPairs } from '../services/tradingBotService';
 import { AddFuturesPairModal } from './AddFuturesPairModal';
 import { TradingBotModal } from './TradingBotModal';
@@ -176,7 +177,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [isStatsExpanded, setIsStatsExpanded] = useState<boolean>(false);
   const [isAddPairModalOpen, setIsAddPairModalOpen] = useState<boolean>(false);
   const [isBotModalOpen, setIsBotModalOpen] = useState<boolean>(false);
-  const [botModalTab, setBotModalTab] = useState<'memecoin' | 'chart_bot'>('chart_bot');
+  const [botModalTab, setBotModalTab] = useState<'signals' | 'onchain_sniper' | 'memecoin'>('signals');
 
   // Listen to custom pairs additions/removals
   useEffect(() => {
@@ -496,32 +497,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const renderCoinIcon = (symbol: string, showTetherBadge = false) => {
     return (
       <div className="relative inline-flex items-center justify-center">
-        {symbol === 'BTC' && (
-          <div className="w-6 h-6 rounded-full bg-[#f7931a] flex items-center justify-center font-bold text-white text-xs shadow-sm">
-            ₿
-          </div>
-        )}
-        {symbol === 'ETH' && (
-          <div className="w-6 h-6 rounded-full bg-[#627eea] flex items-center justify-center font-bold text-white text-xs shadow-sm">
-            Ξ
-          </div>
-        )}
-        {symbol === 'BROCK' && (
-          <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-black text-black text-[10px] shadow-sm">
-            BR
-          </div>
-        )}
-        {symbol === 'SOL' && (
-          <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#9945FF] to-[#14F195] flex items-center justify-center font-black text-black text-[10px] shadow-sm">
-            S
-          </div>
-        )}
-        {!['BTC', 'ETH', 'BROCK', 'SOL'].includes(symbol) && (
-          <div className="w-6 h-6 rounded-full bg-neutral-800 border border-neutral-700 flex items-center justify-center font-bold text-white text-xs">
-            {symbol.slice(0, 1)}
-          </div>
-        )}
-
+        <CryptoIcon symbol={symbol} size={24} className="rounded-full shrink-0" />
         {showTetherBadge && (
           <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#26a17b] border border-[#0c0e12] flex items-center justify-center text-[8px] font-bold text-white shadow">
             ₮
@@ -1273,22 +1249,30 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   </span>
                 </div>
 
-                {/* 3-Column Metrics: Mark | 24h vol (USDT) | 24h vol (BTC) */}
+                {/* 3-Column Metrics: Mark | 24h vol (USDT) | 24h vol (Base Token) */}
                 <div className="grid grid-cols-3 gap-2 pt-3 pb-1 border-b border-neutral-900 text-[11px] font-mono">
                   <div>
                     <span className="text-neutral-500 block text-[10px]">Mark</span>
                     <span className="text-neutral-200 font-semibold">
-                      ${currentPrice >= 1 ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : currentPrice.toFixed(4)}
+                      ${currentPrice >= 1 ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : currentPrice < 0.001 ? currentPrice.toFixed(6) : currentPrice.toFixed(4)}
                     </span>
                   </div>
                   <div>
                     <span className="text-neutral-500 block text-[10px]">24h vol (USDT)</span>
-                    <span className="text-neutral-200 font-semibold">$2.64B</span>
+                    <span className="text-neutral-200 font-semibold">{currentPairMeta.volume24hUsd || (currentPrice >= 1 ? '$2.64B' : '$1.84M')}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-neutral-500 block text-[10px]">24h vol ({currentPairMeta.baseSymbol})</span>
-                      <span className="text-neutral-200 font-semibold">33.65K</span>
+                      <span className="text-neutral-200 font-semibold">
+                        {currentPrice > 0
+                          ? currentPrice < 0.001
+                            ? `${(1840000 / currentPrice / 1e6).toFixed(1)}M`
+                            : currentPrice < 1
+                            ? `${(1840000 / currentPrice / 1e3).toFixed(1)}K`
+                            : '33.65K'
+                          : '33.65K'}
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -1304,11 +1288,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   <div className="grid grid-cols-3 gap-2 pt-2 text-[10px] font-mono text-neutral-400 animate-fade-in">
                     <div>
                       <span className="text-neutral-500 block">24h High</span>
-                      <span className="text-emerald-400 font-semibold">${(currentPrice * 1.025).toFixed(1)}</span>
+                      <span className="text-emerald-400 font-semibold">
+                        ${currentPrice >= 1 ? (currentPrice * 1.025).toFixed(2) : currentPrice < 0.001 ? (currentPrice * 1.025).toFixed(6) : (currentPrice * 1.025).toFixed(4)}
+                      </span>
                     </div>
                     <div>
                       <span className="text-neutral-500 block">24h Low</span>
-                      <span className="text-rose-400 font-semibold">${(currentPrice * 0.975).toFixed(1)}</span>
+                      <span className="text-rose-400 font-semibold">
+                        ${currentPrice >= 1 ? (currentPrice * 0.975).toFixed(2) : currentPrice < 0.001 ? (currentPrice * 0.975).toFixed(6) : (currentPrice * 0.975).toFixed(4)}
+                      </span>
                     </div>
                     <div>
                       <span className="text-neutral-500 block">Funding Rate</span>

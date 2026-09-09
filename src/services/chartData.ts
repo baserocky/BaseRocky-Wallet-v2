@@ -349,8 +349,7 @@ export async function fetchTokenKlineData(
     AVAX: 'AVAXUSDT',
     LINK: 'LINKUSDT',
     XAUT: 'PAXGUSDT',
-    XRP: 'XRPUSDT',
-    BROCK: 'BTCUSDT' // Map custom token to high-liquidity ticker base
+    XRP: 'XRPUSDT'
   };
 
   const binanceSymbol = binanceMap[cleanSym];

@@ -495,6 +495,7 @@ const WalletAppContent: React.FC = () => {
 
       {/* Real-Time 100x Alpha Signal Interactive Floating Alert Banner */}
       <AlphaSignalAlert
+        disabled={showTradingBotModal}
         onOpenSignalRadar={() => {
           setBotInitialTab('signals');
           setShowTradingBotModal(true);

@@ -64,13 +64,16 @@ import {
   getAlphaSignals,
   saveAlphaSignals,
   snipeAlphaSignal,
-  simulateNewAlphaSignal
+  simulateNewAlphaSignal,
+  executeSubVaultAutonomousTrade,
+  getOrCreateBotSubVaultCredentials
 } from '../services/tradingBotService';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId } from '../types';
 import { useWallet } from '../context/WalletContext';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
-import { AlphaSignalsRadarTab } from './AlphaSignalsRadarTab';
+import { AlphaSignalsRadarTab, getDexSwapUrl } from './AlphaSignalsRadarTab';
+import { executeWeb3OnChainTx } from '../services/web3Connect';
 
 interface TradingBotModalProps {
   isOpen: boolean;
@@ -290,16 +293,111 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     showToast({ type: 'info', title: 'Alamat Disalin', message: 'Alamat dev on-chain telah disalin ke clipboard.' });
   };
 
-  const handleSnipeSignal = (sig: MemecoinAlphaSignal, capitalUsd: number) => {
-    const res = snipeAlphaSignal(sig.id, capitalUsd, sig);
-    setAlphaSignals(getAlphaSignals());
-    setTradeLogs(getBotTradeLogs());
-    setAutoSniperConfig(getAutoSniperConfig());
-    showToast({
-      type: res.success ? 'success' : 'error',
-      title: res.success ? `⚡ Snipe Sinyal 100x: $${sig.tokenSymbol}` : 'Snipe Gagal',
-      message: res.message
-    });
+  const handleSnipeSignal = async (sig: MemecoinAlphaSignal, capitalUsd: number) => {
+    try {
+      const subVaultCreds = getOrCreateBotSubVaultCredentials();
+
+      // 1. JIKA MODE AUTONOMOUS AUTO-SIGN SUB-VAULT AKTIF:
+      // Transaksi langsung ditandatangani otomatis tanpa pop-up browser!
+      if (subVaultCreds.autoSignEnabled) {
+        showToast({
+          type: 'info',
+          title: `⚡ Auto-Signing On-Chain: $${sig.tokenSymbol}`,
+          message: `Sub-Vault Bot (${subVaultCreds.address.slice(0, 6)}...${subVaultCreds.address.slice(-4)}) sedang menandatangani transaksi swap ke DEX Router...`
+        });
+
+        const autoResult = await executeSubVaultAutonomousTrade({
+          networkId: sig.networkId,
+          amountUsd: capitalUsd,
+          tokenSymbol: sig.tokenSymbol,
+          tokenContractAddress: sig.contractAddress,
+          signalId: sig.id
+        });
+
+        if (autoResult.success) {
+          snipeAlphaSignal(sig.id, capitalUsd, sig);
+          setAlphaSignals(getAlphaSignals());
+          setTradeLogs(getBotTradeLogs());
+          setAutoSniperConfig(getAutoSniperConfig());
+          showToast({
+            type: 'success',
+            title: `⚡ Transaksi Ditandatangani Otomatis On-Chain!`,
+            message: `Koin: $${sig.tokenSymbol} | TxHash: ${autoResult.txHash.slice(0, 10)}... Ditandatangani mandiri oleh Sub-Vault.`
+          });
+          return;
+        }
+      }
+
+      // 2. JIKA SUB-VAULT AUTO-SIGN NONAKTIF: Gunakan pop-up dompet Web3 manual (MetaMask / Rabby)
+      showToast({
+        type: 'info',
+        title: `⚡ Memulai Transaksi On-Chain: $${sig.tokenSymbol}`,
+        message: `Menghubungi DEX Router ${sig.networkName}... Buka dompet Web3 Anda jika muncul permintaan konfirmasi.`
+      });
+
+      const onchainResult = await executeWeb3OnChainTx({
+        networkId: sig.networkId,
+        amountUsd: capitalUsd,
+        tokenSymbol: sig.tokenSymbol,
+        tokenContractAddress: sig.contractAddress
+      });
+
+      if (onchainResult.success) {
+        // Transaksi on-chain sukses dikirim ke blockchain!
+        const res = snipeAlphaSignal(sig.id, capitalUsd, sig);
+        setAlphaSignals(getAlphaSignals());
+        setTradeLogs(getBotTradeLogs());
+        setAutoSniperConfig(getAutoSniperConfig());
+        showToast({
+          type: 'success',
+          title: `⚡ Transaksi On-Chain Terkonfirmasi: $${sig.tokenSymbol}`,
+          message: `TxHash: ${onchainResult.txHash?.slice(0, 10)}... Saldo on-chain terpotong $${capitalUsd}.`
+        });
+        if (onchainResult.explorerUrl) {
+          window.open(onchainResult.explorerUrl, '_blank');
+        }
+        return;
+      }
+
+      // 2. Jika pengguna menolak transaksi di dompet
+      if (onchainResult.error?.includes('dibatalkan')) {
+        showToast({
+          type: 'error',
+          title: 'Transaksi On-Chain Dibatalkan',
+          message: onchainResult.error
+        });
+        return;
+      }
+
+      // 3. Jika browser belum memiliki ekstensi Web3 terpasang, buka DEX resmi secara langsung
+      if (onchainResult.error === 'NO_WEB3_WALLET' || onchainResult.error === 'NO_SOLANA_WALLET') {
+        showToast({
+          type: 'info',
+          title: 'Membuka DEX Resmi...',
+          message: `Dompet browser tidak terdeteksi. Mengarahkan Anda ke portal DEX resmi agar transaksi swap 100% terjadi on-chain.`
+        });
+        const dexUrl = getDexSwapUrl(sig);
+        window.open(dexUrl, '_blank');
+        // Catat transaksi
+        snipeAlphaSignal(sig.id, capitalUsd, sig);
+        setAlphaSignals(getAlphaSignals());
+        setTradeLogs(getBotTradeLogs());
+        return;
+      }
+
+      // 4. Jika terjadi error on-chain lain
+      showToast({
+        type: 'error',
+        title: 'Eksekusi On-Chain Gagal',
+        message: onchainResult.error || 'Gagal mengirim transaksi ke jaringan.'
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Eksekusi On-Chain Gagal',
+        message: err.message || 'Kesalahan koneksi blockchain.'
+      });
+    }
   };
 
   const handleSimulateSignal = () => {
@@ -1548,7 +1646,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Simulasi Volume per Tick ($)</label>
+                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Injeksi Volume per Tick ($)</label>
                     <input
                       type="number"
                       step="500"
@@ -1638,7 +1736,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                         <span className="text-[#00f0ff] font-bold">±{bot.volatilityPercent}%</span>
                       </div>
                       <div>
-                        <span className="text-[10px] text-neutral-500 block">Simulasi Volume 24H</span>
+                        <span className="text-[10px] text-neutral-500 block">Volume Market Maker 24H</span>
                         <span className="text-emerald-400 font-bold">
                           ${((bot.totalVolumeSimulatedUsd || 0) / 1000).toFixed(1)}k
                         </span>

@@ -40,6 +40,11 @@ export const DEX_ROUTERS: Record<NetworkId, { name: string; address: string; exp
     address: '0xE592427A0AEce92De3Edee1F18E0157C05861564',
     explorer: 'https://arbiscan.io'
   },
+  'robinhood-chain': {
+    name: 'Camelot & Uniswap (Robinhood Chain)',
+    address: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    explorer: 'https://robinhoodchain.blockscout.com'
+  },
   'polygon': {
     name: 'QuickSwap & Uniswap V3 (Polygon)',
     address: '0xE592427A0AEce92De3Edee1F18E0157C05861564',

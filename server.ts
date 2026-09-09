@@ -643,6 +643,15 @@ const DEX_ROUTERS: Record<string, {
     standardGasGwei: 0.1,
     standardGasUsd: 0.025
   },
+  'robinhood-chain': {
+    name: 'Robinhood Chain L2 DEX Router',
+    routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    wethAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    explorerBaseUrl: 'https://robinhoodchain.blockscout.com/tx/',
+    standardGasGwei: 0.05,
+    standardGasUsd: 0.005
+  },
   'solana': {
     name: 'Jupiter Aggregator v6 / Raydium CPMM',
     routerAddress: 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4',
@@ -683,7 +692,8 @@ const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
   'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.llamarpc.com', 'https://arbitrum-one-rpc.publicnode.com'],
   'polygon': ['https://polygon-rpc.com', 'https://polygon.llamarpc.com', 'https://polygon-bor-rpc.publicnode.com'],
   'optimism': ['https://mainnet.optimism.io', 'https://optimism.llamarpc.com', 'https://optimism-rpc.publicnode.com'],
-  'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io']
+  'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io'],
+  'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org']
 };
 
 interface ServerLiquidityPool {

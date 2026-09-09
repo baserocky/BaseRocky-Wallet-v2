@@ -15,12 +15,14 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { BaseRockyLogo } from './BaseRockyLogo';
+import { NativeBridge } from '../services/nativeBridge';
 
 interface AlphaSignalAlertProps {
   onOpenSignalRadar: () => void;
+  disabled?: boolean;
 }
 
-export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignalRadar }) => {
+export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignalRadar, disabled = false }) => {
   const [currentSignal, setCurrentSignal] = useState<MemecoinAlphaSignal | null>(null);
   const [sniped, setSniped] = useState(false);
   const [popupEnabled, setPopupEnabled] = useState(true);
@@ -60,6 +62,7 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignal
   const handleQuickSnipe = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!currentSignal) return;
+    NativeBridge.hapticFeedback('success');
     snipeAlphaSignal(currentSignal.id, 10, currentSignal);
     setSniped(true);
     setTimeout(() => {
@@ -70,11 +73,13 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignal
 
   const handleDismiss = (e: React.MouseEvent) => {
     e.stopPropagation();
+    NativeBridge.hapticFeedback('light');
     setCurrentSignal(null);
   };
 
   const handleDisablePopupsPermanently = (e: React.MouseEvent) => {
     e.stopPropagation();
+    NativeBridge.hapticFeedback('light');
     const cfg = getAutoSniperConfig();
     cfg.showInAppPopupBanner = false;
     saveAutoSniperConfig(cfg);
@@ -82,7 +87,7 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignal
     setCurrentSignal(null);
   };
 
-  if (!currentSignal || !popupEnabled) return null;
+  if (!currentSignal || !popupEnabled || disabled) return null;
 
   return (
     <AnimatePresence>

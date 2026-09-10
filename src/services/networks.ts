@@ -184,6 +184,22 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     logo: '🏹',
     color: '#00C805'
   },
+  'robinhood': {
+    id: 'robinhood-chain',
+    name: 'Robinhood Chain',
+    shortName: 'Robinhood',
+    chainId: 4663,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://rpc.mainnet.chain.robinhood.com',
+      'https://robinhood.drpc.org'
+    ],
+    blockExplorerUrl: 'https://robinhoodchain.blockscout.com',
+    logo: '🏹',
+    color: '#00C805'
+  },
   'base-sepolia': {
     id: 'base-sepolia',
     name: 'Base Sepolia Testnet',

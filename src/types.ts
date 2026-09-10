@@ -337,6 +337,7 @@ export interface OnChainMemecoinToken {
   devHistory: OnChainDevHistory;
   dexPlatform: string; // Raydium, Pump.fun, Uniswap v3, Aerodrome, etc.
   isTrending?: boolean;
+  logoUrl?: string;
 }
 
 export interface MemecoinAlphaSignal {
@@ -362,6 +363,12 @@ export interface MemecoinAlphaSignal {
   status: 'ACTIVE_CALL' | 'SNIPED' | 'TARGET_HIT' | 'EXPIRED';
   peakMultiplierReached?: number;
   gainPercent: number;
+  dexUrl?: string;
+  dexScreenerUrl?: string;
+  logoUrl?: string;
+  liquidityUsd?: number;
+  volume24hUsd?: number;
+  isRealOnChain?: boolean;
   microToMoonshotPlan: {
     initialUsd: number; // 10
     targetUsd: number; // 1000
@@ -451,6 +458,7 @@ export interface MemecoinBotConfig {
   networkId: string;
   tokenSymbol: string;
   tokenAddress?: string;
+  logoUrl?: string;
   strategy: 'sniper' | 'grid_dca' | 'momentum';
   tradeAmountUsd: number;
   takeProfitPercent: number;

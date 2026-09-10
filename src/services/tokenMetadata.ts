@@ -736,6 +736,41 @@ const NETWORK_TOKEN_OVERRIDES: Record<string, Record<string, Partial<TokenMetada
 /**
  * Resolves complete rich token metadata for any symbol, network, or custom user-created token
  */
+export function getNativeTokenExplorerUrl(netKey: string, baseExplorerUrl?: string): string {
+  const k = (netKey || '').toLowerCase();
+  if (k === 'solana') {
+    return 'https://solscan.io/token/So11111111111111111111111111111111111111112';
+  }
+  if (k === 'base-mainnet' || k === 'base') {
+    return 'https://basescan.org/token/0x4200000000000000000000000000000000000006';
+  }
+  if (k === 'arbitrum' || k === 'arbitrum-one') {
+    return 'https://arbiscan.io/token/0x82af49447d8a07e3bd95bd0d56f35241523fbab1';
+  }
+  if (k === 'bsc' || k === 'binance') {
+    return 'https://bscscan.com/token/0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c';
+  }
+  if (k === 'polygon' || k === 'matic') {
+    return 'https://polygonscan.com/token/0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270';
+  }
+  if (k === 'avalanche' || k === 'avax') {
+    return 'https://snowtrace.io/token/0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7';
+  }
+  if (k === 'optimism' || k === 'op') {
+    return 'https://optimistic.etherscan.io/token/0x4200000000000000000000000000000000000006';
+  }
+  if (k === 'ethereum' || k === 'mainnet') {
+    return 'https://etherscan.io/token/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+  }
+  if (k === 'robinhood-chain' || k === 'robinhood') {
+    return 'https://robinhoodchain.blockscout.com/token/0x4200000000000000000000000000000000000006';
+  }
+  if (k === 'morph') {
+    return 'https://explorer.morphl2.io/token/0x5300000000000000000000000000000000000004';
+  }
+  return baseExplorerUrl || 'https://etherscan.io';
+}
+
 export function getTokenMetadata(
   symbol: string,
   networkId?: NetworkId,
@@ -788,7 +823,7 @@ export function getTokenMetadata(
       : customInfo?.contractAddress || netOverride.contractAddress || catalogEntry.contractAddress;
 
     const blockExpUrl = isNativeToken
-      ? net?.blockExplorerUrl
+      ? getNativeTokenExplorerUrl(netKey, net?.blockExplorerUrl)
       : mergedContract && mergedContract !== 'native' && net
       ? `${net.blockExplorerUrl}/token/${mergedContract}`
       : catalogEntry.blockExplorerUrl;
@@ -814,7 +849,7 @@ export function getTokenMetadata(
   // Fallback for custom or uncataloged tokens
   const customContract = isNativeToken ? 'native' : customInfo?.contractAddress;
   const customExplorerUrl = isNativeToken
-    ? net?.blockExplorerUrl
+    ? getNativeTokenExplorerUrl(netKey, net?.blockExplorerUrl)
     : customContract && customContract !== 'native' && net
     ? `${net.blockExplorerUrl}/token/${customContract}`
     : undefined;

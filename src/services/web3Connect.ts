@@ -356,6 +356,11 @@ export async function executeWeb3OnChainTx(params: {
       explorer: 'https://robinhoodchain.blockscout.com',
       name: 'Camelot DEX (Robinhood Chain)'
     },
+    'robinhood': {
+      address: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+      explorer: 'https://robinhoodchain.blockscout.com',
+      name: 'Camelot DEX (Robinhood Chain)'
+    },
     'bsc': {
       address: '0x13f4EA83D0bd40E75C8222255bc855a974568Dd4',
       explorer: 'https://bscscan.com',

@@ -199,7 +199,7 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
                 </span>
                 {network?.blockExplorerUrl && (
                   <a
-                    href={network.blockExplorerUrl}
+                    href={meta.blockExplorerUrl || network.blockExplorerUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="p-1 text-slate-400 hover:text-[#00f0ff] rounded bg-[#1c2430]"

@@ -122,6 +122,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const [newBotName, setNewBotName] = useState('');
   const [newBotNetwork, setNewBotNetwork] = useState<NetworkId>(currentNetworkId || 'solana');
   const [newBotSymbol, setNewBotSymbol] = useState('BONK');
+  const [newBotLogoUrl, setNewBotLogoUrl] = useState('');
+  const [newBotContractAddress, setNewBotContractAddress] = useState('');
   const [newBotStrategy, setNewBotStrategy] = useState<'sniper' | 'grid_dca' | 'momentum'>('sniper');
   const [newBotAmount, setNewBotAmount] = useState('50');
   const [newBotTp, setNewBotTp] = useState('40');
@@ -412,6 +414,65 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     showToast({ type: 'info', title: 'Bot Dihapus', message: 'Konfigurasi bot telah dihapus.' });
   };
 
+  const POPULAR_MEME_PRESETS = [
+    {
+      symbol: 'BONK',
+      name: 'Bonk',
+      network: 'solana' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/solana/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263.png',
+      address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263'
+    },
+    {
+      symbol: 'DARK',
+      name: 'DarkRoute',
+      network: 'robinhood-chain' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/arbitrum/0xebb4c5b97e4117e30ec82ce025e6f21dded05436.png',
+      address: '0xebB4C5B97E4117e30EC82ce025E6f21dded05436'
+    },
+    {
+      symbol: 'PEPE',
+      name: 'Pepe',
+      network: 'arbitrum' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/ethereum/0x6982508145454ce325ddbe47a25d4ec3d2311933.png',
+      address: '0x25d887Ce7a35172C62FeBFD67a1856620DAEbDF0'
+    },
+    {
+      symbol: 'BRETT',
+      name: 'Brett',
+      network: 'base-mainnet' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/base/0x532f27101965dd16442e59d40670faf5ebb142e4.png',
+      address: '0x532f27101965dd16442e59d40670faf5ebb142e4'
+    },
+    {
+      symbol: 'MOODENG',
+      name: 'Moo Deng',
+      network: 'solana' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/solana/ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY.png',
+      address: 'ED5nyyWEzpPPiWimP8vYm7sD7TD3LAt3Q3gRTWHzPJBY'
+    },
+    {
+      symbol: 'PNUT',
+      name: 'Peanut Squirrel',
+      network: 'solana' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/solana/2qEHjNzTKUexVEgTJ8Z4ZG2Bp28Vu628JddBpPump.png',
+      address: '2qEHjNzTKUexVEgTJ8Z4ZG2Bp28Vu628JddBpPump'
+    },
+    {
+      symbol: 'WIF',
+      name: 'dogwifhat',
+      network: 'solana' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/solana/EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm.png',
+      address: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm'
+    },
+    {
+      symbol: 'DOGE',
+      name: 'Dogecoin',
+      network: 'bsc' as NetworkId,
+      logoUrl: 'https://dd.dexscreener.com/ds-data/tokens/bsc/0xba2ae424d960c26247dd6c32edc70b295c744c43.png',
+      address: '0xba2ae424d960c26247dd6c32edc70b295c744c43'
+    }
+  ];
+
   // Submit New Memecoin Bot
   const handleCreateMemeBot = (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,6 +484,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       name: newBotName.trim() || `${SUPPORTED_NETWORKS[newBotNetwork]?.name || 'Multi-Chain'} ${cleanSym} Sniper`,
       networkId: newBotNetwork,
       tokenSymbol: cleanSym,
+      tokenAddress: newBotContractAddress.trim() || undefined,
+      logoUrl: newBotLogoUrl.trim() || undefined,
       strategy: newBotStrategy,
       tradeAmountUsd: parseFloat(newBotAmount) || 50,
       takeProfitPercent: parseFloat(newBotTp) || 40,
@@ -441,6 +504,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     setMemecoinBots(getMemecoinBots());
     setShowAddMemeForm(false);
     setNewBotName('');
+    setNewBotLogoUrl('');
+    setNewBotContractAddress('');
 
     showToast({
       type: 'success',
@@ -907,20 +972,37 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                             : 'bg-[#181116] border-rose-900/50 hover:border-rose-600/50'
                         }`}
                       >
-                        {/* Token Header */}
+                        {/* Token Header with Logo */}
                         <div className="flex items-start justify-between gap-2 mb-3">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-black text-white text-base tracking-tight">${token.symbol}</span>
-                              <span className="px-2 py-0.2 text-[9px] font-bold bg-[#1a2332] text-neutral-300 rounded border border-neutral-700">
-                                {net?.name || token.networkId}
-                              </span>
-                              <span className="text-[10px] text-neutral-400">
-                                {token.dexPlatform}
-                              </span>
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 border border-[#00f0ff]/30 flex items-center justify-center overflow-hidden shrink-0">
+                              {token.logoUrl ? (
+                                <img
+                                  src={token.logoUrl}
+                                  alt={token.symbol}
+                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLElement).style.display = 'none';
+                                  }}
+                                />
+                              ) : (
+                                <span className="font-black text-xs text-[#00f0ff]">${token.symbol.slice(0, 3)}</span>
+                              )}
                             </div>
-                            <div className="text-xs text-neutral-400 font-medium">
-                              {token.name}
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-black text-white text-base tracking-tight">${token.symbol}</span>
+                                <span className="px-2 py-0.2 text-[9px] font-bold bg-[#1a2332] text-neutral-300 rounded border border-neutral-700">
+                                  {net?.name || token.networkId}
+                                </span>
+                                <span className="text-[10px] text-neutral-400">
+                                  {token.dexPlatform}
+                                </span>
+                              </div>
+                              <div className="text-xs text-neutral-400 font-medium">
+                                {token.name}
+                              </div>
                             </div>
                           </div>
 
@@ -1175,6 +1257,103 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   </div>
                 </div>
 
+                {/* Logo URL & Contract Address Input Section */}
+                <div className="p-3.5 rounded-2xl bg-[#0b1018] border border-cyan-500/30 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Input Logo & Ikon Token Memecoin</span>
+                    </label>
+                    {newBotLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setNewBotLogoUrl('')}
+                        className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 hover:underline cursor-pointer"
+                      >
+                        Hapus Logo
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* Logo URL Input with Live Image Preview */}
+                    <div>
+                      <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
+                        URL Logo Gambar (HTTPS Link)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <div className="w-10 h-10 rounded-xl bg-[#141b27] border border-neutral-700 flex items-center justify-center overflow-hidden shrink-0 shadow-inner">
+                          {newBotLogoUrl ? (
+                            <img
+                              src={newBotLogoUrl}
+                              alt="Logo Preview"
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          ) : (
+                            <span className="text-neutral-500 text-[9px] font-bold">Logo</span>
+                          )}
+                        </div>
+                        <input
+                          type="url"
+                          placeholder="https://.../logo.png atau pilih preset di bawah"
+                          value={newBotLogoUrl}
+                          onChange={e => setNewBotLogoUrl(e.target.value)}
+                          className="flex-1 px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Contract Address Input */}
+                    <div>
+                      <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
+                        Alamat Kontrak On-Chain (Opsional)
+                      </span>
+                      <input
+                        type="text"
+                        placeholder="0x... atau mint address Solana"
+                        value={newBotContractAddress}
+                        onChange={e => setNewBotContractAddress(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 1-Click Preset Token & Logo Chips */}
+                  <div>
+                    <span className="text-[10px] font-bold text-neutral-400 block mb-1.5">
+                      Pilih Cepat Token & Logo Resmi (1-Klik Isi Otomatis):
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {POPULAR_MEME_PRESETS.map(preset => (
+                        <button
+                          key={preset.symbol}
+                          type="button"
+                          onClick={() => {
+                            setNewBotSymbol(preset.symbol);
+                            setNewBotName(`${preset.name} Sniper Bot`);
+                            setNewBotNetwork(preset.network);
+                            setNewBotLogoUrl(preset.logoUrl);
+                            setNewBotContractAddress(preset.address);
+                          }}
+                          className="px-2.5 py-1 rounded-xl bg-[#131b26] hover:bg-[#1c2738] border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-xs flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
+                        >
+                          <img
+                            src={preset.logoUrl}
+                            alt={preset.symbol}
+                            className="w-4 h-4 rounded-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                          <span className="font-bold">${preset.symbol}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Strategi Bot</label>
@@ -1261,15 +1440,32 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between mb-3">
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-extrabold text-white text-sm">{bot.tokenSymbol}</span>
-                          <span className="px-1.5 py-0.2 text-[9px] font-bold bg-[#1d2736] text-neutral-300 rounded border border-neutral-700">
-                            {net?.name || bot.networkId}
-                          </span>
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 border border-[#00f0ff]/30 flex items-center justify-center overflow-hidden shrink-0">
+                          {bot.logoUrl ? (
+                            <img
+                              src={bot.logoUrl}
+                              alt={bot.tokenSymbol}
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          ) : (
+                            <span className="font-black text-xs text-[#00f0ff]">${bot.tokenSymbol.slice(0, 3)}</span>
+                          )}
                         </div>
-                        <div className="text-[11px] text-neutral-400 font-medium truncate max-w-[170px]">
-                          {bot.name}
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-extrabold text-white text-sm">{bot.tokenSymbol}</span>
+                            <span className="px-1.5 py-0.2 text-[9px] font-bold bg-[#1d2736] text-neutral-300 rounded border border-neutral-700">
+                              {net?.name || bot.networkId}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-neutral-400 font-medium truncate max-w-[150px]">
+                            {bot.name}
+                          </div>
                         </div>
                       </div>
 

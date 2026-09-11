@@ -1,80 +1,125 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="br-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#0d1424" />
-      <stop offset="50%" stop-color="#080e1a" />
-      <stop offset="100%" stop-color="#03060c" />
+    <!-- Ethereum Blue Canvas Gradient -->
+    <radialGradient id="eth-radial-bg" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#123769" />
+      <stop offset="45%" stop-color="#091d3d" />
+      <stop offset="85%" stop-color="#050e1f" />
+      <stop offset="100%" stop-color="#020710" />
+    </radialGradient>
+
+    <!-- Ethereum Diamond Upper Facet Left -->
+    <linearGradient id="facet-top-left" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9" />
+      <stop offset="35%" stop-color="#60a5fa" />
+      <stop offset="100%" stop-color="#1d4ed8" />
     </linearGradient>
-    <linearGradient id="br-gold" x1="100" y1="100" x2="412" y2="412" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#ffb703" />
-      <stop offset="100%" stop-color="#fb8500" />
+
+    <!-- Ethereum Diamond Upper Facet Right -->
+    <linearGradient id="facet-top-right" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#93c5fd" />
+      <stop offset="60%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#1e40af" />
     </linearGradient>
-    <linearGradient id="br-cyan" x1="0" y1="256" x2="512" y2="256" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#00f0ff" />
-      <stop offset="100%" stop-color="#0052ff" />
+
+    <!-- Ethereum Diamond Center Facet -->
+    <linearGradient id="facet-center" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#00f0ff" />
+      <stop offset="50%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#172554" />
     </linearGradient>
-    <linearGradient id="br-glasses" x1="150" y1="230" x2="360" y2="280" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#00f0ff" />
-      <stop offset="50%" stop-color="#0052ff" />
-      <stop offset="100%" stop-color="#7928ca" />
+
+    <!-- Lower Diamond Facets -->
+    <linearGradient id="facet-bottom-left" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#0f172a" />
     </linearGradient>
-    <linearGradient id="br-collar" x1="190" y1="420" x2="320" y2="470" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#0052ff" />
-      <stop offset="100%" stop-color="#00f0ff" />
+
+    <linearGradient id="facet-bottom-right" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa" />
+      <stop offset="100%" stop-color="#1e293b" />
     </linearGradient>
-    <filter id="br-glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#00f0ff" flood-opacity="0.35"/>
+
+    <!-- Monogram Metallic Glow -->
+    <linearGradient id="gold-cyan-monogram" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00f0ff" />
+      <stop offset="50%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+
+    <!-- Neon Rim Glow Filter -->
+    <filter id="eth-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="blur1" />
+      <feMerge>
+        <feMergeNode in="blur1" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="badge-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="8" stdDeviation="18" flood-color="#00f0ff" flood-opacity="0.45"/>
     </filter>
   </defs>
 
-  <!-- BaseRocky App Icon Background -->
-  <rect width="512" height="512" rx="140" fill="url(#br-bg)" />
-  <!-- Cyber Cyan Accent Border -->
-  <rect x="12" y="12" width="488" height="488" rx="130" stroke="url(#br-cyan)" stroke-width="14" stroke-opacity="0.9" fill="none" filter="url(#br-glow)" />
+  <!-- Background Canvas -->
+  <rect width="512" height="512" rx="128" fill="url(#eth-radial-bg)" />
 
-  <!-- Shiba Ears -->
-  <!-- Left Ear -->
-  <path d="M112 215L179 77L245 194Z" fill="url(#br-gold)" />
-  <path d="M143 199L184 107L220 189Z" fill="#ff7b00" />
-  <path d="M153 194L184 133L204 189Z" fill="#ffe3a8" />
+  <!-- Subtle Ambient Glowing Rings -->
+  <circle cx="256" cy="235" r="165" stroke="#00f0ff" stroke-width="1.5" stroke-opacity="0.2" fill="none" stroke-dasharray="8 6" />
+  <circle cx="256" cy="235" r="195" stroke="#3b82f6" stroke-width="1" stroke-opacity="0.15" fill="none" />
 
-  <!-- Right Ear -->
-  <path d="M266 194L332 77L400 215Z" fill="url(#br-gold)" />
-  <path d="M291 189L327 107L368 199Z" fill="#ff7b00" />
-  <path d="M307 189L327 133L358 194Z" fill="#ffe3a8" />
+  <!-- Ethereum Crystal Prism Geometry -->
+  <g filter="url(#badge-glow)">
+    <!-- Upper Diamond (Top Pyramid) -->
+    <!-- Top Left Facet -->
+    <polygon points="256,65 150,215 256,265" fill="url(#facet-top-left)" fill-opacity="0.95" />
+    <!-- Top Right Facet -->
+    <polygon points="256,65 362,215 256,265" fill="url(#facet-top-right)" fill-opacity="0.9" />
 
-  <!-- Head Shape -->
-  <path
-    d="M102 276C102 205 163 174 256 174C348 174 410 205 410 276C410 368 348 430 256 430C163 430 102 368 102 276Z"
-    fill="url(#br-gold)"
-  />
+    <!-- Center Spine Ridge Highlight -->
+    <line x1="256" y1="65" x2="256" y2="265" stroke="#ffffff" stroke-width="2.5" stroke-opacity="0.8" />
 
-  <!-- White Cheek Tufts -->
-  <path
-    d="M112 281C112 338 163 400 256 400C348 400 400 338 400 281C384 266 353 287 332 266C297 307 215 307 179 266C158 287 128 266 112 281Z"
-    fill="#FFF9EE"
-  />
+    <!-- Lower Diamond (Bottom Inverted Pyramid) -->
+    <!-- Bottom Left Facet -->
+    <polygon points="256,285 150,230 256,385" fill="url(#facet-bottom-left)" fill-opacity="0.9" />
+    <!-- Bottom Right Facet -->
+    <polygon points="256,285 362,230 256,385" fill="url(#facet-bottom-right)" fill-opacity="0.95" />
+    <line x1="256" y1="285" x2="256" y2="385" stroke="#00f0ff" stroke-width="2" stroke-opacity="0.7" />
 
-  <!-- Cool Cyber Visor / Sunglasses -->
-  <path
-    d="M128 230H384C392 230 395 238 390 246L368 297C363 307 353 312 343 312H271C263 312 258 304 256 297C253 304 248 312 240 312H168C158 312 148 307 143 297L122 246C117 238 120 230 128 230Z"
-    fill="url(#br-glasses)"
-    stroke="#00f0ff"
-    stroke-width="8"
-  />
-  <!-- Visor Glare Lines -->
-  <line x1="163" y1="246" x2="225" y2="246" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-opacity="0.85" />
-  <line x1="286" y1="246" x2="348" y2="246" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-opacity="0.85" />
+    <!-- Neon Crystal Silhouette Rim -->
+    <polygon points="256,65 362,215 256,265 150,215" fill="none" stroke="#60a5fa" stroke-width="2" stroke-opacity="0.6" />
+  </g>
 
-  <!-- Cute Snout & Nose -->
-  <ellipse cx="256" cy="333" rx="31" ry="23" fill="#1b1c24" />
-  <path d="M240 328C240 317 271 317 271 328C271 338 240 338 240 328Z" fill="#ffffff" fill-opacity="0.6" />
+  <!-- Central Energy Core Glow -->
+  <circle cx="256" cy="250" r="45" fill="#00f0ff" opacity="0.18" filter="url(#eth-glow)" />
 
-  <!-- Little Smile -->
-  <path d="M240 358Q256 379 271 358" stroke="#1b1c24" stroke-width="9" stroke-linecap="round" fill="none" />
+  <!-- Abbreviated Monogram Badge: BRW (BaseRocky Wallet) -->
+  <g transform="translate(0, 10)">
+    <!-- Monogram Base Pill -->
+    <rect x="136" y="390" width="240" height="52" rx="26" fill="#061226" stroke="#00f0ff" stroke-width="2" stroke-opacity="0.75" />
+    
+    <!-- BRW Monogram Text -->
+    <text x="256" y="426" 
+          font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" 
+          font-size="25" 
+          font-weight="900" 
+          letter-spacing="5" 
+          text-anchor="middle" 
+          fill="url(#gold-cyan-monogram)"
+          filter="url(#eth-glow)">
+      BRW
+    </text>
 
-  <!-- Base Chain Collar Tag -->
-  <path d="M194 420H318L297 471H215L194 420Z" fill="url(#br-collar)" />
-  <circle cx="256" cy="445" r="18" fill="#00f0ff" />
-  <circle cx="256" cy="445" r="10" fill="#0052ff" />
+    <!-- Subtitle: WALLET -->
+    <text x="256" y="468" 
+          font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" 
+          font-size="11" 
+          font-weight="800" 
+          letter-spacing="6" 
+          text-anchor="middle" 
+          fill="#94a3b8" 
+          opacity="0.9">
+      BASEROCKY
+    </text>
+  </g>
 </svg>

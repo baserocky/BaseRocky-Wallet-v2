@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baserocky-wallet-v3';
+const CACHE_NAME = 'baserocky-wallet-v4-eth';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

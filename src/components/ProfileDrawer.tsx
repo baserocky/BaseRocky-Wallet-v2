@@ -400,8 +400,8 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </div>
                 <div>
                   {settings.language === 'id'
-                    ? '3. Ikon resmi Cyber Shiba akan langsung tampil di layar utama HP Anda!'
-                    : '3. The official Cyber Shiba logo will appear directly on your home screen!'}
+                    ? '3. Ikon resmi BaseRocky Wallet (Monogram BRW dengan latar biru kristal Ethereum) akan langsung tampil di layar utama HP Anda!'
+                    : '3. The official BaseRocky Wallet logo (BRW Monogram with Ethereum Crystal Blue background) will appear directly on your home screen!'}
                 </div>
               </div>
             </div>

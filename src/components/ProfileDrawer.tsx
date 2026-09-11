@@ -171,7 +171,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 {settings.language === 'id' ? 'Pusat Notifikasi Real-Time' : 'Real-Time Notification Hub'}
               </span>
             </div>
-            <span className="text-[#00f0ff] text-[11px] font-semibold">Active</span>
+            <span className="text-[#00f0ff] text-[11px] font-semibold">{t('active')}</span>
           </div>
         </div>
 
@@ -186,10 +186,12 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             <div className="min-w-0">
               <h4 className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
                 <span>BaseRocky App (APK / PWA)</span>
-                <span className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-300 font-mono border border-cyan-500/30">Logo Resmi Aktif</span>
+                <span className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-300 font-mono border border-cyan-500/30">
+                  {t('officialLogoActive')}
+                </span>
               </h4>
               <p className="text-[11px] text-slate-300 truncate">
-                Instal ke layar utama HP untuk push alert & swap cepat
+                {t('installAppPhoneDesc')}
               </p>
             </div>
           </div>
@@ -202,7 +204,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 hover:opacity-90 text-black font-black text-xs flex items-center gap-1.5 shadow-md active:scale-95 shrink-0 cursor-pointer"
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span>Pasang App</span>
+            <span>{t('installApp')}</span>
           </button>
         </div>
 
@@ -326,7 +328,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Need assistance with your multi-chain wallet, gas fees, or token swaps? Our 24/7 security team is ready to assist.
+              {t('needAssistance')}
             </p>
 
             <div className="p-3 bg-[#0e1218] rounded-2xl border border-[#212835] space-y-1 text-xs font-mono text-slate-400">
@@ -367,7 +369,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </h3>
                 <span className="text-xs text-emerald-400 font-medium flex items-center gap-1 mt-0.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  Logo Resmi Cyber Shiba Aktif
+                  {t('officialLogoActive')}
                 </span>
               </div>
             </div>
@@ -375,16 +377,32 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             <div className="p-3 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 text-xs text-cyan-200 space-y-2">
               <div className="font-bold flex items-center gap-1.5 text-cyan-300">
                 <Info className="w-4 h-4 shrink-0" />
-                <span>Mengapa logo belum muncul di HP Anda?</span>
+                <span>{t('whyLogoNotAppearing')}</span>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
-                Jika Anda memasang shortcut sebelumnya saat file gambar masih dalam pembaharuan, Android menyimpan cache ikon lama.
+                {settings.language === 'id'
+                  ? 'Jika Anda memasang shortcut sebelumnya saat file gambar masih dalam pembaharuan, Android menyimpan cache ikon lama.'
+                  : 'If you installed a previous shortcut while graphic assets were being updated, your device may have cached the older icon.'}
               </p>
               <div className="text-[11px] text-slate-200 bg-black/40 p-2.5 rounded-xl border border-slate-700/60 space-y-1">
-                <div className="font-semibold text-white">Cara Memasang / Memperbarui:</div>
-                <div>1. Hapus ikon BaseRocky lama dari layar utama HP Anda (jika ada).</div>
-                <div>2. Klik tombol <strong>Pasang Sekarang</strong> di bawah atau buka menu browser Chrome (titik tiga) ➔ <strong>Tambahkan ke Layar Utama</strong> (Install App).</div>
-                <div>3. Ikon resmi BaseRocky (Cyber Shiba dengan kacamata neon) akan langsung tampil di menu aplikasi HP Anda!</div>
+                <div className="font-semibold text-white">
+                  {settings.language === 'id' ? 'Cara Memasang / Memperbarui:' : 'How to Install / Update:'}
+                </div>
+                <div>
+                  {settings.language === 'id'
+                    ? '1. Hapus ikon BaseRocky lama dari layar utama HP Anda (jika ada).'
+                    : '1. Remove any outdated BaseRocky shortcut from your home screen (if any).'}
+                </div>
+                <div>
+                  {settings.language === 'id'
+                    ? '2. Klik tombol Pasang Sekarang di bawah atau buka menu browser (titik tiga) ➔ Tambahkan ke Layar Utama (Install App).'
+                    : '2. Tap the Install Now button below or browser menu ➔ Add to Home Screen (Install App).'}
+                </div>
+                <div>
+                  {settings.language === 'id'
+                    ? '3. Ikon resmi Cyber Shiba akan langsung tampil di layar utama HP Anda!'
+                    : '3. The official Cyber Shiba logo will appear directly on your home screen!'}
+                </div>
               </div>
             </div>
 

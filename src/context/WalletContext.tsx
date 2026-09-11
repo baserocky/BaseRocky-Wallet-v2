@@ -85,7 +85,13 @@ import {
   LivePriceData,
   DEFAULT_PRICES
 } from '../services/liveMarket';
-import { getTranslation, TRANSLATIONS } from '../services/i18n';
+import {
+  getTranslation,
+  TRANSLATIONS,
+  getStoredAppLanguage,
+  setStoredAppLanguage,
+  LANGUAGE_CHANGED_EVENT
+} from '../services/i18n';
 import { DEX_ROUTERS } from '../services/swapRouter';
 import {
   formatCurrencyValue,
@@ -622,9 +628,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, [showToast]);
 
-  const [settings, setSettings] = useState<WalletSettings>({
+  const [settings, setSettings] = useState<WalletSettings>(() => ({
     autoLockMinutes: 5,
-    language: 'id',
+    language: getStoredAppLanguage(),
     currency: 'USD',
     activeNetworkId: 'ethereum',
     developerMode: false,
@@ -636,7 +642,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       enabled: true
     }
-  });
+  }));
+
+  // Listen for global language changes across landing page, settings, and other views
+  useEffect(() => {
+    const handleLangChange = (e: Event) => {
+      const newLang = (e as CustomEvent).detail;
+      if (newLang === 'id' || newLang === 'en') {
+        setSettings(prev => prev.language === newLang ? prev : { ...prev, language: newLang });
+      }
+    };
+    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
+    return () => window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
+  }, []);
 
   const totalRevenueEarnedUsd = tradeRevenues.reduce((acc, curr) => acc + (curr.feeAmountUsd || 0), 0);
 
@@ -4785,6 +4803,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updated = { ...settings, ...newSettings };
     setSettings(updated);
     localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+    if (newSettings.language) {
+      setStoredAppLanguage(newSettings.language);
+    }
     if (newSettings.systemFeatures) {
       try {
         localStorage.setItem('baserocky_system_features_v1', JSON.stringify(newSettings.systemFeatures));

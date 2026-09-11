@@ -34,7 +34,9 @@ import {
   Key,
   Eye,
   EyeOff,
-  Download
+  Download,
+  Droplets,
+  Clock
 } from 'lucide-react';
 import { MemecoinAlphaSignal, AutoSniperConfig } from '../types';
 import {
@@ -305,6 +307,19 @@ export function getDevExplorerUrl(sig: MemecoinAlphaSignal): string {
   return `https://etherscan.io/address/${dev}`;
 }
 
+export function formatTimeAgo(timestamp?: number, lang: 'id' | 'en' = 'id'): string {
+  if (!timestamp) return lang === 'id' ? 'Baru Saja' : 'Just now';
+  const diff = Date.now() - timestamp;
+  if (diff < 0) return lang === 'id' ? 'Baru saja' : 'Just now';
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return lang === 'id' ? 'Baru saja (<1m)' : 'Just now (<1m)';
+  if (mins < 60) return lang === 'id' ? `${mins}m lalu` : `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return lang === 'id' ? `${hours}j lalu` : `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return lang === 'id' ? `${days}h lalu` : `${days}d ago`;
+}
+
 export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   signals,
   autoSniperConfig,
@@ -314,8 +329,10 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   copyAddress,
   copiedAddress
 }) => {
-  const { activeAccount, tokens, currentNetworkId, web3Connection } = useWallet();
+  const { activeAccount, tokens, currentNetworkId, web3Connection, settings, t } = useWallet();
+  const isId = settings?.language === 'id';
   const [networkFilter, setNetworkFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'new_liquidity' | 'low_mc' | 'moonshot_100x' | 'audit_safe'>('all');
   const [snipedSignalIds, setSnipedSignalIds] = useState<Record<string, boolean>>({});
   const [selectedCapital, setSelectedCapital] = useState<Record<string, number>>({});
   const [cycleRunning, setCycleRunning] = useState<boolean>(false);
@@ -514,17 +531,42 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     ? `${activeAccount.address.slice(0, 6)}...${activeAccount.address.slice(-4)}`
     : '0x691B...c390';
 
-  const filteredSignals = signals.filter(sig => {
-    if (networkFilter === 'all') return true;
-    if (networkFilter === 'robinhood-chain') {
-      return isRobinhoodSignal(sig);
-    }
-    if (networkFilter === 'arbitrum') {
-      const net = (sig.networkId || '').toLowerCase();
-      return (net === 'arbitrum' || net === 'arbitrum-one') && !isRobinhoodSignal(sig);
-    }
-    return sig.networkId === networkFilter;
-  });
+  const filteredSignals = signals
+    .filter(sig => {
+      // 1. Network Filter
+      if (networkFilter !== 'all') {
+        if (networkFilter === 'robinhood-chain') {
+          if (!isRobinhoodSignal(sig)) return false;
+        } else if (networkFilter === 'arbitrum') {
+          const net = (sig.networkId || '').toLowerCase();
+          if ((net !== 'arbitrum' && net !== 'arbitrum-one') || isRobinhoodSignal(sig)) return false;
+        } else if (sig.networkId !== networkFilter) {
+          return false;
+        }
+      }
+
+      // 2. AI Strategy / Category Filter
+      if (categoryFilter === 'new_liquidity') {
+        return Boolean(sig.isNewlyAddedLiquidity || (sig.marketCapUsd && sig.marketCapUsd < 150000));
+      }
+      if (categoryFilter === 'low_mc') {
+        return Boolean((sig.marketCapUsd && sig.marketCapUsd < 100000) || sig.isNewlyAddedLiquidity);
+      }
+      if (categoryFilter === 'moonshot_100x') {
+        return sig.targetMultiplier >= 75;
+      }
+      if (categoryFilter === 'audit_safe') {
+        return sig.safetyScore >= 96;
+      }
+
+      return true;
+    })
+    .sort((a, b) => {
+      // Prioritize newly added liquidity tokens
+      if (a.isNewlyAddedLiquidity && !b.isNewlyAddedLiquidity) return -1;
+      if (!a.isNewlyAddedLiquidity && b.isNewlyAddedLiquidity) return 1;
+      return b.detectedAt - a.detectedAt;
+    });
 
   const handleSnipe = (signal: MemecoinAlphaSignal) => {
     const capital = selectedCapital[signal.id] || 10;
@@ -1447,12 +1489,55 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
         </div>
       )}
 
+      {/* AI Strategy Category Filter Bar */}
+      <div className="p-3 rounded-2xl bg-gradient-to-r from-[#071322] via-[#0b172a] to-[#120f2b] border border-cyan-500/30 shadow-md space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-cyan-400 animate-pulse" />
+            <span className="text-xs font-black text-white uppercase tracking-wider">
+              {t('aiStrategyFilter')}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-mono font-bold border border-cyan-500/30">
+              💧 {signals.filter(s => s.isNewlyAddedLiquidity).length} {t('freshPools')}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-mono font-bold border border-purple-500/30">
+              💎 {signals.filter(s => s.marketCapUsd && s.marketCapUsd < 100000).length} {t('lowMcTokens')}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+          {[
+            { id: 'all', label: t('allSignals') },
+            { id: 'new_liquidity', label: t('newLiquidityFilter') },
+            { id: 'low_mc', label: t('lowMcFilter') },
+            { id: 'moonshot_100x', label: t('moonshot100xFilter') },
+            { id: 'audit_safe', label: t('auditSafeFilter') }
+          ].map(cat => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setCategoryFilter(cat.id as any)}
+              className={`px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                categoryFilter === cat.id
+                  ? 'bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black shadow-md font-black scale-[1.02]'
+                  : 'bg-slate-900/90 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-800'
+              }`}
+            >
+              <span>{cat.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Network Filter Bar */}
       <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1 text-xs">
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[11px] font-bold text-slate-400 mr-1">Jaringan:</span>
+          <span className="text-[11px] font-bold text-slate-400 mr-1">{isId ? 'Jaringan:' : 'Network:'}</span>
           {[
-            { id: 'all', label: 'Semua Jaringan' },
+            { id: 'all', label: isId ? 'Semua Jaringan' : 'All Networks' },
             { id: 'robinhood-chain', label: 'Robinhood Chain' },
             { id: 'solana', label: 'Solana (Pump/Raydium)' },
             { id: 'base-mainnet', label: 'Base L2' },
@@ -1475,7 +1560,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
         </div>
 
         <div className="text-[11px] text-slate-400 font-mono shrink-0 hidden sm:block">
-          {filteredSignals.length} Sinyal Siap Eksekusi
+          {filteredSignals.length} {isId ? 'Sinyal Siap Eksekusi' : 'Signals Ready'}
         </div>
       </div>
 
@@ -1484,9 +1569,13 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
         {filteredSignals.length === 0 ? (
           <div className="p-8 text-center rounded-2xl bg-slate-900/60 border border-slate-800">
             <Radio className="w-8 h-8 text-slate-500 mx-auto mb-2 animate-pulse" />
-            <p className="text-sm font-bold text-slate-300">Belum ada sinyal di jaringan ini</p>
+            <p className="text-sm font-bold text-slate-300">
+              {isId ? 'Belum ada sinyal di jaringan ini' : 'No signals found on this network yet'}
+            </p>
             <p className="text-xs text-slate-500 mt-1">
-              Klik "Sinkron DexScreener" atau "Radar 100x Baru" untuk memicu on-chain scanner.
+              {isId
+                ? 'Klik "Sinkron DexScreener" atau "Radar 100x Baru" untuk memicu on-chain scanner.'
+                : 'Click "Sync DexScreener" or "New 100x Radar" to trigger on-chain scanner.'}
             </p>
           </div>
         ) : (
@@ -1535,21 +1624,42 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                           {sig.networkName}
                         </span>
                         <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                          ⚡ ON-CHAIN ASLI
+                          {t('realOnChain')}
                         </span>
+                        {sig.isNewlyAddedLiquidity && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 flex items-center gap-1 animate-pulse">
+                            <Droplets className="w-2.5 h-2.5 text-cyan-400" />
+                            <span>{t('justAddedLiquidity')} ({formatTimeAgo(sig.liquidityAddedAt || sig.detectedAt, settings?.language)})</span>
+                          </span>
+                        )}
+                        {sig.marketCapUsd && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-500/20 text-purple-300 border border-purple-400/50 flex items-center gap-1">
+                            <span>💎 {t('lowMcBadge')}: ${Math.round(sig.marketCapUsd).toLocaleString()}</span>
+                          </span>
+                        )}
+                        {sig.lpLockPercentage && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                            <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" />
+                            <span>LP {sig.lpLockPercentage}% {t('lpLockedBadge')}</span>
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        DEX: <strong className="text-slate-200">{sig.dexPlatform}</strong> • Smart Inflow: <strong className="text-emerald-400">+${(sig.smartMoneyInflowUsd / 1000).toFixed(0)}k</strong>
+                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                        <span>DEX: <strong className="text-slate-200">{sig.dexPlatform}</strong></span>
+                        {sig.liquidityUsd && (
+                          <span>• {t('tvlPool')}: <strong className="text-cyan-300">${Math.round(sig.liquidityUsd).toLocaleString()}</strong></span>
+                        )}
+                        <span>• {t('smartInflow')}: <strong className="text-emerald-400">+${(sig.smartMoneyInflowUsd / 1000).toFixed(0)}k</strong></span>
                       </div>
 
                       {/* Token Contract Address display with copy & explorer link */}
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-300 mt-1.5 flex-wrap">
-                        <span className="text-slate-400 text-[10px]">Kontrak:</span>
+                        <span className="text-slate-400 text-[10px]">{isId ? 'Kontrak:' : 'Contract:'}</span>
                         <button
                           type="button"
                           onClick={() => copyAddress(sig.contractAddress)}
                           className="font-mono text-cyan-300 hover:text-white flex items-center gap-1 bg-[#09111c] border border-cyan-500/30 hover:border-cyan-400 px-1.5 py-0.5 rounded text-[10px] transition-colors"
-                          title="Klik untuk salin alamat kontrak on-chain"
+                          title={isId ? 'Klik untuk salin alamat kontrak on-chain' : 'Click to copy on-chain contract address'}
                         >
                           <span>{sig.contractAddress.slice(0, 8)}...{sig.contractAddress.slice(-6)}</span>
                           {copiedAddress === sig.contractAddress ? (
@@ -1563,7 +1673,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[10px] text-slate-400 hover:text-cyan-300 flex items-center gap-0.5 underline transition-colors"
-                          title={`Lihat Verifikasi Kontrak di ${getExplorerName(sig)}`}
+                          title={`${isId ? 'Lihat Verifikasi Kontrak di' : 'View Verified Contract on'} ${getExplorerName(sig)}`}
                         >
                           <span>{getExplorerName(sig)}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -1576,13 +1686,48 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                   <div className="flex items-center sm:flex-col sm:items-end justify-between gap-1 shrink-0">
                     <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-black text-xs">
                       <TrendingUp className="w-3.5 h-3.5" />
-                      <span>Target TP: +{currentTpPercent}% (${projectedReturn.toLocaleString()})</span>
+                      <span>{t('targetMultiplier')}: +{currentTpPercent}% (${projectedReturn.toLocaleString()})</span>
                     </div>
                     <div className="text-[11px] text-slate-400">
                       Conviction: <strong className="text-white">{sig.confidenceScore}%</strong>
                     </div>
                   </div>
                 </div>
+
+                {/* AI Smart Verdict Card for Real Money Potential */}
+                {sig.aiAnalysis && (
+                  <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-950/40 via-blue-950/30 to-purple-950/30 border border-cyan-500/40 text-xs text-cyan-200 mb-3.5 shadow-sm">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-6 h-6 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0 mt-0.5 text-cyan-300">
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="space-y-1 w-full">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <span className="text-white font-black text-xs">{t('aiVerdictTitle')}</span>
+                            {sig.isNewlyAddedLiquidity && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-500/25 text-cyan-300 border border-cyan-400/40 animate-pulse">
+                                💧 {isId ? 'FRESH POOL' : 'FRESH POOL'}
+                              </span>
+                            )}
+                            {sig.marketCapUsd && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-purple-500/25 text-purple-300 border border-purple-400/40">
+                                💎 {isId ? 'LOW MC' : 'LOW MC'}
+                              </span>
+                            )}
+                          </div>
+                          {sig.honeypotCheckPassed && (
+                            <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>{t('honeypotFree')}</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-slate-200 text-xs leading-relaxed font-normal">{sig.aiAnalysis}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Middle Grid: Roadmap $10 -> $1,000 and Dev Safety */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
@@ -1591,30 +1736,30 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                     <div className="text-[11px] font-black text-white uppercase tracking-wider mb-2 flex items-center justify-between">
                       <span className="flex items-center gap-1 text-[#00f0ff]">
                         <Flame className="w-3 h-3" />
-                        <span>Siklus Modal $10 ➔ Target TP +{currentTpPercent}%</span>
+                        <span>{isId ? 'Siklus Modal $10 ➔ Target TP' : 'Capital Cycle $10 ➔ Target TP'} +{currentTpPercent}%</span>
                       </span>
                       <span className="text-emerald-400 font-mono font-bold">
-                        Diterima: ${projectedReturn.toLocaleString()}
+                        {isId ? 'Diterima' : 'Expected'}: ${projectedReturn.toLocaleString()}
                       </span>
                     </div>
 
                     <div className="space-y-1.5 text-[11px]">
                       <div className="flex items-center justify-between p-1.5 rounded-lg bg-slate-900/80 border border-slate-800">
-                        <span className="text-slate-400">1. Saldo Terpotong On-Chain:</span>
+                        <span className="text-slate-400">{isId ? '1. Saldo Terpotong On-Chain:' : '1. On-Chain Deducted:'}</span>
                         <strong className="text-white font-mono">-${currentCap}.00 USD</strong>
                       </div>
                       <div className="flex items-center justify-between p-1.5 rounded-lg bg-slate-900/80 border border-slate-800">
-                        <span className="text-slate-400">2. Target Take Profit:</span>
+                        <span className="text-slate-400">{isId ? '2. Target Take Profit:' : '2. Take Profit Target:'}</span>
                         <span className="text-emerald-400 font-bold">+{currentTpPercent}%</span>
                       </div>
                       <div className="flex items-center justify-between p-1.5 rounded-lg bg-emerald-950/40 border border-emerald-800/60 text-emerald-300">
-                        <span className="font-bold">3. Saldo Dikreditkan Saat TP:</span>
+                        <span className="font-bold">{isId ? '3. Saldo Dikreditkan Saat TP:' : '3. Credited at TP:'}</span>
                         <span className="font-extrabold text-white font-mono">+${projectedReturn.toLocaleString()} USD</span>
                       </div>
                       <div className="flex items-center justify-between p-1.5 rounded-lg bg-purple-950/30 border border-purple-800/50 text-purple-300">
-                        <span className="font-bold">4. Auto-Reinvest Berikutnya:</span>
+                        <span className="font-bold">{isId ? '4. Auto-Reinvest Berikutnya:' : '4. Auto-Reinvest Next:'}</span>
                         <span className="font-extrabold text-white">
-                          {isAutoReinvest ? '⚡ Otomatis Cari Koin Serupa' : 'Tersimpan di Dompet'}
+                          {isAutoReinvest ? (isId ? '⚡ Otomatis Cari Koin Serupa' : '⚡ Auto-Snipe Similar Coin') : (isId ? 'Tersimpan di Dompet' : 'Saved in Wallet')}
                         </span>
                       </div>
                     </div>
@@ -1625,22 +1770,22 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                     <div className="text-[11px] font-black text-white uppercase tracking-wider mb-2 flex items-center justify-between">
                       <span className="flex items-center gap-1 text-emerald-400">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Audit Dev On-Chain (Skor {sig.safetyScore}/100)</span>
+                        <span>{isId ? 'Audit Dev On-Chain' : 'On-Chain Dev Audit'} (Skor {sig.safetyScore}/100)</span>
                       </span>
                       <span className="px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300">
-                        AMAN (0 RUG)
+                        {isId ? 'AMAN (0 RUG)' : 'SAFE (0 RUG)'}
                       </span>
                     </div>
 
                     <div className="space-y-1.5 text-[11px]">
                       <div className="flex items-center justify-between p-1.5 rounded-lg bg-slate-900/80 border border-slate-800">
-                        <span className="text-slate-400">Alamat Dev:</span>
+                        <span className="text-slate-400">{isId ? 'Alamat Dev:' : 'Dev Address:'}</span>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => copyAddress(sig.devAddress)}
                             className="font-mono text-slate-300 hover:text-white flex items-center gap-1 bg-slate-800 px-1.5 py-0.5 rounded text-[10px]"
-                            title="Klik untuk salin alamat dev"
+                            title={isId ? 'Klik untuk salin alamat dev' : 'Click to copy dev address'}
                           >
                             <span>{sig.devAddress.slice(0, 8)}...</span>
                             {copiedAddress === sig.devAddress ? (
@@ -1654,7 +1799,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-slate-400 hover:text-cyan-300"
-                            title={isRobinhoodSignal(sig) ? "Cek riwayat transaksi dev di Robinhood Chain Blockscout Explorer" : "Cek alamat dev di Explorer"}
+                            title={isRobinhoodSignal(sig) ? (isId ? "Cek riwayat transaksi dev di Robinhood Chain Blockscout Explorer" : "Check dev tx history on Robinhood Blockscout") : (isId ? "Cek alamat dev di Explorer" : "Check dev address on Explorer")}
                           >
                             <ExternalLink className="w-3 h-3" />
                           </a>
@@ -1675,7 +1820,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-800/80">
                   {/* Capital selector chips */}
                   <div className="flex items-center gap-1.5 w-full sm:w-auto">
-                    <span className="text-xs text-slate-400 font-bold">Modal Snipe:</span>
+                    <span className="text-xs text-slate-400 font-bold">{t('snipeCapital')}:</span>
                     {[10, 25, 50, 100].map(amt => (
                       <button
                         key={amt}
@@ -1699,10 +1844,10 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-2 rounded-xl text-xs font-bold bg-[#141d2b] hover:bg-[#1c273a] text-cyan-300 border border-cyan-500/30 flex items-center gap-1.5 transition-colors shadow-sm"
-                      title="Buka swap koin langsung di DEX Resmi On-Chain"
+                      title={isId ? 'Buka swap koin langsung di DEX Resmi On-Chain' : 'Open direct coin swap on official DEX'}
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>DEX Resmi</span>
+                      <span>{t('officialDex')}</span>
                     </a>
 
                     <a
@@ -1710,10 +1855,10 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-2 rounded-xl text-xs font-bold bg-[#17142b] hover:bg-[#231e42] text-amber-300 border border-amber-500/40 flex items-center gap-1.5 transition-colors shadow-sm"
-                      title="Buka grafik Candlestick, volume, dan riwayat order live di DexScreener"
+                      title={isId ? 'Buka grafik Candlestick, volume, dan riwayat order live di DexScreener' : 'Open live Candlestick chart and orders on DexScreener'}
                     >
                       <Activity className="w-3.5 h-3.5 text-amber-400" />
-                      <span>DexScreener Live</span>
+                      <span>{t('liveChart')}</span>
                     </a>
 
                     <a
@@ -1721,7 +1866,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-2 rounded-xl text-xs font-bold bg-[#141d2b] hover:bg-[#1c273a] text-slate-300 border border-slate-700 hover:text-white flex items-center gap-1.5 transition-colors shadow-sm"
-                      title={`Cek Verifikasi Kontrak di ${getExplorerName(sig)}`}
+                      title={`${isId ? 'Cek Verifikasi Kontrak di' : 'Check Contract Verification on'} ${getExplorerName(sig)}`}
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>{getExplorerName(sig)}</span>
@@ -1740,12 +1885,12 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                       {isSniped ? (
                         <>
                           <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                          <span>TERSNIPE DENGAN SUKSES!</span>
+                          <span>{isId ? 'TERSNIPE DENGAN SUKSES!' : 'SUCCESSFULLY SNIPED!'}</span>
                         </>
                       ) : (
                         <>
                           <Zap className="w-4 h-4 fill-black" />
-                          <span>⚡ SNIPE ${currentCap} (POTONG SALDO ➔ TP +{currentTpPercent}%)</span>
+                          <span>⚡ {t('instantSnipe')} ${currentCap} ({isId ? 'POTONG SALDO' : 'DEBIT SALDO'} ➔ TP +{currentTpPercent}%)</span>
                         </>
                       )}
                     </button>

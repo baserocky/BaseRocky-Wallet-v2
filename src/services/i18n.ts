@@ -343,7 +343,55 @@ export const TRANSLATIONS = {
     syncGlobalRegistry: 'Sync Global Token Registry Now',
     globalKeystoreOnline: 'Global Registry Online & Synchronized',
     pushToGlobalKeystore: 'Broadcast / Push to Global Keystore',
-    globalKeystoreHelp: 'The Global Keystore Registry distributes public token addresses, presale configurations, and price oracles across all connected wallets without storing private keys.'
+    globalKeystoreHelp: 'The Global Keystore Registry distributes public token addresses, presale configurations, and price oracles across all connected wallets without storing private keys.',
+
+    // Navigation & Common Action
+    searchTheApp: 'Search the app',
+    todaysChange: "Today's change",
+    addFunds: 'Add funds',
+    presaleBrock: 'Presale $BROCK',
+    futures: 'Futures',
+    botMemecoin: 'Memecoin Bot',
+    qrPay: 'QR Pay',
+    dapps: 'DApps',
+    subscribeNow: 'Subscribe now',
+    getApyUsdc: 'Get 6% APY on your USDC',
+    officialLogoActive: 'Official Logo Active',
+    installAppPhoneDesc: 'Install to home screen for real-time alerts & fast swap',
+    installApp: 'Install App',
+    whyLogoNotAppearing: 'Why is the logo not appearing on your phone yet?',
+    active: 'Active',
+    needAssistance: 'Need assistance with your multi-chain wallet, gas fees, or token swaps? Our 24/7 security team is ready to assist.',
+
+    // Alpha Signals & Bot Radar
+    aiStrategyFilter: 'AI Memecoin Strategy Filter:',
+    freshPools: 'Fresh Pools',
+    lowMcTokens: 'Low MC (<$100k)',
+    allSignals: '🔥 All Signals',
+    newLiquidityFilter: '💧 Newly Added Liquidity (Fresh)',
+    lowMcFilter: '💎 Ultra Low MC (<$100k)',
+    moonshot100xFilter: '🚀 Moonshot 75x - 100x',
+    auditSafeFilter: '🛡️ 100% Audit Safe (No Rug)',
+    realOnChain: '⚡ REAL ON-CHAIN',
+    justAddedLiquidity: 'NEWLY ADDED LIQUIDITY',
+    lowMcBadge: 'Low MC',
+    lpLockedBadge: 'LP Locked',
+    tvlPool: 'Pool TVL',
+    smartInflow: 'Smart Inflow',
+    aiVerdictTitle: '🧠 Smart AI Bot Verdict (Real Profit Potential):',
+    honeypotFree: 'Honeypot Free (Sellable)',
+    targetMultiplier: 'Target Multiplier',
+    snipeCapital: 'Snipe Capital',
+    instantSnipe: 'Instant Snipe',
+    auditScore: 'Audit Score',
+    mintRevoked: 'Mint Revoked',
+    freezeRevoked: 'Freeze Revoked',
+    testPush: 'Test Mobile Push',
+    simulateSignal: 'Simulate New Signal',
+    alarmAudio: 'Alarm Sound',
+    officialDex: 'Official DEX',
+    liveChart: 'Live Chart',
+    copyContract: 'Copy Contract'
   },
   id: {
     appName: 'BaseRocky Wallet',
@@ -687,9 +735,96 @@ export const TRANSLATIONS = {
     syncGlobalRegistry: 'Sinkronkan Registry Global Sekarang',
     globalKeystoreOnline: 'Registry Global Online & Tersinkronisasi',
     pushToGlobalKeystore: 'Broadcast ke Keystore Global',
-    globalKeystoreHelp: 'Keystore Global mendistribusikan metadata publik token, smart contract terverifikasi, dan harga pasar ke semua perangkat pengguna secara seragam, sementara Private Key tetap tersimpan aman di perangkat lokal (Non-Custodial).'
+    globalKeystoreHelp: 'Keystore Global mendistribusikan metadata publik token, smart contract terverifikasi, dan harga pasar ke semua perangkat pengguna secara seragam, sementara Private Key tetap tersimpan aman di perangkat lokal (Non-Custodial).',
+
+    // Navigation & Common Action
+    searchTheApp: 'Cari di aplikasi',
+    todaysChange: 'Perubahan hari ini',
+    addFunds: 'Tambah Saldo',
+    presaleBrock: 'Presale $BROCK',
+    futures: 'Futures',
+    botMemecoin: 'Bot Memecoin',
+    qrPay: 'Bayar QR',
+    dapps: 'DApps',
+    subscribeNow: 'Langganan sekarang',
+    getApyUsdc: 'Dapatkan APY 6% pada USDC Anda',
+    officialLogoActive: 'Logo Resmi Aktif',
+    installAppPhoneDesc: 'Instal ke layar utama HP untuk push alert & swap cepat',
+    installApp: 'Pasang App',
+    whyLogoNotAppearing: 'Mengapa logo belum muncul di HP Anda?',
+    active: 'Aktif',
+    needAssistance: 'Butuh bantuan dengan dompet multi-chain, gas fee, atau swap token? Tim keamanan 24/7 kami siap membantu.',
+
+    // Alpha Signals & Bot Radar
+    aiStrategyFilter: 'Filter Strategi Cuan AI Memecoin:',
+    freshPools: 'Fresh Pools',
+    lowMcTokens: 'Low MC (<$100k)',
+    allSignals: '🔥 Semua Sinyal',
+    newLiquidityFilter: '💧 Baru Add Liquidity (Fresh)',
+    lowMcFilter: '💎 Ultra Low MC (<$100k)',
+    moonshot100xFilter: '🚀 Moonshot 75x - 100x',
+    auditSafeFilter: '🛡️ Audit Aman 100% (No Rug)',
+    realOnChain: '⚡ ON-CHAIN ASLI',
+    justAddedLiquidity: 'BARU ADD LIQUIDITY',
+    lowMcBadge: 'Low MC',
+    lpLockedBadge: 'LP Terkunci',
+    tvlPool: 'TVL Pool',
+    smartInflow: 'Smart Inflow',
+    aiVerdictTitle: '🧠 Analisis AI Bot Cerdas (Potensi Uang Nyata):',
+    honeypotFree: 'Bebas Honeypot (Bisa Dijual)',
+    targetMultiplier: 'Target Multiplier',
+    snipeCapital: 'Modal Snipe',
+    instantSnipe: 'Snipe Instan',
+    auditScore: 'Skor Audit',
+    mintRevoked: 'Mint Dicabut',
+    freezeRevoked: 'Freeze Dicabut',
+    testPush: 'Uji Push HP',
+    simulateSignal: 'Simulasi Sinyal Baru',
+    alarmAudio: 'Suara Alarm',
+    officialDex: 'DEX Resmi',
+    liveChart: 'Chart Live',
+    copyContract: 'Salin Kontrak'
   }
 };
+
+export const APP_LANGUAGE_KEY = 'baserocky_language';
+export const LANGUAGE_CHANGED_EVENT = 'baserocky_language_changed';
+
+export function getStoredAppLanguage(): Language {
+  if (typeof window === 'undefined') return 'id';
+  try {
+    const canonical = localStorage.getItem(APP_LANGUAGE_KEY);
+    if (canonical === 'id' || canonical === 'en') return canonical;
+    const landing = localStorage.getItem('baserocky_landing_lang');
+    if (landing === 'id' || landing === 'en') return landing;
+    const settingsStr = localStorage.getItem('baserocky_settings_v2');
+    if (settingsStr) {
+      const parsed = JSON.parse(settingsStr);
+      if (parsed?.language === 'id' || parsed?.language === 'en') return parsed.language;
+    }
+  } catch {}
+  return 'id';
+}
+
+export function setStoredAppLanguage(lang: Language): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(APP_LANGUAGE_KEY, lang);
+    localStorage.setItem('baserocky_landing_lang', lang);
+    
+    // Also sync to baserocky_settings_v2 if exists
+    const settingsStr = localStorage.getItem('baserocky_settings_v2');
+    if (settingsStr) {
+      try {
+        const parsed = JSON.parse(settingsStr);
+        parsed.language = lang;
+        localStorage.setItem('baserocky_settings_v2', JSON.stringify(parsed));
+      } catch {}
+    }
+    
+    window.dispatchEvent(new CustomEvent(LANGUAGE_CHANGED_EVENT, { detail: lang }));
+  } catch {}
+}
 
 export function getTranslation(lang: Language, key: keyof typeof TRANSLATIONS['en']): string {
   const dictionary = TRANSLATIONS[lang] || TRANSLATIONS['en'];

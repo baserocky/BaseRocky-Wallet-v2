@@ -57,7 +57,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="flex items-center gap-1.5 text-xs font-mono">
             <span className="text-[#00d182] font-medium">+2.15%</span>
             <span className="text-slate-400 border-b border-dotted border-slate-500 cursor-pointer font-sans">
-              Today's change
+              {t('todaysChange')}
             </span>
           </div>
         </div>
@@ -70,7 +70,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           }}
           className="px-5 py-3 rounded-full bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-95 text-black font-extrabold text-xs shadow-lg shadow-[#00f0ff]/20 transition-all shrink-0"
         >
-          Add funds
+          {t('addFunds')}
         </button>
       </div>
 
@@ -93,7 +93,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             />
           </div>
           <span className="flex items-center gap-1">
-            <span>Presale $BROCK</span>
+            <span>{t('presaleBrock')}</span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
           </span>
         </button>
@@ -108,7 +108,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <span className="text-sm">📈</span>
           <span className="flex items-center gap-1">
-            <span>Futures</span>
+            <span>{t('futures')}</span>
             <span className="text-[10px] bg-amber-400 text-black px-1.5 py-0.2 rounded font-black">100x</span>
           </span>
         </button>
@@ -124,7 +124,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           >
             <span className="text-sm">🤖</span>
             <span className="flex items-center gap-1">
-              <span>Bot Memecoin</span>
+              <span>{t('botMemecoin')}</span>
               <span className="text-[9px] bg-purple-500 text-white px-1.5 py-0.2 rounded font-black">AI</span>
             </span>
           </button>
@@ -139,7 +139,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           className="flex items-center gap-2 px-4 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] rounded-full text-xs font-bold text-white transition-all shrink-0 shadow-sm"
         >
           <Scan className="w-3.5 h-3.5 text-[#00f0ff]" />
-          <span>QR pay</span>
+          <span>{t('qrPay')}</span>
         </button>
 
         {/* Rewards */}
@@ -151,7 +151,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           className="flex items-center gap-2 px-4 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] rounded-full text-xs font-bold text-white transition-all shrink-0 shadow-sm"
         >
           <Gift className="w-3.5 h-3.5 text-amber-400" />
-          <span>Rewards</span>
+          <span>{t('rewards')}</span>
         </button>
 
         {/* DApps */}
@@ -165,7 +165,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span className="text-[#00f0ff] font-black text-sm group-hover:rotate-12 transition-transform">
             ⬡
           </span>
-          <span>DApps</span>
+          <span>{t('dapps')}</span>
         </button>
 
         {/* Earn (DeFi) */}
@@ -177,7 +177,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           className="flex items-center gap-2 px-4 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] rounded-full text-xs font-bold text-white transition-all shrink-0 shadow-sm"
         >
           <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Earn</span>
+          <span>{t('earn')}</span>
         </button>
       </div>
 
@@ -186,7 +186,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="relative overflow-hidden rounded-3xl bg-[#161c24] border border-[#212835] p-5 flex items-center justify-between shadow-xl">
           <div className="space-y-2 z-10 max-w-[190px]">
             <h3 className="text-lg font-extrabold text-white leading-tight">
-              Get 6% APY on your USDC
+              {t('getApyUsdc')}
             </h3>
 
             <button
@@ -196,7 +196,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               }}
               className="flex items-center gap-1 text-xs font-bold text-[#00f0ff] hover:underline"
             >
-              <span>Subscribe now</span>
+              <span>{t('subscribeNow')}</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>

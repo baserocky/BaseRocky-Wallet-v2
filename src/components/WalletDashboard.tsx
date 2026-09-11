@@ -131,7 +131,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
             <ArrowDownLeft className="w-4 h-4" />
           </div>
-          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Deposit</span>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">{t('deposit')}</span>
         </button>
 
         <button
@@ -144,7 +144,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <div className="w-8 h-8 rounded-full bg-[#00f0ff]/15 border border-[#00f0ff]/30 flex items-center justify-center text-[#00f0ff] group-hover:scale-105 transition-transform">
             <ArrowUpRight className="w-4 h-4" />
           </div>
-          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Kirim</span>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">{t('send')}</span>
         </button>
 
         <button
@@ -157,7 +157,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <div className="w-8 h-8 rounded-full bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 group-hover:scale-105 transition-transform">
             <Zap className="w-4 h-4" />
           </div>
-          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Swap</span>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">{t('swap')}</span>
         </button>
       </div>
 

@@ -368,6 +368,13 @@ export interface MemecoinAlphaSignal {
   logoUrl?: string;
   liquidityUsd?: number;
   volume24hUsd?: number;
+  marketCapUsd?: number;
+  liquidityAddedAt?: number;
+  isNewlyAddedLiquidity?: boolean;
+  lpLockPercentage?: number;
+  honeypotCheckPassed?: boolean;
+  mintAuthorityRevoked?: boolean;
+  aiAnalysis?: string;
   isRealOnChain?: boolean;
   microToMoonshotPlan: {
     initialUsd: number; // 10

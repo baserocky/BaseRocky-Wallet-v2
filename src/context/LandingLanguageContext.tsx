@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { getStoredAppLanguage, setStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
 
 export type Language = 'en' | 'id';
 
@@ -510,26 +511,38 @@ interface LandingLanguageContextType {
 const LandingLanguageContext = createContext<LandingLanguageContextType | undefined>(undefined);
 
 export const LandingLanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Default to English ('en') as requested: "Jadikan bahasa di landing full inggris"
   const [language, setLanguageState] = useState<Language>(() => {
-    try {
-      const saved = localStorage.getItem('baserocky_landing_lang');
-      if (saved === 'id' || saved === 'en') {
-        return saved;
-      }
-    } catch {
-      // Fallback
-    }
-    return 'en';
+    return getStoredAppLanguage() as Language;
   });
+
+  useEffect(() => {
+    const handleLangChange = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail === 'id' || detail === 'en') {
+        setLanguageState(detail);
+      }
+    };
+
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'baserocky_language' || e.key === 'baserocky_landing_lang') {
+        const val = e.newValue;
+        if (val === 'id' || val === 'en') {
+          setLanguageState(val as Language);
+        }
+      }
+    };
+
+    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
+    window.addEventListener('storage', handleStorageChange);
+    return () => {
+      window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
+      window.removeEventListener('storage', handleStorageChange);
+    };
+  }, []);
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
-    try {
-      localStorage.setItem('baserocky_landing_lang', lang);
-    } catch {
-      // ignore
-    }
+    setStoredAppLanguage(lang);
   };
 
   return (

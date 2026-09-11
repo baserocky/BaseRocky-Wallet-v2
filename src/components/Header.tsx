@@ -50,7 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <div className="flex items-center gap-2.5 text-slate-400 group-hover:text-slate-300">
             <Search className="w-4 h-4 text-slate-500" />
-            <span className="text-xs text-slate-400 font-medium">Search the app</span>
+            <span className="text-xs text-slate-400 font-medium">{t('searchTheApp')}</span>
           </div>
 
           <button
@@ -60,7 +60,7 @@ export const Header: React.FC<HeaderProps> = ({
               onOpenScan?.();
             }}
             className="p-0.5 text-slate-400 hover:text-[#00f0ff] transition-colors"
-            title="Scan QR"
+            title={t('scanQr')}
           >
             <Scan className="w-4 h-4 text-slate-400" />
           </button>

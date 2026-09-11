@@ -247,7 +247,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
           <div className="flex items-center gap-4 text-[11px] font-mono shrink-0">
             <LanguageSwitcher compact={true} />
             <span className="text-slate-700">•</span>
-            <span className="text-slate-500">v6.3.0</span>
+            <span className="text-slate-500">v6.4.0</span>
             <span className="text-slate-700">•</span>
             <span className="text-[#00f0ff]">Non-Custodial</span>
           </div>

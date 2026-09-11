@@ -53,7 +53,7 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
   if (!isOpen) return null;
 
   const currentUrl = typeof window !== 'undefined' ? window.location.origin : 'https://baserocky.com';
-  const apkDownloadUrl = `${currentUrl}/baserocky-wallet.apk`;
+  const apkDownloadUrl = `${currentUrl}/baserocky-wallet.apk?v=${APK_INFO.version}`;
 
   const handleCopyLink = async () => {
     NativeBridge.hapticFeedback('light');

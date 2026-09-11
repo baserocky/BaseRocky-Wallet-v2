@@ -842,7 +842,7 @@ async function startServer() {
   // App version & OTA Live update endpoint
   const SERVER_START_TIME = Date.now();
   const APP_VERSION = '6.4.0';
-  const BUILD_NUMBER = '2026.09.08.01';
+  const BUILD_NUMBER = '2026.09.11.01';
 
   // Direct Android APK Download Route with Automatic Attachment Headers
   app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk'], (_req, res) => {
@@ -853,8 +853,11 @@ async function startServer() {
     res.set({
       'Content-Type': 'application/vnd.android.package-archive',
       'Content-Disposition': 'attachment; filename="BaseRocky-Wallet-v6.4.0.apk"',
-      'Cache-Control': 'public, max-age=86400',
-      'X-Android-Package': 'com.baserocky.wallet'
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      'Expires': '0',
+      'X-Android-Package': 'com.baserocky.wallet',
+      'X-App-Version': APP_VERSION
     });
 
     if (fs.existsSync(targetPath)) {
@@ -883,15 +886,16 @@ async function startServer() {
       version: APP_VERSION,
       buildNumber: BUILD_NUMBER,
       buildTimestamp: SERVER_START_TIME,
-      releaseDate: '2026-09-01',
-      minRequiredApkVersion: '6.0.0',
+      releaseDate: '2026-09-11',
+      minRequiredApkVersion: '6.4.0',
       isLiveSyncActive: true,
       changelog: [
+        'Pembaruan logo resmi BaseRocky Wallet (BRW) dengan kristal Ethereum kebiruan & glow futuristik.',
+        'Icon launcher dan installer APK Android diperbarui dengan logo BRW baru untuk semua resolusi (mipmap hdpi - xxxhdpi).',
         'Sinkronisasi Global Keystore & Registry Token Kustom real-time antar perangkat.',
         'Sistem Otomatisasi Live Update WebView & Cache-Busting untuk APK Android.',
         'Presale Multi-Chain Launchpad terintegrasi Base & BNB Chain.',
-        'Pusat Deposit & Penarikan Dana Rupiah (QRIS / Bank Transfer).',
-        'Peningkatan keamanan enkripsi AES-256-GCM & backup cloud.'
+        'Pusat Deposit & Penarikan Dana Rupiah (QRIS / Bank Transfer).'
       ]
     });
   });

@@ -20,8 +20,8 @@ export interface UpdateInfo {
 type UpdateListener = (info: UpdateInfo) => void;
 
 // Current bundled client build version
-export const CLIENT_VERSION = '6.3.0';
-export const CLIENT_BUILD_ID = 'v6.3.0-live-2026.09.01';
+export const CLIENT_VERSION = '6.4.0';
+export const CLIENT_BUILD_ID = 'v6.4.0-live-2026.09.11';
 
 class AppUpdateService {
   private currentBuildId: string = CLIENT_BUILD_ID;

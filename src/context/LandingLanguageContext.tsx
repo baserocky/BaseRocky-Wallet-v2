@@ -228,7 +228,7 @@ const translations: Record<Language, LandingTranslations> = {
         },
         {
           question: 'How do I download and install the Android APK directly on my phone?',
-          answer: 'Simply click the "Download Android APK" button on this page to download the latest BaseRocky-Wallet-v6.3.0.apk package directly (~15.4MB). Once downloaded, tap the file in your notification bar or downloads folder. If your Android system prompts you with a security alert, allow "Install unknown apps / Allow from this source" in your browser settings to finish installation.'
+          answer: 'Simply click the "Download Android APK" button on this page to download the latest BaseRocky-Wallet-v6.4.0.apk package directly (~15.4MB). Once downloaded, tap the file in your notification bar or downloads folder. If your Android system prompts you with a security alert, allow "Install unknown apps / Allow from this source" in your browser settings to finish installation.'
         },
         {
           question: 'Is BaseRocky non-custodial? Who owns my private keys?',
@@ -300,7 +300,7 @@ const translations: Record<Language, LandingTranslations> = {
       installGuideTitle: 'How to install APK on Android:',
       steps: [
         'Click the "Download APK Directly" button above.',
-        'Once downloaded, tap the BaseRocky-Wallet-v6.3.0.apk file in your browser notifications.',
+        'Once downloaded, tap the BaseRocky-Wallet-v6.4.0.apk file in your browser notifications.',
         'If a security prompt appears, tap Settings and enable "Allow from this source" / "Install unknown apps".',
         'Tap Install and launch your BaseRocky Wallet!'
       ],
@@ -313,7 +313,7 @@ const translations: Record<Language, LandingTranslations> = {
       baseCompatible: 'Base Mainnet Compatible',
       nonCustodial: '100% Non-Custodial & Open',
       downloadStartedTitle: 'Automatic Download Started!',
-      downloadStartedDesc: 'BaseRocky-Wallet-v6.3.0.apk is downloading to your device. Check your browser notification bar!',
+      downloadStartedDesc: 'BaseRocky-Wallet-v6.4.0.apk is downloading to your device. Check your browser notification bar!',
       reDownloadBtn: 'Re-download APK (.apk)',
       mirrorDownloadBtn: 'Mirror Download (GitHub Releases)',
       autoDownloadBadge: 'Auto-Download Active'
@@ -409,7 +409,7 @@ const translations: Record<Language, LandingTranslations> = {
         },
         {
           question: 'Bagaimana cara mengunduh dan memasang APK Android langsung di ponsel saya?',
-          answer: 'Cukup klik tombol "Unduh APK Android" pada halaman ini untuk mengunduh paket BaseRocky-Wallet-v6.3.0.apk (~15.4MB). Setelah selesai, buka notifikasi unduhan dan aktifkan opsi "Izinkan instalasi dari sumber ini" di pengaturan Android Anda.'
+          answer: 'Cukup klik tombol "Unduh APK Android" pada halaman ini untuk mengunduh paket BaseRocky-Wallet-v6.4.0.apk (~15.4MB). Setelah selesai, buka notifikasi unduhan dan aktifkan opsi "Izinkan instalasi dari sumber ini" di pengaturan Android Anda.'
         },
         {
           question: 'Apakah BaseRocky non-kustodial? Siapa pemilik private key saya?',
@@ -481,7 +481,7 @@ const translations: Record<Language, LandingTranslations> = {
       installGuideTitle: 'Cara Memasang APK di Android:',
       steps: [
         'Klik tombol "Unduh File APK" di atas.',
-        'Setelah selesai diunduh, ketuk file BaseRocky-Wallet-v6.3.0.apk di notifikasi browser Anda.',
+        'Setelah selesai diunduh, ketuk file BaseRocky-Wallet-v6.4.0.apk di notifikasi browser Anda.',
         'Jika muncul peringatan keamanan, buka Pengaturan dan aktifkan "Izinkan instalasi dari sumber ini".',
         'Klik Pasang (Install) dan buka BaseRocky Wallet Anda!'
       ],
@@ -494,7 +494,7 @@ const translations: Record<Language, LandingTranslations> = {
       baseCompatible: 'Kompatibel dengan Base Mainnet',
       nonCustodial: '100% Non-Kustodial & Terbuka',
       downloadStartedTitle: 'Unduhan Otomatis Dimulai!',
-      downloadStartedDesc: 'File BaseRocky-Wallet-v6.3.0.apk sedang diunduh ke ponsel Anda. Periksa bilah notifikasi atas!',
+      downloadStartedDesc: 'File BaseRocky-Wallet-v6.4.0.apk sedang diunduh ke ponsel Anda. Periksa bilah notifikasi atas!',
       reDownloadBtn: 'Unduh Ulang File APK (.apk)',
       mirrorDownloadBtn: 'Unduh Mirror Resmi (GitHub Releases)',
       autoDownloadBadge: 'Unduh Otomatis Aktif'

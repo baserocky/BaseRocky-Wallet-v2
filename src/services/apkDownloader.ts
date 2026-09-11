@@ -16,8 +16,12 @@ export const APK_INFO: ApkDownloadInfo = {
   packageName: 'com.baserocky.wallet',
   primaryUrl: '/baserocky-wallet.apk',
   mirrorUrl: 'https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk',
-  sizeMb: '~15.4 MB',
+  sizeMb: '32.2 MB',
   minAndroid: '8.0 (Oreo) or Higher'
+};
+
+export const getApkDownloadUrl = (): string => {
+  return `${APK_INFO.primaryUrl}?v=${APK_INFO.version}`;
 };
 
 /**
@@ -27,7 +31,7 @@ export const APK_INFO: ApkDownloadInfo = {
 export const triggerApkDownload = (customUrl?: string): boolean => {
   try {
     NativeBridge.hapticFeedback('success');
-    const downloadUrl = customUrl || APK_INFO.primaryUrl;
+    const downloadUrl = customUrl || getApkDownloadUrl();
 
     const link = document.createElement('a');
     link.href = downloadUrl;

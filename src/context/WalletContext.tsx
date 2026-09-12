@@ -853,12 +853,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         try {
           const loadedCampaigns = JSON.parse(savedCampaignsStr);
           if (Array.isArray(loadedCampaigns) && loadedCampaigns.length > 0) {
-            const campMap = new Map<string, PresaleCampaign>();
-            DEFAULT_PRESALE_CAMPAIGNS.forEach(c => campMap.set(c.id, c));
-            loadedCampaigns.forEach((c: PresaleCampaign) => campMap.set(c.id, c));
-            const merged = Array.from(campMap.values());
-            setPresaleCampaigns(merged);
-            setActiveCampaignId(merged[0]?.id || 'campaign_baserocky_stage1');
+            setPresaleCampaigns(loadedCampaigns);
+            setActiveCampaignId(loadedCampaigns[0]?.id || 'campaign_baserocky_stage1');
           }
         } catch {
           // ignore
@@ -976,6 +972,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (latest.presaleCampaigns && Array.isArray(latest.presaleCampaigns) && latest.presaleCampaigns.length > 0) {
           setPresaleCampaigns(latest.presaleCampaigns);
+          try {
+            localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(latest.presaleCampaigns));
+          } catch {}
         }
       });
 
@@ -1003,6 +1002,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (data.futuresConfig) {
               setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
             }
+            if (data.campaigns && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
+              setPresaleCampaigns(data.campaigns);
+              try {
+                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
+              } catch {}
+            }
           }
         })
         .catch(() => {});
@@ -1012,12 +1017,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
-            const campMap = new Map<string, PresaleCampaign>();
-            DEFAULT_PRESALE_CAMPAIGNS.forEach(c => campMap.set(c.id, c));
-            data.campaigns.forEach((c: PresaleCampaign) => campMap.set(c.id, c));
-            const merged = Array.from(campMap.values());
-            setPresaleCampaigns(merged);
-            localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(merged));
+            setPresaleCampaigns(data.campaigns);
+            try {
+              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
+            } catch {}
           }
         })
         .catch(() => {});
@@ -3461,7 +3464,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPresaleCampaigns(updated);
     localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
 
-    // Sync to server backend
+    // 1. Sync to server backend
     try {
       await fetch('/api/admin/presale/campaigns', {
         method: 'POST',
@@ -3470,6 +3473,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     } catch (e) {
       console.warn('Server presale sync warning:', e);
+    }
+
+    // 2. Broadcast globally to Firestore & all active devices, web and APKs
+    try {
+      await broadcastDeveloperControlGlobally({
+        presaleCampaigns: updated
+      });
+    } catch (err) {
+      console.warn('[Developer Control] Global presale broadcast failed:', err);
     }
   };
 
@@ -3481,11 +3493,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveCampaignId(updated[0].id);
     }
 
-    // Delete on server
+    // 1. Delete on server
     try {
       await fetch(`/api/admin/presale/campaigns/${id}`, { method: 'DELETE' });
     } catch (e) {
       console.warn('Server presale delete warning:', e);
+    }
+
+    // 2. Broadcast globally to Firestore and all active devices, web and APKs
+    try {
+      await broadcastDeveloperControlGlobally({
+        presaleCampaigns: updated
+      });
+    } catch (err) {
+      console.warn('[Developer Control] Global presale delete broadcast failed:', err);
     }
   };
 
@@ -3504,10 +3525,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPresaleCampaigns(updated);
     localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
 
+    // 1. Approve on server
     try {
       await fetch(`/api/admin/presale/campaigns/${id}/approve`, { method: 'POST' });
     } catch (e) {
       console.warn('Server presale approve warning:', e);
+    }
+
+    // 2. Broadcast globally to Firestore and all active devices, web and APKs
+    try {
+      await broadcastDeveloperControlGlobally({
+        presaleCampaigns: updated
+      });
+    } catch (err) {
+      console.warn('[Developer Control] Global presale approve broadcast failed:', err);
     }
 
     const approvedCamp = updated.find(c => c.id === id);
@@ -3534,6 +3565,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPresaleCampaigns(updated);
     localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
 
+    // 1. Reject on server
     try {
       await fetch(`/api/admin/presale/campaigns/${id}/reject`, {
         method: 'POST',
@@ -3542,6 +3574,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     } catch (e) {
       console.warn('Server presale reject warning:', e);
+    }
+
+    // 2. Broadcast globally to Firestore and all active devices, web and APKs
+    try {
+      await broadcastDeveloperControlGlobally({
+        presaleCampaigns: updated
+      });
+    } catch (err) {
+      console.warn('[Developer Control] Global presale reject broadcast failed:', err);
     }
 
     const rejectedCamp = updated.find(c => c.id === id);
@@ -4112,6 +4153,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       setPresaleCampaigns(updatedCampaigns);
       localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updatedCampaigns));
+
+      // Broadcast globally to Firestore & devices
+      broadcastDeveloperControlGlobally({ presaleCampaigns: updatedCampaigns }).catch(() => {});
 
       updateToast(toastId, {
         type: 'success',

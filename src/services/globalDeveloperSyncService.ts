@@ -31,11 +31,13 @@ const STORAGE_QRIS_KEY = 'baserocky_qris_config_v2';
 const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v2';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
+const STORAGE_PRESALE_CAMPAIGNS_KEY = 'baserocky_presale_campaigns_v2';
 
 export const subscribeToDeveloperControl = (
   onUpdate: (data: GlobalDeveloperControlPayload) => void
 ): (() => void) => {
   let unsubscribeFirestore = () => {};
+  let unsubscribePresale = () => {};
 
   // 1. Firebase Firestore Real-Time Listener across all devices & domains (baserocky.com, APK, web)
   if (db) {
@@ -54,11 +56,17 @@ export const subscribeToDeveloperControl = (
               if (data.qrisConfig) {
                 localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
               }
+              if (data.protocolFee) {
+                localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
+              }
               if (data.futuresConfig) {
                 localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
               }
               if (data.priceOverrides) {
                 localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+              }
+              if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0) {
+                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.presaleCampaigns));
               }
               onUpdate(data);
             }
@@ -66,6 +74,24 @@ export const subscribeToDeveloperControl = (
         },
         (err) => {
           console.warn('[Global Dev Sync] Firestore onSnapshot error:', err);
+        }
+      );
+
+      // Dedicated listener for presale campaigns collection
+      const presaleDocRef = doc(db, 'system_config', 'presale_campaigns');
+      unsubscribePresale = onSnapshot(
+        presaleDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const pData = snapshot.data();
+            if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
+              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(pData.campaigns));
+              onUpdate({ presaleCampaigns: pData.campaigns, updatedAt: pData.updatedAt });
+            }
+          }
+        },
+        (err) => {
+          console.warn('[Global Dev Sync] Presale snapshot error:', err);
         }
       );
     } catch (e) {
@@ -99,12 +125,15 @@ export const subscribeToDeveloperControl = (
           const contentType = res.headers.get('content-type') || '';
           if (contentType.includes('application/json')) {
             const data = await res.json();
-            if (data && (data.success || data.qrisConfig || data.systemFeatures)) {
+            if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns)) {
               if (data.systemFeatures) {
                 localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
               }
               if (data.qrisConfig) {
                 localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+              }
+              if (data.protocolFee) {
+                localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
               }
               if (data.futuresConfig) {
                 localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
@@ -112,12 +141,17 @@ export const subscribeToDeveloperControl = (
               if (data.priceOverrides) {
                 localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
               }
+              const campaigns = data.campaigns || data.presaleCampaigns;
+              if (Array.isArray(campaigns) && campaigns.length > 0) {
+                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(campaigns));
+              }
               onUpdate({
                 systemFeatures: data.systemFeatures,
                 qrisConfig: data.qrisConfig,
                 protocolFee: data.protocolFee,
                 futuresConfig: data.futuresConfig,
                 priceOverrides: data.priceOverrides,
+                presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
                 masterDeveloperPin: data.masterDeveloperPin,
                 hideDeveloperMode: data.hideDeveloperMode,
                 updatedAt: data.updatedAt
@@ -131,13 +165,24 @@ export const subscribeToDeveloperControl = (
       }
     }
 
+    // Direct Firestore fetch (crucial for newly installed or updated APKs)
     if (db) {
       try {
-        const snap = await getDoc(doc(db, 'system_config', 'developer_control'));
+        const [snap, presaleSnap] = await Promise.all([
+          getDoc(doc(db, 'system_config', 'developer_control')),
+          getDoc(doc(db, 'system_config', 'presale_campaigns'))
+        ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
           if (data) {
             onUpdate(data);
+          }
+        }
+        if (presaleSnap.exists()) {
+          const pData = presaleSnap.data();
+          if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
+            localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(pData.campaigns));
+            onUpdate({ presaleCampaigns: pData.campaigns, updatedAt: pData.updatedAt });
           }
         }
       } catch (err) {
@@ -151,6 +196,7 @@ export const subscribeToDeveloperControl = (
 
   return () => {
     unsubscribeFirestore();
+    unsubscribePresale();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -180,6 +226,9 @@ export const broadcastDeveloperControlGlobally = async (
     }
     if (payload.priceOverrides) {
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(payload.priceOverrides));
+    }
+    if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
+      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(payload.presaleCampaigns));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
@@ -212,7 +261,7 @@ export const broadcastDeveloperControlGlobally = async (
       }
 
       // Express Server REST endpoints
-      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin) {
+      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns) {
         postRequests.push(
           fetch('/api/admin/config', {
             method: 'POST',
@@ -222,8 +271,19 @@ export const broadcastDeveloperControlGlobally = async (
               qrisConfig: payload.qrisConfig,
               protocolFee: payload.protocolFee,
               futuresConfig: payload.futuresConfig,
-              masterDeveloperPin: payload.masterDeveloperPin
+              masterDeveloperPin: payload.masterDeveloperPin,
+              presaleCampaigns: payload.presaleCampaigns
             })
+          }).catch(() => {})
+        );
+      }
+
+      if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
+        postRequests.push(
+          fetch('/api/admin/presale/bulk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ campaigns: payload.presaleCampaigns })
           }).catch(() => {})
         );
       }
@@ -268,7 +328,16 @@ export const broadcastDeveloperControlGlobally = async (
           qrisPromise = setDoc(qrisRef, payload.qrisConfig, { merge: true });
         }
 
-        await Promise.allSettled([setDocPromise, qrisPromise]);
+        let presalePromise: Promise<any> = Promise.resolve();
+        if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
+          const presaleRef = doc(db, 'system_config', 'presale_campaigns');
+          presalePromise = setDoc(presaleRef, {
+            campaigns: payload.presaleCampaigns,
+            updatedAt: Date.now()
+          }, { merge: true });
+        }
+
+        await Promise.allSettled([setDocPromise, qrisPromise, presalePromise]);
       } catch (e) {
         console.warn('[Global Dev Sync] Firestore save failed:', e);
       }

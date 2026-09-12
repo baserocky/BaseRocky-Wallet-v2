@@ -1,0 +1,60 @@
+{
+  "entities": {
+    "developer_control": {
+      "title": "Developer Control Configuration",
+      "description": "Global developer control configuration, presale campaigns, and system parameters broadcasted in real time across web and APK.",
+      "type": "object",
+      "properties": {
+        "systemFeatures": {
+          "type": "object",
+          "description": "Global system feature flags"
+        },
+        "qrisConfig": {
+          "type": "object",
+          "description": "QRIS merchant payment configuration"
+        },
+        "protocolFee": {
+          "type": "object",
+          "description": "Protocol fee parameters and recipient"
+        },
+        "futuresConfig": {
+          "type": "object",
+          "description": "Futures trading and liquidation configuration"
+        },
+        "presaleCampaigns": {
+          "type": "array",
+          "description": "Active, pending, and approved presale campaigns"
+        },
+        "priceOverrides": {
+          "type": "object",
+          "description": "Custom real-time price overrides"
+        },
+        "hideDeveloperMode": {
+          "type": "boolean",
+          "description": "Developer visibility toggle"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of the latest update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "presale_campaigns": {
+      "title": "Presale Campaigns Registry",
+      "description": "Dedicated document collection for presale tokens and campaign metrics across networks.",
+      "type": "object",
+      "properties": {
+        "campaigns": {
+          "type": "array",
+          "description": "Array of PresaleCampaign items"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["campaigns", "updatedAt"]
+    }
+  }
+}

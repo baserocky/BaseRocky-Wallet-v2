@@ -473,11 +473,8 @@ function loadDatabase() {
       if (raw.trim()) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.campaigns) && parsed.campaigns.length > 0) {
-          // Merge defaults with saved campaigns so built-in campaigns are never lost
-          const map = new Map<string, ServerPresaleCampaign>();
-          DEFAULT_CAMPAIGNS.forEach(c => map.set(c.id, c));
-          parsed.campaigns.forEach((c: ServerPresaleCampaign) => map.set(c.id, c));
-          serverCampaigns = Array.from(map.values());
+          // User-saved campaigns are authoritative
+          serverCampaigns = parsed.campaigns;
         }
         if (Array.isArray(parsed.customTokens) && parsed.customTokens.length > 0) {
           const map = new Map<string, ServerCustomToken>();
@@ -937,6 +934,15 @@ async function startServer() {
     res.json({ success: true, campaign, allCampaigns: serverCampaigns });
   });
 
+  app.post('/api/admin/presale/bulk', (req, res) => {
+    const { campaigns } = req.body;
+    if (Array.isArray(campaigns) && campaigns.length > 0) {
+      serverCampaigns = campaigns;
+      saveDatabase();
+    }
+    res.json({ success: true, campaigns: serverCampaigns });
+  });
+
   app.delete('/api/admin/presale/campaigns/:id', (req, res) => {
     const { id } = req.params;
     serverCampaigns = serverCampaigns.filter(c => c.id !== id);
@@ -1161,7 +1167,8 @@ async function startServer() {
       systemFeatures: serverConfig.systemFeatures,
       protocolFee: serverConfig.protocolFee,
       futuresConfig: serverConfig.futuresConfig,
-      qrisConfig: serverConfig.qrisConfig
+      qrisConfig: serverConfig.qrisConfig,
+      campaigns: serverCampaigns
     });
   });
 
@@ -1188,7 +1195,7 @@ async function startServer() {
   });
 
   app.post('/api/admin/config', (req, res) => {
-    const { systemFeatures, protocolFee, futuresConfig, qrisConfig, masterDeveloperPin } = req.body;
+    const { systemFeatures, protocolFee, futuresConfig, qrisConfig, masterDeveloperPin, presaleCampaigns, campaigns } = req.body;
     if (systemFeatures) serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
     if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
     if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
@@ -1202,8 +1209,12 @@ async function startServer() {
       };
     }
     if (masterDeveloperPin) serverConfig.masterDeveloperPin = masterDeveloperPin;
+    const incomingCampaigns = presaleCampaigns || campaigns;
+    if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
+      serverCampaigns = incomingCampaigns;
+    }
     saveDatabase();
-    res.json({ success: true, config: serverConfig });
+    res.json({ success: true, config: serverConfig, campaigns: serverCampaigns });
   });
 
   app.post('/api/admin/features', (req, res) => {

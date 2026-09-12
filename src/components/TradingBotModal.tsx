@@ -30,7 +30,8 @@ import {
   Lock,
   Unlock,
   SlidersHorizontal,
-  AlertTriangle
+  AlertTriangle,
+  RotateCcw
 } from 'lucide-react';
 import {
   MemecoinBotConfig,
@@ -54,12 +55,13 @@ import {
   getAutoSniperConfig,
   saveAutoSniperConfig,
   toggleAutoSniper,
-  simulateNewOnChainListing,
+  scanRealOnChainTokens,
+  resetAutoSniperMetricsToReal,
+  refreshOnChainAlphaSignals,
   snipeTokenManually,
   getAlphaSignals,
   saveAlphaSignals,
   snipeAlphaSignal,
-  simulateNewAlphaSignal,
   executeSubVaultAutonomousTrade,
   getOrCreateBotSubVaultCredentials
 } from '../services/tradingBotService';
@@ -231,28 +233,37 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     handleUpdateSniperConfig({ selectedNetworks: current });
   };
 
-  const handleScanNewPairSimulation = () => {
+  const handleScanRealNewPairs = async () => {
     setIsScanningNewPair(true);
-    setTimeout(() => {
-      const netToScan = selectedNetworkFilter !== 'all' ? selectedNetworkFilter : 'solana';
-      const newToken = simulateNewOnChainListing(netToScan);
-      setOnchainTokens(getOnChainTokens());
+    try {
+      const netToScan = selectedNetworkFilter !== 'all' ? selectedNetworkFilter : undefined;
+      const updated = await scanRealOnChainTokens(netToScan);
+      setOnchainTokens(updated);
+      showToast({
+        type: 'success',
+        title: '📡 Radar DexScreener Live',
+        message: 'Koin nyata on-chain berhasil disinkronkan langsung dari DEX live pool!'
+      });
+    } catch (e: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Sinkron DEX',
+        message: 'Tidak dapat menghubungkan ke API DexScreener.'
+      });
+    } finally {
       setIsScanningNewPair(false);
+    }
+  };
 
-      if (newToken.safetyStatus === 'SAFE') {
-        showToast({
-          type: 'success',
-          title: `🎯 Koin Baru Terdeteksi: $${newToken.symbol}`,
-          message: `Ditemukan di ${newToken.dexPlatform}! Dev Aman (Skor: ${newToken.safetyScore}/100, LP 100% Locked, Mint Revoked).`
-        });
-      } else {
-        showToast({
-          type: 'error',
-          title: `🚨 RUGPULL DETECTED: $${newToken.symbol}`,
-          message: `Dev ${newToken.devAddress.slice(0, 8)}... terdeteksi berbahaya (${newToken.devHistory.rugCount} rug sebelumnya). Dilindungi oleh Rug-Shield!`
-        });
-      }
-    }, 600);
+  const handleResetMetrics = () => {
+    const updatedCfg = resetAutoSniperMetricsToReal();
+    setAutoSniperConfig(updatedCfg);
+    setTradeLogs([]);
+    showToast({
+      type: 'info',
+      title: 'Metrik Direset',
+      message: 'Statistik simulasi telah dibersihkan. Memulai dari 0 koin riil.'
+    });
   };
 
   const handleManualSnipeToken = (token: OnChainMemecoinToken) => {
@@ -379,14 +390,18 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     }
   };
 
-  const handleSimulateSignal = () => {
-    const newSig = simulateNewAlphaSignal();
-    setAlphaSignals(getAlphaSignals());
-    showToast({
-      type: 'info',
-      title: `🎯 Sinyal Baru: $${newSig.tokenSymbol} (${newSig.networkName})`,
-      message: `Potensi target ${newSig.targetMultiplier}x (+${newSig.targetMultiplier * 100}%). Dev Aman (Skor: ${newSig.safetyScore}/100, 0 Rugs).`
-    });
+  const handleRefreshRealSignals = async () => {
+    try {
+      const signals = await refreshOnChainAlphaSignals();
+      setAlphaSignals(signals);
+      showToast({
+        type: 'info',
+        title: '🎯 Sinyal Real Memecoin Disinkronkan',
+        message: `Menampilkan ${signals.length} koin nyata on-chain dari DexScreener. Simulasi dinonaktifkan.`
+      });
+    } catch (e) {
+      setAlphaSignals(getAlphaSignals());
+    }
   };
 
   // Aggregate stats for Memecoin Bots
@@ -632,7 +647,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               autoSniperConfig={autoSniperConfig}
               onUpdateConfig={handleUpdateSniperConfig}
               onSnipeSignal={handleSnipeSignal}
-              onSimulateSignal={handleSimulateSignal}
+              onSimulateSignal={handleRefreshRealSignals}
               copyAddress={copyDevAddress}
               copiedAddress={copiedDevAddress}
             />
@@ -730,6 +745,19 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     {autoSniperConfig.autoFilterRugs ? 'AKTIF (Skor ≥ 85)' : 'NON-AKTIF'}
                   </span>
                 </div>
+              </div>
+
+              {/* Reset to 0 real metrics button */}
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={handleResetMetrics}
+                  className="text-[11px] text-neutral-400 hover:text-cyan-400 flex items-center gap-1 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/50"
+                  title="Hapus riwayat simulasi dan mulai ulang metrik riil dari 0 koin"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Metrik Riil (0 Koin)</span>
+                </button>
               </div>
             </div>
 
@@ -945,12 +973,12 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   {/* Manual Discovery Trigger */}
                   <button
                     type="button"
-                    onClick={handleScanNewPairSimulation}
+                    onClick={handleScanRealNewPairs}
                     disabled={isScanningNewPair}
                     className="px-3 py-1.5 bg-[#1a2332] hover:bg-[#222e42] text-[#00f0ff] border border-[#00f0ff]/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isScanningNewPair ? 'animate-spin' : ''}`} />
-                    <span>+ Pindai Baru</span>
+                    <span>+ Pindai Dex Live</span>
                   </button>
                 </div>
               </div>

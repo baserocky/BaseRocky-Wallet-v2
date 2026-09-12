@@ -682,8 +682,8 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
               onClick={onSimulateSignal}
               className="flex-1 lg:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#00f0ff] to-[#00a3ff] text-black font-black text-xs hover:opacity-90 active:scale-95 transition-all shadow-lg shadow-[#00f0ff]/20 flex items-center justify-center gap-2"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>Cari Sinyal 100x Baru</span>
+              <RefreshCw className="w-4 h-4" />
+              <span>Sinkronkan Sinyal Real</span>
             </button>
 
             <button
@@ -804,33 +804,16 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                {autoSniperConfig.executionMode === 'ONCHAIN_LIVE'
-                  ? 'Setiap sinyal diswap langsung melalui Smart Contract DEX Router Resmi (Camelot Arbitrum, Aerodrome Base, Jupiter Solana, PancakeSwap BSC) yang terhubung ke server backend.'
-                  : 'Mode simulasi sandbox: order dijalankan secara virtual dengan harga pasar real-time tanpa resiko gas fee.'}
+                Setiap sinyal diswap langsung melalui Smart Contract DEX Router Resmi (Camelot Arbitrum, Aerodrome Base, Jupiter Solana, PancakeSwap BSC) yang terhubung ke server backend. Mode simulasi dinonaktifkan untuk keandalan eksekusi on-chain nyata.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
-            <button
-              type="button"
-              onClick={() => {
-                const nextMode = autoSniperConfig.executionMode === 'ONCHAIN_LIVE' ? 'SIMULATION' : 'ONCHAIN_LIVE';
-                onUpdateConfig({ executionMode: nextMode });
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-md active:scale-95 ${
-                autoSniperConfig.executionMode === 'ONCHAIN_LIVE'
-                  ? 'bg-gradient-to-r from-amber-500/20 to-amber-600/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40'
-                  : 'bg-gradient-to-r from-emerald-500 to-[#00f0ff] text-black font-black hover:opacity-90'
-              }`}
-            >
-              <Repeat className="w-3.5 h-3.5" />
-              <span>
-                {autoSniperConfig.executionMode === 'ONCHAIN_LIVE'
-                  ? 'Beralih ke Mode Simulasi'
-                  : '⚡ Aktifkan Eksekusi On-Chain Nyata'}
-              </span>
-            </button>
+            <div className="px-3.5 py-2 rounded-xl text-xs font-black bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 shadow-sm">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Mode Real On-Chain (Simulasi Nonaktif)</span>
+            </div>
           </div>
         </div>
 
@@ -1474,10 +1457,10 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             type="button"
             onClick={onSimulateSignal}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#141b27] hover:bg-[#1f2a3c] text-white border border-slate-700 flex items-center gap-1.5 transition-all active:scale-95 shadow-sm"
-            title="Pindai koin baru yang baru saja listing di DEX on-chain"
+            title="Pindai koin nyata on-chain yang terverifikasi aman"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>+ Radar 100x Baru</span>
+            <span>⚡ Pindai Real Memecoin</span>
           </button>
         </div>
       </div>

@@ -66,13 +66,45 @@ export class NotificationService {
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
-          return parsed;
+          // Filter out any lingering simulated notifications
+          return parsed.filter(item => {
+            if (item.type === 'memecoin_signal') {
+              if (item.signalData && item.signalData.isRealOnChain !== true) return false;
+              if (item.title?.includes('ROBINPUMP') || item.title?.includes('ROBIN-CYCLE') || item.body?.includes('ROBINPUMP')) return false;
+            }
+            return true;
+          });
         }
       }
     } catch {
       // fallback
     }
     return INITIAL_NOTIFICATIONS;
+  }
+
+  /**
+   * Bersihkan semua notifikasi simulasi yang sempat tersimpan sebelumnya
+   */
+  static cleanSimulatedNotifications(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const stored = localStorage.getItem(STORAGE_NOTIFICATIONS_KEY);
+      if (!stored) return;
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter(item => {
+          if (item.type === 'memecoin_signal') {
+            if (item.signalData && item.signalData.isRealOnChain !== true) return false;
+            if (item.title?.includes('ROBINPUMP') || item.title?.includes('ROBIN-CYCLE') || item.body?.includes('ROBINPUMP')) return false;
+          }
+          return true;
+        });
+        if (cleaned.length !== parsed.length) {
+          localStorage.setItem(STORAGE_NOTIFICATIONS_KEY, JSON.stringify(cleaned));
+          this.notifyListeners(cleaned);
+        }
+      }
+    } catch {}
   }
 
   static saveNotifications(items: AppNotificationItem[]): void {
@@ -116,6 +148,27 @@ export class NotificationService {
     }
 
     const current = this.getStoredNotifications();
+
+    // Strict filter: Sinyal memecoin HANYA boleh jika koin adalah REAL on-chain (Simulasi ditolak)
+    if (item.type === 'memecoin_signal') {
+      const isReal = item.signalData?.isRealOnChain === true;
+      const isSimulated = !isReal ||
+        item.title.includes('ROBINPUMP') ||
+        item.title.includes('ROBIN-CYCLE') ||
+        item.body.includes('ROBINPUMP') ||
+        item.body.includes('simulasi') ||
+        item.title.includes('Simulasi');
+
+      if (isSimulated) {
+        // Abaikan notifikasi simulasi agar tidak mengganggu pengguna
+        return {
+          ...item,
+          id: 'sim-rejected-' + Date.now(),
+          timestamp: Date.now(),
+          read: true
+        } as AppNotificationItem;
+      }
+    }
 
     // Deduplication check: Prevent duplicate notification with same title & body within last 3 minutes
     const now = Date.now();

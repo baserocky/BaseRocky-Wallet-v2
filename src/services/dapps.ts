@@ -1,4 +1,5 @@
 import { DAppItem } from '../types';
+import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
 
 export const BASE_DAPPS: DAppItem[] = [
   {
@@ -135,7 +136,7 @@ export function saveDeletedDAppIds(ids: string[]): void {
 
 export function getCustomDApps(): DAppItem[] {
   try {
-    const data = localStorage.getItem(CUSTOM_DAPPS_STORAGE_KEY);
+    const data = localStorage.getItem(CUSTOM_DAPPS_STORAGE_KEY) || localStorage.getItem('baserocky_custom_dapps');
     if (!data) return [];
     const parsed = JSON.parse(data);
     return Array.isArray(parsed) ? parsed : [];
@@ -148,6 +149,11 @@ export function getCustomDApps(): DAppItem[] {
 export function saveCustomDApps(dapps: DAppItem[]): void {
   try {
     localStorage.setItem(CUSTOM_DAPPS_STORAGE_KEY, JSON.stringify(dapps));
+    localStorage.setItem('baserocky_custom_dapps', JSON.stringify(dapps));
+    // Broadcast globally to Firestore and server API for all APKs & web clients
+    broadcastDeveloperControlGlobally({ customDApps: dapps }).catch((err) => {
+      console.warn('[DApps Service] Broadcast error:', err);
+    });
   } catch (e) {
     console.error('Failed to save custom dapps:', e);
   }

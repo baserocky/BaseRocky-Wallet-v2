@@ -495,6 +495,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Toast auto-dismiss timer registry
   const toastTimersRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
+  // Tracks the latest developer control & QRIS timestamp from Firestore to prevent stale server polling overwrites
+  const lastDeveloperControlTimestampRef = useRef<number>(0);
 
   const removeToast = useCallback((id: string) => {
     if (toastTimersRef.current.has(id)) {
@@ -930,6 +932,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       const unsubDevControl = subscribeToDeveloperControl((latest) => {
+        const updateTs = latest.updatedAt || Date.now();
+        if (updateTs > lastDeveloperControlTimestampRef.current) {
+          lastDeveloperControlTimestampRef.current = updateTs;
+        }
+
         if (latest.systemFeatures) {
           setSettings(prev => {
             const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
@@ -946,7 +953,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setQrisConfig(prev => {
             const prevStr = JSON.stringify(prev);
             const nextStr = JSON.stringify(latest.qrisConfig);
-            return prevStr !== nextStr ? { ...prev, ...latest.qrisConfig } : prev;
+            if (prevStr !== nextStr) {
+              try {
+                localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
+              } catch {}
+              return { ...prev, ...latest.qrisConfig };
+            }
+            return prev;
           });
         }
         if (latest.protocolFee || typeof latest.hideDeveloperMode === 'boolean') {
@@ -976,31 +989,57 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(latest.presaleCampaigns));
           } catch {}
         }
+        if (latest.depositOrders && Array.isArray(latest.depositOrders)) {
+          setBuyOrders(latest.depositOrders);
+          try {
+            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(latest.depositOrders));
+          } catch {}
+        }
+        if (latest.withdrawalOrders && Array.isArray(latest.withdrawalOrders)) {
+          setWithdrawalOrders(latest.withdrawalOrders);
+          try {
+            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(latest.withdrawalOrders));
+          } catch {}
+        }
+        if (latest.accountBalances && typeof latest.accountBalances === 'object') {
+          try {
+            const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+            let currentParsed: any = {};
+            if (currentRaw) currentParsed = JSON.parse(currentRaw);
+            const merged = { ...currentParsed, ...latest.accountBalances };
+            localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
+            window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+          } catch {}
+        }
       });
 
-      // Sync server Global Gateway settings, systemFeatures & protocol fee
+      // Sync server Global Gateway settings, systemFeatures & protocol fee (guarded by timestamp)
       fetch('/api/config')
         .then(res => res.json())
         .then(data => {
           if (data && data.success) {
-            setSettings(prev => {
-              const updatedFeatures = data.systemFeatures ? { ...prev.systemFeatures, ...data.systemFeatures } : prev.systemFeatures;
-              if (data.systemFeatures) {
-                try {
-                  localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updatedFeatures));
-                } catch {}
+            const serverTs = data.updatedAt || 0;
+            // Only overwrite if server has newer or equal timestamp to avoid reverting real-time Firestore updates
+            if (serverTs >= lastDeveloperControlTimestampRef.current) {
+              setSettings(prev => {
+                const updatedFeatures = data.systemFeatures ? { ...prev.systemFeatures, ...data.systemFeatures } : prev.systemFeatures;
+                if (data.systemFeatures) {
+                  try {
+                    localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updatedFeatures));
+                  } catch {}
+                }
+                return {
+                  ...prev,
+                  protocolFee: data.protocolFee ? { ...prev.protocolFee, ...data.protocolFee } : prev.protocolFee,
+                  systemFeatures: updatedFeatures
+                };
+              });
+              if (data.qrisConfig) {
+                setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
               }
-              return {
-                ...prev,
-                protocolFee: data.protocolFee ? { ...prev.protocolFee, ...data.protocolFee } : prev.protocolFee,
-                systemFeatures: updatedFeatures
-              };
-            });
-            if (data.qrisConfig) {
-              setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
-            }
-            if (data.futuresConfig) {
-              setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+              if (data.futuresConfig) {
+                setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+              }
             }
             if (data.campaigns && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
               setPresaleCampaigns(data.campaigns);
@@ -1155,25 +1194,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (ct.includes('application/json')) {
                   const cfgData = await cfgRes.json();
                   if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures)) {
-                    if (cfgData.qrisConfig) {
-                      setQrisConfig(prev => {
-                        const currentStr = JSON.stringify(prev);
-                        const nextStr = JSON.stringify(cfgData.qrisConfig);
-                        if (currentStr !== nextStr) {
-                          localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
-                          return { ...prev, ...cfgData.qrisConfig };
-                        }
-                        return prev;
-                      });
-                    }
-                    if (cfgData.systemFeatures) {
-                      setSettings(prev => {
-                        const mergedFeatures = { ...prev.systemFeatures, ...cfgData.systemFeatures };
-                        try {
-                          localStorage.setItem('baserocky_system_features_v1', JSON.stringify(mergedFeatures));
-                        } catch {}
-                        return { ...prev, systemFeatures: mergedFeatures };
-                      });
+                    const serverTs = cfgData.updatedAt || 0;
+                    // Guard: only apply if server timestamp is not older than what we received from Firestore
+                    if (serverTs >= lastDeveloperControlTimestampRef.current) {
+                      if (cfgData.qrisConfig) {
+                        setQrisConfig(prev => {
+                          const currentStr = JSON.stringify(prev);
+                          const nextStr = JSON.stringify(cfgData.qrisConfig);
+                          if (currentStr !== nextStr) {
+                            localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
+                            return { ...prev, ...cfgData.qrisConfig };
+                          }
+                          return prev;
+                        });
+                      }
+                      if (cfgData.systemFeatures) {
+                        setSettings(prev => {
+                          const mergedFeatures = { ...prev.systemFeatures, ...cfgData.systemFeatures };
+                          try {
+                            localStorage.setItem('baserocky_system_features_v1', JSON.stringify(mergedFeatures));
+                          } catch {}
+                          return { ...prev, systemFeatures: mergedFeatures };
+                        });
+                      }
                     }
                     break;
                   }
@@ -1183,7 +1226,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } catch {}
 
-        // 5. Sync deposit & withdrawal orders from server
+        // 5. Sync deposit & withdrawal orders from server with intelligent merge (never overwrite completed/rejected with pending)
         try {
           const [depRes, wdRes] = await Promise.all([
             fetch('/api/deposits').catch(() => null),
@@ -1192,15 +1235,65 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (depRes && depRes.ok) {
             const depData = await depRes.json();
             if (depData.success && Array.isArray(depData.orders)) {
-              setBuyOrders(depData.orders);
-              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(depData.orders));
+              setBuyOrders(prev => {
+                const orderMap = new Map<string, BuyOrderRecord>();
+                depData.orders.forEach((o: BuyOrderRecord) => {
+                  const key = o.id || o.orderId;
+                  if (key) orderMap.set(key, o);
+                });
+                prev.forEach(p => {
+                  const key = p.id || p.orderId;
+                  if (key) {
+                    const existing = orderMap.get(key);
+                    if (!existing) {
+                      orderMap.set(key, p);
+                    } else {
+                      if ((p.status === 'completed' || p.status === 'rejected') && existing.status === 'pending') {
+                        orderMap.set(key, { ...existing, ...p, status: p.status });
+                      } else if ((p.completedAt || 0) > (existing.completedAt || 0)) {
+                        orderMap.set(key, p);
+                      }
+                    }
+                  }
+                });
+                const mergedOrders = Array.from(orderMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                try {
+                  localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(mergedOrders));
+                } catch {}
+                return mergedOrders;
+              });
             }
           }
           if (wdRes && wdRes.ok) {
             const wdData = await wdRes.json();
             if (wdData.success && Array.isArray(wdData.orders)) {
-              setWithdrawalOrders(wdData.orders);
-              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(wdData.orders));
+              setWithdrawalOrders(prev => {
+                const wdMap = new Map<string, WithdrawalOrderRecord>();
+                wdData.orders.forEach((w: WithdrawalOrderRecord) => {
+                  const key = w.id || w.orderId;
+                  if (key) wdMap.set(key, w);
+                });
+                prev.forEach(p => {
+                  const key = p.id || p.orderId;
+                  if (key) {
+                    const existing = wdMap.get(key);
+                    if (!existing) {
+                      wdMap.set(key, p);
+                    } else {
+                      if ((p.status === 'completed' || p.status === 'rejected') && existing.status === 'pending') {
+                        wdMap.set(key, { ...existing, ...p, status: p.status });
+                      } else if ((p.completedAt || 0) > (existing.completedAt || 0)) {
+                        wdMap.set(key, p);
+                      }
+                    }
+                  }
+                });
+                const mergedWd = Array.from(wdMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                try {
+                  localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(mergedWd));
+                } catch {}
+                return mergedWd;
+              });
             }
           }
         } catch {}
@@ -1407,6 +1500,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           detail: { account: normAccKey, networkId: normNetId, symbol: upperSymbol, balance: balanceStr }
         }));
       } catch {}
+
+      // Broadcast globally to Firestore & server so manual ledger balances persist across APK updates
+      broadcastDeveloperControlGlobally({ accountBalances: parsed }).catch(() => {});
     } catch (e) {
       console.warn('Failed to save account balance:', e);
     }
@@ -2615,6 +2711,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCustomTokens(updated);
     localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(updated));
 
+    // Broadcast globally to Firestore & server for all users & APKs
+    broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});
+
     // Broadcast & persist to server so all multi-wallets & user devices see this token
     try {
       fetch('/api/custom-tokens', {
@@ -2652,6 +2751,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCustomTokens(updated);
     localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(updated));
 
+    // Broadcast globally to Firestore & server for all users & APKs
+    broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});
+
     // Delete from server backend
     try {
       fetch(`/api/custom-tokens/${encodeURIComponent(address)}?networkId=${networkId || 'all'}`, {
@@ -2675,6 +2777,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     setCustomTokens(updated);
     localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(updated));
+
+    // Broadcast globally to Firestore & server for all users & APKs
+    broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});
 
     try {
       fetch('/api/custom-tokens', {
@@ -2755,6 +2860,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updatedOrders = [newOrder, ...buyOrders];
     setBuyOrders(updatedOrders);
     localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
+    broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
 
     // Persist deposit order to backend server
     fetch('/api/deposits/create', {
@@ -2818,6 +2924,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updatedOrders[orderIndex] = updatedOrder;
     setBuyOrders(updatedOrders);
     localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
+    broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
 
     // Persist approval to server
     fetch('/api/admin/deposits/review', {
@@ -2853,6 +2960,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updatedOrders[orderIndex] = updatedOrder;
     setBuyOrders(updatedOrders);
     localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
+    broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
 
     // Persist rejection to server
     fetch('/api/admin/deposits/review', {
@@ -3043,6 +3151,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updatedWithdrawOrders = [newWithdrawalOrder, ...withdrawalOrders];
     setWithdrawalOrders(updatedWithdrawOrders);
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedWithdrawOrders));
+    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedWithdrawOrders }).catch(() => {});
 
     // Persist withdrawal order to backend server
     fetch('/api/withdrawals/create', {
@@ -3129,6 +3238,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updatedOrders[orderIndex] = updatedOrder;
     setWithdrawalOrders(updatedOrders);
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
 
     // Persist approval to server
     fetch('/api/admin/withdrawals/review', {
@@ -3186,6 +3296,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updatedOrders[orderIndex] = updatedOrder;
     setWithdrawalOrders(updatedOrders);
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
 
     // Update tx record
     setTransactions(prev => {
@@ -3227,6 +3338,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updatedOrders[orderIndex] = updatedOrder;
     setWithdrawalOrders(updatedOrders);
     localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
 
     // Persist rejection to server
     fetch('/api/admin/withdrawals/review', {

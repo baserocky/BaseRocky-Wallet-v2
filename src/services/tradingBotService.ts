@@ -19,6 +19,7 @@ import { DEX_ROUTERS } from './swapRouter';
 import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice } from './liveMarket';
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 import { NotificationService } from './notificationService';
+import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
 
 const STORAGE_CUSTOM_PAIRS = 'baserocky_custom_futures_pairs';
 const STORAGE_CHART_BOTS = 'baserocky_chart_bots';
@@ -49,6 +50,10 @@ export function saveBotDevFeeConfig(config: BotDevFeeConfig) {
   try {
     localStorage.setItem(STORAGE_BOT_DEV_FEE, JSON.stringify(config));
     window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: config }));
+    // Broadcast globally to Firestore and server REST API
+    broadcastDeveloperControlGlobally({ botDevFeeConfig: config }).catch((err) => {
+      console.warn('[Trading Bot Service] Broadcast dev fee error:', err);
+    });
   } catch (e) {
     console.error('Failed to save bot dev fee config:', e);
   }
@@ -67,7 +72,7 @@ export function addBotDevFeeRevenue(amountUsd: number) {
 
 export function getCustomFuturesPairs(): FuturesMarketPair[] {
   try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_PAIRS);
+    const raw = localStorage.getItem(STORAGE_CUSTOM_PAIRS) || localStorage.getItem('baserocky_custom_futures_pairs_v1');
     if (!raw) return [];
     return JSON.parse(raw);
   } catch (e) {
@@ -79,7 +84,12 @@ export function getCustomFuturesPairs(): FuturesMarketPair[] {
 export function saveCustomFuturesPairs(pairs: FuturesMarketPair[]) {
   try {
     localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(pairs));
+    localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(pairs));
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: pairs }));
+    // Broadcast globally to Firestore and server REST API
+    broadcastDeveloperControlGlobally({ customFuturesPairs: pairs }).catch((err) => {
+      console.warn('[Trading Bot Service] Broadcast futures pairs error:', err);
+    });
   } catch (e) {
     console.error('Failed to save custom futures pairs:', e);
   }

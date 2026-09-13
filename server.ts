@@ -252,7 +252,8 @@ let serverConfig = {
     exchangeRateIdrPerUsd: 17800,
     autoCreditEnabled: true,
     enabled: true
-  }
+  },
+  updatedAt: Date.now()
 };
 
 interface ServerFuturesPosition {
@@ -464,6 +465,8 @@ const DEFAULT_DAPPS: ServerDApp[] = [
 ];
 
 let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
+let serverCustomFuturesPairs: any[] = [];
+let serverAccountBalances: Record<string, any> = {};
 
 // Database loading & persistence logic
 function loadDatabase() {
@@ -490,6 +493,12 @@ function loadDatabase() {
           DEFAULT_DAPPS.forEach(d => map.set(d.id, d));
           parsed.dapps.forEach((d: ServerDApp) => map.set(d.id, d));
           serverDapps = Array.from(map.values());
+        }
+        if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
+          serverAccountBalances = parsed.accountBalances;
+        }
+        if (Array.isArray(parsed.customFuturesPairs)) {
+          serverCustomFuturesPairs = parsed.customFuturesPairs;
         }
         if (Array.isArray(parsed.deployedTokens)) {
           serverDeployedTokens = parsed.deployedTokens;
@@ -553,6 +562,8 @@ function saveDatabase() {
       botTrades: serverBotTrades,
       botConfig: serverBotConfig,
       botVault: serverBotVault,
+      customFuturesPairs: serverCustomFuturesPairs,
+      accountBalances: serverAccountBalances,
       savedAt: Date.now()
     };
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
@@ -1168,14 +1179,16 @@ async function startServer() {
       protocolFee: serverConfig.protocolFee,
       futuresConfig: serverConfig.futuresConfig,
       qrisConfig: serverConfig.qrisConfig,
-      campaigns: serverCampaigns
+      campaigns: serverCampaigns,
+      updatedAt: serverConfig.updatedAt || Date.now()
     });
   });
 
   app.get('/api/qris/config', (_req, res) => {
     res.json({
       success: true,
-      qrisConfig: serverConfig.qrisConfig
+      qrisConfig: serverConfig.qrisConfig,
+      updatedAt: serverConfig.updatedAt || Date.now()
     });
   });
 
@@ -1189,9 +1202,10 @@ async function startServer() {
         qrisPayload: payload,
         qrisRawPayload: payload
       };
+      serverConfig.updatedAt = Date.now();
       saveDatabase();
     }
-    res.json({ success: true, qrisConfig: serverConfig.qrisConfig });
+    res.json({ success: true, qrisConfig: serverConfig.qrisConfig, updatedAt: serverConfig.updatedAt });
   });
 
   app.post('/api/admin/config', (req, res) => {
@@ -1213,17 +1227,19 @@ async function startServer() {
     if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
       serverCampaigns = incomingCampaigns;
     }
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, config: serverConfig, campaigns: serverCampaigns });
+    res.json({ success: true, config: serverConfig, campaigns: serverCampaigns, updatedAt: serverConfig.updatedAt });
   });
 
   app.post('/api/admin/features', (req, res) => {
     const { systemFeatures } = req.body;
     if (systemFeatures) {
       serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
+      serverConfig.updatedAt = Date.now();
       saveDatabase();
     }
-    res.json({ success: true, systemFeatures: serverConfig.systemFeatures });
+    res.json({ success: true, systemFeatures: serverConfig.systemFeatures, updatedAt: serverConfig.updatedAt });
   });
 
   // 6. Token Factory & Deployer API
@@ -1384,6 +1400,91 @@ async function startServer() {
     serverDapps = serverDapps.filter(d => d.id !== id);
     saveDatabase();
     res.json({ success: true, allDapps: serverDapps });
+  });
+
+  // Bulk DApps synchronization
+  app.post('/api/admin/dapps/bulk', (req, res) => {
+    const { dapps } = req.body;
+    if (Array.isArray(dapps)) {
+      serverDapps = dapps;
+      saveDatabase();
+    }
+    res.json({ success: true, dapps: serverDapps });
+  });
+
+  // Bulk Custom Tokens synchronization
+  app.post('/api/admin/custom-tokens/bulk', (req, res) => {
+    const { tokens } = req.body;
+    if (Array.isArray(tokens)) {
+      serverCustomTokens = tokens;
+      saveDatabase();
+    }
+    res.json({ success: true, allTokens: serverCustomTokens });
+  });
+
+  // Bot Dev Fee & Config synchronization
+  app.get('/api/bot-config', (_req, res) => {
+    res.json({ success: true, botConfig: serverBotConfig });
+  });
+
+  app.post('/api/admin/bot-config', (req, res) => {
+    const { botDevFeeConfig } = req.body;
+    if (botDevFeeConfig && typeof botDevFeeConfig === 'object') {
+      serverBotConfig = {
+        ...serverBotConfig,
+        ...botDevFeeConfig
+      };
+      saveDatabase();
+    }
+    res.json({ success: true, botConfig: serverBotConfig });
+  });
+
+  // Custom Futures Pairs synchronization
+  app.get('/api/futures-pairs', (_req, res) => {
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  app.post('/api/admin/futures-pairs/bulk', (req, res) => {
+    const { pairs } = req.body;
+    if (Array.isArray(pairs)) {
+      serverCustomFuturesPairs = pairs;
+      saveDatabase();
+    }
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  // Bulk Deposit Orders synchronization
+  app.post('/api/admin/deposits/bulk', (req, res) => {
+    const { orders } = req.body;
+    if (Array.isArray(orders)) {
+      serverDepositOrders = orders;
+      saveDatabase();
+    }
+    res.json({ success: true, orders: serverDepositOrders });
+  });
+
+  // Bulk Withdrawal Orders synchronization
+  app.post('/api/admin/withdrawals/bulk', (req, res) => {
+    const { orders } = req.body;
+    if (Array.isArray(orders)) {
+      serverWithdrawalOrders = orders;
+      saveDatabase();
+    }
+    res.json({ success: true, orders: serverWithdrawalOrders });
+  });
+
+  // Global Ledger Account Balances synchronization
+  app.get('/api/balances', (_req, res) => {
+    res.json({ success: true, balances: serverAccountBalances });
+  });
+
+  app.post('/api/admin/balances/bulk', (req, res) => {
+    const { balances } = req.body;
+    if (balances && typeof balances === 'object') {
+      serverAccountBalances = { ...serverAccountBalances, ...balances };
+      saveDatabase();
+    }
+    res.json({ success: true, balances: serverAccountBalances });
   });
 
   // 7. Server-side Smart Contract Inspector (Multi-RPC resilient fallback, DexScreener, GeckoTerminal, zero CORS error)

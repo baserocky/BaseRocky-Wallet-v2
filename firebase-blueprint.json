@@ -33,6 +33,22 @@
           "type": "boolean",
           "description": "Developer visibility toggle"
         },
+        "customTokens": {
+          "type": "array",
+          "description": "Array of custom registered tokens"
+        },
+        "customDApps": {
+          "type": "array",
+          "description": "Array of custom listed Web3 DApps"
+        },
+        "botDevFeeConfig": {
+          "type": "object",
+          "description": "Bot dev fee percentage and treasury configuration"
+        },
+        "customFuturesPairs": {
+          "type": "array",
+          "description": "Custom trading pairs for futures and market maker"
+        },
         "updatedAt": {
           "type": "number",
           "description": "Timestamp of the latest update"
@@ -55,6 +71,126 @@
         }
       },
       "required": ["campaigns", "updatedAt"]
+    },
+    "dapps": {
+      "title": "DApps Registry",
+      "description": "Custom Web3 DApps listed in Developer Control broadcasted across APK and web.",
+      "type": "object",
+      "properties": {
+        "dapps": {
+          "type": "array",
+          "description": "Array of DAppItem objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["dapps", "updatedAt"]
+    },
+    "custom_tokens": {
+      "title": "Custom Tokens Registry",
+      "description": "Custom registered tokens across EVM and Solana broadcasted across wallets.",
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "array",
+          "description": "Array of Token objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["tokens", "updatedAt"]
+    },
+    "bot_config": {
+      "title": "Bot Market Maker Configuration",
+      "description": "Bot dev fee percentage, treasury recipient, and market maker settings.",
+      "type": "object",
+      "properties": {
+        "feePercent": {
+          "type": "number",
+          "description": "Percentage taken when bot take profit"
+        },
+        "feeRecipientAddress": {
+          "type": "string",
+          "description": "Recipient address for bot fees"
+        },
+        "totalCollectedUsd": {
+          "type": "number",
+          "description": "Accumulated bot dev revenue in USD"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["feePercent", "updatedAt"]
+    },
+    "futures_pairs": {
+      "title": "Custom Futures Pairs",
+      "description": "Custom listed perpetual futures pairs for bot and trading engine.",
+      "type": "object",
+      "properties": {
+        "pairs": {
+          "type": "array",
+          "description": "Array of FuturesMarketPair objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["pairs", "updatedAt"]
+    },
+    "deposit_orders": {
+      "title": "Deposit Orders Registry",
+      "description": "QRIS and fiat-to-crypto deposit order status sync.",
+      "type": "object",
+      "properties": {
+        "orders": {
+          "type": "array",
+          "description": "Array of BuyOrderRecord objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["orders", "updatedAt"]
+    },
+    "withdrawal_orders": {
+      "title": "Withdrawal Orders Registry",
+      "description": "Crypto withdrawal orders approval and status sync.",
+      "type": "object",
+      "properties": {
+        "orders": {
+          "type": "array",
+          "description": "Array of WithdrawalOrderRecord objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["orders", "updatedAt"]
+    },
+    "account_balances": {
+      "title": "Manual Ledger Account Balances",
+      "description": "User account balances adjusted via Developer Control or verified deposits.",
+      "type": "object",
+      "properties": {
+        "balances": {
+          "type": "object",
+          "description": "Nested record of account balances by address, network, and token symbol"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["balances", "updatedAt"]
     }
   }
 }

@@ -644,6 +644,13 @@ export interface SystemFeatureFlags {
   depositMinIdr?: number;
   depositMaxIdr?: number;
   withdrawMinUsd?: number;
+  dappsEnabled?: boolean;
+  qrisEnabled?: boolean;
+  sendEnabled?: boolean;
+  receiveEnabled?: boolean;
+  minDepositUsd?: number;
+  minWithdrawUsd?: number;
+  [key: string]: any;
 }
 
 export interface WalletSettings {

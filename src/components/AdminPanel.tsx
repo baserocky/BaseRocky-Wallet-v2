@@ -190,6 +190,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
   };
 
+  // Instant auto-save & auto-broadcast whenever a feature flag is toggled
+  const toggleFeatureFlag = async (key: keyof SystemFeatureFlags) => {
+    NativeBridge.hapticFeedback('selection');
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      [key]: !featureFlags[key]
+    };
+    setFeatureFlags(updated);
+    // 1. Immediately apply to local settings context
+    updateSettings({
+      systemFeatures: updated
+    });
+    // 2. Immediately persist to localStorage for instant local reactivity
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+    } catch {}
+    // 3. Broadcast globally to Firestore and server so Wallet A, Wallet B, and all APKs update in real-time
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        systemFeatures: updated
+      });
+    } catch (err) {
+      console.warn('[AdminPanel] Failed to auto-broadcast feature flag change:', err);
+    }
+  };
+
   // --- Custom Token & Price Management State ---
   const [tokenFormNetwork, setTokenFormNetwork] = useState<NetworkId>('ethereum');
   const [tokenFormAddress, setTokenFormAddress] = useState<string>('');
@@ -1527,7 +1553,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, depositEnabled: !prev.depositEnabled }))}
+                      onClick={() => toggleFeatureFlag('depositEnabled')}
                       className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.depositEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.depositEnabled ? 'left-6' : 'left-0.5'}`} />
@@ -1549,7 +1575,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, withdrawEnabled: !prev.withdrawEnabled }))}
+                      onClick={() => toggleFeatureFlag('withdrawEnabled')}
                       className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.withdrawEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.withdrawEnabled ? 'left-6' : 'left-0.5'}`} />
@@ -1571,7 +1597,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, swapEnabled: !prev.swapEnabled }))}
+                      onClick={() => toggleFeatureFlag('swapEnabled')}
                       className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.swapEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.swapEnabled ? 'left-6' : 'left-0.5'}`} />
@@ -1593,7 +1619,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, sendEnabled: !prev.sendEnabled }))}
+                      onClick={() => toggleFeatureFlag('sendEnabled')}
                       className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.sendEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.sendEnabled ? 'left-6' : 'left-0.5'}`} />
@@ -1615,7 +1641,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, qrisEnabled: !prev.qrisEnabled }))}
+                      onClick={() => toggleFeatureFlag('qrisEnabled')}
                       className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.qrisEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.qrisEnabled ? 'left-6' : 'left-0.5'}`} />
@@ -1640,7 +1666,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, futuresEnabled: !prev.futuresEnabled }))}
+                      onClick={() => toggleFeatureFlag('futuresEnabled')}
                       className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.futuresEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.futuresEnabled ? 'left-5' : 'left-0.5'}`} />
@@ -1655,7 +1681,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, presaleEnabled: !prev.presaleEnabled }))}
+                      onClick={() => toggleFeatureFlag('presaleEnabled')}
                       className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.presaleEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.presaleEnabled ? 'left-5' : 'left-0.5'}`} />
@@ -1670,7 +1696,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFeatureFlags(prev => ({ ...prev, dappsEnabled: !prev.dappsEnabled }))}
+                      onClick={() => toggleFeatureFlag('dappsEnabled')}
                       className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.dappsEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.dappsEnabled ? 'left-5' : 'left-0.5'}`} />
@@ -1745,7 +1771,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setFeatureFlags(prev => ({ ...prev, maintenanceMode: !prev.maintenanceMode }))}
+                        onClick={() => toggleFeatureFlag('maintenanceMode')}
                         className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.maintenanceMode ? 'bg-amber-400' : 'bg-slate-700'}`}
                       >
                         <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.maintenanceMode ? 'left-6' : 'left-0.5'}`} />

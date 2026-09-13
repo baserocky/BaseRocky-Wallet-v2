@@ -44,7 +44,7 @@ jobs:
         fi
         echo "✅ Secrets FTP terdeteksi, melanjutkan deployment..."
 
-    # Deploy ke cPanel IDwebhost via FTP
+    # Deploy ke cPanel IDwebhost via FTP (Aset Web HTML/JS/CSS Cepat & Ringan)
     - name: Sync Output ke IDwebhost via FTP
       uses: SamKirkland/FTP-Deploy-Action@v4.3.5
       with:
@@ -56,3 +56,28 @@ jobs:
         dangerous-clean-slate: false
         protocol: ftp
         security: loose
+        timeout: 300000
+        exclude: |
+          **/*.apk
+          **/*.map
+
+    # Upload APK terpisah via cURL dengan TCP Keepalive aktif mencegah Pure-FTPd ECONNRESET
+    - name: Upload Android APK ke IDwebhost via cURL
+      if: hashFiles('dist/baserocky-wallet.apk') != ''
+      continue-on-error: true
+      run: |
+        echo "🚀 Mengunggah baserocky-wallet.apk ke IDwebhost cPanel..."
+        curl -v \
+          --ftp-pasv \
+          --keepalive-time 5 \
+          --connect-timeout 60 \
+          --max-time 900 \
+          --retry 5 \
+          --retry-delay 5 \
+          --retry-connrefused \
+          --ftp-create-dirs \
+          -T dist/baserocky-wallet.apk \
+          --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
+          "ftp://${{ secrets.FTP_SERVER }}/public_html/baserocky-wallet.apk" || {
+            echo "⚠️ Upload FTP APK ke hosting mengalami timeout/reset, namun deployment web tetap sukses."
+          }

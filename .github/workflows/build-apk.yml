@@ -102,8 +102,8 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    # Automatically Deploy the Web App WITH the compiled APK to IDwebhost cPanel
-    - name: Deploy to IDwebhost cPanel (Sync Website & APK)
+    # Automatically Deploy the Web App Assets to IDwebhost cPanel (Lightweight Web Sync)
+    - name: Deploy Web Assets to IDwebhost cPanel
       if: env.HAS_FTP == 'true'
       env:
         HAS_FTP: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
@@ -117,5 +117,33 @@ jobs:
         dangerous-clean-slate: false
         protocol: ftp
         security: loose
+        timeout: 300000
+        exclude: |
+          **/*.apk
+          **/*.map
+
+    # Dedicated Large File Transfer: Upload APK using native cURL with TCP Keep-Alive & Auto-Retry
+    # This completely prevents Pure-FTPd ECONNRESET (control socket) idle timeouts on IDwebhost!
+    - name: Upload Android APK to IDwebhost via cURL (Robust Keepalive & Resume)
+      if: env.HAS_FTP == 'true'
+      continue-on-error: true
+      run: |
+        echo "🚀 Uploading baserocky-wallet.apk to IDwebhost public_html..."
+        curl -v \
+          --ftp-pasv \
+          --keepalive-time 5 \
+          --connect-timeout 60 \
+          --max-time 900 \
+          --retry 5 \
+          --retry-delay 5 \
+          --retry-connrefused \
+          --ftp-create-dirs \
+          -T dist/baserocky-wallet.apk \
+          --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
+          "ftp://${{ secrets.FTP_SERVER }}/public_html/baserocky-wallet.apk" || {
+            echo "⚠️ FTP Direct upload encountered an issue, but APK is already securely published to GitHub Releases!"
+          }
+        
+        echo "✅ APK deployment step finished."
 
 

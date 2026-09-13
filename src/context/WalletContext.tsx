@@ -1584,8 +1584,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : (customTokens || []).filter(ct => ct.networkId === activeNetworkId);
 
     // 3. Approved Presale tokens for the network (automatic global listing for all users)
+    const normalizeNet = (net?: string) => {
+      const n = (net || '').toLowerCase().trim();
+      if (!n || n === 'base' || n === 'base-mainnet') return 'base-mainnet';
+      if (n === 'bsc' || n === 'bsc-mainnet' || n === 'binance') return 'bsc';
+      if (n === 'eth' || n === 'ethereum') return 'ethereum';
+      if (n === 'sol' || n === 'solana') return 'solana';
+      if (n === 'polygon' || n === 'matic') return 'polygon';
+      if (n === 'arbitrum' || n === 'arb') return 'arbitrum';
+      if (n === 'optimism' || n === 'op') return 'optimism';
+      if (n === 'avalanche' || n === 'avax') return 'avalanche';
+      return n;
+    };
+
     const presaleList: Token[] = (presaleCampaigns || [])
-      .filter(c => (activeNetworkId === 'all' || c.networkId === activeNetworkId) && (c.approvalStatus === 'approved' || c.status === 'active'))
+      .filter(c => (activeNetworkId === 'all' || normalizeNet(c.networkId) === normalizeNet(activeNetworkId)) && (c.approvalStatus === 'approved' || c.status === 'active'))
       .map(c => ({
         address: c.tokenContractAddress || '0x0000000000000000000000000000000000000000',
         symbol: c.tokenSymbol.toUpperCase(),
@@ -1594,16 +1607,34 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         balance: '0.00',
         priceUsd: c.presalePriceUsd || 0.00005,
         change24h: 5.2,
-        networkId: c.networkId || 'bsc',
+        networkId: normalizeNet(c.networkId) || (c.tokenSymbol.toUpperCase() === 'BROCK' || c.tokenSymbol.toUpperCase() === 'KONG' ? 'base-mainnet' : 'bsc'),
         logoUrl: c.logoUrl
       }));
 
-    // Deduplicate tokens by contract address or symbol + network
+    // Deduplicate tokens by normalized contract address AND symbol + network to prevent duplicate BROCK/KONG
     const dedupeMap = new Map<string, Token>();
+    const seenSymbolNetwork = new Set<string>();
+
     [...baseList, ...customList, ...presaleList].forEach(t => {
-      const key = `${(t.address && t.address !== '0x0000000000000000000000000000000000000000' ? t.address.toLowerCase() : t.symbol.toLowerCase())}_${t.networkId || activeNetworkId}`;
-      if (!dedupeMap.has(key)) {
-        dedupeMap.set(key, t);
+      const symUpper = (t.symbol || '').toUpperCase().trim();
+      const normNetwork = normalizeNet(t.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId));
+      const symbolKey = `${symUpper}_${normNetwork}`;
+      const hasContract = t.address && t.address !== '0x0000000000000000000000000000000000000000';
+      const addressKey = hasContract ? `${t.address.toLowerCase()}_${normNetwork}` : symbolKey;
+
+      if (seenSymbolNetwork.has(symbolKey)) {
+        // Already have this token symbol on this network (e.g. BROCK or KONG)
+        // Keep the primary verified token, update price if needed
+        const existing = dedupeMap.get(symbolKey) || dedupeMap.get(addressKey);
+        if (existing && (!existing.priceUsd || existing.priceUsd === 0) && t.priceUsd) {
+          existing.priceUsd = t.priceUsd;
+        }
+        return;
+      }
+
+      if (!dedupeMap.has(addressKey) && !dedupeMap.has(symbolKey)) {
+        dedupeMap.set(symbolKey, { ...t, networkId: normNetwork });
+        seenSymbolNetwork.add(symbolKey);
       }
     });
 

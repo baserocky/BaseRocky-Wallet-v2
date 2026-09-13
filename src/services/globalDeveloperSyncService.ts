@@ -575,6 +575,18 @@ export const broadcastDeveloperControlGlobally = async (
 
   const syncTasks: Promise<any>[] = [];
 
+  // Helper for fast, non-blocking fetch with 1000ms timeout
+  const fastFetch = (url: string, options: RequestInit = {}) => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 1000) : null;
+    return fetch(url, {
+      ...options,
+      signal: controller ? controller.signal : undefined
+    }).finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    }).catch(() => null);
+  };
+
   // 2. Parallel Save to PHP and Express Server REST APIs
   const restPromise = (async () => {
     try {
@@ -582,11 +594,11 @@ export const broadcastDeveloperControlGlobally = async (
 
       // Save to PHP backend on LiteSpeed (baserocky.com)
       postRequests.push(
-        fetch('/api/config.php', {
+        fastFetch('/api/config.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(fullPayload)
-        }).catch(() => {})
+        })
       );
 
       // Also push to baserocky.com directly if current origin differs
@@ -822,10 +834,10 @@ export const broadcastDeveloperControlGlobally = async (
     syncTasks.push(firestorePromise);
   }
 
-  // 4. Responsive timeout race (max 1.5s): UI responds quickly and never hangs, while network tasks complete in background
+  // 4. Ultra-responsive timeout race (max 250ms): UI responds instantaneously, while cloud/network sync continues in background
   await Promise.race([
     Promise.allSettled(syncTasks),
-    new Promise((resolve) => setTimeout(resolve, 1500))
+    new Promise((resolve) => setTimeout(resolve, 250))
   ]);
 };
 

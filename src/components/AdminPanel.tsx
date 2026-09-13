@@ -1506,12 +1506,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     type="button"
                     onClick={handleSaveFeatureFlags}
                     disabled={isSavingFeatures}
-                    className="px-5 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 shadow-md shadow-[#00f0ff]/20 shrink-0"
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      featureSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20 scale-102'
+                        : 'bg-gradient-to-r from-[#00f0ff] to-[#00a8ff] hover:from-[#00e0ef] hover:to-[#0098ef] text-black shadow-[#00f0ff]/20'
+                    }`}
                   >
                     {isSavingFeatures ? (
                       <>
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                         <span>Menyinkronkan...</span>
+                      </>
+                    ) : featureSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersinkron Live!</span>
                       </>
                     ) : (
                       <>

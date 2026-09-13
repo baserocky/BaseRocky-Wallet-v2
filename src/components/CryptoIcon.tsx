@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 
+const failedImageUrls = new Set<string>();
+
 interface CryptoIconProps {
   symbol: string;
   size?: number | string;
@@ -18,11 +20,14 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
   logoUrl,
   alt
 }) => {
-  const [imageError, setImageError] = useState<boolean>(false);
   const sym = (symbol || '').toUpperCase().trim();
+  const isUrlFailed = logoUrl ? failedImageUrls.has(logoUrl) : false;
+  const [imageError, setImageError] = useState<boolean>(isUrlFailed);
 
   useEffect(() => {
-    setImageError(false);
+    if (logoUrl) {
+      setImageError(failedImageUrls.has(logoUrl));
+    }
   }, [logoUrl]);
   
   // Resolve size safely for numbers, named size aliases, or explicit CSS units
@@ -71,15 +76,51 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
   };
 
   const renderContent = () => {
-    // If a custom logo URL or Base64 is provided and hasn't errored out, render it
-    if (logoUrl && !imageError) {
+    // 1. Core ecosystem tokens always prefer the pristine native vector brand identity
+    if (sym === 'BROCK' || sym === 'ROCKY' || sym === 'BASEROCKY') {
+      return <BaseRockyLogo size="100%" />;
+    }
+
+    if (sym === 'KONG') {
+      return (
+        <div className="relative w-full h-full rounded-full overflow-hidden border border-amber-400/60 bg-[#160f24] shadow-md flex items-center justify-center">
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <defs>
+              <linearGradient id="kong-grad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#3b1366" />
+                <stop offset="1" stopColor="#0f071a" />
+              </linearGradient>
+              <linearGradient id="kong-gold" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#F59E0B" />
+                <stop offset="1" stopColor="#FBBF24" />
+              </linearGradient>
+            </defs>
+            <circle cx="16" cy="16" r="16" fill="url(#kong-grad)" />
+            <path d="M10 9L13 12L16 7L19 12L22 9L21 14H11L10 9Z" fill="url(#kong-gold)" />
+            <path d="M9 16C9 13.5 12 13 16 13C20 13 23 13.5 23 16C23 20 20 25 16 25C12 25 9 20 9 16Z" fill="#2d1e47" stroke="#F59E0B" strokeWidth="1" />
+            <circle cx="13" cy="17" r="1.5" fill="#00FFA3" />
+            <circle cx="19" cy="17" r="1.5" fill="#00FFA3" />
+            <path d="M11 15C13 16 15 16 16 16C17 16 19 16 21 15" stroke="#F59E0B" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+            <ellipse cx="14.5" cy="20.5" rx="1" ry="0.6" fill="#140924" />
+            <ellipse cx="17.5" cy="20.5" rx="1" ry="0.6" fill="#140924" />
+            <path d="M13 22.5L14 21.5L15 22.5L16 21.5L17 22.5L18 21.5L19 22.5" stroke="#FFFFFF" strokeWidth="0.8" fill="none" />
+          </svg>
+        </div>
+      );
+    }
+
+    // 2. If a valid custom logo URL is provided and has not errored out, render cleanly
+    if (logoUrl && !imageError && !isUrlFailed && logoUrl.trim() !== '') {
       return (
         <div className="relative w-full h-full rounded-full overflow-hidden border border-[#00f0ff]/40 bg-[#0d141e] shadow-sm flex items-center justify-center">
           <img
             src={logoUrl}
-            alt={alt || sym}
+            alt=""
             className="w-full h-full object-cover"
-            onError={() => setImageError(true)}
+            onError={() => {
+              failedImageUrls.add(logoUrl);
+              setImageError(true);
+            }}
             referrerPolicy="no-referrer"
           />
         </div>

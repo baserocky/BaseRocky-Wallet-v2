@@ -7,13 +7,25 @@
   RewriteEngine On
   RewriteBase /
 
-  # Route API endpoints directly to PHP backend without rewriting to index.html
-  RewriteRule ^api/config(\.php)?/?$ api/config.php [L,QSA]
+  # Exclude existing PHP/JSON API files from rewrite recursion
+  RewriteCond %{REQUEST_FILENAME} -f
+  RewriteRule ^api/.* - [L]
+
+  # Route API endpoints cleanly to PHP backend without recursion
+  RewriteRule ^api/config/?$ api/config.php [L,QSA]
   RewriteRule ^api/admin/config/?$ api/config.php [L,QSA]
   RewriteRule ^api/admin/qris/config/?$ api/config.php [L,QSA]
+  RewriteRule ^api/admin/features/?$ api/config.php [L,QSA]
+  RewriteRule ^api/download-apk/?$ api/download-apk.php [L,QSA]
+  RewriteRule ^download/apk/?$ api/download-apk.php [L,QSA]
 
-  # Direct pass-through for Android APK downloads
+  # Direct pass-through for Android APK downloads if file exists on disk
+  RewriteCond %{REQUEST_FILENAME} -f
   RewriteRule \.apk$ - [L]
+
+  # If APK file is not physically on disk, route to smart PHP downloader/mirror instead of index.html
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule \.apk$ api/download-apk.php [L,QSA]
 
   # Force HTTPS (Optional, good for security)
   RewriteCond %{HTTPS} off
@@ -37,7 +49,7 @@
   # Force direct attachment download for Android APK
   <FilesMatch "\.apk$">
     Header set Content-Type "application/vnd.android.package-archive"
-    Header set Content-Disposition "attachment; filename=\"BaseRocky-Wallet-v6.3.0.apk\""
+    Header set Content-Disposition "attachment; filename=\"BaseRocky-Wallet-v6.4.0.apk\""
     Header set Cache-Control "public, max-age=86400"
   </FilesMatch>
 

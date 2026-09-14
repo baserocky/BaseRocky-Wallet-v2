@@ -99,7 +99,7 @@ import {
   CURRENCY_SYMBOLS,
   FormatCurrencyOptions
 } from '../services/currency';
-import { subscribeToDeveloperControl, broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
+import { subscribeToDeveloperControl, broadcastDeveloperControlGlobally, robustJsonParse } from '../services/globalDeveloperSyncService';
 import confetti from 'canvas-confetti';
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
@@ -401,6 +401,8 @@ interface WalletContextType {
   resetWallet: () => void;
   verifyWalletPin: (pin: string) => Promise<boolean>;
   refreshBalances: (forceRefresh?: boolean, targetAddress?: string, targetNetworkId?: NetworkId) => Promise<void>;
+  getAccountBalances: (accAddressKey: string, networkId: NetworkId) => Record<string, string>;
+  saveAccountTokenBalance: (accAddressKey: string, networkId: NetworkId, tokenSymbol: string, balanceStr: string, broadcast?: boolean) => void;
   getFeeData: () => Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }>;
   web3Connection: Web3ConnectedState;
   connectWeb3Wallet: (params: {
@@ -932,8 +934,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       const unsubDevControl = subscribeToDeveloperControl((latest) => {
-        const updateTs = latest.updatedAt || Date.now();
-        if (updateTs > lastDeveloperControlTimestampRef.current) {
+        const updateTs = latest.updatedAt || 0;
+        if (updateTs > 0 && updateTs > lastDeveloperControlTimestampRef.current) {
           lastDeveloperControlTimestampRef.current = updateTs;
         }
 
@@ -1013,43 +1015,82 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       });
 
-      // Sync server Global Gateway settings, systemFeatures & protocol fee (guarded by timestamp)
-      fetch('/api/config')
-        .then(res => res.json())
-        .then(data => {
-          if (data && data.success) {
-            const serverTs = data.updatedAt || 0;
-            // Only overwrite if server has newer or equal timestamp to avoid reverting real-time Firestore updates
-            if (serverTs >= lastDeveloperControlTimestampRef.current) {
-              setSettings(prev => {
-                const updatedFeatures = data.systemFeatures ? { ...prev.systemFeatures, ...data.systemFeatures } : prev.systemFeatures;
-                if (data.systemFeatures) {
+      // Sync server Global Gateway settings, systemFeatures & protocol fee (multi-endpoint with APK support)
+      const initialFetchConfig = async () => {
+        const isMobileOrigin = typeof window !== 'undefined' && (
+          window.location.origin.includes('localhost') ||
+          window.location.origin.includes('capacitor') ||
+          window.location.protocol === 'file:'
+        );
+        const endpoints: string[] = [];
+        if (isMobileOrigin) {
+          endpoints.push('https://baserocky.com/api/config.json');
+          endpoints.push('https://baserocky.com/api/config.php');
+        }
+        endpoints.push('/api/config');
+        endpoints.push('/api/config.json');
+        endpoints.push('/api/config.php');
+        if (!isMobileOrigin) {
+          endpoints.push('https://baserocky.com/api/config.json');
+          endpoints.push('https://baserocky.com/api/config.php');
+        }
+
+        for (const ep of endpoints) {
+          try {
+            const res = await fetch(ep, { cache: 'no-store' });
+            if (res.ok) {
+              const text = await res.text();
+              const data = robustJsonParse(text);
+              if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
+                const serverTs = data.updatedAt || 0;
+                if (lastDeveloperControlTimestampRef.current === 0 || serverTs === 0 || serverTs >= lastDeveloperControlTimestampRef.current) {
+                  if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
+                  if (data.systemFeatures) {
+                    setSettings(prev => {
+                      const updatedFeatures = { ...prev.systemFeatures, ...data.systemFeatures };
+                      try {
+                        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updatedFeatures));
+                      } catch {}
+                      return { ...prev, systemFeatures: updatedFeatures };
+                    });
+                  }
+                  if (data.qrisConfig) {
+                    setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
+                  }
+                  if (data.futuresConfig) {
+                    setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+                  }
+                  if (data.protocolFee || typeof data.hideDeveloperMode === 'boolean') {
+                    setSettings(prev => ({
+                      ...prev,
+                      protocolFee: data.protocolFee ? { ...prev.protocolFee, ...data.protocolFee } : prev.protocolFee,
+                      hideDeveloperMode: typeof data.hideDeveloperMode === 'boolean' ? data.hideDeveloperMode : prev.hideDeveloperMode
+                    }));
+                  }
+                  if (data.accountBalances && typeof data.accountBalances === 'object') {
+                    try {
+                      const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+                      let currentParsed: any = {};
+                      if (currentRaw) currentParsed = JSON.parse(currentRaw);
+                      const merged = { ...currentParsed, ...data.accountBalances };
+                      localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
+                      window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+                    } catch {}
+                  }
+                }
+                if (data.campaigns && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
+                  setPresaleCampaigns(data.campaigns);
                   try {
-                    localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updatedFeatures));
+                    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
                   } catch {}
                 }
-                return {
-                  ...prev,
-                  protocolFee: data.protocolFee ? { ...prev.protocolFee, ...data.protocolFee } : prev.protocolFee,
-                  systemFeatures: updatedFeatures
-                };
-              });
-              if (data.qrisConfig) {
-                setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
-              }
-              if (data.futuresConfig) {
-                setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+                break;
               }
             }
-            if (data.campaigns && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
-              setPresaleCampaigns(data.campaigns);
-              try {
-                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
-              } catch {}
-            }
-          }
-        })
-        .catch(() => {});
+          } catch {}
+        }
+      };
+      initialFetchConfig();
 
       // Sync server presale campaigns in background
       fetch('/api/presale/campaigns')
@@ -1183,43 +1224,69 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 3. Sync price overrides
         syncServerPriceOverrides();
 
-        // 4. Sync live QRIS Gateway Config & System Features from server (PHP LiteSpeed & Express)
+        // 4. Sync live QRIS Gateway Config, System Features, & Account Balances from server (PHP LiteSpeed, Express, & baserocky.com)
         try {
-          const endpoints = ['/api/config.php', '/api/config', 'https://baserocky.com/api/config.php'];
+          const isMobileOrigin = typeof window !== 'undefined' && (
+            window.location.origin.includes('localhost') ||
+            window.location.origin.includes('capacitor') ||
+            window.location.protocol === 'file:'
+          );
+          const endpoints: string[] = [];
+          if (isMobileOrigin) {
+            endpoints.push('https://baserocky.com/api/config.json');
+            endpoints.push('https://baserocky.com/api/config.php');
+          }
+          endpoints.push('/api/config');
+          endpoints.push('/api/config.json');
+          endpoints.push('/api/config.php');
+          if (!isMobileOrigin) {
+            endpoints.push('https://baserocky.com/api/config.json');
+            endpoints.push('https://baserocky.com/api/config.php');
+          }
+
           for (const ep of endpoints) {
             try {
               const cfgRes = await fetch(ep, { cache: 'no-store' });
               if (cfgRes.ok) {
-                const ct = cfgRes.headers.get('content-type') || '';
-                if (ct.includes('application/json')) {
-                  const cfgData = await cfgRes.json();
-                  if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures)) {
-                    const serverTs = cfgData.updatedAt || 0;
-                    // Guard: only apply if server timestamp is not older than what we received from Firestore
-                    if (serverTs >= lastDeveloperControlTimestampRef.current) {
-                      if (cfgData.qrisConfig) {
-                        setQrisConfig(prev => {
-                          const currentStr = JSON.stringify(prev);
-                          const nextStr = JSON.stringify(cfgData.qrisConfig);
-                          if (currentStr !== nextStr) {
-                            localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
-                            return { ...prev, ...cfgData.qrisConfig };
-                          }
-                          return prev;
-                        });
-                      }
-                      if (cfgData.systemFeatures) {
-                        setSettings(prev => {
-                          const mergedFeatures = { ...prev.systemFeatures, ...cfgData.systemFeatures };
-                          try {
-                            localStorage.setItem('baserocky_system_features_v1', JSON.stringify(mergedFeatures));
-                          } catch {}
-                          return { ...prev, systemFeatures: mergedFeatures };
-                        });
-                      }
+                const rawText = await cfgRes.text();
+                const cfgData = robustJsonParse(rawText);
+                if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances)) {
+                  const serverTs = cfgData.updatedAt || 0;
+                  // Guard: only apply if server timestamp is not older than what we received from Firestore
+                  if (lastDeveloperControlTimestampRef.current === 0 || serverTs === 0 || serverTs >= lastDeveloperControlTimestampRef.current) {
+                    if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
+                    if (cfgData.qrisConfig) {
+                      setQrisConfig(prev => {
+                        const currentStr = JSON.stringify(prev);
+                        const nextStr = JSON.stringify(cfgData.qrisConfig);
+                        if (currentStr !== nextStr) {
+                          localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
+                          return { ...prev, ...cfgData.qrisConfig };
+                        }
+                        return prev;
+                      });
                     }
-                    break;
+                    if (cfgData.systemFeatures) {
+                      setSettings(prev => {
+                        const mergedFeatures = { ...prev.systemFeatures, ...cfgData.systemFeatures };
+                        try {
+                          localStorage.setItem('baserocky_system_features_v1', JSON.stringify(mergedFeatures));
+                        } catch {}
+                        return { ...prev, systemFeatures: mergedFeatures };
+                      });
+                    }
+                    if (cfgData.accountBalances && typeof cfgData.accountBalances === 'object') {
+                      try {
+                        const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+                        let currentParsed: any = {};
+                        if (currentRaw) currentParsed = JSON.parse(currentRaw);
+                        const merged = { ...currentParsed, ...cfgData.accountBalances };
+                        localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
+                        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+                      } catch {}
+                    }
                   }
+                  break;
                 }
               }
             } catch {}
@@ -1452,7 +1519,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     accAddressKey: string,
     networkId: NetworkId,
     tokenSymbol: string,
-    balanceStr: string
+    balanceStr: string,
+    broadcast: boolean = false
   ) => {
     try {
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -1466,31 +1534,41 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normNetId = normalizeNetworkId(networkId);
       const upperSymbol = tokenSymbol.toUpperCase();
 
-      // Write to normalized checksum key
-      if (!parsed[normAccKey] || typeof parsed[normAccKey] !== 'object') {
-        parsed[normAccKey] = {};
-      }
-      if (!parsed[normAccKey][normNetId] || typeof parsed[normAccKey][normNetId] !== 'object') {
-        parsed[normAccKey][normNetId] = {};
-      }
-      parsed[normAccKey][normNetId][upperSymbol] = balanceStr;
-      if (normNetId !== networkId) {
-        if (!parsed[normAccKey][networkId] || typeof parsed[normAccKey][networkId] !== 'object') {
-          parsed[normAccKey][networkId] = {};
-        }
-        parsed[normAccKey][networkId][upperSymbol] = balanceStr;
+      // Check if unchanged to avoid loops
+      const currentVal = parsed[normAccKey]?.[normNetId]?.[upperSymbol];
+      if (currentVal === balanceStr && !broadcast) {
+        return;
       }
 
-      // Also write to lowercase address key for seamless fallback
-      if (lowerAccKey && lowerAccKey !== normAccKey) {
-        if (!parsed[lowerAccKey] || typeof parsed[lowerAccKey] !== 'object') {
-          parsed[lowerAccKey] = {};
+      const keysToUpdate = new Set<string>([normAccKey]);
+      if (lowerAccKey) keysToUpdate.add(lowerAccKey);
+      if (accAddressKey) keysToUpdate.add(accAddressKey);
+
+      // If the address corresponds to any account in the encrypted vault, also link account.id and address variants
+      const vaultAccounts = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+      const matchedAccount = vaultAccounts.find(a =>
+        (a.address && a.address.toLowerCase() === lowerAccKey) ||
+        a.id === accAddressKey
+      );
+      if (matchedAccount) {
+        if (matchedAccount.id) keysToUpdate.add(matchedAccount.id);
+        if (matchedAccount.address) {
+          keysToUpdate.add(matchedAccount.address.toLowerCase());
+          if (ethers.isAddress(matchedAccount.address)) {
+            keysToUpdate.add(ethers.getAddress(matchedAccount.address));
+          }
         }
-        if (!parsed[lowerAccKey][normNetId] || typeof parsed[lowerAccKey][normNetId] !== 'object') {
-          parsed[lowerAccKey][normNetId] = {};
-        }
-        parsed[lowerAccKey][normNetId][upperSymbol] = balanceStr;
       }
+
+      keysToUpdate.forEach(k => {
+        if (!parsed[k] || typeof parsed[k] !== 'object') parsed[k] = {};
+        if (!parsed[k][normNetId] || typeof parsed[k][normNetId] !== 'object') parsed[k][normNetId] = {};
+        parsed[k][normNetId][upperSymbol] = balanceStr;
+        if (normNetId !== networkId) {
+          if (!parsed[k][networkId] || typeof parsed[k][networkId] !== 'object') parsed[k][networkId] = {};
+          parsed[k][networkId][upperSymbol] = balanceStr;
+        }
+      });
 
       localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(parsed));
       
@@ -1501,12 +1579,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }));
       } catch {}
 
-      // Broadcast globally to Firestore & server so manual ledger balances persist across APK updates
-      broadcastDeveloperControlGlobally({ accountBalances: parsed }).catch(() => {});
+      // Broadcast globally to Firestore & server when explicitly requested (e.g. admin manual adjust or deposit credit)
+      if (broadcast) {
+        broadcastDeveloperControlGlobally({ accountBalances: parsed }).catch(() => {});
+      }
     } catch (e) {
       console.warn('Failed to save account balance:', e);
     }
-  }, []);
+  }, [encryptedVault]);
 
   // Universal token balance getter for any symbol, network, and account
   const getTokenBalance = useCallback((
@@ -1954,6 +2034,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     initialSyncDoneRef.current = false;
     setActiveAccountId(id);
     const targetAcc = encryptedVault?.accounts.find(a => a.id === id);
+    if (targetAcc) {
+      // Instantly load target account's saved balances into tokens state for instantaneous UI response
+      const targetKey = ethers.isAddress(targetAcc.address) ? ethers.getAddress(targetAcc.address) : targetAcc.address;
+      const targetBalances = getAccountBalances(targetKey, activeNetworkId);
+      const isSecondary = !!(targetAcc.index !== undefined && targetAcc.index > 0);
+      setTokens(prev =>
+        prev.map(tok => {
+          const sym = tok.symbol.toUpperCase();
+          const tokNet = tok.networkId || (activeNetworkId === 'all' ? 'ethereum' : activeNetworkId);
+          const specificBalances = getAccountBalances(targetKey, tokNet);
+          const savedStr = specificBalances[sym] || specificBalances[tok.symbol] || targetBalances[sym] || targetBalances[tok.symbol];
+          const bal = savedStr !== undefined ? savedStr : (isSecondary ? '0.00' : tok.balance);
+          return { ...tok, balance: bal };
+        })
+      );
+    }
     refreshBalances(true, targetAcc?.address);
   };
 
@@ -3025,21 +3121,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const currentVal = parseFloat(existingBalances[tokenSymbol.toUpperCase()] || existingBalances[tokenSymbol] || '0');
     const newVal = Math.max(0, currentVal + amountChange).toFixed(amountChange % 1 === 0 ? 2 : 4);
 
-    saveAccountTokenBalance(normTarget, networkId, tokenSymbol, newVal);
+    saveAccountTokenBalance(normTarget, networkId, tokenSymbol, newVal, true);
 
     // Update tokens state immediately ONLY if active account matches the target and on the same network
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
-    const activeAccAddr = activeAcc?.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || '');
+    const activeAccAddr = activeAcc?.address && ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : (activeAcc?.address || activeAccountId || '');
 
-    const isCurrentActiveTarget = !targetAddress || (activeAccAddr && normTarget.toLowerCase() === activeAccAddr.toLowerCase());
+    const isCurrentActiveTarget = !targetAddress || (activeAccAddr && normTarget.toLowerCase() === activeAccAddr.toLowerCase()) || activeAccountId === targetAddress;
 
-    if (activeNetworkId === networkId && isCurrentActiveTarget) {
+    if ((activeNetworkId === networkId || activeNetworkId === 'all') && isCurrentActiveTarget) {
       setTokens(prev =>
         prev.map(tok => {
           if (tok.symbol.toUpperCase() === tokenSymbol.toUpperCase()) {
-            const b = Math.max(0, parseFloat(tok.balance || '0') + amountChange);
-            return { ...tok, balance: b.toFixed(tok.decimals <= 6 ? 2 : 6) };
+            return { ...tok, balance: newVal };
           }
           return tok;
         })
@@ -5201,8 +5296,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const castNetId = netId as NetworkId;
             Object.entries(tokenMap).forEach(([sym, balStr]) => {
               const rpcNum = parseFloat(balStr || '0');
-              const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(4)) : (balStr || '0.00');
-              saveAccountTokenBalance(accKey, castNetId, sym, formattedStr);
+              const existingMap = getAccountBalances(accKey, castNetId);
+              const existingStr = existingMap[sym] || existingMap[sym.toUpperCase()];
+              const existingNum = parseFloat(existingStr || '0');
+              // NEVER overwrite an existing positive ledger balance with 0 from public RPC!
+              if (rpcNum > 0 || (existingNum === 0 && !existingStr)) {
+                const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(4)) : (balStr || '0.00');
+                saveAccountTokenBalance(accKey, castNetId, sym, formattedStr, false);
+              }
             });
           });
         }
@@ -5212,26 +5313,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const netDef = SUPPORTED_NETWORKS[effectiveNetworkId];
           if (netDef && parseFloat(balanceResponse.nativeBalance) >= 0) {
             const rpcNum = parseFloat(balanceResponse.nativeBalance || '0');
-            const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(6)) : balanceResponse.nativeBalance;
-            saveAccountTokenBalance(
-              accKey,
-              effectiveNetworkId,
-              netDef.currencySymbol,
-              formattedStr
-            );
+            const existingMap = getAccountBalances(accKey, effectiveNetworkId);
+            const existingStr = existingMap[netDef.currencySymbol] || existingMap[netDef.currencySymbol.toUpperCase()];
+            const existingNum = parseFloat(existingStr || '0');
+            // NEVER overwrite an existing positive ledger balance with 0 from public RPC!
+            if (rpcNum > 0 || (existingNum === 0 && !existingStr)) {
+              const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(6)) : balanceResponse.nativeBalance;
+              saveAccountTokenBalance(
+                accKey,
+                effectiveNetworkId,
+                netDef.currencySymbol,
+                formattedStr,
+                false
+              );
+            }
           }
 
           // Save token balances
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
             const balStr = String(bal || '0');
             const rpcNum = parseFloat(balStr || '0');
-            const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(4)) : balStr;
-            saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, formattedStr);
+            const existingMap = getAccountBalances(accKey, effectiveNetworkId);
+            const existingStr = existingMap[symbol] || existingMap[symbol.toUpperCase()];
+            const existingNum = parseFloat(existingStr || '0');
+            // NEVER overwrite an existing positive ledger balance with 0 from public RPC!
+            if (rpcNum > 0 || (existingNum === 0 && !existingStr)) {
+              const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(4)) : balStr;
+              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, formattedStr, false);
+            }
           });
         }
       }
 
-      const isSecondary = !!(activeAcc?.index !== undefined && activeAcc.index > 0);
+      const effectiveAcc = accounts.find(a => (a.address && currentAddress && a.address.toLowerCase() === currentAddress.toLowerCase()) || a.id === accKey) || activeAcc;
+      const isSecondary = !!(effectiveAcc?.index !== undefined && effectiveAcc.index > 0);
 
       setTokens(prev =>
         prev.map(tok => {
@@ -5244,29 +5359,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // Always read the specific network's saved balance for this token
           const tokSavedBalances = getAccountBalances(accKey, tokNet);
           const savedBalStr = tokSavedBalances[sym] || tokSavedBalances[tok.symbol];
+          const savedNum = parseFloat(savedBalStr || '0');
 
-          let effectiveBal: string;
+          let rpcBalStr: string | undefined;
           if (effectiveNetworkId === 'all') {
-            const rpcBalStr = balanceResponse?.tokenBalances[sym];
-            if (rpcBalStr !== undefined) {
-              effectiveBal = rpcBalStr;
-            } else if (savedBalStr !== undefined) {
-              effectiveBal = savedBalStr;
-            } else {
-              effectiveBal = isSecondary ? '0.00' : tok.balance;
-            }
+            rpcBalStr = balanceResponse?.tokenBalances[sym];
           } else {
-            const rpcBalStr = balanceResponse?.tokenBalances[sym] !== undefined
+            rpcBalStr = balanceResponse?.tokenBalances[sym] !== undefined
               ? balanceResponse.tokenBalances[sym]
               : (tok.isNative && balanceResponse?.nativeBalance ? balanceResponse.nativeBalance : undefined);
+          }
+          const rpcNum = parseFloat(rpcBalStr || '0');
 
-            if (rpcBalStr !== undefined) {
-              effectiveBal = rpcBalStr;
-            } else if (savedBalStr !== undefined) {
-              effectiveBal = savedBalStr;
-            } else {
-              effectiveBal = isSecondary ? '0.00' : tok.balance;
-            }
+          let effectiveBal: string;
+          if (savedNum > 0 && rpcNum > 0) {
+            effectiveBal = Math.max(savedNum, rpcNum).toString();
+          } else if (savedNum > 0) {
+            effectiveBal = savedBalStr;
+          } else if (rpcNum > 0) {
+            effectiveBal = rpcBalStr!;
+          } else if (savedBalStr !== undefined) {
+            effectiveBal = savedBalStr;
+          } else if (rpcBalStr !== undefined) {
+            effectiveBal = rpcBalStr;
+          } else {
+            effectiveBal = isSecondary ? '0.00' : tok.balance;
           }
 
           const currentNum = parseFloat(effectiveBal || '0');
@@ -5539,6 +5656,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         resetWallet,
         verifyWalletPin,
         refreshBalances,
+        getAccountBalances,
+        saveAccountTokenBalance,
         getFeeData,
         web3Connection,
         connectWeb3Wallet,

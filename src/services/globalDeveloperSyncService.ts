@@ -57,6 +57,41 @@ const STORAGE_BUY_ORDERS_KEY = 'baserocky_buy_orders';
 const STORAGE_WITHDRAW_ORDERS_KEY = 'baserocky_withdraw_orders';
 const STORAGE_BALANCES_KEY = 'baserocky_account_balances_v2';
 
+// Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
+export const robustJsonParse = (raw: string): any => {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    let depth = 0;
+    let inString = false;
+    let escape = false;
+    let startIdx = -1;
+    for (let i = 0; i < trimmed.length; i++) {
+      const char = trimmed[i];
+      if (escape) { escape = false; continue; }
+      if (char === '\\') { escape = true; continue; }
+      if (char === '"' && !escape) { inString = !inString; continue; }
+      if (!inString) {
+        if (char === '{' || char === '[') {
+          if (depth === 0) startIdx = i;
+          depth++;
+        } else if (char === '}' || char === ']') {
+          depth--;
+          if (depth === 0 && startIdx !== -1) {
+            const candidate = trimmed.substring(startIdx, i + 1);
+            try {
+              return JSON.parse(candidate);
+            } catch {}
+          }
+        }
+      }
+    }
+  }
+  return null;
+};
+
 export const subscribeToDeveloperControl = (
   onUpdate: (data: GlobalDeveloperControlPayload) => void
 ): (() => void) => {
@@ -320,55 +355,89 @@ export const subscribeToDeveloperControl = (
 
   window.addEventListener('developer-control-synced', handleLocalEvent);
 
+  const safeParseJson = robustJsonParse;
+
   // 3. Fallback polling from backend API and Firestore document
   const pollServerAndFirestore = async () => {
+    const isMobileOrigin = typeof window !== 'undefined' && (
+      window.location.origin.includes('localhost') ||
+      window.location.origin.includes('capacitor') ||
+      window.location.protocol === 'file:'
+    );
+
     // Endpoints to check for live server configuration across PHP (LiteSpeed), Express, and baserocky.com
-    const endpointsToTry = [
-      '/api/config.php',
-      '/api/config',
-      'https://baserocky.com/api/config.php'
-    ];
+    const endpointsToTry: string[] = [];
+    if (isMobileOrigin) {
+      // In native Android APK, relative URLs (/api/...) fail because no server is on localhost.
+      // Prioritize the public HTTPS config first!
+      endpointsToTry.push('https://baserocky.com/api/config.json');
+      endpointsToTry.push('https://baserocky.com/api/config.php');
+    }
+    endpointsToTry.push('/api/config');
+    endpointsToTry.push('/api/config.json');
+    endpointsToTry.push('/api/config.php');
+    if (!isMobileOrigin) {
+      endpointsToTry.push('https://baserocky.com/api/config.json');
+      endpointsToTry.push('https://baserocky.com/api/config.php');
+    }
 
     for (const url of endpointsToTry) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
-          const contentType = res.headers.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            const data = await res.json();
-            if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns)) {
-              if (data.systemFeatures) {
-                localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
-              }
-              if (data.qrisConfig) {
-                localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
-              }
-              if (data.protocolFee) {
-                localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
-              }
-              if (data.futuresConfig) {
-                localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
-              }
-              if (data.priceOverrides) {
-                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
-              }
-              const campaigns = data.campaigns || data.presaleCampaigns;
-              if (Array.isArray(campaigns) && campaigns.length > 0) {
-                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(campaigns));
-              }
-              onUpdate({
-                systemFeatures: data.systemFeatures,
-                qrisConfig: data.qrisConfig,
-                protocolFee: data.protocolFee,
-                futuresConfig: data.futuresConfig,
-                priceOverrides: data.priceOverrides,
-                presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
-                masterDeveloperPin: data.masterDeveloperPin,
-                hideDeveloperMode: data.hideDeveloperMode,
-                updatedAt: data.updatedAt
-              });
-              break; // Successfully loaded latest config
+          const text = await res.text();
+          const data = safeParseJson(text);
+          if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
+            if (data.systemFeatures) {
+              localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
             }
+            if (data.qrisConfig) {
+              localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+            }
+            if (data.protocolFee) {
+              localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
+            }
+            if (data.futuresConfig) {
+              localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+            }
+            if (data.priceOverrides) {
+              localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+            }
+            const campaigns = data.campaigns || data.presaleCampaigns;
+            if (Array.isArray(campaigns) && campaigns.length > 0) {
+              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(campaigns));
+            }
+            if (Array.isArray(data.customDApps) && data.customDApps.length > 0) {
+              localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
+              window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
+            }
+            if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
+              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(data.customTokens));
+              window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
+            }
+            if (data.accountBalances && typeof data.accountBalances === 'object') {
+              const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+              let currentParsed: any = {};
+              try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
+              const merged = { ...currentParsed, ...data.accountBalances };
+              localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
+              window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+            }
+            onUpdate({
+              systemFeatures: data.systemFeatures,
+              qrisConfig: data.qrisConfig,
+              protocolFee: data.protocolFee,
+              futuresConfig: data.futuresConfig,
+              priceOverrides: data.priceOverrides,
+              presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
+              customDApps: data.customDApps,
+              customTokens: data.customTokens,
+              accountBalances: data.accountBalances,
+              masterDeveloperPin: data.masterDeveloperPin,
+              hideDeveloperMode: data.hideDeveloperMode,
+              updatedAt: data.updatedAt
+            });
+            break; // Successfully loaded latest config
           }
         }
       } catch {
@@ -575,10 +644,10 @@ export const broadcastDeveloperControlGlobally = async (
 
   const syncTasks: Promise<any>[] = [];
 
-  // Helper for fast, non-blocking fetch with 1000ms timeout
+  // Helper for fast, reliable fetch with 8000ms timeout
   const fastFetch = (url: string, options: RequestInit = {}) => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 1000) : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
     return fetch(url, {
       ...options,
       signal: controller ? controller.signal : undefined
@@ -601,16 +670,14 @@ export const broadcastDeveloperControlGlobally = async (
         })
       );
 
-      // Also push to baserocky.com directly if current origin differs
-      if (typeof window !== 'undefined' && !window.location.hostname.includes('baserocky.com')) {
-        postRequests.push(
-          fetch('https://baserocky.com/api/config.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(fullPayload)
-          }).catch(() => {})
-        );
-      }
+      // Always push to baserocky.com directly so APKs and external devices receive it instantly
+      postRequests.push(
+        fastFetch('https://baserocky.com/api/config.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fullPayload)
+        })
+      );
 
       // Express Server REST endpoints
       if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns) {

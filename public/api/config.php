@@ -1,55 +1,111 @@
 <?php
 /**
- * BaseRocky Live Sync & Developer Control API for LiteSpeed / Apache / PHP Hosting
- * Enables instant, bidirectional real-time synchronization between Admin Panel, Web, and APKs.
+ * BaseRocky Live Sync & Developer Control API for LiteSpeed / Apache / cPanel Hosting
+ * Ensures rock-solid, bidirectional real-time synchronization between Admin Panel, Web, and APKs.
  */
+@ini_set('display_errors', '0');
+error_reporting(0);
+
+// Unrestricted CORS headers so APK (Capacitor/WebView/file://), localhost, and web can sync without restriction
 header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
+header('Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, Accept, Origin');
 header('Content-Type: application/json; charset=UTF-8');
 header('Cache-Control: no-cache, no-store, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 header('Expires: 0');
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+// Handle preflight OPTIONS
+if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
+    echo json_encode(['success' => true]);
     exit;
 }
 
 $dataFile = __DIR__ . '/config.json';
 
-// Handle POST - Save updates from Developer Control / Admin Panel
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+/**
+ * Robust JSON decoder that safely parses even if the string was corrupted with trailing garbage
+ */
+function safeJsonDecode($raw) {
+    if (empty($raw) || !is_string($raw)) return null;
+    $trimmed = trim($raw);
+    $decoded = json_decode($trimmed, true);
+    if (is_array($decoded)) {
+        return $decoded;
+    }
+    // Attempt rescue: locate matching outer braces
+    $firstBrace = strpos($trimmed, '{');
+    $lastBrace = strrpos($trimmed, '}');
+    if ($firstBrace !== false && $lastBrace !== false && $lastBrace > $firstBrace) {
+        $substr = substr($trimmed, $firstBrace, $lastBrace - $firstBrace + 1);
+        $res = json_decode($substr, true);
+        if (is_array($res)) {
+            return $res;
+        }
+    }
+    return null;
+}
+
+/**
+ * Atomic and secure file writer with LOCK_EX and chmod 0644 for LiteSpeed compatibility
+ */
+function atomicFileWrite($filePath, $content) {
+    $dir = dirname($filePath);
+    $tempFile = $dir . '/.tmp_cfg_' . uniqid('', true) . '.json';
+    if (@file_put_contents($tempFile, $content, LOCK_EX) !== false) {
+        @chmod($tempFile, 0644);
+        if (@rename($tempFile, $filePath)) {
+            @chmod($filePath, 0644);
+            return true;
+        }
+        @unlink($tempFile);
+    }
+    // Direct write fallback
+    $ret = @file_put_contents($filePath, $content, LOCK_EX);
+    @chmod($filePath, 0644);
+    return $ret !== false;
+}
+
+// Handle POST request - Save or update configuration from Admin Panel
+if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $raw = file_get_contents('php://input');
     if (!$raw) {
-        echo json_encode(['success' => false, 'error' => 'No data payload']);
-        exit;
+        $raw = isset($_POST['data']) ? $_POST['data'] : '';
     }
 
-    $input = json_decode($raw, true);
+    $input = safeJsonDecode($raw);
     if (!is_array($input)) {
-        echo json_encode(['success' => false, 'error' => 'Invalid JSON input']);
+        echo json_encode([
+            'success' => false,
+            'error' => 'Invalid JSON input',
+            'updatedAt' => round(microtime(true) * 1000)
+        ]);
         exit;
     }
 
     $current = [];
     if (file_exists($dataFile)) {
-        $existing = json_decode(file_get_contents($dataFile), true);
+        $existing = safeJsonDecode(file_get_contents($dataFile));
         if (is_array($existing)) {
             $current = $existing;
         }
     }
 
-    // Merge incoming payload
+    // Deep merge configuration properties
     foreach ($input as $key => $val) {
         if ($key === 'qrisConfig' && is_array($val)) {
-            $current['qrisConfig'] = array_merge($current['qrisConfig'] ?? [], $val);
+            $current['qrisConfig'] = array_merge(is_array($current['qrisConfig'] ?? null) ? $current['qrisConfig'] : [], $val);
         } elseif ($key === 'systemFeatures' && is_array($val)) {
-            $current['systemFeatures'] = array_merge($current['systemFeatures'] ?? [], $val);
+            $current['systemFeatures'] = array_merge(is_array($current['systemFeatures'] ?? null) ? $current['systemFeatures'] : [], $val);
         } elseif ($key === 'protocolFee' && is_array($val)) {
-            $current['protocolFee'] = array_merge($current['protocolFee'] ?? [], $val);
+            $current['protocolFee'] = array_merge(is_array($current['protocolFee'] ?? null) ? $current['protocolFee'] : [], $val);
         } elseif ($key === 'futuresConfig' && is_array($val)) {
-            $current['futuresConfig'] = array_merge($current['futuresConfig'] ?? [], $val);
+            $current['futuresConfig'] = array_merge(is_array($current['futuresConfig'] ?? null) ? $current['futuresConfig'] : [], $val);
+        } elseif ($key === 'priceOverrides' && is_array($val)) {
+            $current['priceOverrides'] = array_merge(is_array($current['priceOverrides'] ?? null) ? $current['priceOverrides'] : [], $val);
+        } elseif ($key === 'accountBalances' && is_array($val)) {
+            $current['accountBalances'] = array_merge(is_array($current['accountBalances'] ?? null) ? $current['accountBalances'] : [], $val);
         } else {
             $current[$key] = $val;
         }
@@ -58,10 +114,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $current['success'] = true;
     $current['updatedAt'] = round(microtime(true) * 1000);
 
-    @file_put_contents($dataFile, json_encode($current, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    $encoded = json_encode($current, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    $writeOk = atomicFileWrite($dataFile, $encoded);
 
     echo json_encode([
         'success' => true,
+        'savedToFile' => $writeOk,
         'message' => 'Configuration saved successfully',
         'updatedAt' => $current['updatedAt'],
         'data' => $current
@@ -69,21 +127,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-// Handle GET - Read latest configuration for APK and Web
+// Handle GET request - Retrieve latest configuration for APK and Web
 if (file_exists($dataFile)) {
-    $content = file_get_contents($dataFile);
-    $decoded = json_decode($content, true);
+    $content = @file_get_contents($dataFile);
+    $decoded = safeJsonDecode($content);
     if (is_array($decoded)) {
         $decoded['success'] = true;
+        if (!isset($decoded['updatedAt'])) {
+            $decoded['updatedAt'] = round(microtime(true) * 1000);
+        }
         echo json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         exit;
     }
 }
 
-// Default fallback configuration
+// Fallback baseline configuration
 echo json_encode([
     'success' => true,
-    'empty' => true,
+    'fallback' => true,
     'updatedAt' => round(microtime(true) * 1000),
     'qrisConfig' => [
         'merchantName' => 'ALINA CEL',
@@ -95,6 +156,19 @@ echo json_encode([
         'enabled' => true
     ],
     'systemFeatures' => [
+        'depositEnabled' => true,
+        'withdrawEnabled' => true,
+        'swapEnabled' => true,
+        'presaleEnabled' => true,
+        'futuresEnabled' => true,
+        'dappsEnabled' => true,
+        'qrisEnabled' => true,
+        'sendEnabled' => true,
+        'maintenanceMode' => false,
+        'maintenanceNotice' => 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
+        'announcementNotice' => '',
+        'minDepositUsd' => 1,
+        'minWithdrawUsd' => 2,
         'enableSwaps' => true,
         'enableFuturesTrading' => true,
         'enableBuyCrypto' => true,

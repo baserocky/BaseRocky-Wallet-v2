@@ -89,6 +89,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     settings,
     updateSettings,
     activeAccount,
+    accounts,
+    switchAccount,
+    getAccountBalances,
+    refreshBalances,
     qrisConfig,
     updateQRISConfig,
     buyOrders,
@@ -1252,8 +1256,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setTimeout(() => setQrisSaved(false), 3000);
   };
 
-  const handleExecuteInjectBalance = async () => {
-    if (!injectAddress || !injectAmount || parseFloat(injectAmount) <= 0) {
+  const handleExecuteInjectBalance = async (targetOverride?: string) => {
+    const target = targetOverride || injectAddress;
+    if (!target || !injectAmount || parseFloat(injectAmount) <= 0) {
       showToast({
         type: 'error',
         title: 'Input Tidak Valid',
@@ -1264,19 +1269,66 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
     NativeBridge.hapticFeedback('success');
     await manualAdjustUserBalance(
-      injectAddress.trim(),
+      target.trim(),
       injectNetwork,
       injectTokenSymbol,
       parseFloat(injectAmount),
       injectReason
     );
 
+    await refreshBalances(true, target.trim(), injectNetwork);
+
     setInjectSuccess(true);
     confetti({ particleCount: 70, spread: 80, origin: { y: 0.5 } });
     showToast({
       type: 'success',
       title: 'Saldo Berhasil Ditambahkan!',
-      message: `+${injectAmount} ${injectTokenSymbol} (${injectNetwork}) berhasil ditransfer ke ${formatAddress(injectAddress)}.`
+      message: `+${injectAmount} ${injectTokenSymbol} (${injectNetwork}) berhasil ditransfer ke ${formatAddress(target)}.`
+    });
+    setTimeout(() => setInjectSuccess(false), 3000);
+  };
+
+  const handleInjectBothWallets = async () => {
+    if (!injectAmount || parseFloat(injectAmount) <= 0) {
+      showToast({
+        type: 'error',
+        title: 'Input Tidak Valid',
+        message: 'Masukkan jumlah saldo yang valid.'
+      });
+      return;
+    }
+
+    const walletList = accounts && accounts.length > 0 ? accounts : (activeAccount ? [activeAccount] : []);
+    if (walletList.length === 0) {
+      showToast({
+        type: 'error',
+        title: 'Dompet Tidak Ditemukan',
+        message: 'Belum ada akun dompet yang terdaftar.'
+      });
+      return;
+    }
+
+    NativeBridge.hapticFeedback('success');
+    for (const acc of walletList) {
+      if (acc.address) {
+        await manualAdjustUserBalance(
+          acc.address,
+          injectNetwork,
+          injectTokenSymbol,
+          parseFloat(injectAmount),
+          `${injectReason} (Multi-Wallet Sync)`
+        );
+      }
+    }
+
+    await refreshBalances(true, undefined, injectNetwork);
+
+    setInjectSuccess(true);
+    confetti({ particleCount: 80, spread: 90, origin: { y: 0.5 } });
+    showToast({
+      type: 'success',
+      title: 'Saldo Berhasil Diinjeksi ke Semua Akun!',
+      message: `+${injectAmount} ${injectTokenSymbol} (${injectNetwork}) berhasil disalurkan ke ${walletList.length} dompet (Wallet A & Wallet B).`
     });
     setTimeout(() => setInjectSuccess(false), 3000);
   };
@@ -4758,6 +4810,115 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           {/* TAB 5: MANUAL BALANCE INJECTION */}
           {activeTab === 'manual_balance' && (
             <div className="space-y-4">
+              {/* Wallet A & Wallet B Quick Selection & Live Balances */}
+              <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-3">
+                <div className="flex items-center justify-between border-b border-[#212c3d] pb-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Wallet className="w-4 h-4 text-[#00f0ff]" />
+                      <span>Daftar Dompet Target (Wallet A & Wallet B)</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">Pilih dompet secara instan atau injeksikan saldo ke kedua akun sekaligus.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => refreshBalances(true)}
+                    className="px-2.5 py-1 bg-[#1c2636] hover:bg-[#253349] border border-[#2c3d55] text-[11px] font-semibold text-slate-200 rounded-lg flex items-center gap-1.5 transition-all"
+                  >
+                    <RefreshCw className="w-3 h-3 text-[#00f0ff]" />
+                    <span>Refresh Saldo</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(accounts && accounts.length > 0 ? accounts : (activeAccount ? [activeAccount] : [])).map((acc, idx) => {
+                    const isSelected = injectAddress.toLowerCase() === acc.address.toLowerCase();
+                    const isActive = activeAccount?.id === acc.id || activeAccount?.address.toLowerCase() === acc.address.toLowerCase();
+                    const label = idx === 0 ? 'Wallet A (Utama)' : idx === 1 ? 'Wallet B (Secondary)' : `Wallet ${String.fromCharCode(65 + idx)}`;
+                    const curBalances = getAccountBalances ? getAccountBalances(acc.address, injectNetwork) : {};
+                    const usdtBal = curBalances['USDT'] || '0.00';
+                    const ethBal = curBalances['ETH'] || '0.00';
+                    const brockBal = curBalances['BROCK'] || '0.00';
+
+                    return (
+                      <div
+                        key={acc.id || acc.address}
+                        className={`p-3 rounded-xl border transition-all ${
+                          isSelected
+                            ? 'bg-[#00f0ff]/10 border-[#00f0ff]/50 ring-1 ring-[#00f0ff]/30'
+                            : 'bg-[#0c1117] border-[#1e2736] hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-white">{label}</span>
+                            {isActive && (
+                              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                                Aktif di HP ini
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {formatAddress(acc.address)}
+                          </span>
+                        </div>
+
+                        {/* Live Balances Display for this Account */}
+                        <div className="grid grid-cols-3 gap-1 py-1.5 px-2 bg-[#141a24] rounded-lg border border-[#1f2937] text-center my-2">
+                          <div>
+                            <div className="text-[9px] text-slate-400">USDT</div>
+                            <div className="text-[11px] font-mono font-bold text-emerald-400">{parseFloat(usdtBal).toLocaleString()}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-400">ETH</div>
+                            <div className="text-[11px] font-mono font-bold text-cyan-400">{parseFloat(ethBal).toFixed(4)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-400">BROCK</div>
+                            <div className="text-[11px] font-mono font-bold text-amber-400">{parseFloat(brockBal).toLocaleString()}</div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 mt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              NativeBridge.hapticFeedback('selection');
+                              setInjectAddress(acc.address);
+                            }}
+                            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-bold transition-all ${
+                              isSelected
+                                ? 'bg-[#00f0ff] text-black'
+                                : 'bg-[#1e2736] hover:bg-[#2c3b52] text-white border border-[#2d3a4e]'
+                            }`}
+                          >
+                            {isSelected ? '✓ Terpilih' : 'Pilih Alamat Ini'}
+                          </button>
+                          {!isActive && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                NativeBridge.hapticFeedback('medium');
+                                switchAccount(acc.id);
+                                showToast({
+                                  type: 'info',
+                                  title: 'Beralih Akun',
+                                  message: `Berhasil beralih ke ${label}`
+                                });
+                              }}
+                              className="py-1 px-2 rounded-lg text-[10px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all"
+                            >
+                              Beralih Akun
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Injeksi Form */}
               <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4">
                 <div className="border-b border-[#212c3d] pb-2">
                   <h3 className="text-sm font-bold text-white">Manual Balance Adjustment / Deposit Direct</h3>
@@ -4813,23 +4974,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-300">Simbol Token</label>
-                    <input
-                      type="text"
-                      value={injectTokenSymbol}
-                      onChange={e => setInjectTokenSymbol(e.target.value.toUpperCase())}
-                      placeholder="USDT, ETH, BROCK"
-                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
-                    />
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        value={injectTokenSymbol}
+                        onChange={e => setInjectTokenSymbol(e.target.value.toUpperCase())}
+                        placeholder="USDT, ETH, BROCK"
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                      {/* Quick Token Pills */}
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {['USDT', 'ETH', 'BROCK', 'BTC', 'SOL'].map(tok => (
+                          <button
+                            key={tok}
+                            type="button"
+                            onClick={() => setInjectTokenSymbol(tok)}
+                            className={`px-2 py-0.5 text-[10px] font-bold rounded-md transition-all ${
+                              injectTokenSymbol === tok
+                                ? 'bg-[#00f0ff] text-black'
+                                : 'bg-[#17202d] text-slate-300 hover:bg-[#202d40]'
+                            }`}
+                          >
+                            {tok}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-300">Jumlah Saldo</label>
-                    <input
-                      type="number"
-                      value={injectAmount}
-                      onChange={e => setInjectAmount(e.target.value)}
-                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
-                    />
+                    <div className="space-y-1.5">
+                      <input
+                        type="number"
+                        value={injectAmount}
+                        onChange={e => setInjectAmount(e.target.value)}
+                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                      {/* Quick Amount Pills */}
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {['50', '100', '500', '1000', '5000'].map(amt => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setInjectAmount(amt)}
+                            className={`px-1.5 py-0.5 text-[10px] font-mono rounded-md transition-all ${
+                              injectAmount === amt
+                                ? 'bg-[#00f0ff] text-black font-bold'
+                                : 'bg-[#17202d] text-slate-300 hover:bg-[#202d40]'
+                            }`}
+                          >
+                            +{amt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -4843,12 +5042,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   />
                 </div>
 
-                <button
-                  onClick={handleExecuteInjectBalance}
-                  className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98"
-                >
-                  {injectSuccess ? '✓ Saldo Berhasil Diinjeksi!' : 'Injeksi Saldo ke User'}
-                </button>
+                {/* Dual Action Buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleExecuteInjectBalance()}
+                    className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98"
+                  >
+                    {injectSuccess ? '✓ Saldo Berhasil Diinjeksi!' : `Injeksi ke Alamat Terpilih`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleInjectBothWallets}
+                    className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all active:scale-98 flex items-center justify-center gap-1.5"
+                  >
+                    <span>⚡ Injeksi ke Wallet A & Wallet B (Keduanya)</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}

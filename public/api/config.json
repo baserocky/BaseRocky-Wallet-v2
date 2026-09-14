@@ -1,0 +1,62 @@
+{
+  "protocolFee": {
+    "feePercent": 0.35,
+    "feeRecipientAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
+    "enabled": true,
+    "ownerMasterPin": "888888"
+  },
+  "hideDeveloperMode": false,
+  "masterDeveloperPin": "888888",
+  "systemFeatures": {
+    "depositEnabled": true,
+    "withdrawEnabled": true,
+    "swapEnabled": true,
+    "presaleEnabled": true,
+    "futuresEnabled": true,
+    "dappsEnabled": true,
+    "qrisEnabled": true,
+    "sendEnabled": true,
+    "maintenanceMode": false,
+    "maintenanceNotice": "Sistem BaseRocky sedang dalam pemeliharaan terencana.",
+    "announcementNotice": "",
+    "minDepositUsd": 1,
+    "minWithdrawUsd": 2,
+    "enableSwaps": true,
+    "enableFuturesTrading": true,
+    "enableBuyCrypto": true,
+    "enablePresaleLaunchpad": true,
+    "enableDApps": true,
+    "enableGoogleDriveBackup": true,
+    "enableFiatWithdrawals": true,
+    "enableReferralSystem": true,
+    "enableP2PGateway": true,
+    "enableMultiAccount": true,
+    "enableBiometrics": true
+  },
+  "qrisConfig": {
+    "merchantName": "ALINA CEL",
+    "exchangeRateIdrPerUsd": 17800,
+    "bankName": "QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO",
+    "accountHolderName": "ALINA CEL / BaseRocky Treasury",
+    "accountNumber": "QRIS-LIVE-888",
+    "autoCreditEnabled": true,
+    "enabled": true
+  },
+  "futuresConfig": {
+    "defaultLeverage": 10,
+    "maxLeverage": 100,
+    "maintenanceMarginPercent": 0.5,
+    "liquidationFeePercent": 1.0,
+    "fundingRateIntervalHours": 8
+  },
+  "priceOverrides": {},
+  "presaleCampaigns": [],
+  "customTokens": [],
+  "customDApps": [],
+  "customFuturesPairs": [],
+  "depositOrders": [],
+  "withdrawalOrders": [],
+  "accountBalances": {},
+  "updatedAt": 1726240000000,
+  "success": true
+}

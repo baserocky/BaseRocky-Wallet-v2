@@ -253,6 +253,7 @@ let serverConfig = {
     autoCreditEnabled: true,
     enabled: true
   },
+  hideDeveloperMode: false,
   updatedAt: Date.now()
 };
 
@@ -567,6 +568,28 @@ function saveDatabase() {
       savedAt: Date.now()
     };
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
+
+    // Also mirror to public/api/config.json so static requests and direct APK fetches get the exact same live state
+    try {
+      const publicConfigPath = path.join(process.cwd(), 'public', 'api', 'config.json');
+      const publicData = {
+        success: true,
+        protocolFee: serverConfig.protocolFee,
+        hideDeveloperMode: serverConfig.hideDeveloperMode,
+        masterDeveloperPin: serverConfig.masterDeveloperPin,
+        systemFeatures: serverConfig.systemFeatures,
+        futuresConfig: serverConfig.futuresConfig,
+        qrisConfig: serverConfig.qrisConfig,
+        campaigns: serverCampaigns,
+        customTokens: serverCustomTokens,
+        customFuturesPairs: serverCustomFuturesPairs,
+        depositOrders: serverDepositOrders,
+        withdrawalOrders: serverWithdrawalOrders,
+        accountBalances: serverAccountBalances,
+        updatedAt: serverConfig.updatedAt || Date.now()
+      };
+      fs.writeFileSync(publicConfigPath, JSON.stringify(publicData, null, 2), 'utf-8');
+    } catch {}
   } catch (err) {
     console.error('[Database] Failed to save database to disk:', err);
   }
@@ -853,7 +876,7 @@ async function startServer() {
   const BUILD_NUMBER = '2026.09.11.01';
 
   // Direct Android APK Download Route with Automatic Attachment Headers
-  app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk'], (_req, res) => {
+  app.get(['/baserocky-wallet.apk', '/download/apk', '/api/download-apk', '/BaseRocky-Wallet-v6.4.0.apk'], (_req, res) => {
     const distApk = path.join(process.cwd(), 'dist', 'baserocky-wallet.apk');
     const publicApk = path.join(process.cwd(), 'public', 'baserocky-wallet.apk');
     const targetPath = fs.existsSync(distApk) ? distApk : publicApk;
@@ -879,8 +902,21 @@ async function startServer() {
         // Fallback to release mirror below
       }
     }
+
+    // Try reading dynamic release URL from apk-release.json if available
+    let dynamicReleaseUrl = 'https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk';
+    try {
+      const releaseJsonPath = path.join(process.cwd(), 'dist', 'api', 'apk-release.json');
+      const publicReleaseJson = path.join(process.cwd(), 'public', 'api', 'apk-release.json');
+      const cfgPath = fs.existsSync(releaseJsonPath) ? releaseJsonPath : publicReleaseJson;
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        if (parsed.releaseUrl) dynamicReleaseUrl = parsed.releaseUrl;
+      }
+    } catch {}
+
     // Fallback to official GitHub Release for compiled APK
-    return res.redirect('https://github.com/baserocky/baserocky/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk');
+    return res.redirect(dynamicReleaseUrl);
   });
 
   app.get('/api/app-version', (_req, res) => {
@@ -1171,20 +1207,33 @@ async function startServer() {
     });
   });
 
-  // 5. Server Configuration & QRIS API
-  app.get('/api/config', (_req, res) => {
+  // 5. Server Configuration & QRIS API (Supports /api/config, /api/config.php, /api/config.json)
+  const handleGetConfig = (_req: express.Request, res: express.Response) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
     res.json({
       success: true,
       systemFeatures: serverConfig.systemFeatures,
       protocolFee: serverConfig.protocolFee,
       futuresConfig: serverConfig.futuresConfig,
       qrisConfig: serverConfig.qrisConfig,
+      hideDeveloperMode: serverConfig.hideDeveloperMode,
+      masterDeveloperPin: serverConfig.masterDeveloperPin,
       campaigns: serverCampaigns,
+      customTokens: serverCustomTokens,
+      customFuturesPairs: serverCustomFuturesPairs,
+      depositOrders: serverDepositOrders,
+      withdrawalOrders: serverWithdrawalOrders,
+      accountBalances: serverAccountBalances,
       updatedAt: serverConfig.updatedAt || Date.now()
     });
-  });
+  };
+
+  app.get('/api/config', handleGetConfig);
+  app.get('/api/config.php', handleGetConfig);
+  app.get('/api/config.json', handleGetConfig);
 
   app.get('/api/qris/config', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
     res.json({
       success: true,
       qrisConfig: serverConfig.qrisConfig,
@@ -1208,11 +1257,27 @@ async function startServer() {
     res.json({ success: true, qrisConfig: serverConfig.qrisConfig, updatedAt: serverConfig.updatedAt });
   });
 
-  app.post('/api/admin/config', (req, res) => {
-    const { systemFeatures, protocolFee, futuresConfig, qrisConfig, masterDeveloperPin, presaleCampaigns, campaigns } = req.body;
+  const handlePostConfig = (req: express.Request, res: express.Response) => {
+    const {
+      systemFeatures,
+      protocolFee,
+      futuresConfig,
+      qrisConfig,
+      masterDeveloperPin,
+      hideDeveloperMode,
+      presaleCampaigns,
+      campaigns,
+      accountBalances,
+      customTokens,
+      customFuturesPairs,
+      depositOrders,
+      withdrawalOrders
+    } = req.body;
+
     if (systemFeatures) serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
     if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
     if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+    if (typeof hideDeveloperMode === 'boolean') serverConfig.hideDeveloperMode = hideDeveloperMode;
     if (qrisConfig) {
       const payload = qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || serverConfig.qrisConfig.qrisRawPayload || '';
       serverConfig.qrisConfig = {
@@ -1227,10 +1292,37 @@ async function startServer() {
     if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
       serverCampaigns = incomingCampaigns;
     }
+    if (accountBalances && typeof accountBalances === 'object') {
+      serverAccountBalances = { ...serverAccountBalances, ...accountBalances };
+    }
+    if (Array.isArray(customTokens) && customTokens.length > 0) {
+      serverCustomTokens = customTokens;
+    }
+    if (Array.isArray(customFuturesPairs) && customFuturesPairs.length > 0) {
+      serverCustomFuturesPairs = customFuturesPairs;
+    }
+    if (Array.isArray(depositOrders) && depositOrders.length > 0) {
+      serverDepositOrders = depositOrders;
+    }
+    if (Array.isArray(withdrawalOrders) && withdrawalOrders.length > 0) {
+      serverWithdrawalOrders = withdrawalOrders;
+    }
+
     serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, config: serverConfig, campaigns: serverCampaigns, updatedAt: serverConfig.updatedAt });
-  });
+    res.json({
+      success: true,
+      config: serverConfig,
+      campaigns: serverCampaigns,
+      accountBalances: serverAccountBalances,
+      updatedAt: serverConfig.updatedAt
+    });
+  };
+
+  app.post('/api/admin/config', handlePostConfig);
+  app.post('/api/config', handlePostConfig);
+  app.post('/api/config.php', handlePostConfig);
+  app.post('/api/config.json', handlePostConfig);
 
   app.post('/api/admin/features', (req, res) => {
     const { systemFeatures } = req.body;

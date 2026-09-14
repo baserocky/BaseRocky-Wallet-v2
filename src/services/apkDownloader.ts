@@ -20,6 +20,23 @@ export const APK_INFO: ApkDownloadInfo = {
   minAndroid: '8.0 (Oreo) or Higher'
 };
 
+// Check if dynamic release metadata was published by GitHub Actions
+if (typeof window !== 'undefined') {
+  fetch('/api/apk-release.json', { cache: 'no-store' })
+    .then(res => res.ok ? res.json() : null)
+    .then(data => {
+      if (data && data.releaseUrl) {
+        APK_INFO.mirrorUrl = data.releaseUrl;
+      }
+      if (data && data.version) {
+        APK_INFO.version = data.version;
+      }
+    })
+    .catch(() => {
+      // Keep defaults
+    });
+}
+
 export const getApkDownloadUrl = (): string => {
   return `${APK_INFO.primaryUrl}?v=${APK_INFO.version}`;
 };

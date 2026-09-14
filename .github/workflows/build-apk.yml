@@ -10,6 +10,8 @@ permissions:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      HAS_FTP: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
 
     steps:
     - name: Checkout Code
@@ -56,10 +58,11 @@ jobs:
 
     - name: Prepare APK Distribution Files
       run: |
-        mkdir -p dist public
+        mkdir -p dist/api public/api
         cp android/app/build/outputs/apk/debug/app-debug.apk dist/baserocky-wallet.apk
         cp android/app/build/outputs/apk/debug/app-debug.apk dist/BaseRocky-Wallet-v6.4.0.apk
         cp android/app/build/outputs/apk/debug/app-debug.apk public/baserocky-wallet.apk
+        echo '{"version":"6.4.0","fileName":"BaseRocky-Wallet-v6.4.0.apk","downloadUrl":"/baserocky-wallet.apk","releaseUrl":"https://github.com/${{ github.repository }}/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk"}' > dist/api/apk-release.json
         echo "✅ APK copied to dist/ and public/:"
         ls -lh dist/*.apk
 
@@ -104,9 +107,7 @@ jobs:
 
     # Automatically Deploy the Web App Assets to IDwebhost cPanel (Lightweight Web Sync)
     - name: Deploy Web Assets to IDwebhost cPanel
-      if: env.HAS_FTP == 'true'
-      env:
-        HAS_FTP: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
+      if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
       uses: SamKirkland/FTP-Deploy-Action@v4.3.5
       with:
         server: ${{ secrets.FTP_SERVER }}
@@ -125,10 +126,10 @@ jobs:
     # Dedicated Large File Transfer: Upload APK using native cURL with TCP Keep-Alive & Auto-Retry
     # This completely prevents Pure-FTPd ECONNRESET (control socket) idle timeouts on IDwebhost!
     - name: Upload Android APK to IDwebhost via cURL (Robust Keepalive & Resume)
-      if: env.HAS_FTP == 'true'
+      if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
       continue-on-error: true
       run: |
-        echo "🚀 Uploading baserocky-wallet.apk to IDwebhost public_html..."
+        echo "🚀 Uploading baserocky-wallet.apk to IDwebhost..."
         curl -v \
           --ftp-pasv \
           --keepalive-time 5 \
@@ -140,9 +141,47 @@ jobs:
           --ftp-create-dirs \
           -T dist/baserocky-wallet.apk \
           --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
-          "ftp://${{ secrets.FTP_SERVER }}/public_html/baserocky-wallet.apk" || {
+          "ftp://${{ secrets.FTP_SERVER }}/public_html/baserocky-wallet.apk" || \
+        curl -v \
+          --ftp-pasv \
+          --keepalive-time 5 \
+          --connect-timeout 60 \
+          --max-time 900 \
+          --retry 5 \
+          --retry-delay 5 \
+          --retry-connrefused \
+          --ftp-create-dirs \
+          -T dist/baserocky-wallet.apk \
+          --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
+          "ftp://${{ secrets.FTP_SERVER }}/baserocky-wallet.apk" || {
             echo "⚠️ FTP Direct upload encountered an issue, but APK is already securely published to GitHub Releases!"
           }
+
+        echo "🚀 Also uploading BaseRocky-Wallet-v6.4.0.apk to IDwebhost..."
+        curl -v \
+          --ftp-pasv \
+          --keepalive-time 5 \
+          --connect-timeout 60 \
+          --max-time 900 \
+          --retry 5 \
+          --retry-delay 5 \
+          --retry-connrefused \
+          --ftp-create-dirs \
+          -T dist/BaseRocky-Wallet-v6.4.0.apk \
+          --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
+          "ftp://${{ secrets.FTP_SERVER }}/public_html/BaseRocky-Wallet-v6.4.0.apk" || \
+        curl -v \
+          --ftp-pasv \
+          --keepalive-time 5 \
+          --connect-timeout 60 \
+          --max-time 900 \
+          --retry 5 \
+          --retry-delay 5 \
+          --retry-connrefused \
+          --ftp-create-dirs \
+          -T dist/BaseRocky-Wallet-v6.4.0.apk \
+          --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
+          "ftp://${{ secrets.FTP_SERVER }}/BaseRocky-Wallet-v6.4.0.apk" || true
         
         echo "✅ APK deployment step finished."
 

@@ -11,7 +11,8 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     env:
-      HAS_FTP: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
+      FTP_SERVER: ${{ secrets.FTP_SERVER }}
+      FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
 
     steps:
     - name: Checkout Code
@@ -107,7 +108,7 @@ jobs:
 
     # Automatically Deploy the Web App Assets to IDwebhost cPanel (Lightweight Web Sync)
     - name: Deploy Web Assets to IDwebhost cPanel
-      if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
+      if: env.FTP_SERVER != '' && env.FTP_USERNAME != ''
       uses: SamKirkland/FTP-Deploy-Action@v4.3.5
       with:
         server: ${{ secrets.FTP_SERVER }}
@@ -126,7 +127,7 @@ jobs:
     # Dedicated Large File Transfer: Upload APK using native cURL with TCP Keep-Alive & Auto-Retry
     # This completely prevents Pure-FTPd ECONNRESET (control socket) idle timeouts on IDwebhost!
     - name: Upload Android APK to IDwebhost via cURL (Robust Keepalive & Resume)
-      if: ${{ secrets.FTP_SERVER != '' && secrets.FTP_USERNAME != '' }}
+      if: env.FTP_SERVER != '' && env.FTP_USERNAME != ''
       continue-on-error: true
       run: |
         echo "🚀 Uploading baserocky-wallet.apk to IDwebhost..."

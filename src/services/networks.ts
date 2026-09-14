@@ -52,11 +52,14 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'BNB',
     decimals: 18,
     rpcUrls: [
-      'https://binance.llamarpc.com',
+      'https://bsc.drpc.org',
+      'https://1rpc.io/bnb',
+      'https://binance.nodereal.io',
+      'https://bscrpc.com',
+      'https://bsc.meowrpc.com',
       'https://bsc-rpc.publicnode.com',
-      'https://bsc-dataseed.binance.org',
-      'https://bsc-dataseed1.defibit.io',
-      'https://rpc.ankr.com/bsc'
+      'https://bsc-dataseed1.ninicoin.io',
+      'https://bsc-dataseed1.defibit.io'
     ],
     blockExplorerUrl: 'https://bscscan.com',
     logo: '🟡',
@@ -340,25 +343,40 @@ export async function getOnChainBalanceSafe(
   }
 }
 
+export interface OnChainFeeData {
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  gasPrice: bigint;
+  isLegacy: boolean;
+}
+
 /**
  * Safely fetches fee data with multi-RPC fallback
  */
 export async function getOnChainFeeDataSafe(
   networkId: NetworkId
-): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> {
+): Promise<OnChainFeeData> {
+  const isBsc = networkId === 'bsc';
   try {
     const feeData = await executeWithRpcFallback(networkId, async (provider) => {
       return await provider.getFeeData();
     });
 
+    const standardGasPrice = feeData.gasPrice || (isBsc ? ethers.parseUnits('3', 'gwei') : ethers.parseUnits('15', 'gwei'));
+
     return {
-      maxFeePerGas: feeData.maxFeePerGas || ethers.parseUnits('15', 'gwei'),
-      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas || ethers.parseUnits('1.5', 'gwei')
+      maxFeePerGas: feeData.maxFeePerGas || (isBsc ? standardGasPrice : ethers.parseUnits('15', 'gwei')),
+      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas || (isBsc ? ethers.parseUnits('1', 'gwei') : ethers.parseUnits('1.5', 'gwei')),
+      gasPrice: standardGasPrice,
+      isLegacy: isBsc || (!feeData.maxFeePerGas && !!feeData.gasPrice)
     };
   } catch {
+    const fallbackGasPrice = isBsc ? ethers.parseUnits('3', 'gwei') : ethers.parseUnits('20', 'gwei');
     return {
-      maxFeePerGas: ethers.parseUnits('20', 'gwei'),
-      maxPriorityFeePerGas: ethers.parseUnits('2', 'gwei')
+      maxFeePerGas: fallbackGasPrice,
+      maxPriorityFeePerGas: isBsc ? ethers.parseUnits('1', 'gwei') : ethers.parseUnits('2', 'gwei'),
+      gasPrice: fallbackGasPrice,
+      isLegacy: isBsc
     };
   }
 }

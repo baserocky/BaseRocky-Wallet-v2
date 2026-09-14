@@ -49,6 +49,7 @@ import {
   fetchMainnetErc20Balance,
   getOnChainBalanceSafe,
   getOnChainFeeDataSafe,
+  OnChainFeeData,
   executeWithRpcFallback,
   getCustomNetworks,
   saveCustomNetwork,
@@ -403,7 +404,7 @@ interface WalletContextType {
   refreshBalances: (forceRefresh?: boolean, targetAddress?: string, targetNetworkId?: NetworkId) => Promise<void>;
   getAccountBalances: (accAddressKey: string, networkId: NetworkId) => Record<string, string>;
   saveAccountTokenBalance: (accAddressKey: string, networkId: NetworkId, tokenSymbol: string, balanceStr: string, broadcast?: boolean) => void;
-  getFeeData: () => Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }>;
+  getFeeData: () => Promise<OnChainFeeData>;
   web3Connection: Web3ConnectedState;
   connectWeb3Wallet: (params: {
     address: string;
@@ -1078,10 +1079,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     } catch {}
                   }
                 }
-                if (data.campaigns && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
-                  setPresaleCampaigns(data.campaigns);
+                const incomingPresale = data.presaleCampaigns || data.campaigns;
+                if (Array.isArray(incomingPresale) && incomingPresale.length > 0) {
+                  setPresaleCampaigns(incomingPresale);
                   try {
-                    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
+                    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
                   } catch {}
                 }
                 break;
@@ -1093,13 +1095,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       initialFetchConfig();
 
       // Sync server presale campaigns in background
-      fetch('/api/presale/campaigns')
-        .then(res => res.json())
+      fetch('/api/presale/campaigns', { cache: 'no-store' })
+        .then(res => res.ok ? res.json() : null)
         .then(data => {
-          if (data.success && Array.isArray(data.campaigns) && data.campaigns.length > 0) {
-            setPresaleCampaigns(data.campaigns);
+          if (!data) return;
+          const list = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
+          if (Array.isArray(list) && list.length > 0) {
+            setPresaleCampaigns(list);
             try {
-              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
+              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(list));
             } catch {}
           }
         })
@@ -1210,16 +1214,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         // 2. Sync presale campaigns
-        const campRes = await fetch('/api/presale/campaigns');
-        const campData = await campRes.json();
-        if (campData.success && Array.isArray(campData.campaigns) && campData.campaigns.length > 0) {
-          const campMap = new Map<string, PresaleCampaign>();
-          DEFAULT_PRESALE_CAMPAIGNS.forEach(c => campMap.set(c.id, c));
-          campData.campaigns.forEach((c: PresaleCampaign) => campMap.set(c.id, c));
-          const merged = Array.from(campMap.values());
-          setPresaleCampaigns(merged);
-          localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(merged));
-        }
+        let campData: any = null;
+        try {
+          const campRes = await fetch('/api/presale/campaigns', { cache: 'no-store' });
+          if (campRes.ok) {
+            campData = await campRes.json();
+            const list = Array.isArray(campData) ? campData : (campData.campaigns || campData.presaleCampaigns);
+            if (Array.isArray(list) && list.length > 0) {
+              const campMap = new Map<string, PresaleCampaign>();
+              DEFAULT_PRESALE_CAMPAIGNS.forEach(c => campMap.set(c.id, c));
+              list.forEach((c: PresaleCampaign) => campMap.set(c.id, c));
+              const merged = Array.from(campMap.values());
+              setPresaleCampaigns(merged);
+              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(merged));
+            }
+          }
+        } catch {}
 
         // 3. Sync price overrides
         syncServerPriceOverrides();
@@ -2063,7 +2073,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     refreshBalances(true, undefined, networkId);
   };
 
-  const getFeeData = async (): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> => {
+  const getFeeData = async (): Promise<OnChainFeeData> => {
     return await getOnChainFeeDataSafe(activeNetworkId);
   };
 
@@ -2196,10 +2206,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // EVM SEND TRANSACTION LOGIC (WITH MULTI-RPC FALLBACK RESILIENCE)
     // ------------------------------------------------------------------------
     const speedMultiplier = gasSpeed === 'fast' ? 1.25 : gasSpeed === 'slow' ? 0.9 : 1.0;
-    const { maxFeePerGas, maxPriorityFeePerGas } = await getFeeData();
+    const feeInfo = await getFeeData();
 
-    const adjustedMaxFee = BigInt(Math.floor(Number(maxFeePerGas) * speedMultiplier));
-    const adjustedPriorityFee = BigInt(Math.floor(Number(maxPriorityFeePerGas) * speedMultiplier));
+    const isBscOrLegacy = activeNetworkId === 'bsc' || network.chainId === 56 || !!feeInfo.isLegacy;
+    const adjustedGasPrice = feeInfo.gasPrice
+      ? BigInt(Math.floor(Number(feeInfo.gasPrice) * speedMultiplier))
+      : (isBscOrLegacy ? ethers.parseUnits('3', 'gwei') : ethers.parseUnits('20', 'gwei'));
+    const adjustedMaxFee = BigInt(Math.floor(Number(feeInfo.maxFeePerGas) * speedMultiplier));
+    const adjustedPriorityFee = BigInt(Math.floor(Number(feeInfo.maxPriorityFeePerGas) * speedMultiplier));
 
     let txResponse: ethers.TransactionResponse;
 
@@ -2229,12 +2243,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Execute transaction via multi-RPC fallback
         txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
           const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-          const tx = await signer.populateTransaction({
+          const txData: any = {
             to,
-            value: ethers.parseEther(amount),
-            maxFeePerGas: adjustedMaxFee,
-            maxPriorityFeePerGas: adjustedPriorityFee
-          });
+            value: ethers.parseEther(amount)
+          };
+
+          if (isBscOrLegacy) {
+            txData.type = 0;
+            txData.gasPrice = adjustedGasPrice;
+            txData.gasLimit = 21000n;
+          } else {
+            txData.maxFeePerGas = adjustedMaxFee;
+            txData.maxPriorityFeePerGas = adjustedPriorityFee;
+          }
+
+          const tx = await signer.populateTransaction(txData);
           return await signer.sendTransaction(tx);
         });
       } else {
@@ -2253,12 +2276,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Execute ERC-20 transaction via multi-RPC fallback
         txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
           const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-          const tx = await signer.populateTransaction({
+          const txData: any = {
             to: token.address,
-            data,
-            maxFeePerGas: adjustedMaxFee,
-            maxPriorityFeePerGas: adjustedPriorityFee
-          });
+            data
+          };
+
+          if (isBscOrLegacy) {
+            txData.type = 0;
+            txData.gasPrice = adjustedGasPrice;
+            try {
+              txData.gasLimit = await signer.estimateGas({ to: token.address, data });
+            } catch {
+              txData.gasLimit = 65000n;
+            }
+          } else {
+            txData.maxFeePerGas = adjustedMaxFee;
+            txData.maxPriorityFeePerGas = adjustedPriorityFee;
+          }
+
+          const tx = await signer.populateTransaction(txData);
           return await signer.sendTransaction(tx);
         });
       }
@@ -2273,7 +2309,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         humanReadableError = `Saldo on-chain ${network.currencySymbol} tidak mencukupi untuk membayar nilai transfer dan biaya gas jaringan (${network.name}). Silakan isi saldo asli akun Anda.`;
       } else if (rawMsg.includes('nonce too low') || rawMsg.includes('replacement transaction underpriced')) {
         humanReadableError = `Terjadi konflik nonce pada antrian transaksi jaringan ${network.name}. Silakan coba kembali dalam beberapa detik.`;
-      } else if (rawMsg.includes('network') || rawMsg.includes('could not detect network') || rawMsg.includes('failed to fetch')) {
+      } else if (rawMsg.includes('missing response for request') || rawMsg.includes('timeout') || rawMsg.includes('failed to fetch')) {
+        humanReadableError = `Node RPC publik ${network.name} tidak merespons request atau mengalami interferensi jaringan. Jaringan telah beralih ke node alternatif cadangan. Silakan coba kirim kembali.`;
+      } else if (rawMsg.includes('network') || rawMsg.includes('could not detect network')) {
         humanReadableError = `Gagal terhubung ke node RPC jaringan ${network.name}. Periksa koneksi internet Anda.`;
       }
 
@@ -3842,11 +3880,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerPresaleCampaigns = async () => {
     try {
-      const res = await fetch('/api/presale/campaigns');
-      const data = await res.json();
-      if (data.success && Array.isArray(data.campaigns)) {
-        setPresaleCampaigns(data.campaigns);
-        localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
+      const res = await fetch('/api/presale/campaigns', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
+        if (Array.isArray(list) && list.length > 0) {
+          setPresaleCampaigns(list);
+          localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(list));
+        }
       }
     } catch (e) {
       console.warn('Failed to fetch presale campaigns:', e);

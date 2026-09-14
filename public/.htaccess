@@ -19,6 +19,14 @@
   RewriteRule ^api/download-apk/?$ api/download-apk.php [L,QSA]
   RewriteRule ^download/apk/?$ api/download-apk.php [L,QSA]
 
+  # Presale Endpoints
+  RewriteRule ^api/presale/campaigns/?$ api/presale.php [L,QSA]
+  RewriteRule ^api/admin/presale/bulk/?$ api/presale.php [L,QSA]
+  RewriteRule ^api/admin/presale/campaigns/?$ api/presale.php [L,QSA]
+  RewriteRule ^api/admin/presale/campaigns/([^/]+)/approve/?$ api/presale.php?id=$1&action=approve [L,QSA]
+  RewriteRule ^api/admin/presale/campaigns/([^/]+)/reject/?$ api/presale.php?id=$1&action=reject [L,QSA]
+  RewriteRule ^api/admin/presale/campaigns/([^/]+)/?$ api/presale.php?id=$1 [L,QSA]
+
   # Direct pass-through for Android APK downloads if file exists on disk
   RewriteCond %{REQUEST_FILENAME} -f
   RewriteRule \.apk$ - [L]
@@ -40,6 +48,11 @@
   RewriteRule ^ index.html [L]
 </IfModule>
 
+# Enable Gzip / Deflate compression for lightning-fast mobile loading
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/x-javascript application/json application/xml image/svg+xml
+</IfModule>
+
 # Headers configuration
 <IfModule mod_headers.c>
   Header set X-Content-Type-Options "nosniff"
@@ -51,6 +64,11 @@
     Header set Content-Type "application/vnd.android.package-archive"
     Header set Content-Disposition "attachment; filename=\"BaseRocky-Wallet-v6.4.0.apk\""
     Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
+
+  # Cache Vite JS, CSS, fonts, and images with immutable cache (they have content hashes in filename)
+  <FilesMatch "\.(js|css|woff2|woff|ttf|svg|png|jpg|jpeg|webp|ico)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
 
   # Ensure index.html and manifest are never cached so app updates are instant

@@ -106,6 +106,14 @@ if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') 
             $current['priceOverrides'] = array_merge(is_array($current['priceOverrides'] ?? null) ? $current['priceOverrides'] : [], $val);
         } elseif ($key === 'accountBalances' && is_array($val)) {
             $current['accountBalances'] = array_merge(is_array($current['accountBalances'] ?? null) ? $current['accountBalances'] : [], $val);
+        } elseif ($key === 'presaleCampaigns' && is_array($val)) {
+            $current['presaleCampaigns'] = $val;
+            $presalePayload = [
+                'success' => true,
+                'updatedAt' => round(microtime(true) * 1000),
+                'campaigns' => $val
+            ];
+            atomicFileWrite(__DIR__ . '/presale_campaigns.json', json_encode($presalePayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         } else {
             $current[$key] = $val;
         }

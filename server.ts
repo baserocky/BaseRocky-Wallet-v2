@@ -126,6 +126,7 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
 ];
 
 let serverCampaigns: ServerPresaleCampaign[] = [...DEFAULT_CAMPAIGNS];
+let serverActiveCampaignId: string = 'campaign_baserocky_stage1';
 
 interface ServerDepositOrder {
   id: string;
@@ -480,6 +481,9 @@ function loadDatabase() {
           // User-saved campaigns are authoritative
           serverCampaigns = parsed.campaigns;
         }
+        if (parsed.activeCampaignId && typeof parsed.activeCampaignId === 'string') {
+          serverActiveCampaignId = parsed.activeCampaignId;
+        }
         if (Array.isArray(parsed.customTokens) && parsed.customTokens.length > 0) {
           const map = new Map<string, ServerCustomToken>();
           DEFAULT_CUSTOM_TOKENS.forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
@@ -549,6 +553,7 @@ function saveDatabase() {
   try {
     const data = {
       campaigns: serverCampaigns,
+      activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
       priceOverrides: serverPriceOverrides,
       dapps: serverDapps,
@@ -581,6 +586,7 @@ function saveDatabase() {
         futuresConfig: serverConfig.futuresConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
+        activeCampaignId: serverActiveCampaignId,
         customTokens: serverCustomTokens,
         customFuturesPairs: serverCustomFuturesPairs,
         depositOrders: serverDepositOrders,
@@ -963,7 +969,7 @@ async function startServer() {
 
   // 2. Presale Campaigns API
   app.get('/api/presale/campaigns', (_req, res) => {
-    res.json({ success: true, campaigns: serverCampaigns });
+    res.json({ success: true, campaigns: serverCampaigns, activeCampaignId: serverActiveCampaignId });
   });
 
   app.post('/api/admin/presale/campaigns', (req, res) => {
@@ -977,17 +983,33 @@ async function startServer() {
     } else {
       serverCampaigns.unshift(campaign);
     }
+    if (req.body.setAsActive || req.body.activeCampaignId === campaign.id) {
+      serverActiveCampaignId = campaign.id;
+    }
     saveDatabase();
-    res.json({ success: true, campaign, allCampaigns: serverCampaigns });
+    res.json({ success: true, campaign, allCampaigns: serverCampaigns, activeCampaignId: serverActiveCampaignId });
   });
 
   app.post('/api/admin/presale/bulk', (req, res) => {
-    const { campaigns } = req.body;
+    const { campaigns, activeCampaignId } = req.body;
     if (Array.isArray(campaigns) && campaigns.length > 0) {
       serverCampaigns = campaigns;
-      saveDatabase();
     }
-    res.json({ success: true, campaigns: serverCampaigns });
+    if (activeCampaignId && typeof activeCampaignId === 'string') {
+      serverActiveCampaignId = activeCampaignId;
+    }
+    saveDatabase();
+    res.json({ success: true, campaigns: serverCampaigns, activeCampaignId: serverActiveCampaignId });
+  });
+
+  app.post('/api/admin/presale/active', (req, res) => {
+    const { campaignId } = req.body;
+    if (campaignId && typeof campaignId === 'string') {
+      serverActiveCampaignId = campaignId;
+      saveDatabase();
+      return res.json({ success: true, activeCampaignId: serverActiveCampaignId });
+    }
+    return res.status(400).json({ success: false, message: 'Missing campaignId' });
   });
 
   app.delete('/api/admin/presale/campaigns/:id', (req, res) => {

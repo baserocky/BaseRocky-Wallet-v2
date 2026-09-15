@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import runningDogsImg from '../assets/running_dogs.png';
+import { CryptoIcon } from './CryptoIcon';
 import {
   Scan,
   Gift,
@@ -11,7 +12,8 @@ import {
   CreditCard,
   Rocket,
   Flame,
-  Sparkles
+  Sparkles,
+  Star
 } from 'lucide-react';
 
 interface HomeViewProps {
@@ -37,11 +39,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenTradingBot,
   onOpenAddFuturesPair
 }) => {
-  const { totalPortfolioUsd, livePrices, formatCurrency, t } = useWallet();
+  const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign } = useWallet();
   const [showPromo, setShowPromo] = useState(true);
   const [showRockyPromo, setShowRockyPromo] = useState(true);
 
   const displayBalance = formatCurrency(totalPortfolioUsd || 0);
+  const currentPresale = activeCampaign;
 
   const solLive = livePrices['SOL'] || { priceUsd: 168.80, change24h: 4.12 };
 
@@ -74,9 +77,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </button>
       </div>
 
-      {/* 2. Horizontal Quick Action Pills: Presale ($BROCK), QR pay, Rewards, DApps, Earn */}
+      {/* 2. Horizontal Quick Action Pills: Presale, Futures, Bot Trading, QR pay, Rewards, DApps, Earn */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
-        {/* Presale $BROCK Badge Pill */}
+        {/* Dynamic Presale Badge Pill */}
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
@@ -84,16 +87,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
           }}
           className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-[#00d8e6]/20 to-[#00ffa3]/20 hover:from-[#00d8e6]/30 hover:to-[#00ffa3]/30 active:scale-95 border border-[#00f0ff]/50 rounded-full text-xs font-extrabold text-[#00f0ff] transition-all shrink-0 shadow-lg shadow-[#00f0ff]/15 group cursor-pointer"
         >
-          <div className="w-5 h-5 rounded-full overflow-hidden border border-[#00f0ff] shrink-0 group-hover:scale-110 transition-transform bg-[#09262c]">
-            <img 
-              src={runningDogsImg} 
-              alt="BaseRocky" 
-              className="w-full h-full object-cover" 
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-            />
+          <div className="w-5 h-5 rounded-full overflow-hidden border border-[#00f0ff] shrink-0 group-hover:scale-110 transition-transform bg-[#09262c] flex items-center justify-center">
+            {currentPresale?.logoUrl ? (
+              <img 
+                src={currentPresale.logoUrl} 
+                alt={currentPresale.tokenSymbol} 
+                className="w-full h-full object-cover" 
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              />
+            ) : (
+              <img 
+                src={runningDogsImg} 
+                alt="Presale" 
+                className="w-full h-full object-cover" 
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              />
+            )}
           </div>
           <span className="flex items-center gap-1">
-            <span>{t('presaleBrock')}</span>
+            <span>Presale ${currentPresale?.tokenSymbol || 'TOKEN'}</span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
           </span>
         </button>
@@ -180,6 +192,98 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span>{t('earn')}</span>
         </button>
       </div>
+
+      {/* Dynamic Global Presale Banner */}
+      {currentPresale && showRockyPromo && (
+        <div
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenPresale?.();
+          }}
+          className="relative overflow-hidden rounded-3xl border border-[#00f0ff]/40 hover:border-[#00f0ff]/80 bg-gradient-to-br from-[#0c1926] via-[#101b2b] to-[#1a122e] p-4 sm:p-5 shadow-2xl transition-all cursor-pointer group"
+        >
+          {/* Background banner image if available */}
+          {currentPresale.bannerImageUrl && (
+            <div className="absolute inset-0 opacity-25 group-hover:opacity-35 transition-opacity">
+              <img
+                src={currentPresale.bannerImageUrl}
+                alt="Presale Banner"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0c1926]/95 via-[#0c1926]/85 to-transparent pointer-events-none" />
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowRockyPromo(false);
+            }}
+            className="absolute top-3 right-3 w-6 h-6 rounded-full bg-black/60 hover:bg-black text-slate-400 hover:text-white flex items-center justify-center transition-colors z-20"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <div className="space-y-1.5 flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full bg-[#00f0ff]/20 border border-[#00f0ff]/40 text-[#00f0ff] text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+                  <Flame className="w-3 h-3 text-[#00f0ff]" />
+                  GLOBAL PRESALE BANNER
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono font-bold uppercase">
+                  {currentPresale.networkId}
+                </span>
+              </div>
+
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-white leading-tight group-hover:text-[#00f0ff] transition-colors truncate">
+                  {currentPresale.tokenName} (${currentPresale.tokenSymbol})
+                </h3>
+                <p className="text-xs text-slate-300 mt-0.5 line-clamp-1">
+                  {currentPresale.description || `Official ${currentPresale.tokenName} verified token launch.`}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 text-xs font-mono pt-0.5">
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Harga Presale</span>
+                  <span className="text-[#00f0ff] font-bold">${currentPresale.presalePriceUsd}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Terkumpul</span>
+                  <span className="text-emerald-400 font-bold">{currentPresale.totalRaisedEth || 0} / {currentPresale.hardCapEth} ETH</span>
+                </div>
+              </div>
+
+              <div className="pt-1 flex items-center gap-1 text-xs font-extrabold text-[#00f0ff] group-hover:translate-x-1 transition-transform">
+                <span>Buka Launchpad Presale</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </div>
+            </div>
+
+            {/* Logo / Thumbnail Icon */}
+            <div className="relative shrink-0">
+              <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-[#00f0ff]/40 shadow-xl bg-[#09262c] flex items-center justify-center p-2 group-hover:scale-105 transition-transform">
+                {currentPresale.logoUrl ? (
+                  <img
+                    src={currentPresale.logoUrl}
+                    alt={currentPresale.tokenSymbol}
+                    className="w-full h-full object-contain rounded-xl"
+                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                  />
+                ) : (
+                  <CryptoIcon
+                    symbol={currentPresale.tokenSymbol}
+                    size={48}
+                    className="rounded-xl"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 3. Promo Banner Card: Get 6% APY on your USDC */}
       {showPromo && (

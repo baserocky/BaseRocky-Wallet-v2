@@ -32,6 +32,7 @@ export interface GlobalDeveloperControlPayload {
   masterDeveloperPin?: string;
   priceOverrides?: Record<string, { priceUsd: number; change24h: number }>;
   presaleCampaigns?: PresaleCampaign[];
+  activeCampaignId?: string;
   customTokens?: Token[];
   customDApps?: DAppItem[];
   botDevFeeConfig?: BotDevFeeConfig;
@@ -49,6 +50,7 @@ const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v2';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
 const STORAGE_PRESALE_CAMPAIGNS_KEY = 'baserocky_presale_campaigns_v2';
+export const STORAGE_ACTIVE_PRESALE_ID_KEY = 'baserocky_active_presale_campaign_id';
 const STORAGE_CUSTOM_DAPPS_KEY = 'baserocky_custom_dapps';
 const STORAGE_CUSTOM_TOKENS_KEY = 'baserocky_custom_tokens';
 const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
@@ -136,6 +138,10 @@ export const subscribeToDeveloperControl = (
               if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0) {
                 localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.presaleCampaigns));
               }
+              if (data.activeCampaignId) {
+                localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+                window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
+              }
               if (data.customDApps && Array.isArray(data.customDApps)) {
                 localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
                 window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
@@ -178,7 +184,15 @@ export const subscribeToDeveloperControl = (
             const pData = snapshot.data();
             if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
               localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(pData.campaigns));
-              onUpdate({ presaleCampaigns: pData.campaigns, updatedAt: pData.updatedAt });
+              if (pData.activeCampaignId) {
+                localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, pData.activeCampaignId);
+                window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: pData.activeCampaignId }));
+              }
+              onUpdate({
+                presaleCampaigns: pData.campaigns,
+                activeCampaignId: pData.activeCampaignId || undefined,
+                updatedAt: pData.updatedAt
+              });
             }
           }
         },
@@ -615,6 +629,10 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
       localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(payload.presaleCampaigns));
     }
+    if (payload.activeCampaignId) {
+      localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, payload.activeCampaignId);
+      window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: payload.activeCampaignId }));
+    }
     if (payload.customDApps && Array.isArray(payload.customDApps)) {
       localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(payload.customDApps));
       window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: payload.customDApps }));
@@ -702,7 +720,17 @@ export const broadcastDeveloperControlGlobally = async (
           fetch('/api/admin/presale/bulk', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ campaigns: payload.presaleCampaigns })
+            body: JSON.stringify({ campaigns: payload.presaleCampaigns, activeCampaignId: payload.activeCampaignId })
+          }).catch(() => {})
+        );
+      }
+
+      if (payload.activeCampaignId) {
+        postRequests.push(
+          fetch('/api/admin/presale/active', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ campaignId: payload.activeCampaignId })
           }).catch(() => {})
         );
       }
@@ -833,6 +861,7 @@ export const broadcastDeveloperControlGlobally = async (
           const presaleRef = doc(db, 'system_config', 'presale_campaigns');
           secondaryPromises.push(setDoc(presaleRef, {
             campaigns: payload.presaleCampaigns,
+            ...(payload.activeCampaignId ? { activeCampaignId: payload.activeCampaignId } : {}),
             updatedAt: Date.now()
           }, { merge: true }));
         }

@@ -63,7 +63,8 @@ import {
   Play,
   Pause,
   Flame,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Star
 } from 'lucide-react';
 import {
   getBotDevFeeConfig,
@@ -106,6 +107,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     manualAdjustUserBalance,
     presaleCampaigns,
     activeCampaign,
+    activeCampaignId,
     setActiveCampaignId,
     savePresaleCampaign,
     deletePresaleCampaign,
@@ -479,6 +481,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   });
 
   const [isInspectingContract, setIsInspectingContract] = useState<boolean>(false);
+  const [setAsActiveBanner, setSetAsActiveBanner] = useState<boolean>(true);
   const [contractInspectionResult, setContractInspectionResult] = useState<{
     name: string;
     symbol: string;
@@ -866,10 +869,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       description: 'New verified token presale on blockchain.',
       minBuyEth: 0.01,
       maxBuyEth: 10,
+      bannerImageUrl: '',
       isVerifiedOnChain: false
     });
+    setSetAsActiveBanner(true);
     setContractInspectionResult(null);
     setIsEditingCampaign(true);
+  };
+
+  const handleBannerFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      showToast({
+        type: 'error',
+        title: 'Ukuran File Terlalu Besar',
+        message: 'Maksimal ukuran banner adalah 3MB.'
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const base64 = event.target?.result as string;
+      if (base64) {
+        setCampaignForm(prev => ({ ...prev, bannerImageUrl: base64 }));
+        NativeBridge.hapticFeedback('success');
+        showToast({
+          type: 'success',
+          title: 'Banner Berhasil Dimuat',
+          message: 'Gambar banner presale siap disimpan dan disinkronkan secara global.'
+        });
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -909,13 +941,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       return;
     }
 
-    await savePresaleCampaign(campaignForm);
+    await savePresaleCampaign(campaignForm, setAsActiveBanner);
+    if (setAsActiveBanner) {
+      setActiveCampaignId(campaignForm.id);
+    }
     setIsEditingCampaign(false);
     confetti({ particleCount: 60, spread: 70, origin: { y: 0.5 } });
     showToast({
       type: 'success',
       title: 'Presale Campaign Disimpan',
-      message: `Campaign ${campaignForm.tokenSymbol} (${campaignForm.networkId}) aktif dan tersimpan di server.`
+      message: `Campaign ${campaignForm.tokenSymbol} (${campaignForm.networkId}) aktif dan tersinkronkan ke banner global.`
     });
   };
 
@@ -2060,6 +2095,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                       ON-CHAIN VERIFIED
                                     </span>
                                   )}
+
+                                  {(activeCampaignId === camp.id || activeCampaign?.id === camp.id) && (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-[#00f0ff]/20 border border-[#00f0ff]/50 text-[#00f0ff] text-[10px] font-extrabold flex items-center gap-1 shadow-sm shadow-[#00f0ff]/20 animate-pulse">
+                                      <Star className="w-3 h-3 text-[#00f0ff] fill-[#00f0ff]" />
+                                      BANNER AKTIF GLOBAL
+                                    </span>
+                                  )}
                                 </div>
 
                                 <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
@@ -2129,13 +2171,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                 </>
                               )}
 
+                              {/* Set as Global Active Banner Button */}
+                              <button
+                                onClick={() => {
+                                  setActiveCampaignId(camp.id);
+                                  confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+                                  showToast({
+                                    type: 'success',
+                                    title: 'Banner Presale Diaktifkan',
+                                    message: `${camp.tokenSymbol} sekarang menjadi banner presale utama global.`
+                                  });
+                                }}
+                                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-all ${
+                                  (activeCampaignId === camp.id || activeCampaign?.id === camp.id)
+                                    ? 'bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/50 shadow-sm shadow-[#00f0ff]/20 cursor-default'
+                                    : 'bg-[#1d2736] hover:bg-[#00f0ff] hover:text-black text-slate-300 border border-[#2d3a4d]'
+                                }`}
+                                title="Jadikan Banner Presale Utama di Dashboard"
+                              >
+                                <Star className={`w-3.5 h-3.5 ${(activeCampaignId === camp.id || activeCampaign?.id === camp.id) ? 'text-[#00f0ff] fill-[#00f0ff]' : 'text-amber-400'}`} />
+                                <span>{(activeCampaignId === camp.id || activeCampaign?.id === camp.id) ? 'Banner Aktif' : 'Set Banner'}</span>
+                              </button>
+
                               <button
                                 onClick={() => {
                                   setCampaignForm(camp);
+                                  setSetAsActiveBanner(activeCampaignId === camp.id || activeCampaign?.id === camp.id);
                                   setIsEditingCampaign(true);
                                 }}
                                 className="p-2 rounded-xl bg-[#1d2736] hover:bg-[#283548] text-slate-300 hover:text-white transition-colors"
-                                title="Edit Campaign & Logo"
+                                title="Edit Campaign, Logo & Banner"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -2310,6 +2375,99 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {/* BANNER IMAGE UPLOAD & PREVIEW SECTION */}
+                  <div className="p-3.5 bg-[#0b1017] border border-[#232f42] rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <ImageIcon className="w-4 h-4 text-[#ff007a]" />
+                        <span>Upload / Atur Banner Presale Global</span>
+                      </label>
+                      <span className="text-[11px] text-slate-400">Banner Tampilan Dashboard (PNG, JPG, WebP)</span>
+                    </div>
+
+                    {/* Live Banner Preview Card */}
+                    <div className="relative w-full h-32 sm:h-36 rounded-xl overflow-hidden border border-[#2d3a4d] bg-gradient-to-r from-slate-900 via-[#101b2b] to-slate-900 flex items-center justify-center group">
+                      {campaignForm.bannerImageUrl ? (
+                        <img
+                          src={campaignForm.bannerImageUrl}
+                          alt="Banner Preview"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="text-center p-4">
+                          <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-1.5" />
+                          <p className="text-xs text-slate-300 font-semibold">Banner Otomatis Neon (Default)</p>
+                          <span className="text-[10px] text-slate-500">Upload banner custom di bawah untuk mengubah tampilan kartu di Dashboard wallet</span>
+                        </div>
+                      )}
+
+                      {campaignForm.bannerImageUrl && (
+                        <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-white/20 text-[10px] text-white font-mono">
+                            Live Preview
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setCampaignForm(prev => ({ ...prev, bannerImageUrl: '' }))}
+                            className="px-2 py-0.5 rounded-full bg-rose-500/80 hover:bg-rose-500 text-white text-[10px] font-bold transition-colors"
+                          >
+                            Hapus Banner
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Banner Upload Controls */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <label className="flex-1 cursor-pointer py-2 px-3 bg-[#1d2736] hover:bg-[#283548] text-white border border-[#2d3a4d] rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all">
+                          <Upload className="w-3.5 h-3.5 text-[#ff007a]" />
+                          <span>Pilih File Banner dari Perangkat (Maks 3MB)</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                            onChange={handleBannerFileUpload}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Direct Banner Link */}
+                      <div className="relative">
+                        <LinkIcon className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                        <input
+                          type="text"
+                          placeholder="Atau tempel Link URL Banner (https://... atau /banner.png)"
+                          value={campaignForm.bannerImageUrl || ''}
+                          onChange={e => setCampaignForm({ ...campaignForm, bannerImageUrl: e.target.value })}
+                          className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-[#ff007a]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* GLOBAL ACTIVE BANNER TOGGLE */}
+                  <div className="p-3.5 bg-gradient-to-r from-[#00f0ff]/10 to-[#7000ff]/10 border border-[#00f0ff]/30 rounded-2xl flex items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                        <span>Jadikan Banner Presale Utama (Global Active Banner)</span>
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        Banner ini akan langsung tampil di halaman Dashboard wallet bagi seluruh pengguna secara global.
+                      </div>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={setAsActiveBanner}
+                        onChange={e => setSetAsActiveBanner(e.target.checked)}
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#00f0ff]"></div>
+                    </label>
                   </div>
 
                   {/* Smart Contract Inspector (No Fake Claims) */}

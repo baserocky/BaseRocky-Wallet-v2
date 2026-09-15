@@ -76,7 +76,8 @@ import {
 } from '../services/web3Connect';
 import {
   fetchAccountBalancesOptimized,
-  invalidateBalanceCache
+  invalidateBalanceCache,
+  formatBalancePrecise
 } from '../services/balanceService';
 import {
   fetchLiveCryptoPrices,
@@ -2119,7 +2120,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const onChainSolBal = parseFloat(onChainSolBalStr || '0');
         const existingBalances = getAccountBalances(currentAcc.address, 'solana');
         const walletLocalBal = parseFloat(existingBalances[token.symbol] || token.balance || '0');
-        const effectiveBal = Math.max(onChainSolBal, walletLocalBal);
+        const effectiveBal = onChainSolBal > 0 ? onChainSolBal : walletLocalBal;
 
         if (effectiveBal < requiredAmount && effectiveBal > 0) {
           throw new Error(
@@ -2230,7 +2231,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Check local balance
       const existingBalances = getAccountBalances(currentAcc.address, activeNetworkId);
       const walletLocalBal = parseFloat(existingBalances[token.symbol] || token.balance || '0');
-      const effectiveBal = Math.max(onChainNativeBal, walletLocalBal);
+      const effectiveBal = onChainNativeBal > 0 ? onChainNativeBal : walletLocalBal;
 
       const requiredAmount = parseFloat(amount || '0');
       if (token.isNative) {
@@ -4307,7 +4308,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (['ETH', 'BNB', 'POL'].includes(payCurrency)) {
         const nativeToken = tokens.find(t => t.symbol.toUpperCase() === network.currencySymbol.toUpperCase() || t.isNative);
         const walletLocalBal = parseFloat(existingAccountBalances[network.currencySymbol] || nativeToken?.balance || '0');
-        const effectiveBal = Math.max(onChainBalEth, walletLocalBal);
+        const effectiveBal = onChainBalEth > 0 ? onChainBalEth : walletLocalBal;
 
         if (effectiveBal < numPay) {
           throw new Error(`Saldo ${payCurrency} tidak mencukupi (${effectiveBal.toFixed(4)} ${payCurrency} tersedia, dibutuhkan ${numPay} ${payCurrency}).`);
@@ -5340,10 +5341,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const existingMap = getAccountBalances(accKey, castNetId);
               const existingStr = existingMap[sym] || existingMap[sym.toUpperCase()];
               const existingNum = parseFloat(existingStr || '0');
-              // NEVER overwrite an existing positive ledger balance with 0 from public RPC!
-              if (rpcNum > 0 || (existingNum === 0 && !existingStr)) {
-                const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(4)) : (balStr || '0.00');
-                saveAccountTokenBalance(accKey, castNetId, sym, formattedStr, false);
+              // If RPC query was successful or balance is positive, update storage
+              if (balanceResponse.success || rpcNum > 0 || (existingNum === 0 && !existingStr)) {
+                saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
               }
             });
           });
@@ -5352,19 +5352,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 2. Single network balances
         if (effectiveNetworkId !== 'all') {
           const netDef = SUPPORTED_NETWORKS[effectiveNetworkId];
-          if (netDef && parseFloat(balanceResponse.nativeBalance) >= 0) {
+          if (netDef && balanceResponse.nativeBalance !== undefined) {
             const rpcNum = parseFloat(balanceResponse.nativeBalance || '0');
             const existingMap = getAccountBalances(accKey, effectiveNetworkId);
             const existingStr = existingMap[netDef.currencySymbol] || existingMap[netDef.currencySymbol.toUpperCase()];
             const existingNum = parseFloat(existingStr || '0');
-            // NEVER overwrite an existing positive ledger balance with 0 from public RPC!
-            if (rpcNum > 0 || (existingNum === 0 && !existingStr)) {
-              const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(6)) : balanceResponse.nativeBalance;
+            if (balanceResponse.success || rpcNum > 0 || (existingNum === 0 && !existingStr)) {
               saveAccountTokenBalance(
                 accKey,
                 effectiveNetworkId,
                 netDef.currencySymbol,
-                formattedStr,
+                balanceResponse.nativeBalance,
                 false
               );
             }
@@ -5372,15 +5370,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           // Save token balances
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
-            const balStr = String(bal || '0');
+            const balStr = String(bal || '0.00');
             const rpcNum = parseFloat(balStr || '0');
             const existingMap = getAccountBalances(accKey, effectiveNetworkId);
             const existingStr = existingMap[symbol] || existingMap[symbol.toUpperCase()];
             const existingNum = parseFloat(existingStr || '0');
-            // NEVER overwrite an existing positive ledger balance with 0 from public RPC!
-            if (rpcNum > 0 || (existingNum === 0 && !existingStr)) {
-              const formattedStr = rpcNum > 0 ? (rpcNum < 0.001 ? rpcNum.toFixed(8) : rpcNum.toFixed(4)) : balStr;
-              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, formattedStr, false);
+            if (balanceResponse.success || rpcNum > 0 || (existingNum === 0 && !existingStr)) {
+              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
             }
           });
         }
@@ -5400,25 +5396,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // Always read the specific network's saved balance for this token
           const tokSavedBalances = getAccountBalances(accKey, tokNet);
           const savedBalStr = tokSavedBalances[sym] || tokSavedBalances[tok.symbol];
-          const savedNum = parseFloat(savedBalStr || '0');
 
           let rpcBalStr: string | undefined;
           if (effectiveNetworkId === 'all') {
-            rpcBalStr = balanceResponse?.tokenBalances[sym];
-          } else {
-            rpcBalStr = balanceResponse?.tokenBalances[sym] !== undefined
-              ? balanceResponse.tokenBalances[sym]
-              : (tok.isNative && balanceResponse?.nativeBalance ? balanceResponse.nativeBalance : undefined);
+            const netDef = SUPPORTED_NETWORKS[tokNet];
+            const nativeSym = netDef?.currencySymbol?.toUpperCase();
+            rpcBalStr = balanceResponse?.multiNetworkBalances?.[tokNet]?.[sym]
+              || balanceResponse?.multiNetworkBalances?.[tokNet]?.[tok.symbol]
+              || (tok.isNative && nativeSym ? balanceResponse?.multiNetworkBalances?.[tokNet]?.[nativeSym] : undefined)
+              || balanceResponse?.tokenBalances[sym];
+          } else if (tokNet === effectiveNetworkId) {
+            rpcBalStr = tok.isNative
+              ? (balanceResponse?.nativeBalance !== undefined ? balanceResponse.nativeBalance : balanceResponse?.tokenBalances[sym])
+              : balanceResponse?.tokenBalances[sym];
           }
-          const rpcNum = parseFloat(rpcBalStr || '0');
 
           let effectiveBal: string;
-          if (savedNum > 0 && rpcNum > 0) {
-            effectiveBal = Math.max(savedNum, rpcNum).toString();
-          } else if (savedNum > 0) {
-            effectiveBal = savedBalStr;
-          } else if (rpcNum > 0) {
-            effectiveBal = rpcBalStr!;
+          if (rpcBalStr !== undefined && (balanceResponse?.success || parseFloat(rpcBalStr) > 0)) {
+            // Live on-chain balance accurately takes precedence
+            effectiveBal = rpcBalStr;
           } else if (savedBalStr !== undefined) {
             effectiveBal = savedBalStr;
           } else if (rpcBalStr !== undefined) {

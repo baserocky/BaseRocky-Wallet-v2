@@ -22,6 +22,7 @@ export interface NetworkBalancesResponse {
   multiNetworkBalances?: Record<NetworkId, Record<string, string>>; // networkId -> symbol -> balance
   fetchedAt: number;
   isFromCache?: boolean;
+  success?: boolean;
 }
 
 const ERC20_MINIMAL_ABI = [
@@ -37,6 +38,25 @@ const inFlightRequests = new Map<string, Promise<NetworkBalancesResponse>>();
 const CACHE_TTL_MS = 6000; // 6 seconds memory cache for rapid UI responsiveness
 
 /**
+ * Accurately formats balance numbers without truncating dust/small values or adding unnecessary zeroes
+ */
+export function formatBalancePrecise(val: string | number): string {
+  const num = typeof val === 'number' ? val : parseFloat(val || '0');
+  if (isNaN(num) || num === 0) return '0.00';
+  if (num < 0.00000001) return '0.00';
+  if (num < 0.0001) {
+    return num.toFixed(8).replace(/\.?0+$/, '');
+  }
+  if (num < 1) {
+    return num.toFixed(6).replace(/\.?0+$/, '');
+  }
+  if (num < 1000) {
+    return num.toFixed(4).replace(/\.?0+$/, '');
+  }
+  return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/**
  * Creates cache key from address and networkId
  */
 function getCacheKey(address: string, networkId: NetworkId): string {
@@ -45,9 +65,9 @@ function getCacheKey(address: string, networkId: NetworkId): string {
 }
 
 /**
- * Executes a call with strict timeout
+ * Executes a call with timeout
  */
-async function withTimeout<T>(promise: Promise<T>, ms: number = 3200, fallback: T): Promise<T> {
+async function withTimeout<T>(promise: Promise<T>, ms: number = 7000, fallback: T): Promise<T> {
   let timer: any;
   const timeoutPromise = new Promise<T>((resolve) => {
     timer = setTimeout(() => resolve(fallback), ms);
@@ -110,9 +130,10 @@ export async function fetchAccountBalancesOptimized(
     return {
       address: '',
       networkId,
-      nativeBalance: '0.0000',
+      nativeBalance: '0.00',
       tokenBalances: {},
-      fetchedAt: Date.now()
+      fetchedAt: Date.now(),
+      success: false
     };
   }
 
@@ -122,16 +143,31 @@ export async function fetchAccountBalancesOptimized(
     const aggregatedTokens: Record<string, string> = {};
     const multiNetMap: Record<NetworkId, Record<string, string>> = {} as any;
 
-    let primaryNative = '0.0000';
+    let primaryNative = '0.00';
     Object.entries(multiResults).forEach(([net, resp]) => {
-      multiNetMap[net as NetworkId] = resp.tokenBalances || {};
+      const netKey = net as NetworkId;
+      const netTokens = { ...(resp.tokenBalances || {}) };
+
+      // Ensure native currency is included in the network's token map
+      const netDef = SUPPORTED_NETWORKS[netKey];
+      if (netDef && resp.nativeBalance && resp.nativeBalance !== '0.00') {
+        netTokens[netDef.currencySymbol.toUpperCase()] = resp.nativeBalance;
+      }
+
+      multiNetMap[netKey] = netTokens;
+
       if (net === 'ethereum' || net === 'base-mainnet') {
-        if (resp.nativeBalance && resp.nativeBalance !== '0.0000') {
+        if (resp.nativeBalance && resp.nativeBalance !== '0.00' && parseFloat(resp.nativeBalance) > 0) {
           primaryNative = resp.nativeBalance;
         }
       }
-      Object.entries(resp.tokenBalances || {}).forEach(([sym, bal]) => {
-        aggregatedTokens[sym] = bal;
+
+      // Populate aggregated map prioritizing non-zero balances
+      Object.entries(netTokens).forEach(([sym, bal]) => {
+        const balNum = parseFloat(bal || '0');
+        if (!aggregatedTokens[sym] || balNum > parseFloat(aggregatedTokens[sym] || '0')) {
+          aggregatedTokens[sym] = bal;
+        }
       });
     });
 
@@ -142,7 +178,8 @@ export async function fetchAccountBalancesOptimized(
       tokenBalances: aggregatedTokens,
       multiNetworkBalances: multiNetMap,
       fetchedAt: Date.now(),
-      isFromCache: false
+      isFromCache: false,
+      success: true
     };
   }
 
@@ -172,38 +209,42 @@ export async function fetchAccountBalancesOptimized(
     ];
 
     const tokenBalances: Record<string, string> = {};
-    let nativeBalance = '0.0000';
+    let nativeBalance = '0.00';
+    let querySucceeded = false;
 
     if (isSolana) {
       // --- SOLANA HIGH SPEED FETCH ---
       const [nativeResult, splResults] = await Promise.allSettled([
-        withTimeout(fetchSolanaNativeBalance(effectiveAddress), 3500, '0.0000'),
+        withTimeout(fetchSolanaNativeBalance(effectiveAddress), 5000, null),
         Promise.allSettled(
           tokenList
             .filter(t => !t.isNative && t.address && t.address.length >= 32)
             .map(async (token) => {
               const res = await withTimeout(
                 fetchSolanaSplTokenBalance(token.address, effectiveAddress),
-                3500,
+                5000,
                 null
               );
               return {
                 symbol: token.symbol.toUpperCase(),
-                balance: res ? res.balance : '0.00'
+                balance: res ? formatBalancePrecise(res.balance) : '0.00',
+                success: res !== null
               };
             })
         )
       ]);
 
-      if (nativeResult.status === 'fulfilled') {
-        nativeBalance = nativeResult.value;
+      if (nativeResult.status === 'fulfilled' && nativeResult.value !== null) {
+        nativeBalance = formatBalancePrecise(nativeResult.value);
         tokenBalances['SOL'] = nativeBalance;
+        querySucceeded = true;
       }
 
       if (splResults.status === 'fulfilled') {
         splResults.value.forEach((item) => {
           if (item.status === 'fulfilled' && item.value) {
             tokenBalances[item.value.symbol] = item.value.balance;
+            if (item.value.success) querySucceeded = true;
           }
         });
       }
@@ -211,15 +252,15 @@ export async function fetchAccountBalancesOptimized(
       // --- EVM HIGH SPEED PARALLEL FETCH WITH MULTI-RPC FALLBACK ---
       const network = SUPPORTED_NETWORKS[networkId] || SUPPORTED_NETWORKS['ethereum'];
       
-      // Fetch Native Balance with fallback
+      // Fetch Native Balance with fallback and generous timeout
       const nativePromise = withTimeout(
         executeWithRpcFallback(networkId, async (provider) => {
           const bal = await provider.getBalance(effectiveAddress);
           const val = ethers.formatEther(bal);
-          return parseFloat(val) > 0 ? parseFloat(val).toFixed(6) : '0.0000';
-        }, 2800).catch(() => '0.0000'),
-        3200,
-        '0.0000'
+          return formatBalancePrecise(val);
+        }, 5000).catch(() => null),
+        7500,
+        null
       );
 
       // Fetch ERC-20 Balances in parallel
@@ -231,15 +272,15 @@ export async function fetchAccountBalancesOptimized(
             const contract = new ethers.Contract(tok.address, ERC20_MINIMAL_ABI, provider);
             const balRaw: bigint = await contract.balanceOf(effectiveAddress);
             return ethers.formatUnits(balRaw, tok.decimals || 18);
-          }, 2800);
+          }, 4500);
 
-          const num = parseFloat(formatted);
           return {
             symbol: tok.symbol.toUpperCase(),
-            balance: num > 0 ? (num < 0.0001 ? num.toFixed(6) : num.toFixed(4)) : '0.00'
+            balance: formatBalancePrecise(formatted),
+            success: true
           };
         } catch {
-          return { symbol: tok.symbol.toUpperCase(), balance: '0.00' };
+          return { symbol: tok.symbol.toUpperCase(), balance: '0.00', success: false };
         }
       });
 
@@ -248,14 +289,16 @@ export async function fetchAccountBalancesOptimized(
         ...erc20Promises
       ]);
 
-      if (nativeRes.status === 'fulfilled') {
+      if (nativeRes.status === 'fulfilled' && nativeRes.value !== null) {
         nativeBalance = nativeRes.value;
         tokenBalances[network.currencySymbol.toUpperCase()] = nativeBalance;
+        querySucceeded = true;
       }
 
       erc20ResList.forEach((res) => {
         if (res.status === 'fulfilled' && res.value) {
           tokenBalances[res.value.symbol] = res.value.balance;
+          if (res.value.success) querySucceeded = true;
         }
       });
     }
@@ -266,7 +309,8 @@ export async function fetchAccountBalancesOptimized(
       nativeBalance,
       tokenBalances,
       fetchedAt: Date.now(),
-      isFromCache: false
+      isFromCache: false,
+      success: querySucceeded
     };
 
     // Save to cache

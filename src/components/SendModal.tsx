@@ -133,7 +133,10 @@ export const SendModal: React.FC<SendModalProps> = ({
 
   // Keep selected token balance updated with real-time tokens state
   useEffect(() => {
-    const updated = tokens.find(tok => tok.symbol === selectedToken.symbol);
+    const updated = tokens.find(tok =>
+      tok.symbol.toUpperCase() === selectedToken.symbol.toUpperCase() &&
+      (!selectedToken.networkId || tok.networkId === selectedToken.networkId)
+    );
     if (updated && updated.balance !== selectedToken.balance) {
       setSelectedToken(prev => ({
         ...prev,
@@ -141,7 +144,7 @@ export const SendModal: React.FC<SendModalProps> = ({
         priceUsd: updated.priceUsd
       }));
     }
-  }, [tokens, selectedToken.symbol]);
+  }, [tokens, selectedToken.symbol, selectedToken.networkId]);
 
   const currentNetwork =
     SUPPORTED_NETWORKS[selectedToken.networkId || activeNetworkId] ||

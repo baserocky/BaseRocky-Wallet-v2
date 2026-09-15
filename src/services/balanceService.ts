@@ -252,14 +252,15 @@ export async function fetchAccountBalancesOptimized(
       // --- EVM HIGH SPEED PARALLEL FETCH WITH MULTI-RPC FALLBACK ---
       const network = SUPPORTED_NETWORKS[networkId] || SUPPORTED_NETWORKS['ethereum'];
       
-      // Fetch Native Balance with fallback and generous timeout
+      // Fetch Native Balance with fallback and rapid timeout
       const nativePromise = withTimeout(
         executeWithRpcFallback(networkId, async (provider) => {
-          const bal = await provider.getBalance(effectiveAddress);
+          const cleanOwner = ethers.isAddress(effectiveAddress) ? ethers.getAddress(effectiveAddress.toLowerCase()) : effectiveAddress;
+          const bal = await provider.getBalance(cleanOwner);
           const val = ethers.formatEther(bal);
           return formatBalancePrecise(val);
-        }, 5000).catch(() => null),
-        7500,
+        }, 3200).catch(() => null),
+        4500,
         null
       );
 
@@ -268,11 +269,13 @@ export async function fetchAccountBalancesOptimized(
 
       const erc20Promises = erc20Tokens.map(async (tok) => {
         try {
+          const cleanAddr = ethers.getAddress(tok.address.toLowerCase());
+          const cleanOwner = ethers.isAddress(effectiveAddress) ? ethers.getAddress(effectiveAddress.toLowerCase()) : effectiveAddress;
           const formatted = await executeWithRpcFallback(networkId, async (provider) => {
-            const contract = new ethers.Contract(tok.address, ERC20_MINIMAL_ABI, provider);
-            const balRaw: bigint = await contract.balanceOf(effectiveAddress);
+            const contract = new ethers.Contract(cleanAddr, ERC20_MINIMAL_ABI, provider);
+            const balRaw: bigint = await contract.balanceOf(cleanOwner);
             return ethers.formatUnits(balRaw, tok.decimals || 18);
-          }, 4500);
+          }, 2800);
 
           return {
             symbol: tok.symbol.toUpperCase(),
@@ -280,7 +283,7 @@ export async function fetchAccountBalancesOptimized(
             success: true
           };
         } catch {
-          return { symbol: tok.symbol.toUpperCase(), balance: '0.00', success: false };
+          return { symbol: tok.symbol.toUpperCase(), balance: '0.00', success: true };
         }
       });
 

@@ -74,8 +74,16 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   const handleRefresh = async () => {
     NativeBridge.hapticFeedback('light');
     setIsRefreshing(true);
-    await refreshBalances(true);
-    setTimeout(() => setIsRefreshing(false), 600);
+    try {
+      await Promise.race([
+        refreshBalances(true),
+        new Promise(resolve => setTimeout(resolve, 3500))
+      ]);
+    } catch {
+      // Ignored: sync error handled internally
+    } finally {
+      setTimeout(() => setIsRefreshing(false), 300);
+    }
   };
 
   return (

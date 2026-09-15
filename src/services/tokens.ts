@@ -43,7 +43,7 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       networkId: 'ethereum'
     },
     {
-      address: '0x19de6b897Ed4Faa677Ddd4698437342cf96F0DFa',
+      address: '0x19de6b897ED4fAA677DdD4698437342Cf96f0DFA',
       symbol: 'BGB',
       name: 'Bitget Token',
       decimals: 18,
@@ -86,7 +86,7 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       networkId: 'bsc'
     },
     {
-      address: '0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398',
+      address: '0x53951F8704251aCE6f1577c4E0c58E8dFaC4E398',
       symbol: 'HASH',
       name: 'Hash Token',
       decimals: 18,

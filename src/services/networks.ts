@@ -52,13 +52,14 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'BNB',
     decimals: 18,
     rpcUrls: [
-      'https://bsc.drpc.org',
+      'https://bsc-dataseed.binance.org',
+      'https://bsc-dataseed1.binance.org',
+      'https://bsc-dataseed2.binance.org',
+      'https://bsc-rpc.publicnode.com',
+      'https://bscrpc.com',
       'https://1rpc.io/bnb',
       'https://binance.nodereal.io',
-      'https://bscrpc.com',
       'https://bsc.meowrpc.com',
-      'https://bsc-rpc.publicnode.com',
-      'https://bsc-dataseed1.ninicoin.io',
       'https://bsc-dataseed1.defibit.io'
     ],
     blockExplorerUrl: 'https://bscscan.com',
@@ -293,14 +294,15 @@ export function getProviderForNetwork(networkId: NetworkId, rpcIndex: number = 0
 export async function executeWithRpcFallback<T>(
   networkId: NetworkId,
   fn: (provider: ethers.JsonRpcProvider, rpcUrl: string) => Promise<T>,
-  timeoutMs: number = 9000
+  timeoutMs: number = 3500
 ): Promise<T> {
   const allNets = getAllNetworks();
   const network = (networkId !== 'solana' && allNets[networkId]) ? allNets[networkId] : (allNets['ethereum'] || SUPPORTED_NETWORKS['ethereum']);
   const rpcList = (network && network.rpcUrls && network.rpcUrls.length > 0) ? network.rpcUrls : ['https://cloudflare-eth.com'];
   let lastError: any = null;
 
-  for (let i = 0; i < rpcList.length; i++) {
+  const maxAttempts = Math.min(rpcList.length, 5);
+  for (let i = 0; i < maxAttempts; i++) {
     const rpcUrl = rpcList[i];
     try {
       const provider = new ethers.JsonRpcProvider(rpcUrl, {

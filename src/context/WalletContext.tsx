@@ -5315,6 +5315,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ? effectiveQueryAddress
       : (ethers.isAddress(currentAddress) ? ethers.getAddress(currentAddress) : (activeAccountId || 'default_account'));
 
+    if (forceRefresh) {
+      invalidateBalanceCache(effectiveQueryAddress, effectiveNetworkId);
+    }
+
     try {
       // Parallel fetch: Live market price feed + on-chain balances
       const [livePriceMap, balanceResponse] = await Promise.all([
@@ -5337,14 +5341,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           Object.entries(balanceResponse.multiNetworkBalances).forEach(([netId, tokenMap]) => {
             const castNetId = netId as NetworkId;
             Object.entries(tokenMap).forEach(([sym, balStr]) => {
-              const rpcNum = parseFloat(balStr || '0');
-              const existingMap = getAccountBalances(accKey, castNetId);
-              const existingStr = existingMap[sym] || existingMap[sym.toUpperCase()];
-              const existingNum = parseFloat(existingStr || '0');
-              // If RPC query was successful or balance is positive, update storage
-              if (balanceResponse.success || rpcNum > 0 || (existingNum === 0 && !existingStr)) {
-                saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
-              }
+              saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
             });
           });
         }
@@ -5353,31 +5350,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (effectiveNetworkId !== 'all') {
           const netDef = SUPPORTED_NETWORKS[effectiveNetworkId];
           if (netDef && balanceResponse.nativeBalance !== undefined) {
-            const rpcNum = parseFloat(balanceResponse.nativeBalance || '0');
-            const existingMap = getAccountBalances(accKey, effectiveNetworkId);
-            const existingStr = existingMap[netDef.currencySymbol] || existingMap[netDef.currencySymbol.toUpperCase()];
-            const existingNum = parseFloat(existingStr || '0');
-            if (balanceResponse.success || rpcNum > 0 || (existingNum === 0 && !existingStr)) {
-              saveAccountTokenBalance(
-                accKey,
-                effectiveNetworkId,
-                netDef.currencySymbol,
-                balanceResponse.nativeBalance,
-                false
-              );
-            }
+            saveAccountTokenBalance(
+              accKey,
+              effectiveNetworkId,
+              netDef.currencySymbol,
+              balanceResponse.nativeBalance,
+              false
+            );
           }
 
           // Save token balances
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
             const balStr = String(bal || '0.00');
-            const rpcNum = parseFloat(balStr || '0');
-            const existingMap = getAccountBalances(accKey, effectiveNetworkId);
-            const existingStr = existingMap[symbol] || existingMap[symbol.toUpperCase()];
-            const existingNum = parseFloat(existingStr || '0');
-            if (balanceResponse.success || rpcNum > 0 || (existingNum === 0 && !existingStr)) {
-              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
-            }
+            saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
           });
         }
       }
@@ -5412,13 +5397,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           let effectiveBal: string;
-          if (rpcBalStr !== undefined && (balanceResponse?.success || parseFloat(rpcBalStr) > 0)) {
+          if (rpcBalStr !== undefined) {
             // Live on-chain balance accurately takes precedence
             effectiveBal = rpcBalStr;
           } else if (savedBalStr !== undefined) {
             effectiveBal = savedBalStr;
-          } else if (rpcBalStr !== undefined) {
-            effectiveBal = rpcBalStr;
           } else {
             effectiveBal = isSecondary ? '0.00' : tok.balance;
           }

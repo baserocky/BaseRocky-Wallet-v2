@@ -2,6 +2,7 @@ import { ethers } from 'ethers';
 import { NetworkId, Token } from '../types';
 import { getProviderForNetwork, getAllNetworks, SUPPORTED_NETWORKS } from './networks';
 import { getCachedPrice } from './liveMarket';
+import { getLocalDeployedTokens } from './tokenDeployer';
 import {
   fetchSolanaNativeBalance as fetchSolanaNativeRpc,
   fetchSolanaSplTokenBalance,
@@ -607,6 +608,25 @@ export async function fetchTokenMetadata(
     }
   }
 
+  // A2. Check locally deployed tokens (created by user or preloaded)
+  try {
+    const deployedTokens = getLocalDeployedTokens();
+    const deployedMatch = deployedTokens.find(t => t.contractAddress?.toLowerCase() === checksumAddress.toLowerCase());
+    if (deployedMatch) {
+      return {
+        name: deployedMatch.name,
+        symbol: deployedMatch.symbol,
+        decimals: deployedMatch.decimals || 18,
+        totalSupply: deployedMatch.totalSupply || `1,000,000,000 ${deployedMatch.symbol}`,
+        rawTotalSupply: '1000000000000000000000000000',
+        networkId: deployedMatch.networkId || targetNetId,
+        logoUrl: deployedMatch.logoUrl,
+        contractAddress: checksumAddress,
+        verified: true
+      };
+    }
+  } catch {}
+
   // B. Query GeckoTerminal & DexScreener in parallel for fast token identification
   const geckoMap: Record<string, NetworkId> = {
     'bsc': 'bsc',
@@ -675,59 +695,55 @@ export async function fetchTokenMetadata(
     // Proceed with direct on-chain RPC
   }
 
-  // C. Direct On-Chain Introspection via RPC
-  const networksToTry: NetworkId[] = [
-    targetNetId,
-    'bsc',
-    'base-mainnet',
-    'ethereum',
-    'arbitrum',
-    'polygon',
-    'optimism',
-    'avalanche',
-    'morph'
-  ].filter((n, idx, self) => self.indexOf(n) === idx) as NetworkId[];
-
-  for (const netId of networksToTry) {
+  // C. Direct On-Chain Introspection via RPC with fast timeout protection
+  const inspectOnChainNet = async (netId: NetworkId): Promise<boolean> => {
     try {
       const provider = getProviderForNetwork(netId);
-      const code = await provider.getCode(checksumAddress).catch(() => '0x');
-      if (!code || code === '0x' || code === '0x0') {
-        continue;
+      // Bound provider call with 2000ms timeout
+      const code = await Promise.race([
+        provider.getCode(checksumAddress),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+      ]).catch(() => '0x');
+
+      if (!code || code === '0x' || code === '0x0' || code.length <= 10) {
+        return false;
       }
 
       const contract = new ethers.Contract(checksumAddress, ERC20_ABI, provider);
 
-      // Attempt reading string name, symbol, decimals, totalSupply
-      const [nRes, sRes, dRes, tsRes] = await Promise.allSettled([
-        contract.name(),
-        contract.symbol(),
-        contract.decimals(),
-        contract.totalSupply()
+      // Attempt reading string name, symbol, decimals, totalSupply in parallel with 2000ms timeout
+      const readWithTimeout = <T>(p: Promise<T>): Promise<T | null> => {
+        return Promise.race([
+          p,
+          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+        ]).catch(() => null);
+      };
+
+      const [nVal, sVal, dVal, tsVal] = await Promise.all([
+        readWithTimeout(contract.name()),
+        readWithTimeout(contract.symbol()),
+        readWithTimeout(contract.decimals()),
+        readWithTimeout(contract.totalSupply())
       ]);
 
-      let nStr = nRes.status === 'fulfilled' && nRes.value ? String(nRes.value).trim() : '';
-      let sStr = sRes.status === 'fulfilled' && sRes.value ? String(sRes.value).trim().toUpperCase() : '';
-      let dec = (dRes.status === 'fulfilled' && dRes.value !== null && dRes.value !== undefined && !isNaN(Number(dRes.value)))
-        ? Number(dRes.value)
-        : foundDecimals;
-      let ts = tsRes.status === 'fulfilled' ? tsRes.value : null;
+      let nStr = nVal ? String(nVal).trim() : '';
+      let sStr = sVal ? String(sVal).trim().toUpperCase() : '';
+      let dec = (dVal !== null && dVal !== undefined && !isNaN(Number(dVal))) ? Number(dVal) : foundDecimals;
+      let ts = tsVal || null;
 
       // Handle bytes32 fallback for non-standard ERC20 (e.g. MKR)
       if (!nStr || !sStr) {
         try {
           const bytes32Contract = new ethers.Contract(checksumAddress, ERC20_BYTES32_ABI, provider);
           if (!nStr) {
-            const bName = await bytes32Contract.name().catch(() => null);
+            const bName = await readWithTimeout(bytes32Contract.name());
             if (bName) nStr = ethers.decodeBytes32String(bName).trim();
           }
           if (!sStr) {
-            const bSymbol = await bytes32Contract.symbol().catch(() => null);
+            const bSymbol = await readWithTimeout(bytes32Contract.symbol());
             if (bSymbol) sStr = ethers.decodeBytes32String(bSymbol).trim().toUpperCase();
           }
-        } catch {
-          // Ignore bytes32 error
-        }
+        } catch {}
       }
 
       if (sStr || nStr || ts !== null) {
@@ -741,12 +757,21 @@ export async function fetchTokenMetadata(
           const numFormatted = Number(formatted);
           foundSupply = `${numFormatted.toLocaleString('en-US', { maximumFractionDigits: foundDecimals > 0 ? 2 : 0 })} ${foundSymbol || 'TOKEN'}`;
         }
-        break; // Successfully fetched from on-chain RPC!
+        return true;
       }
-    } catch {
-      // Try next network
-      continue;
-    }
+    } catch {}
+    return false;
+  };
+
+  // 1. Check targetNetId first (quickest)
+  const targetFound = await inspectOnChainNet(targetNetId);
+
+  // 2. Fallback to top other chains in parallel if not found on targetNetId
+  if (!targetFound) {
+    const fallbackNets: NetworkId[] = ['bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon']
+      .filter(n => n !== targetNetId) as NetworkId[];
+    const checks = fallbackNets.map(net => inspectOnChainNet(net));
+    await Promise.allSettled(checks);
   }
 
   // Fallback defaults if symbol still empty

@@ -78,6 +78,7 @@ import {
   deleteChartBot,
   toggleChartBot
 } from '../services/tradingBotService';
+import { getLocalDeployedTokens } from '../services/tokenDeployer';
 import { FuturesMarketPair, ChartBotConfig, BotDevFeeConfig, CustomFuturesPairInput } from '../types';
 
 interface AdminPanelProps {
@@ -781,12 +782,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           : networkId;
         const netObj = allNetworks[detectedNet] || SUPPORTED_NETWORKS['base-mainnet'];
 
-        // Auto-fetch logo and meta
-        let logo = campaignForm.logoUrl;
-        try {
-          const meta = await fetchTokenMetadata(cleanAddr, detectedNet);
-          if (meta?.logoUrl) logo = meta.logoUrl;
-        } catch {}
+        // Use logo from result if available, or fallback to existing
+        const logo = result.logoUrl || campaignForm.logoUrl;
 
         setCampaignForm(prev => ({
           ...prev,
@@ -2471,14 +2468,86 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
 
                   {/* Smart Contract Inspector (No Fake Claims) */}
-                  <div className="p-3.5 bg-[#0b1017] border border-[#00f0ff]/30 rounded-2xl space-y-2.5">
+                  <div className="p-3.5 bg-[#0b1017] border border-[#00f0ff]/30 rounded-2xl space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#00f0ff] flex items-center gap-1.5">
                         <Activity className="w-3.5 h-3.5" />
-                        <span>Smart Contract Blockchain Inspector (Auto-Read)</span>
+                        <span>Smart Contract Blockchain Inspector</span>
                       </span>
-                      <span className="text-[10px] text-slate-500 font-mono">Real-time RPC verification</span>
+                      <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-mono">
+                        Fast Multi-RPC
+                      </span>
                     </div>
+
+                    {/* Network Selector for Target Inspection */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Pilih Jaringan Blockchain:</span>
+                        <span className="text-cyan-400 font-medium">
+                          {allNetworks[campaignForm.networkId]?.name || campaignForm.networkId}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { id: 'base-mainnet', label: 'Base' },
+                          { id: 'bsc', label: 'BSC / BNB' },
+                          { id: 'ethereum', label: 'Ethereum' },
+                          { id: 'arbitrum', label: 'Arbitrum' },
+                          { id: 'polygon', label: 'Polygon' },
+                          { id: 'solana', label: 'Solana' }
+                        ].map(net => (
+                          <button
+                            key={net.id}
+                            type="button"
+                            onClick={() => setCampaignForm(prev => ({ ...prev, networkId: net.id as NetworkId }))}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                              campaignForm.networkId === net.id
+                                ? 'bg-[#00f0ff]/20 text-[#00f0ff] border border-[#00f0ff]/40 shadow-sm'
+                                : 'bg-[#141b26] text-slate-400 border border-[#212c3d] hover:text-white hover:border-slate-600'
+                            }`}
+                          >
+                            {net.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Quick Picker from User's Deployed & Wallet Tokens */}
+                    {(() => {
+                      const deployed = getLocalDeployedTokens();
+                      const allMyTokens = [
+                        ...deployed.map(d => ({ name: d.name, symbol: d.symbol, address: d.contractAddress, networkId: d.networkId || 'base-mainnet' })),
+                        ...tokens.filter(t => !t.isNative && t.address && t.address !== '0x0000000000000000000000000000000000000000').map(t => ({ name: t.name, symbol: t.symbol, address: t.address, networkId: t.networkId || 'base-mainnet' }))
+                      ].filter((item, idx, arr) => arr.findIndex(x => x.address.toLowerCase() === item.address.toLowerCase()) === idx);
+
+                      if (allMyTokens.length === 0) return null;
+
+                      return (
+                        <div className="space-y-1 pt-1 border-t border-slate-800">
+                          <span className="text-[10px] text-slate-400">Pilih Cepat dari Token Anda:</span>
+                          <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                            {allMyTokens.slice(0, 5).map(tok => (
+                              <button
+                                key={tok.address}
+                                type="button"
+                                onClick={() => {
+                                  setCampaignForm(prev => ({
+                                    ...prev,
+                                    tokenContractAddress: tok.address,
+                                    networkId: (tok.networkId as NetworkId) || prev.networkId
+                                  }));
+                                  handleInspectContract(tok.address, (tok.networkId as NetworkId) || campaignForm.networkId);
+                                }}
+                                className="px-2 py-0.5 rounded bg-cyan-950/40 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-900/50 text-[10px] flex items-center gap-1 transition-all"
+                              >
+                                <span>{tok.symbol}</span>
+                                <span className="text-slate-500">({tok.address.slice(0, 4)}...{tok.address.slice(-3)})</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     <div className="flex gap-2">
                       <input
@@ -2491,15 +2560,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <button
                         onClick={() => handleInspectContract(campaignForm.tokenContractAddress, campaignForm.networkId)}
                         disabled={isInspectingContract || !campaignForm.tokenContractAddress}
-                        className="px-3 py-2 bg-[#00f0ff]/20 hover:bg-[#00f0ff]/30 text-[#00f0ff] border border-[#00f0ff]/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
+                        className="px-3.5 py-2 bg-[#00f0ff]/20 hover:bg-[#00f0ff]/30 text-[#00f0ff] border border-[#00f0ff]/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
                       >
                         {isInspectingContract ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                        <span>Baca On-Chain</span>
+                        <span>{isInspectingContract ? 'Membaca...' : 'Baca On-Chain'}</span>
                       </button>
                     </div>
 
+                    {/* Inspecting Indicator */}
+                    {isInspectingContract && (
+                      <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs flex items-center gap-2 animate-pulse">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400 shrink-0" />
+                        <span>Memeriksa blockchain {allNetworks[campaignForm.networkId]?.name || 'On-Chain'} via Multi-RPC ultra cepat...</span>
+                      </div>
+                    )}
+
                     {/* Inspection Result Status */}
-                    {contractInspectionResult && (
+                    {!isInspectingContract && contractInspectionResult && (
                       <div className={`p-2.5 rounded-xl border text-xs ${
                         contractInspectionResult.isValid
                           ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
@@ -2522,7 +2599,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5">
-                            <AlertCircle className="w-3.5 h-3.5" />
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>{contractInspectionResult.error || 'Smart contract tidak ditemukan'}</span>
                           </div>
                         )}

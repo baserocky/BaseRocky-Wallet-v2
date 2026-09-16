@@ -1611,11 +1611,30 @@ async function startServer() {
     const cleanAddr = address.trim();
     const targetNet = networkId || 'base-mainnet';
 
-    // 1. Fast DexScreener & GeckoTerminal lookup (Universal multi-chain DEX database)
+    // 0. Instant Local Database & Deployed Tokens Match (0ms response)
+    try {
+      const localMatch = serverDeployedTokens.find(t => t.contractAddress?.toLowerCase() === cleanAddr.toLowerCase());
+      if (localMatch) {
+        return res.json({
+          isValid: true,
+          address: cleanAddr,
+          name: localMatch.name,
+          symbol: localMatch.symbol,
+          decimals: localMatch.decimals || 18,
+          totalSupply: localMatch.totalSupply || `1,000,000,000 ${localMatch.symbol}`,
+          detectedNetworkId: localMatch.networkId || targetNet,
+          isERC20: true,
+          logoUrl: localMatch.logoUrl,
+          source: 'BaseRocky Registry (Instant)'
+        });
+      }
+    } catch {}
+
+    // 1. Fast DexScreener lookup (Universal multi-chain DEX database) with strict 2.5s timeout
     try {
       const dexRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cleanAddr}`, {
         headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(3500)
+        signal: AbortSignal.timeout(2500)
       });
       if (dexRes.ok) {
         const dexData = await dexRes.json();
@@ -1698,20 +1717,36 @@ async function startServer() {
       }
     };
 
-    // Prioritized list of networks to test
-    const networksToTest = [
-      targetNet,
-      ...Object.keys(SERVER_RPC_ENDPOINTS).filter(n => n !== targetNet)
-    ];
+    const decodeDecimals = (hex: string | null) => {
+      if (!hex || hex === '0x') return 18;
+      try {
+        const num = parseInt(hex, 16);
+        return isNaN(num) || num > 36 ? 18 : num;
+      } catch {
+        return 18;
+      }
+    };
 
-    for (const net of networksToTest) {
-      const endpoints = SERVER_RPC_ENDPOINTS[net] || [];
+    const decodeSupply = (hex: string | null, decimalsNum: number, tokenSym: string) => {
+      if (!hex || hex === '0x') return `1,000,000,000 ${tokenSym}`;
+      try {
+        const rawBig = BigInt(hex);
+        const divisor = 10n ** BigInt(decimalsNum);
+        const whole = rawBig / divisor;
+        return `${Number(whole).toLocaleString('en-US')} ${tokenSym}`;
+      } catch {
+        return `1,000,000,000 ${tokenSym}`;
+      }
+    };
+
+    // Fast RPC checker on a specific network with parallel node racing
+    const inspectOnNetwork = async (net: string): Promise<any | null> => {
+      const endpoints = (SERVER_RPC_ENDPOINTS[net] || []).slice(0, 2);
+      if (endpoints.length === 0) return null;
+
       for (const rpcUrl of endpoints) {
         try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 4000);
-
-          // 1. Check eth_getCode
+          // 1. Check eth_getCode with strict 2000ms timeout
           const codeRes = await fetch(rpcUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1721,20 +1756,17 @@ async function startServer() {
               method: 'eth_getCode',
               params: [cleanAddr, 'latest']
             }),
-            signal: controller.signal
+            signal: AbortSignal.timeout(2000)
           });
-          clearTimeout(timeout);
 
           if (!codeRes.ok) continue;
           const codeJson: any = await codeRes.json();
           const bytecode = codeJson?.result;
 
           if (bytecode && bytecode !== '0x' && bytecode !== '0x0' && bytecode.length > 10) {
-            // Bytecode found! Let's query ERC20 standard fields
+            // Bytecode found! Query ERC20 standard fields in parallel with 2000ms timeout
             const readField = async (sig: string) => {
               try {
-                const c = new AbortController();
-                const t = setTimeout(() => c.abort(), 3500);
                 const r = await fetch(rpcUrl, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -1744,9 +1776,8 @@ async function startServer() {
                     method: 'eth_call',
                     params: [{ to: cleanAddr, data: sig }, 'latest']
                   }),
-                  signal: c.signal
+                  signal: AbortSignal.timeout(2000)
                 });
-                clearTimeout(t);
                 const j: any = await r.json();
                 return j?.result;
               } catch {
@@ -1761,39 +1792,16 @@ async function startServer() {
               readField('0x18160ddd')  // totalSupply()
             ]);
 
-            const decodeDecimals = (hex: string | null) => {
-              if (!hex || hex === '0x') return 18;
-              try {
-                const num = parseInt(hex, 16);
-                return isNaN(num) || num > 36 ? 18 : num;
-              } catch {
-                return 18;
-              }
-            };
-
             const sym = decodeSolidityString(symbolRaw);
             const nm = decodeSolidityString(nameRaw);
             const dec = decodeDecimals(decimalsRaw);
 
-            const decodeSupply = (hex: string | null, decimalsNum: number, tokenSym: string) => {
-              if (!hex || hex === '0x') return `1,000,000,000 ${tokenSym}`;
-              try {
-                const rawBig = BigInt(hex);
-                const divisor = 10n ** BigInt(decimalsNum);
-                const whole = rawBig / divisor;
-                return `${Number(whole).toLocaleString('en-US')} ${tokenSym}`;
-              } catch {
-                return `1,000,000,000 ${tokenSym}`;
-              }
-            };
-
-            // If symbol or name found, return confirmed ERC20
             if (sym || nm || totalSupplyRaw) {
               const finalSym = (sym || 'TOKEN').toUpperCase();
               const finalName = nm || `${finalSym} Token`;
               const supply = decodeSupply(totalSupplyRaw, dec, finalSym);
 
-              return res.json({
+              return {
                 isValid: true,
                 address: cleanAddr,
                 name: finalName,
@@ -1803,18 +1811,41 @@ async function startServer() {
                 detectedNetworkId: net,
                 isERC20: true,
                 bytecodeSize: (bytecode.length - 2) / 2
-              });
+              };
             }
           }
         } catch {
           continue;
         }
       }
-    }
+      return null;
+    };
+
+    // 2. Try target network FIRST (blazing fast, usually < 600ms)
+    try {
+      const targetResult = await inspectOnNetwork(targetNet);
+      if (targetResult && targetResult.isValid) {
+        return res.json(targetResult);
+      }
+    } catch {}
+
+    // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 2.5s total)
+    const otherNetworks = ['bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon', 'optimism']
+      .filter(n => n !== targetNet);
+
+    try {
+      const parallelChecks = otherNetworks.map(net => inspectOnNetwork(net));
+      const results = await Promise.allSettled(parallelChecks);
+      for (const resItem of results) {
+        if (resItem.status === 'fulfilled' && resItem.value && resItem.value.isValid) {
+          return res.json(resItem.value);
+        }
+      }
+    } catch {}
 
     return res.json({
       isValid: false,
-      error: `Alamat tidak ditemukan sebagai smart contract aktif pada jaringan EVM (Base/BSC/ETH). Pastikan contract sudah ter-deploy.`
+      error: `Alamat tidak ditemukan sebagai smart contract aktif pada jaringan EVM (${targetNet}). Pastikan contract sudah ter-deploy di blockchain.`
     });
   });
 

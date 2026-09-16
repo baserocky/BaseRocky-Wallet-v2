@@ -65,7 +65,7 @@ import {
   fetchAllSolanaSplTokens
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
-import { executeOnChainTokenDeployment } from '../services/tokenDeployer';
+import { executeOnChainTokenDeployment, getLocalDeployedTokens } from '../services/tokenDeployer';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
 import { DEFAULT_TOKENS, fetchTokenMetadata } from '../services/tokens';
@@ -277,7 +277,7 @@ interface WalletContextType {
   approvePresaleCampaign: (id: string) => Promise<void>;
   rejectPresaleCampaign: (id: string, reason?: string) => Promise<void>;
   checkUserOnChainBalance: (address: string, networkId: NetworkId) => Promise<number>;
-  verifyOnChainTokenContract: (contractAddress: string, networkId: NetworkId) => Promise<{ name: string; symbol: string; decimals: number; totalSupply: string; detectedNetworkId?: NetworkId; isValid: boolean; error?: string }>;
+  verifyOnChainTokenContract: (contractAddress: string, networkId: NetworkId) => Promise<{ name: string; symbol: string; decimals: number; totalSupply: string; detectedNetworkId?: NetworkId; logoUrl?: string; isValid: boolean; error?: string }>;
   contractMonitorState: ContractMonitorState;
   scanBlockchainForContracts: (networkId?: NetworkId, blockRange?: number) => Promise<MonitoredContract[]>;
   inspectContractOnChain: (address: string, networkId?: NetworkId) => Promise<MonitoredContract>;
@@ -3653,38 +3653,66 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const verifyOnChainTokenContract = async (
     contractAddress: string,
     networkId: NetworkId
-  ): Promise<{ name: string; symbol: string; decimals: number; totalSupply: string; detectedNetworkId?: NetworkId; isValid: boolean; error?: string }> => {
+  ): Promise<{ name: string; symbol: string; decimals: number; totalSupply: string; detectedNetworkId?: NetworkId; logoUrl?: string; isValid: boolean; error?: string }> => {
     try {
       if (!contractAddress || !contractAddress.trim()) {
         return { name: '', symbol: '', decimals: 18, totalSupply: '0', isValid: false, error: 'Alamat smart contract tidak boleh kosong.' };
       }
 
       const trimmed = contractAddress.trim();
+      const lowerTrimmed = trimmed.toLowerCase();
       const network = SUPPORTED_NETWORKS[networkId] || SUPPORTED_NETWORKS['base-mainnet'];
 
-      // 1. Try Universal Token Metadata Auto-Detector (DexScreener, GeckoTerminal, Multi-Chain RPC, bytes32 decoder)
+      // 0. Instant Cache & Deployed/Wallet Tokens Check (0ms response)
       try {
-        const meta = await fetchTokenMetadata(trimmed, network.id);
-        if (meta && meta.symbol && meta.symbol !== 'TOKEN') {
+        const deployedTokens = getLocalDeployedTokens();
+        const deployedMatch = deployedTokens.find(t => t.contractAddress?.toLowerCase() === lowerTrimmed);
+        if (deployedMatch) {
           return {
-            name: meta.name || `${meta.symbol} Token`,
-            symbol: meta.symbol.toUpperCase(),
-            decimals: typeof meta.decimals === 'number' ? meta.decimals : 18,
-            totalSupply: meta.totalSupply || '1,000,000,000',
-            detectedNetworkId: meta.networkId || network.id,
+            name: deployedMatch.name,
+            symbol: deployedMatch.symbol,
+            decimals: deployedMatch.decimals || 18,
+            totalSupply: deployedMatch.totalSupply || `1,000,000,000 ${deployedMatch.symbol}`,
+            detectedNetworkId: deployedMatch.networkId || network.id,
+            logoUrl: deployedMatch.logoUrl,
             isValid: true
           };
         }
-      } catch {
-        // Continue to next inspector
-      }
 
-      // 2. Try Server-Side RPC Inspector Proxy (High resilience, multi-chain fallback, zero CORS error)
+        const activeMatch = tokens.find(t => t.address?.toLowerCase() === lowerTrimmed);
+        if (activeMatch && activeMatch.symbol !== 'TOKEN') {
+          return {
+            name: activeMatch.name,
+            symbol: activeMatch.symbol,
+            decimals: activeMatch.decimals || 18,
+            totalSupply: activeMatch.totalSupply || `1,000,000,000 ${activeMatch.symbol}`,
+            detectedNetworkId: activeMatch.networkId || network.id,
+            logoUrl: activeMatch.logoUrl,
+            isValid: true
+          };
+        }
+
+        const customMatch = customTokens.find(t => t.address?.toLowerCase() === lowerTrimmed);
+        if (customMatch && customMatch.symbol !== 'TOKEN') {
+          return {
+            name: customMatch.name,
+            symbol: customMatch.symbol,
+            decimals: customMatch.decimals || 18,
+            totalSupply: customMatch.totalSupply || `1,000,000,000 ${customMatch.symbol}`,
+            detectedNetworkId: customMatch.networkId || network.id,
+            logoUrl: customMatch.logoUrl,
+            isValid: true
+          };
+        }
+      } catch {}
+
+      // 1. Try Server-Side RPC Inspector Proxy FIRST (High resilience, multi-chain parallel fallback, zero CORS error, < 1.5s)
       try {
         const serverRes = await fetch('/api/rpc/inspect-contract', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ address: trimmed, networkId: network.id })
+          body: JSON.stringify({ address: trimmed, networkId: network.id }),
+          signal: AbortSignal.timeout(2500)
         });
         if (serverRes.ok) {
           const serverData = await serverRes.json();
@@ -3695,36 +3723,45 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               decimals: typeof serverData.decimals === 'number' ? serverData.decimals : 18,
               totalSupply: serverData.totalSupply || '1,000,000,000',
               detectedNetworkId: serverData.detectedNetworkId || network.id,
+              logoUrl: serverData.logoUrl,
               isValid: true
             };
           }
         }
       } catch {
-        // Continue to contract monitor
+        // Fallback to client-side detection
       }
 
-      // 3. Try Contract Monitor Service Deep Introspection
+      // 2. Try Universal Token Metadata Auto-Detector (DexScreener, GeckoTerminal, Multi-Chain RPC) with 2500ms timeout
       try {
-        const monitored = await contractMonitorService.inspectContract(trimmed, network.id);
-        if (monitored && monitored.symbol && monitored.symbol !== 'TOKEN') {
+        const meta = await Promise.race([
+          fetchTokenMetadata(trimmed, network.id),
+          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
+        ]).catch(() => null);
+
+        if (meta && meta.symbol && meta.symbol !== 'TOKEN') {
           return {
-            name: monitored.name,
-            symbol: monitored.symbol,
-            decimals: typeof monitored.decimals === 'number' ? monitored.decimals : 18,
-            totalSupply: monitored.totalSupply,
-            detectedNetworkId: monitored.networkId || network.id,
+            name: meta.name || `${meta.symbol} Token`,
+            symbol: meta.symbol.toUpperCase(),
+            decimals: typeof meta.decimals === 'number' ? meta.decimals : 18,
+            totalSupply: meta.totalSupply || '1,000,000,000',
+            detectedNetworkId: meta.networkId || network.id,
+            logoUrl: meta.logoUrl,
             isValid: true
           };
         }
       } catch {
-        // Fallthrough
+        // Continue to direct RPC inspection
       }
 
-      // 4. Try Direct Bytecode & On-Chain RPC Check with bytes32 & string decoders
+      // 3. Try Direct Bytecode & On-Chain RPC Check with bytes32 & string decoders (2000ms max timeout)
       if (ethers.isAddress(trimmed)) {
         const checksumAddress = ethers.getAddress(trimmed);
         const provider = getProviderForNetwork(network.id);
-        const code = await provider.getCode(checksumAddress).catch(() => '0x');
+        const code = await Promise.race([
+          provider.getCode(checksumAddress),
+          new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+        ]).catch(() => '0x');
 
         if (code && code !== '0x' && code !== '0x0' && code.length > 10) {
           const erc20Abi = [
@@ -3734,17 +3771,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             'function totalSupply() view returns (uint256)'
           ];
           const contract = new ethers.Contract(checksumAddress, erc20Abi, provider);
-          const [nRes, sRes, dRes, tsRes] = await Promise.allSettled([
-            contract.name(),
-            contract.symbol(),
-            contract.decimals(),
-            contract.totalSupply()
+
+          function readWithTimeout<T>(p: Promise<T>): Promise<T | null> {
+            return Promise.race([
+              p,
+              new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800))
+            ]).catch(() => null);
+          }
+
+          const [nVal, sVal, dVal, tsVal] = await Promise.all([
+            readWithTimeout(contract.name()),
+            readWithTimeout(contract.symbol()),
+            readWithTimeout(contract.decimals()),
+            readWithTimeout(contract.totalSupply())
           ]);
 
-          let name = nRes.status === 'fulfilled' ? String(nRes.value).trim() : '';
-          let symbol = sRes.status === 'fulfilled' ? String(sRes.value).trim().toUpperCase() : '';
-          let decimals = (dRes.status === 'fulfilled' && dRes.value !== null && !isNaN(Number(dRes.value))) ? Number(dRes.value) : 18;
-          let totalSupplyRaw = tsRes.status === 'fulfilled' ? tsRes.value : null;
+          let name = nVal ? String(nVal).trim() : '';
+          let symbol = sVal ? String(sVal).trim().toUpperCase() : '';
+          let decimals = (dVal !== null && dVal !== undefined && !isNaN(Number(dVal))) ? Number(dVal) : 18;
+          let totalSupplyRaw = tsVal;
 
           // Bytes32 fallback
           if (!name || !symbol) {
@@ -3755,11 +3800,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ];
               const b32Contract = new ethers.Contract(checksumAddress, bytes32Abi, provider);
               if (!name) {
-                const bN = await b32Contract.name().catch(() => null);
+                const bN = await readWithTimeout(b32Contract.name());
                 if (bN) name = ethers.decodeBytes32String(bN).trim();
               }
               if (!symbol) {
-                const bS = await b32Contract.symbol().catch(() => null);
+                const bS = await readWithTimeout(b32Contract.symbol());
                 if (bS) symbol = ethers.decodeBytes32String(bS).trim().toUpperCase();
               }
             } catch {}
@@ -3792,7 +3837,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         decimals: 18,
         totalSupply: '0',
         isValid: false,
-        error: `Smart contract belum terdeteksi aktif di jaringan ${network.name}. Pastikan alamat contract benar dan sudah dideploy di blockchain.`
+        error: `Smart contract belum terdeteksi aktif di blockchain ${network.name}. Pastikan alamat contract benar dan sudah dideploy di jaringan tersebut.`
       };
     } catch (err: any) {
       return {

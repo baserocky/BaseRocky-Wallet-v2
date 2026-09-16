@@ -102,6 +102,7 @@ import {
   FormatCurrencyOptions
 } from '../services/currency';
 import { subscribeToDeveloperControl, broadcastDeveloperControlGlobally, robustJsonParse, STORAGE_ACTIVE_PRESALE_ID_KEY } from '../services/globalDeveloperSyncService';
+import { safeSavePresaleCampaignsToStorage } from '../services/imageCompressor';
 import confetti from 'canvas-confetti';
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
@@ -3860,7 +3861,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updated.unshift(campaign);
     }
     setPresaleCampaigns(updated);
-    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
+    safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
 
     const targetActiveId = makeActive ? campaign.id : (activeCampaignId || campaign.id);
     if (makeActive) {
@@ -3895,7 +3896,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deletePresaleCampaign = async (id: string) => {
     const updated = presaleCampaigns.filter(c => c.id !== id);
     setPresaleCampaigns(updated);
-    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
+    safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
     const nextActiveId = activeCampaignId === id ? (updated[0]?.id || '') : activeCampaignId;
     if (activeCampaignId === id && updated.length > 0) {
       setActiveCampaignId(updated[0].id);
@@ -3932,7 +3933,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return c;
     });
     setPresaleCampaigns(updated);
-    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
+    safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
 
     // 1. Approve on server
     try {
@@ -3972,7 +3973,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return c;
     });
     setPresaleCampaigns(updated);
-    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updated));
+    safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
 
     // 1. Reject on server
     try {
@@ -4019,7 +4020,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const list = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
         if (Array.isArray(list) && list.length > 0) {
           setPresaleCampaigns(list);
-          localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(list));
+          safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, list);
         }
       }
     } catch (e) {
@@ -4564,7 +4565,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return c;
       });
       setPresaleCampaigns(updatedCampaigns);
-      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(updatedCampaigns));
+      safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updatedCampaigns);
 
       // Broadcast globally to Firestore & devices
       broadcastDeveloperControlGlobally({ presaleCampaigns: updatedCampaigns }).catch(() => {});

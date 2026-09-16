@@ -14,6 +14,7 @@ import {
   BuyOrderRecord,
   WithdrawalOrderRecord
 } from '../types';
+import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 let db: any = null;
@@ -136,7 +137,7 @@ export const subscribeToDeveloperControl = (
                 localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
               }
               if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0) {
-                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.presaleCampaigns));
+                safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, data.presaleCampaigns);
               }
               if (data.activeCampaignId) {
                 localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
@@ -183,7 +184,7 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const pData = snapshot.data();
             if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
-              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(pData.campaigns));
+              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
               if (pData.activeCampaignId) {
                 localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, pData.activeCampaignId);
                 window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: pData.activeCampaignId }));
@@ -419,7 +420,7 @@ export const subscribeToDeveloperControl = (
             }
             const campaigns = data.campaigns || data.presaleCampaigns;
             if (Array.isArray(campaigns) && campaigns.length > 0) {
-              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(campaigns));
+              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
             }
             if (Array.isArray(data.customDApps) && data.customDApps.length > 0) {
               localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
@@ -496,7 +497,7 @@ export const subscribeToDeveloperControl = (
         if (presaleSnap.exists()) {
           const pData = presaleSnap.data();
           if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
-            localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(pData.campaigns));
+            safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
             onUpdate({ presaleCampaigns: pData.campaigns, updatedAt: pData.updatedAt });
           }
         }
@@ -627,7 +628,7 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(payload.priceOverrides));
     }
     if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
-      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(payload.presaleCampaigns));
+      safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, payload.presaleCampaigns);
     }
     if (payload.activeCampaignId) {
       localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, payload.activeCampaignId);

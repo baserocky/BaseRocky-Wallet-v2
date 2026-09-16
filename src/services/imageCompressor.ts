@@ -1,0 +1,213 @@
+/**
+ * Image compression and safe storage service for BaseRocky Presale & Assets
+ * Prevents LocalStorage QuotaExceededError by compressing images to lightweight WebP/JPEG
+ * and providing quota-safe storage fallback mechanisms.
+ */
+
+export const compressImageFile = (
+  file: File,
+  maxWidth: number = 960,
+  maxHeight: number = 420,
+  quality: number = 0.75
+): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      return reject(new Error('File yang dipilih bukan gambar yang valid.'));
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = (event) => {
+      const src = event.target?.result as string;
+      if (!src) return reject(new Error('File gambar kosong.'));
+
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format file gambar tidak dapat diproses.'));
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+
+          // Scale down proportionally if image exceeds max bounds
+          if (width > maxWidth || height > maxHeight) {
+            const ratio = Math.min(maxWidth / width, maxHeight / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            // If canvas 2D context fails, fallback to scaled data URL
+            return resolve(src);
+          }
+
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, width, height);
+
+          // Attempt WebP for best compression-to-quality ratio, fallback to JPEG
+          let compressed = '';
+          try {
+            compressed = canvas.toDataURL('image/webp', quality);
+            if (!compressed.startsWith('data:image/webp')) {
+              compressed = canvas.toDataURL('image/jpeg', quality);
+            }
+          } catch {
+            compressed = canvas.toDataURL('image/jpeg', quality);
+          }
+
+          resolve(compressed || src);
+        } catch {
+          resolve(src);
+        }
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+};
+
+export const sanitizeCampaignForStorage = (campaign: any, isRecent: boolean = true) => {
+  if (!campaign) return campaign;
+  const clone = { ...campaign };
+
+  // If banner image is an enormous raw base64 string (> 150KB), prune or limit length for localStorage
+  if (clone.bannerImageUrl && typeof clone.bannerImageUrl === 'string' && clone.bannerImageUrl.startsWith('data:image')) {
+    if (!isRecent || clone.bannerImageUrl.length > 200000) {
+      // For older campaigns or excessively large banners, drop raw base64 from local storage
+      // Server and Firestore maintain the full asset
+      clone.bannerImageUrl = '';
+    }
+  }
+
+  // If logo is excessively large (> 80KB)
+  if (clone.logoUrl && typeof clone.logoUrl === 'string' && clone.logoUrl.startsWith('data:image') && clone.logoUrl.length > 80000) {
+    if (!isRecent) {
+      clone.logoUrl = '';
+    }
+  }
+
+  return clone;
+};
+
+export const safeSavePresaleCampaignsToStorage = (
+  storageKey: string,
+  campaigns: any[]
+): boolean => {
+  if (!Array.isArray(campaigns)) return false;
+
+  try {
+    // 1. Direct save attempt with recent items kept intact
+    const sanitized = campaigns.map((c, idx) => sanitizeCampaignForStorage(c, idx <= 2));
+    localStorage.setItem(storageKey, JSON.stringify(sanitized));
+    return true;
+  } catch (err: any) {
+    const isQuota =
+      err?.name === 'QuotaExceededError' ||
+      err?.code === 22 ||
+      err?.code === 1014 ||
+      (err?.message && String(err.message).toLowerCase().includes('quota'));
+
+    if (isQuota) {
+      console.warn(`[SafeStorage] LocalStorage quota exceeded for ${storageKey}. Pruning large image assets...`);
+      try {
+        // Strip heavy base64 images from all stored copies in localStorage to preserve metadata
+        const leanCampaigns = campaigns.map(c => ({
+          ...c,
+          bannerImageUrl: (c.bannerImageUrl && c.bannerImageUrl.length > 30000) ? '' : c.bannerImageUrl,
+          logoUrl: (c.logoUrl && c.logoUrl.length > 30000) ? '' : c.logoUrl
+        }));
+        localStorage.setItem(storageKey, JSON.stringify(leanCampaigns));
+        return true;
+      } catch (retryErr) {
+        console.warn(`[SafeStorage] Second attempt after pruning also exceeded quota. Stripping all base64 data...`);
+        try {
+          const minimalCampaigns = campaigns.map(c => ({
+            ...c,
+            bannerImageUrl: c.bannerImageUrl && c.bannerImageUrl.startsWith('data:') ? '' : c.bannerImageUrl,
+            logoUrl: c.logoUrl && c.logoUrl.startsWith('data:') ? '' : c.logoUrl
+          }));
+          localStorage.setItem(storageKey, JSON.stringify(minimalCampaigns));
+          return true;
+        } catch {
+          // As a last resort, remove temporary caches to free space
+          try {
+            ['baserocky_tx_cache', 'baserocky_price_history_cache'].forEach(k => localStorage.removeItem(k));
+          } catch {}
+          console.warn(`[SafeStorage] Could not persist to localStorage, continuing with in-memory and server sync.`);
+          return false;
+        }
+      }
+    }
+    console.warn(`[SafeStorage] Unhandled error saving ${storageKey}:`, err);
+    return false;
+  }
+};
+
+export const compressBase64Image = (
+  dataUrl: string,
+  maxWidth: number = 960,
+  maxHeight: number = 420,
+  quality: number = 0.75
+): Promise<string> => {
+  return new Promise((resolve) => {
+    if (!dataUrl || !dataUrl.startsWith('data:image') || dataUrl.length < 80000) {
+      return resolve(dataUrl);
+    }
+    const img = new Image();
+    img.onerror = () => resolve(dataUrl);
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        const ratio = Math.min(maxWidth / width, maxHeight / height, 1);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(dataUrl);
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+
+        let result = '';
+        try {
+          result = canvas.toDataURL('image/webp', quality);
+          if (!result.startsWith('data:image/webp')) {
+            result = canvas.toDataURL('image/jpeg', quality);
+          }
+        } catch {
+          result = canvas.toDataURL('image/jpeg', quality);
+        }
+        resolve(result && result.length < dataUrl.length ? result : dataUrl);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.src = dataUrl;
+  });
+};
+
+export const sanitizeStorageOnLoad = () => {
+  try {
+    const raw = localStorage.getItem('baserocky_presale_campaigns_v2');
+    if (raw && raw.length > 300000) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        safeSavePresaleCampaignsToStorage('baserocky_presale_campaigns_v2', parsed);
+      }
+    }
+  } catch {}
+};
+
+// Run automatically on module evaluation in browser
+if (typeof window !== 'undefined') {
+  sanitizeStorageOnLoad();
+}
+

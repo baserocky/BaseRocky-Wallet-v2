@@ -10,6 +10,7 @@ import { contractMonitorService } from '../services/contractMonitor';
 import { fetchTokenMetadata } from '../services/tokens';
 import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } from '../services/liveMarket';
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
+import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -899,58 +900,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setIsEditingCampaign(true);
   };
 
-  const handleBannerFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [isUploadingBanner, setIsUploadingBanner] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+
+  const handleBannerFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
+    try {
+      setIsUploadingBanner(true);
+      const compressed = await compressImageFile(file, 960, 420, 0.75);
+      setCampaignForm(prev => ({ ...prev, bannerImageUrl: compressed }));
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Banner Berhasil Dioptimasi',
+        message: 'Gambar banner dikompresi ringan & siap disimpan tanpa membebani memori perangkat.'
+      });
+      if (saveErrorMessage) setSaveErrorMessage(null);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
       showToast({
         type: 'error',
-        title: 'Ukuran File Terlalu Besar',
-        message: 'Maksimal ukuran banner adalah 3MB.'
+        title: 'Gagal Memproses Banner',
+        message: err?.message || 'Gagal memproses file banner.'
       });
-      return;
+    } finally {
+      setIsUploadingBanner(false);
+      e.target.value = '';
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      if (base64) {
-        setCampaignForm(prev => ({ ...prev, bannerImageUrl: base64 }));
-        NativeBridge.hapticFeedback('success');
-        showToast({
-          type: 'success',
-          title: 'Banner Berhasil Dimuat',
-          message: 'Gambar banner presale siap disimpan dan disinkronkan secara global.'
-        });
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
-  const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
+    try {
+      setIsUploadingLogo(true);
+      const compressed = await compressImageFile(file, 256, 256, 0.8);
+      setCampaignForm(prev => ({ ...prev, logoUrl: compressed }));
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Logo Berhasil Dimuat',
+        message: 'Logo koin presale siap disimpan.'
+      });
+      if (saveErrorMessage) setSaveErrorMessage(null);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
       showToast({
         type: 'error',
-        title: 'Ukuran File Terlalu Besar',
-        message: 'Maksimal ukuran file logo adalah 3MB.'
+        title: 'Gagal Memproses Logo',
+        message: err?.message || 'Gagal memproses file logo.'
       });
-      return;
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = '';
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      if (base64) {
-        setCampaignForm(prev => ({ ...prev, logoUrl: base64 }));
-        NativeBridge.hapticFeedback('success');
-        showToast({
-          type: 'success',
-          title: 'Logo Berhasil Dimuat',
-          message: 'Logo koin presale siap disimpan.'
-        });
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSaveCampaignForm = async () => {
@@ -1024,8 +1028,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const hardCap = parseFlexible(campaignPriceInputs.hardCap, campaignForm.hardCapEth || 100);
     const totalRaised = parseFlexible(campaignPriceInputs.totalRaised, campaignForm.totalRaisedEth || 0);
 
+    // 5. Auto-compress any oversized banner or logo on the fly before saving
+    let finalBannerUrl = campaignForm.bannerImageUrl || '';
+    if (finalBannerUrl.startsWith('data:image') && finalBannerUrl.length > 80000) {
+      try {
+        finalBannerUrl = await compressBase64Image(finalBannerUrl, 960, 420, 0.75);
+      } catch {}
+    }
+
+    let finalLogoUrl = campaignForm.logoUrl || '';
+    if (finalLogoUrl.startsWith('data:image') && finalLogoUrl.length > 50000) {
+      try {
+        finalLogoUrl = await compressBase64Image(finalLogoUrl, 256, 256, 0.8);
+      } catch {}
+    }
+
     const updatedCampaign: PresaleCampaign = {
       ...campaignForm,
+      bannerImageUrl: finalBannerUrl,
+      logoUrl: finalLogoUrl,
       tokenName: finalTokenName,
       tokenSymbol: finalTokenSymbol,
       treasuryRecipientAddress: finalTreasury,
@@ -1053,11 +1074,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     } catch (err: any) {
       console.error('Failed to save presale campaign:', err);
       NativeBridge.hapticFeedback('error');
-      setSaveErrorMessage(err?.message || 'Gagal menyimpan campaign presale. Silakan periksa koneksi Anda.');
+      const errText = err?.message || 'Gagal menyimpan campaign presale. Silakan periksa koneksi Anda.';
+      setSaveErrorMessage(errText);
       showToast({
         type: 'error',
         title: 'Gagal Menyimpan Presale',
-        message: err?.message || 'Terjadi gangguan saat menyimpan data presale.'
+        message: errText
       });
     } finally {
       setIsSavingCampaign(false);
@@ -2410,12 +2432,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <div className="flex-1 w-full space-y-2">
                         <div className="flex items-center gap-2">
                           <label className="flex-1 cursor-pointer py-2 px-3 bg-[#1d2736] hover:bg-[#283548] text-white border border-[#2d3a4d] rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all">
-                            <Upload className="w-3.5 h-3.5 text-[#00f0ff]" />
-                            <span>Pilih File Gambar dari HP / Laptop</span>
+                            {isUploadingLogo ? (
+                              <>
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#00f0ff]" />
+                                <span>Mengompresi Logo...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5 text-[#00f0ff]" />
+                                <span>Pilih File Gambar dari HP / Laptop</span>
+                              </>
+                            )}
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/svg+xml,image/webp"
                               onChange={handleLogoFileUpload}
+                              disabled={isUploadingLogo}
                               className="hidden"
                             />
                           </label>
@@ -2541,12 +2573,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <div className="space-y-2">
                       <div className="flex items-center gap-2">
                         <label className="flex-1 cursor-pointer py-2 px-3 bg-[#1d2736] hover:bg-[#283548] text-white border border-[#2d3a4d] rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all">
-                          <Upload className="w-3.5 h-3.5 text-[#ff007a]" />
-                          <span>Pilih File Banner dari Perangkat (Maks 3MB)</span>
+                          {isUploadingBanner ? (
+                            <>
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#ff007a]" />
+                              <span>Mengompresi Banner...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="w-3.5 h-3.5 text-[#ff007a]" />
+                              <span>Pilih File Banner dari Perangkat</span>
+                            </>
+                          )}
                           <input
                             type="file"
                             accept="image/png,image/jpeg,image/svg+xml,image/webp"
                             onChange={handleBannerFileUpload}
+                            disabled={isUploadingBanner}
                             className="hidden"
                           />
                         </label>

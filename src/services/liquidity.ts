@@ -159,3 +159,30 @@ export async function fetchServerPools(): Promise<{ pools: LiquidityPool[]; user
   } catch {}
   return { pools: getLocalPools(), userPositions: getLocalUserPositions() };
 }
+
+export async function createPoolOnServer(params: {
+  pairName?: string;
+  tokenA: { symbol: string; name: string; address: string; reserve: string; priceUsd?: number };
+  tokenB: { symbol: string; name: string; address: string; reserve: string; priceUsd?: number };
+  networkId: string;
+  userAddress: string;
+  feeApyPercent?: number;
+  poolFeePercent?: number;
+}): Promise<{ success: boolean; pool: LiquidityPool; position: UserLiquidityPosition; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[]; message?: string }> {
+  const res = await fetch('/api/pools/create', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params)
+  });
+  const data = await res.json();
+  if (!data.success) {
+    throw new Error(data.message || 'Gagal membuat pool likuiditas di smart contract DEX.');
+  }
+  if (Array.isArray(data.allPools)) {
+    saveLocalPools(data.allPools);
+  }
+  if (Array.isArray(data.userPositions)) {
+    saveLocalUserPositions(data.userPositions);
+  }
+  return data;
+}

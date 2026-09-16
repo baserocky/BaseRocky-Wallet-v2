@@ -8,6 +8,7 @@ import { TokenSelectModal } from './TokenSelectModal';
 import { RevenueDashboardModal } from './RevenueDashboardModal';
 import { OwnerAuthModal } from './OwnerAuthModal';
 import { CreateTokenModal } from './CreateTokenModal';
+import { CreatePoolModal } from './CreatePoolModal';
 import { PriceChart } from './PriceChart';
 import { TokenMetadataCard } from './TokenMetadataCard';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
@@ -122,6 +123,8 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   const [userPositions, setUserPositions] = useState<UserLiquidityPosition[]>(getLocalUserPositions(activeAccount?.address));
   const [selectedPoolForAdd, setSelectedPoolForAdd] = useState<LiquidityPool | null>(null);
   const [selectedPoolForRemove, setSelectedPoolForRemove] = useState<UserLiquidityPosition | null>(null);
+  const [showCreatePoolModal, setShowCreatePoolModal] = useState<boolean>(false);
+  const [preselectedPoolToken, setPreselectedPoolToken] = useState<any>(null);
   const [addAmountA, setAddAmountA] = useState<string>('');
   const [addAmountB, setAddAmountB] = useState<string>('');
   const [removePercent, setRemovePercent] = useState<number>(50);
@@ -135,6 +138,19 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
       if (res.userPositions) setUserPositions(res.userPositions.filter(p => !activeAccount || p.userAddress.toLowerCase() === activeAccount.address.toLowerCase()));
     });
   }, [activeAccount?.address]);
+
+  const handlePoolCreated = (newPool: LiquidityPool) => {
+    setPools(prev => {
+      const exists = prev.some(p => p.id === newPool.id);
+      return exists ? prev : [newPool, ...prev];
+    });
+    fetchServerPools().then(res => {
+      if (res.pools) setPools(res.pools);
+      if (res.userPositions) {
+        setUserPositions(res.userPositions.filter(p => !activeAccount || p.userAddress.toLowerCase() === activeAccount.address.toLowerCase()));
+      }
+    });
+  };
 
   // Recalculate cross chain
   useEffect(() => {
@@ -843,6 +859,34 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 </div>
               </div>
             </div>
+
+            {/* Create Liquidity Pool Callout & Action */}
+            <div className="p-3.5 bg-gradient-to-r from-[#00f0ff]/10 via-[#0c1826] to-[#00ffa3]/10 border border-[#00f0ff]/30 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
+              <div className="space-y-0.5">
+                <div className="text-xs font-black text-white flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#00f0ff]" />
+                  <span>{isId ? 'Buat Pool Likuiditas untuk Token Anda' : 'Create Liquidity Pool for Your Token'}</span>
+                  <span className="px-1.5 py-0.2 bg-[#00f0ff]/20 text-[#00f0ff] rounded text-[9px] font-mono font-bold">DEX AMM</span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {isId
+                    ? 'Pengguna global dapat menambahkan likuiditas pada token buatan sendiri & mengaktifkan trading swap on-chain.'
+                    : 'Global users can supply liquidity to custom tokens & enable on-chain swap trading.'}
+                </p>
+              </div>
+
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  setPreselectedPoolToken(null);
+                  setShowCreatePoolModal(true);
+                }}
+                className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] hover:from-[#00d8e6] hover:to-[#00e693] text-black font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-[#00f0ff]/20 transition-all active:scale-95 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isId ? 'Buat Pool Baru' : 'Create New Pool'}</span>
+              </button>
+            </div>
           </div>
 
           {/* User's Active LP Positions */}
@@ -902,7 +946,20 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
 
           {/* All Available Liquidity Pools */}
           <div className="space-y-2">
-            <h4 className="text-xs font-bold text-slate-300 px-1">{t('allLiquidityPools')}</h4>
+            <div className="flex items-center justify-between px-1">
+              <h4 className="text-xs font-bold text-slate-300">{t('allLiquidityPools')}</h4>
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  setPreselectedPoolToken(null);
+                  setShowCreatePoolModal(true);
+                }}
+                className="text-xs text-[#00f0ff] hover:underline font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>{isId ? 'Buat Pool' : 'Create Pool'}</span>
+              </button>
+            </div>
 
             {pools.map(pool => (
               <div
@@ -1191,6 +1248,25 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
           onSuccessCreated={() => {
             setShowCreateTokenModal(false);
           }}
+          onAddLiquidity={(token) => {
+            setShowCreateTokenModal(false);
+            setPreselectedPoolToken(token);
+            setActiveTab('liquidity');
+            setShowCreatePoolModal(true);
+          }}
+        />
+      )}
+
+      {/* Create Liquidity Pool Modal */}
+      {showCreatePoolModal && (
+        <CreatePoolModal
+          isOpen={showCreatePoolModal}
+          onClose={() => {
+            setShowCreatePoolModal(false);
+            setPreselectedPoolToken(null);
+          }}
+          preselectedToken={preselectedPoolToken}
+          onPoolCreated={handlePoolCreated}
         />
       )}
     </div>

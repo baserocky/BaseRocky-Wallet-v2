@@ -22,15 +22,17 @@ import {
   ArrowRight,
   Lock,
   Zap,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Droplets
 } from 'lucide-react';
 
 interface CreateTokenModalProps {
   onClose: () => void;
   onSuccessCreated?: (token: DeployedTokenRecord) => void;
+  onAddLiquidity?: (token: DeployedTokenRecord) => void;
 }
 
-export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onSuccessCreated }) => {
+export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onSuccessCreated, onAddLiquidity }) => {
   const {
     activeAccount,
     activeNetworkId,
@@ -233,9 +235,25 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               </div>
             </div>
 
+            {onAddLiquidity && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (createdToken) {
+                    onAddLiquidity(createdToken);
+                    onClose();
+                  }
+                }}
+                className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] hover:from-[#00d8e6] hover:to-[#00e693] text-black font-extrabold rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-[0.98]"
+              >
+                <Droplets className="w-4 h-4" />
+                <span>{isId ? 'Tambahkan Likuiditas DEX Sekarang' : 'Add DEX Liquidity Now'}</span>
+              </button>
+            )}
+
             <button
               onClick={onClose}
-              className="w-full py-3.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-white font-bold rounded-2xl text-xs transition-all"
+              className="w-full py-3 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-white font-bold rounded-2xl text-xs transition-all"
             >
               {t('doneAndGoToWallet')}
             </button>

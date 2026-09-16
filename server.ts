@@ -1854,6 +1854,106 @@ async function startServer() {
     res.json({ success: true, pools: serverLiquidityPools, userPositions: serverUserLiquidityPositions });
   });
 
+  app.post('/api/pools/create', (req, res) => {
+    const {
+      pairName,
+      tokenA,
+      tokenB,
+      networkId,
+      userAddress,
+      feeApyPercent,
+      poolFeePercent
+    } = req.body;
+
+    if (!tokenA || !tokenB || !userAddress || !networkId) {
+      return res.status(400).json({ success: false, message: 'Missing required parameters for pool creation' });
+    }
+
+    const numA = parseFloat(tokenA.reserve) || 0;
+    const numB = parseFloat(tokenB.reserve) || 0;
+    if (numA <= 0 || numB <= 0) {
+      return res.status(400).json({ success: false, message: 'Reserves must be greater than 0' });
+    }
+
+    const generatedPair = pairName || `${tokenA.symbol.toUpperCase()}/${tokenB.symbol.toUpperCase()}`;
+    const cleanId = `pool_${tokenA.symbol.toLowerCase()}_${tokenB.symbol.toLowerCase()}_${networkId}`;
+    
+    // Check if a pool for this pair already exists on this network
+    const existingPool = serverLiquidityPools.find(
+      p => (p.id === cleanId || p.pairName.toUpperCase() === generatedPair.toUpperCase()) && p.networkId === networkId
+    );
+
+    if (existingPool) {
+      return res.status(400).json({ 
+        success: false, 
+        message: `Pool untuk pasangan ${generatedPair} sudah ada di jaringan ini. Silakan gunakan menu Tambah Likuiditas.` 
+      });
+    }
+
+    const valAUsd = numA * (tokenA.priceUsd || 1.0);
+    const valBUsd = numB * (tokenB.priceUsd || 1.0);
+    const totalValUsd = valAUsd + valBUsd;
+    const initialLpTokens = (totalValUsd / 2).toFixed(4);
+
+    const newPool: ServerLiquidityPool = {
+      id: cleanId,
+      pairName: generatedPair,
+      tokenA: {
+        symbol: tokenA.symbol.toUpperCase(),
+        name: tokenA.name || tokenA.symbol,
+        address: tokenA.address || '',
+        reserve: numA.toString(),
+        priceUsd: tokenA.priceUsd || 1.0
+      },
+      tokenB: {
+        symbol: tokenB.symbol.toUpperCase(),
+        name: tokenB.name || tokenB.symbol,
+        address: tokenB.address || '',
+        reserve: numB.toString(),
+        priceUsd: tokenB.priceUsd || 1.0
+      },
+      networkId: networkId,
+      totalLiquidityUsd: totalValUsd,
+      volume24hUsd: 0,
+      feeApyPercent: typeof feeApyPercent === 'number' ? feeApyPercent : 28.5,
+      totalLpTokens: initialLpTokens,
+      poolFeePercent: typeof poolFeePercent === 'number' ? poolFeePercent : 0.30,
+      createdAt: Date.now()
+    };
+
+    serverLiquidityPools.unshift(newPool);
+
+    // Initial creator LP position (100% pool share)
+    const positionId = `pos_${userAddress.toLowerCase()}_${newPool.id}`;
+    const userPos: ServerUserLiquidityPosition = {
+      id: positionId,
+      poolId: newPool.id,
+      userAddress: userAddress,
+      networkId: networkId,
+      pairName: newPool.pairName,
+      lpTokenBalance: initialLpTokens,
+      sharePercent: 100.0,
+      pooledTokenA: numA.toFixed(4),
+      pooledTokenB: numB.toFixed(4),
+      tokenASymbol: newPool.tokenA.symbol,
+      tokenBSymbol: newPool.tokenB.symbol,
+      valueUsd: totalValUsd,
+      accruedFeesUsd: 0,
+      timestamp: Date.now()
+    };
+
+    serverUserLiquidityPositions.unshift(userPos);
+    saveDatabase();
+
+    res.json({
+      success: true,
+      pool: newPool,
+      position: userPos,
+      allPools: serverLiquidityPools,
+      userPositions: serverUserLiquidityPositions
+    });
+  });
+
   app.post('/api/pools/add-liquidity', (req, res) => {
     const { poolId, userAddress, amountA, amountB, networkId } = req.body;
     const pool = serverLiquidityPools.find(p => p.id === poolId);

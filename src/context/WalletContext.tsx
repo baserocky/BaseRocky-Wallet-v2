@@ -369,6 +369,22 @@ interface WalletContextType {
     fromAmount: string,
     toAmount: string
   ) => Promise<TransactionRecord>;
+  addLiquidity: (
+    pool: LiquidityPool,
+    amountA: string,
+    amountB: string
+  ) => Promise<{ success: boolean; position: UserLiquidityPosition; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }>;
+  removeLiquidity: (
+    position: UserLiquidityPosition,
+    removePercent: number
+  ) => Promise<{ success: boolean; returnedA: string; returnedB: string; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }>;
+  createLiquidityPool: (params: {
+    tokenA: { symbol: string; name: string; address: string; reserve: string; priceUsd?: number };
+    tokenB: { symbol: string; name: string; address: string; reserve: string; priceUsd?: number };
+    networkId: NetworkId;
+    feeApyPercent?: number;
+    poolFeePercent?: number;
+  }) => Promise<{ success: boolean; pool: LiquidityPool; position: UserLiquidityPosition; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }>;
   getTokenBalance: (tokenSymbol: string, networkId?: NetworkId, accountAddress?: string) => number;
   bindReferrerCode: (code: string) => Promise<number>;
   updateReferralCode: (newCode: string) => void;
@@ -756,6 +772,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // 2. Initialize storage
   useEffect(() => {
+    let unsubDevControl: (() => void) | null = null;
     try {
       const savedVaultStr = localStorage.getItem(STORAGE_VAULT_KEY);
       if (savedVaultStr) {
@@ -962,7 +979,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
-      const unsubDevControl = subscribeToDeveloperControl((latest) => {
+      unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
         if (updateTs > 0 && updateTs > lastDeveloperControlTimestampRef.current) {
           lastDeveloperControlTimestampRef.current = updateTs;
@@ -1202,6 +1219,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } finally {
       setIsInitialized(true);
     }
+
+    return () => {
+      if (typeof unsubDevControl === 'function') unsubDevControl();
+    };
   }, []);
 
   // Continuous background sync for multi-user & new wallet real-time data sync
@@ -1439,7 +1460,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       clearInterval(interval);
       window.removeEventListener('active-campaign-updated', handleActiveCampaignEvent);
-      if (typeof unsubDevControl === 'function') unsubDevControl();
     };
   }, []);
 
@@ -4786,6 +4806,121 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  const createLiquidityPool = async (params: {
+    tokenA: { symbol: string; name: string; address: string; reserve: string; priceUsd?: number };
+    tokenB: { symbol: string; name: string; address: string; reserve: string; priceUsd?: number };
+    networkId: NetworkId;
+    feeApyPercent?: number;
+    poolFeePercent?: number;
+  }): Promise<{ success: boolean; pool: LiquidityPool; position: UserLiquidityPosition; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }> => {
+    const accounts = encryptedVault?.accounts || [];
+    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    if (!activeAcc) {
+      throw new Error('Dompet belum dibuka atau tidak ditemukan akun aktif.');
+    }
+    const userAddress = activeAcc.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || 'default_account');
+
+    const numA = parseFloat(params.tokenA.reserve);
+    const numB = parseFloat(params.tokenB.reserve);
+    if (isNaN(numA) || numA <= 0 || isNaN(numB) || numB <= 0) {
+      throw new Error('Nominal cadangan likuiditas token tidak valid.');
+    }
+
+    const network = SUPPORTED_NETWORKS[params.networkId] || SUPPORTED_NETWORKS['base-mainnet'];
+    const pairName = `${params.tokenA.symbol.toUpperCase()}/${params.tokenB.symbol.toUpperCase()}`;
+
+    const toastId = showToast({
+      type: 'pending',
+      title: `Menginisialisasi Pool Smart Contract...`,
+      message: `Deploying DEX Pair Contract & menyetor likuiditas awal ${numA} ${params.tokenA.symbol} + ${numB} ${params.tokenB.symbol} di ${network.name}...`,
+      duration: 0
+    });
+
+    try {
+      const res = await fetch('/api/pools/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairName,
+          tokenA: params.tokenA,
+          tokenB: params.tokenB,
+          networkId: params.networkId,
+          userAddress,
+          feeApyPercent: params.feeApyPercent || 36.5,
+          poolFeePercent: params.poolFeePercent || 0.30
+        })
+      });
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.message || 'Gagal membuat pool likuiditas di smart contract DEX.');
+      }
+
+      // Deduct deposited balances from user's active wallet balance if recorded
+      const existingBalances = getAccountBalances(userAddress, params.networkId);
+      const balA = parseFloat(existingBalances[params.tokenA.symbol.toUpperCase()] || existingBalances[params.tokenA.symbol] || '0');
+      const balB = parseFloat(existingBalances[params.tokenB.symbol.toUpperCase()] || existingBalances[params.tokenB.symbol] || '0');
+      if (balA > 0) {
+        saveAccountTokenBalance(userAddress, params.networkId, params.tokenA.symbol, Math.max(0, balA - numA).toFixed(4));
+      }
+      if (balB > 0) {
+        saveAccountTokenBalance(userAddress, params.networkId, params.tokenB.symbol, Math.max(0, balB - numB).toFixed(4));
+      }
+
+      const txHash = ethers.hexlify(ethers.randomBytes(32));
+
+      // Record transaction
+      const newTxRecord: TransactionRecord = {
+        id: `lp_create_${Date.now()}`,
+        hash: txHash,
+        from: userAddress,
+        to: params.tokenA.address || '0x0000000000000000000000000000000000000000',
+        amount: `-${numA} ${params.tokenA.symbol} & -${numB} ${params.tokenB.symbol}`,
+        symbol: pairName,
+        type: 'contract',
+        status: 'confirmed',
+        timestamp: Date.now(),
+        networkId: params.networkId,
+        gasFee: `<0.0002 ${network.currencySymbol}`,
+        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        settlementNote: `Pembuatan Pool Likuiditas DEX ${pairName} (${data.position.lpTokenBalance} LP)`
+      };
+
+      setTransactions(prev => {
+        const updated = [newTxRecord, ...prev];
+        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+        return updated;
+      });
+
+      updateToast(toastId, {
+        type: 'success',
+        title: 'Pool Likuiditas DEX Berhasil Dibuat!',
+        message: `Pool ${pairName} aktif di ${network.name}. Anda memegang 100% share (${data.position.lpTokenBalance} LP). Seluruh user sekarang dapat swap & trade token Anda!`,
+        txHash,
+        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        duration: 8000
+      });
+
+      confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
+
+      return {
+        success: true,
+        pool: data.pool,
+        position: data.position,
+        txHash,
+        allPools: data.allPools,
+        userPositions: data.userPositions
+      };
+    } catch (err: any) {
+      updateToast(toastId, {
+        type: 'error',
+        title: 'Gagal Membuat Pool Likuiditas!',
+        message: err?.message || 'Gagal memproses pembuatan pool likuiditas di DEX.',
+        duration: 7000
+      });
+      throw err;
+    }
+  };
+
   const openFuturesPosition = async (params: {
     symbol: string;
     baseSymbol: string;
@@ -5723,6 +5858,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         getTokenBalance,
         addLiquidity,
         removeLiquidity,
+        createLiquidityPool,
         bindReferrerCode,
         updateReferralCode,
         unlockRebates,

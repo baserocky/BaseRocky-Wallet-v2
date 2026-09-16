@@ -457,6 +457,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // --- Presale Campaign Management State ---
   const [isEditingCampaign, setIsEditingCampaign] = useState<boolean>(false);
+  const [isSavingCampaign, setIsSavingCampaign] = useState<boolean>(false);
+  const [campaignFormErrors, setCampaignFormErrors] = useState<{ [key: string]: string }>({});
+  const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
+  const [campaignPriceInputs, setCampaignPriceInputs] = useState({
+    presalePrice: '0.00005',
+    listingPrice: '0.00015',
+    hardCap: '100',
+    totalRaised: '0'
+  });
   const [campaignForm, setCampaignForm] = useState<PresaleCampaign>({
     id: `campaign_${Date.now()}`,
     tokenName: '',
@@ -796,6 +805,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           isVerifiedOnChain: true
         }));
 
+        setCampaignFormErrors(prev => {
+          const updated = { ...prev };
+          delete updated.tokenName;
+          delete updated.tokenSymbol;
+          return updated;
+        });
+        setSaveErrorMessage(null);
+
         NativeBridge.hapticFeedback('success');
         showToast({
           type: 'success',
@@ -869,6 +886,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       bannerImageUrl: '',
       isVerifiedOnChain: false
     });
+    setCampaignPriceInputs({
+      presalePrice: '0.00005',
+      listingPrice: '0.00015',
+      hardCap: '100',
+      totalRaised: '0'
+    });
+    setCampaignFormErrors({});
+    setSaveErrorMessage(null);
     setSetAsActiveBanner(true);
     setContractInspectionResult(null);
     setIsEditingCampaign(true);
@@ -929,26 +954,114 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   const handleSaveCampaignForm = async () => {
-    if (!campaignForm.tokenSymbol || !campaignForm.tokenName) {
+    NativeBridge.hapticFeedback('medium');
+    setSaveErrorMessage(null);
+    setCampaignFormErrors({});
+
+    // 1. Auto-fill Token Name and Symbol from contract inspector if available
+    let finalTokenName = (campaignForm.tokenName || '').trim();
+    let finalTokenSymbol = (campaignForm.tokenSymbol || '').trim().toUpperCase();
+
+    if (!finalTokenName && contractInspectionResult?.name) {
+      finalTokenName = contractInspectionResult.name.trim();
+    }
+    if (!finalTokenSymbol && contractInspectionResult?.symbol) {
+      finalTokenSymbol = contractInspectionResult.symbol.trim().toUpperCase();
+    }
+
+    // 2. Validate Required Fields
+    const errors: { [key: string]: string } = {};
+    if (!finalTokenName) {
+      errors.tokenName = 'Nama token wajib diisi (Contoh: BaseRocky Token)';
+    }
+    if (!finalTokenSymbol) {
+      errors.tokenSymbol = 'Simbol token wajib diisi (Contoh: BROCK)';
+    }
+
+    // 3. Validate Treasury Wallet Address
+    let finalTreasury = (campaignForm.treasuryRecipientAddress || '').trim();
+    if (!finalTreasury) {
+      finalTreasury = activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+    } else if (campaignForm.networkId !== 'solana' && finalTreasury.startsWith('0x') && finalTreasury.length !== 42) {
+      errors.treasury = 'Alamat Treasury wallet harus berupa 42 karakter (0x...)';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setCampaignFormErrors(errors);
+      NativeBridge.hapticFeedback('error');
+      const missingList = Object.keys(errors).map(k => k === 'tokenName' ? 'Nama Token' : k === 'tokenSymbol' ? 'Simbol Token' : 'Alamat Treasury').join(', ');
+      const errorMsg = `Mohon lengkapi: ${missingList}. Silakan periksa kolom formulir di atas.`;
+      setSaveErrorMessage(errorMsg);
       showToast({
         type: 'error',
-        title: 'Form Tidak Lengkap',
-        message: 'Nama dan simbol token wajib diisi.'
+        title: 'Formulir Belum Lengkap',
+        message: errorMsg
       });
+
+      // Smooth scroll to the first invalid field
+      setTimeout(() => {
+        const errorInputId = errors.tokenName ? 'campaign-token-name' : errors.tokenSymbol ? 'campaign-token-symbol' : 'campaign-treasury-address';
+        const el = document.getElementById(errorInputId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.focus();
+        }
+      }, 100);
       return;
     }
 
-    await savePresaleCampaign(campaignForm, setAsActiveBanner);
-    if (setAsActiveBanner) {
-      setActiveCampaignId(campaignForm.id);
+    // 4. Safe flexible number parsing (handling both comma ',' and dot '.')
+    const parseFlexible = (val: string | number | undefined, fallback: number): number => {
+      if (val === undefined || val === null || val === '') return fallback;
+      if (typeof val === 'number') return isNaN(val) ? fallback : val;
+      const normalized = val.toString().replace(',', '.').trim();
+      const parsed = parseFloat(normalized);
+      return isNaN(parsed) ? fallback : parsed;
+    };
+
+    const presalePrice = parseFlexible(campaignPriceInputs.presalePrice, campaignForm.presalePriceUsd || 0.00005);
+    const listingPrice = parseFlexible(campaignPriceInputs.listingPrice, campaignForm.listingPriceUsd || 0.00015);
+    const hardCap = parseFlexible(campaignPriceInputs.hardCap, campaignForm.hardCapEth || 100);
+    const totalRaised = parseFlexible(campaignPriceInputs.totalRaised, campaignForm.totalRaisedEth || 0);
+
+    const updatedCampaign: PresaleCampaign = {
+      ...campaignForm,
+      tokenName: finalTokenName,
+      tokenSymbol: finalTokenSymbol,
+      treasuryRecipientAddress: finalTreasury,
+      presalePriceUsd: presalePrice,
+      listingPriceUsd: listingPrice,
+      hardCapEth: hardCap,
+      totalRaisedEth: totalRaised,
+      status: campaignForm.status || 'active'
+    };
+
+    try {
+      setIsSavingCampaign(true);
+      await savePresaleCampaign(updatedCampaign, setAsActiveBanner);
+      if (setAsActiveBanner) {
+        setActiveCampaignId(updatedCampaign.id);
+      }
+      setIsEditingCampaign(false);
+      NativeBridge.hapticFeedback('success');
+      confetti({ particleCount: 70, spread: 75, origin: { y: 0.5 } });
+      showToast({
+        type: 'success',
+        title: 'Presale Campaign Disimpan',
+        message: `Campaign $${updatedCampaign.tokenSymbol} (${updatedCampaign.networkId}) aktif dan tersinkronkan ke banner global.`
+      });
+    } catch (err: any) {
+      console.error('Failed to save presale campaign:', err);
+      NativeBridge.hapticFeedback('error');
+      setSaveErrorMessage(err?.message || 'Gagal menyimpan campaign presale. Silakan periksa koneksi Anda.');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Presale',
+        message: err?.message || 'Terjadi gangguan saat menyimpan data presale.'
+      });
+    } finally {
+      setIsSavingCampaign(false);
     }
-    setIsEditingCampaign(false);
-    confetti({ particleCount: 60, spread: 70, origin: { y: 0.5 } });
-    showToast({
-      type: 'success',
-      title: 'Presale Campaign Disimpan',
-      message: `Campaign ${campaignForm.tokenSymbol} (${campaignForm.networkId}) aktif dan tersinkronkan ke banner global.`
-    });
   };
 
   const handleDeleteCampaign = async (id: string, symbol: string) => {
@@ -2193,6 +2306,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               <button
                                 onClick={() => {
                                   setCampaignForm(camp);
+                                  setCampaignPriceInputs({
+                                    presalePrice: String(camp.presalePriceUsd ?? '0.00005'),
+                                    listingPrice: String(camp.listingPriceUsd ?? '0.00015'),
+                                    hardCap: String(camp.hardCapEth ?? '100'),
+                                    totalRaised: String(camp.totalRaisedEth ?? '0')
+                                  });
+                                  setCampaignFormErrors({});
+                                  setSaveErrorMessage(null);
                                   setSetAsActiveBanner(activeCampaignId === camp.id || activeCampaign?.id === camp.id);
                                   setIsEditingCampaign(true);
                                 }}
@@ -2610,24 +2731,64 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   {/* Token Details */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Nama Token</label>
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-300">
+                          Nama Token <span className="text-rose-400">*</span>
+                        </label>
+                        {campaignFormErrors.tokenName && (
+                          <span className="text-[10px] text-rose-400 font-medium animate-pulse">
+                            {campaignFormErrors.tokenName}
+                          </span>
+                        )}
+                      </div>
                       <input
+                        id="campaign-token-name"
                         type="text"
                         value={campaignForm.tokenName}
-                        onChange={e => setCampaignForm({ ...campaignForm, tokenName: e.target.value })}
+                        onChange={e => {
+                          setCampaignForm({ ...campaignForm, tokenName: e.target.value });
+                          if (campaignFormErrors.tokenName) {
+                            setCampaignFormErrors(prev => { const n = { ...prev }; delete n.tokenName; return n; });
+                          }
+                          if (saveErrorMessage) setSaveErrorMessage(null);
+                        }}
                         placeholder="Contoh: BaseRocky Token"
-                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                        className={`w-full bg-[#0d121a] border rounded-xl py-2 px-3 text-xs text-white focus:outline-none transition-colors ${
+                          campaignFormErrors.tokenName
+                            ? 'border-rose-500 bg-rose-500/10 focus:border-rose-400 ring-1 ring-rose-500/40'
+                            : 'border-[#212c3d] focus:border-[#00f0ff]'
+                        }`}
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-300">Simbol Token</label>
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-300">
+                          Simbol Token <span className="text-rose-400">*</span>
+                        </label>
+                        {campaignFormErrors.tokenSymbol && (
+                          <span className="text-[10px] text-rose-400 font-medium animate-pulse">
+                            {campaignFormErrors.tokenSymbol}
+                          </span>
+                        )}
+                      </div>
                       <input
+                        id="campaign-token-symbol"
                         type="text"
                         value={campaignForm.tokenSymbol}
-                        onChange={e => setCampaignForm({ ...campaignForm, tokenSymbol: e.target.value.toUpperCase() })}
+                        onChange={e => {
+                          setCampaignForm({ ...campaignForm, tokenSymbol: e.target.value.toUpperCase() });
+                          if (campaignFormErrors.tokenSymbol) {
+                            setCampaignFormErrors(prev => { const n = { ...prev }; delete n.tokenSymbol; return n; });
+                          }
+                          if (saveErrorMessage) setSaveErrorMessage(null);
+                        }}
                         placeholder="Contoh: BROCK"
-                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                        className={`w-full bg-[#0d121a] border rounded-xl py-2 px-3 text-xs text-white focus:outline-none transition-colors ${
+                          campaignFormErrors.tokenSymbol
+                            ? 'border-rose-500 bg-rose-500/10 focus:border-rose-400 ring-1 ring-rose-500/40'
+                            : 'border-[#212c3d] focus:border-[#00f0ff]'
+                        }`}
                       />
                     </div>
                   </div>
@@ -2637,10 +2798,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-300">Presale Price ($)</label>
                       <input
-                        type="number"
-                        step="0.000001"
-                        value={campaignForm.presalePriceUsd}
-                        onChange={e => setCampaignForm({ ...campaignForm, presalePriceUsd: parseFloat(e.target.value) || 0 })}
+                        type="text"
+                        inputMode="decimal"
+                        value={campaignPriceInputs.presalePrice}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setCampaignPriceInputs(prev => ({ ...prev, presalePrice: val }));
+                          const parsed = parseFloat(val.replace(',', '.')) || 0;
+                          setCampaignForm(prev => ({ ...prev, presalePriceUsd: parsed }));
+                        }}
+                        placeholder="0.000007"
                         className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>
@@ -2648,10 +2815,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-300">Listing Price ($)</label>
                       <input
-                        type="number"
-                        step="0.000001"
-                        value={campaignForm.listingPriceUsd}
-                        onChange={e => setCampaignForm({ ...campaignForm, listingPriceUsd: parseFloat(e.target.value) || 0 })}
+                        type="text"
+                        inputMode="decimal"
+                        value={campaignPriceInputs.listingPrice}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setCampaignPriceInputs(prev => ({ ...prev, listingPrice: val }));
+                          const parsed = parseFloat(val.replace(',', '.')) || 0;
+                          setCampaignForm(prev => ({ ...prev, listingPriceUsd: parsed }));
+                        }}
+                        placeholder="0.000015"
                         className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>
@@ -2659,9 +2832,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-300">Hard Cap (ETH)</label>
                       <input
-                        type="number"
-                        value={campaignForm.hardCapEth}
-                        onChange={e => setCampaignForm({ ...campaignForm, hardCapEth: parseFloat(e.target.value) || 0 })}
+                        type="text"
+                        inputMode="decimal"
+                        value={campaignPriceInputs.hardCap}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setCampaignPriceInputs(prev => ({ ...prev, hardCap: val }));
+                          const parsed = parseFloat(val.replace(',', '.')) || 0;
+                          setCampaignForm(prev => ({ ...prev, hardCapEth: parsed }));
+                        }}
+                        placeholder="100"
                         className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>
@@ -2669,10 +2849,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-300">Terkumpul (ETH)</label>
                       <input
-                        type="number"
-                        step="0.01"
-                        value={campaignForm.totalRaisedEth}
-                        onChange={e => setCampaignForm({ ...campaignForm, totalRaisedEth: parseFloat(e.target.value) || 0 })}
+                        type="text"
+                        inputMode="decimal"
+                        value={campaignPriceInputs.totalRaised}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setCampaignPriceInputs(prev => ({ ...prev, totalRaised: val }));
+                          const parsed = parseFloat(val.replace(',', '.')) || 0;
+                          setCampaignForm(prev => ({ ...prev, totalRaisedEth: parsed }));
+                        }}
+                        placeholder="0"
                         className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>
@@ -2680,14 +2866,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                   {/* Treasury & Recipient */}
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Alamat Penerima Dana Presale (Treasury Wallet)</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-300">Alamat Penerima Dana Presale (Treasury Wallet)</label>
+                      {activeAccount?.address && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCampaignForm(prev => ({ ...prev, treasuryRecipientAddress: activeAccount.address }));
+                            if (campaignFormErrors.treasury) {
+                              setCampaignFormErrors(prev => { const n = { ...prev }; delete n.treasury; return n; });
+                            }
+                            if (saveErrorMessage) setSaveErrorMessage(null);
+                          }}
+                          className="text-[10px] text-[#00f0ff] hover:underline"
+                        >
+                          Gunakan Dompet Saya ({activeAccount.address.slice(0, 6)}...{activeAccount.address.slice(-4)})
+                        </button>
+                      )}
+                    </div>
                     <input
+                      id="campaign-treasury-address"
                       type="text"
                       value={campaignForm.treasuryRecipientAddress}
-                      onChange={e => setCampaignForm({ ...campaignForm, treasuryRecipientAddress: e.target.value })}
+                      onChange={e => {
+                        setCampaignForm({ ...campaignForm, treasuryRecipientAddress: e.target.value.trim() });
+                        if (campaignFormErrors.treasury) {
+                          setCampaignFormErrors(prev => { const n = { ...prev }; delete n.treasury; return n; });
+                        }
+                        if (saveErrorMessage) setSaveErrorMessage(null);
+                      }}
                       placeholder="0x..."
-                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      className={`w-full bg-[#0d121a] border rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none transition-colors ${
+                        campaignFormErrors.treasury
+                          ? 'border-rose-500 bg-rose-500/10 focus:border-rose-400 ring-1 ring-rose-500/40'
+                          : 'border-[#212c3d] focus:border-[#00f0ff]'
+                      }`}
                     />
+                    {campaignFormErrors.treasury && (
+                      <span className="text-[10px] text-rose-400 font-medium block">
+                        {campaignFormErrors.treasury}
+                      </span>
+                    )}
                   </div>
 
                   {/* Description */}
@@ -2701,17 +2920,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     />
                   </div>
 
+                  {/* Inline Warning/Error Banner */}
+                  {saveErrorMessage && (
+                    <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-rose-200 text-[11px] uppercase tracking-wide">Perhatian Diperlukan:</div>
+                        <div className="text-xs leading-relaxed">{saveErrorMessage}</div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Submit Button */}
                   <div className="flex gap-2 pt-2">
                     <button
+                      type="button"
                       onClick={handleSaveCampaignForm}
-                      className="flex-1 py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98"
+                      disabled={isSavingCampaign}
+                      className="flex-1 py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98 disabled:opacity-60 flex items-center justify-center gap-2"
                     >
-                      Simpan & Publikasikan Presale Koin
+                      {isSavingCampaign ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin text-black" />
+                          <span>Menyimpan & Mempublikasikan...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Simpan & Publikasikan Presale Koin</span>
+                        </>
+                      )}
                     </button>
                     <button
+                      type="button"
                       onClick={() => setIsEditingCampaign(false)}
-                      className="px-4 py-3 bg-[#1d2736] text-slate-300 hover:text-white text-xs font-semibold rounded-xl"
+                      disabled={isSavingCampaign}
+                      className="px-4 py-3 bg-[#1d2736] text-slate-300 hover:text-white text-xs font-semibold rounded-xl disabled:opacity-50"
                     >
                       Batal
                     </button>

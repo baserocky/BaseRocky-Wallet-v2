@@ -650,6 +650,9 @@ export interface SystemFeatureFlags {
   receiveEnabled?: boolean;
   minDepositUsd?: number;
   minWithdrawUsd?: number;
+  p2pEnabled?: boolean;
+  p2pWhitelistOnly?: boolean;
+  p2pWhitelistedWallets?: string[];
   [key: string]: any;
 }
 
@@ -883,4 +886,92 @@ export interface GlobalKeystoreStatus {
     nonCustodialGuarantee: string;
   };
 }
+
+// ==========================================
+// P2P (PEER-TO-PEER) TRADING TYPES
+// ==========================================
+
+export type P2PPaymentMethodType = 'bank_transfer' | 'e_wallet' | 'qris';
+
+export interface P2PPaymentMethod {
+  id: string;
+  type: P2PPaymentMethodType;
+  name: string; // e.g. 'BCA', 'Bank Mandiri', 'DANA', 'GoPay', 'QRIS'
+  accountNumber: string;
+  accountHolder: string;
+  bankName?: string;
+  qrCodeUrl?: string;
+}
+
+export interface P2POffer {
+  id: string;
+  creatorAddress: string;
+  creatorName: string;
+  creatorAvatar?: string;
+  creatorOrdersCompleted: number;
+  creatorCompletionRate: number; // e.g. 99.4%
+  type: 'buy' | 'sell'; // 'sell' = maker sells crypto, user buys crypto; 'buy' = maker buys crypto, user sells crypto
+  cryptoAsset: string;
+  cryptoSymbol: string;
+  networkId: NetworkId;
+  fiatCurrency: string; // 'IDR'
+  pricePerUnit: number; // in IDR
+  availableAmount: number; // in crypto units
+  minLimitFiat: number;
+  maxLimitFiat: number;
+  paymentMethods: P2PPaymentMethod[];
+  terms: string;
+  paymentTimeLimitMinutes: number;
+  createdAt: number;
+  status: 'active' | 'paused' | 'closed';
+  isMerchant?: boolean;
+}
+
+export type P2POrderStatus =
+  | 'pending_payment'      // Buyer has to transfer fiat within countdown timer
+  | 'paid_pending_release' // Buyer transferred fiat & uploaded proof, awaiting seller confirmation
+  | 'completed'            // Seller released crypto escrow to buyer
+  | 'cancelled'            // Order cancelled (buyer cancelled or timer expired)
+  | 'disputed';            // Dispute raised for admin mediation
+
+export interface P2PChatMessage {
+  id: string;
+  senderAddress: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+  isSystem?: boolean;
+  proofImageUrl?: string;
+}
+
+export interface P2POrder {
+  id: string;
+  orderNumber: string; // e.g. 'P2P-260916-4821'
+  offerId: string;
+  takerType: 'buy' | 'sell'; // 'buy' = active user is buying crypto, 'sell' = active user is selling crypto
+  buyerAddress: string;
+  buyerName: string;
+  sellerAddress: string;
+  sellerName: string;
+  cryptoAsset: string;
+  cryptoSymbol: string;
+  cryptoAmount: number;
+  pricePerUnit: number;
+  fiatAmount: number;
+  fiatCurrency: string;
+  selectedPaymentMethod: P2PPaymentMethod;
+  status: P2POrderStatus;
+  escrowStatus: 'locked' | 'released' | 'refunded';
+  escrowAmount: number;
+  createdAt: number;
+  expiresAt: number;
+  paidAt?: number;
+  completedAt?: number;
+  cancelledAt?: number;
+  disputedAt?: number;
+  disputeReason?: string;
+  paymentProofImageUrl?: string;
+  messages: P2PChatMessage[];
+}
+
 

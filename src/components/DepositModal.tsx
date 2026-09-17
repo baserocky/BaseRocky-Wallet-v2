@@ -8,7 +8,8 @@ import {
   ArrowDownLeft,
   ChevronRight,
   Sparkles,
-  AlertTriangle
+  AlertTriangle,
+  ArrowUpDown
 } from 'lucide-react';
 
 interface DepositModalProps {
@@ -17,6 +18,7 @@ interface DepositModalProps {
   onSelectBuyCrypto: () => void;
   onSelectReceiveCrypto: () => void;
   onSelectSellCrypto?: () => void;
+  onSelectP2P?: () => void;
 }
 
 export const DepositModal: React.FC<DepositModalProps> = ({
@@ -24,7 +26,8 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   onSelectQRIS,
   onSelectBuyCrypto,
   onSelectReceiveCrypto,
-  onSelectSellCrypto
+  onSelectSellCrypto,
+  onSelectP2P
 }) => {
   const { settings, showToast } = useWallet();
 
@@ -122,6 +125,40 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
             <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-white transition-colors" />
           </div>
+
+          {/* Option 1.5: P2P Trading IDR (BCA, Mandiri, BRI, DANA, GoPay) */}
+          {onSelectP2P && (
+            <div
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                onClose();
+                onSelectP2P();
+              }}
+              className="p-4 bg-gradient-to-r from-[#112328] to-[#161f2b] border border-cyan-500/40 hover:border-cyan-400 rounded-2xl flex items-center justify-between transition-all group cursor-pointer active:scale-[0.99] shadow-lg shadow-cyan-500/5"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0 border border-cyan-500/40 group-hover:scale-105 transition-transform">
+                  <ArrowUpDown className="w-5 h-5" />
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
+                      P2P Trading Express
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black">
+                      0% FEE
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    Beli & Jual USDT/IDR via BCA, Mandiri, BRI, DANA, GoPay
+                  </div>
+                </div>
+              </div>
+
+              <ChevronRight className="w-5 h-5 text-slate-500 group-hover:text-white transition-colors" />
+            </div>
+          )}
 
           {/* Option 2: Buy crypto (Debit/credit card, bank transfer, etc.) */}
           <div

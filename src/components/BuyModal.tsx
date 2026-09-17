@@ -37,6 +37,7 @@ interface BuyModalProps {
   onClose: () => void;
   defaultMethod?: 'qris' | 'card';
   initialTradeType?: 'buy' | 'sell';
+  onOpenP2P?: () => void;
 }
 
 const AVAILABLE_BUY_CRYPTOS = [
@@ -133,7 +134,8 @@ const WITHDRAWAL_METHODS: WithdrawalMethodOption[] = [
 export const BuyModal: React.FC<BuyModalProps> = ({
   onClose,
   defaultMethod = 'qris',
-  initialTradeType = 'buy'
+  initialTradeType = 'buy',
+  onOpenP2P
 }) => {
   const {
     tokens,
@@ -475,6 +477,20 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 <div className="absolute bottom-0 left-1/4 right-1/4 h-0.5 bg-[#00f0ff] rounded-full" />
               )}
             </button>
+
+            {onOpenP2P && (
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  onOpenP2P();
+                }}
+                className="text-xs font-black text-cyan-400 hover:text-cyan-300 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-2.5 py-1 rounded-full flex items-center gap-1 transition-all active:scale-95"
+                title="Buka P2P Marketplace (Transfer Bank & E-Wallet)"
+              >
+                <span>P2P IDR</span>
+                <span className="text-[9px] bg-cyan-400 text-black px-1 rounded font-bold">0%</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2 text-slate-400">

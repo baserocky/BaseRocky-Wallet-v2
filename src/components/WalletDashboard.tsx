@@ -14,7 +14,8 @@ import {
   Wallet,
   Zap,
   ArrowDownLeft,
-  ArrowUpRight
+  ArrowUpRight,
+  ArrowUpDown
 } from 'lucide-react';
 
 interface WalletDashboardProps {
@@ -28,6 +29,7 @@ interface WalletDashboardProps {
   onOpenHistory?: () => void;
   onOpenAccountModal?: () => void;
   onSelectTokenDetail?: (token: Token) => void;
+  onOpenP2P?: () => void;
 }
 
 export const WalletDashboard: React.FC<WalletDashboardProps> = ({
@@ -39,7 +41,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
   onOpenSigner,
   onOpenHistory,
   onOpenAccountModal,
-  onSelectTokenDetail
+  onSelectTokenDetail,
+  onOpenP2P
 }) => {
   const {
     activeAccount,
@@ -127,14 +130,14 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
         </div>
       </div>
 
-      {/* 2. Top Action Buttons: Deposit, Send, Swap */}
-      <div className="grid grid-cols-3 gap-2.5">
+      {/* 2. Top Action Buttons: Deposit, Send, Swap, P2P */}
+      <div className="grid grid-cols-4 gap-2">
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
             onOpenDeposit();
           }}
-          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+          className="p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
         >
           <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
             <ArrowDownLeft className="w-4 h-4" />
@@ -147,7 +150,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
             NativeBridge.hapticFeedback('medium');
             onOpenSend();
           }}
-          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+          className="p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
         >
           <div className="w-8 h-8 rounded-full bg-[#00f0ff]/15 border border-[#00f0ff]/30 flex items-center justify-center text-[#00f0ff] group-hover:scale-105 transition-transform">
             <ArrowUpRight className="w-4 h-4" />
@@ -160,12 +163,25 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
             NativeBridge.hapticFeedback('medium');
             onOpenSwap();
           }}
-          className="p-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+          className="p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
         >
           <div className="w-8 h-8 rounded-full bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 group-hover:scale-105 transition-transform">
             <Zap className="w-4 h-4" />
           </div>
           <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">{t('swap')}</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenP2P?.();
+          }}
+          className="p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all group active:scale-95 shadow-sm"
+        >
+          <div className="w-8 h-8 rounded-full bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform">
+            <ArrowUpDown className="w-4 h-4" />
+          </div>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">P2P</span>
         </button>
       </div>
 

@@ -469,6 +469,8 @@ const DEFAULT_DAPPS: ServerDApp[] = [
 let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverAccountBalances: Record<string, any> = {};
+let serverP2POffers: any[] = [];
+let serverP2POrders: any[] = [];
 
 // Database loading & persistence logic
 function loadDatabase() {
@@ -538,7 +540,13 @@ function loadDatabase() {
         if (parsed.botVault && typeof parsed.botVault === 'object') {
           serverBotVault = { ...serverBotVault, ...parsed.botVault };
         }
-        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverBotTrades.length} bot trades from disk.`);
+        if (Array.isArray(parsed.p2pOffers)) {
+          serverP2POffers = parsed.p2pOffers;
+        }
+        if (Array.isArray(parsed.p2pOrders)) {
+          serverP2POrders = parsed.p2pOrders;
+        }
+        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverP2POffers.length} P2P offers from disk.`);
         return;
       }
     }
@@ -570,6 +578,8 @@ function saveDatabase() {
       botVault: serverBotVault,
       customFuturesPairs: serverCustomFuturesPairs,
       accountBalances: serverAccountBalances,
+      p2pOffers: serverP2POffers,
+      p2pOrders: serverP2POrders,
       savedAt: Date.now()
     };
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
@@ -2462,6 +2472,241 @@ async function startServer() {
       targetAddress: targetAddress || serverBotVault.address,
       message: `Penarikan $${withdrawAmount.toFixed(2)} berhasil diproses kembali ke dompet utama!`
     });
+  });
+
+  // =========================================================
+  // P2P (PEER-TO-PEER) TRADING API ENDPOINTS
+  // =========================================================
+
+  // 1. Sync P2P state
+  app.get('/api/p2p/sync', (_req, res) => {
+    res.json({
+      success: true,
+      offers: serverP2POffers,
+      orders: serverP2POrders
+    });
+  });
+
+  // 2. Get active offers
+  app.get('/api/p2p/offers', (_req, res) => {
+    res.json({
+      success: true,
+      offers: serverP2POffers
+    });
+  });
+
+  // 3. Create a new offer / ad
+  app.post('/api/p2p/offers', (req, res) => {
+    const offer = req.body;
+    if (!offer || !offer.cryptoAsset || !offer.pricePerUnit) {
+      return res.status(400).json({ success: false, error: 'Data offer tidak lengkap' });
+    }
+    const existingIdx = serverP2POffers.findIndex(o => o.id === offer.id);
+    if (existingIdx !== -1) {
+      serverP2POffers[existingIdx] = offer;
+    } else {
+      serverP2POffers.unshift(offer);
+    }
+    saveDatabase();
+    res.json({ success: true, offer });
+  });
+
+  // 4. Delete offer
+  app.delete('/api/p2p/offers/:id', (req, res) => {
+    const { id } = req.params;
+    serverP2POffers = serverP2POffers.filter(o => o.id !== id);
+    saveDatabase();
+    res.json({ success: true, message: 'Iklan P2P berhasil dihapus' });
+  });
+
+  // 5. Get orders
+  app.get('/api/p2p/orders', (req, res) => {
+    const { userAddress } = req.query;
+    if (userAddress && typeof userAddress === 'string') {
+      const addr = userAddress.toLowerCase();
+      const filtered = serverP2POrders.filter(o => 
+        (o.buyerAddress && o.buyerAddress.toLowerCase() === addr) ||
+        (o.sellerAddress && o.sellerAddress.toLowerCase() === addr)
+      );
+      return res.json({ success: true, orders: filtered });
+    }
+    res.json({ success: true, orders: serverP2POrders });
+  });
+
+  // 6. Create trade order
+  app.post('/api/p2p/orders', (req, res) => {
+    const order = req.body;
+    if (!order || !order.id) {
+      return res.status(400).json({ success: false, error: 'Data pesanan tidak valid' });
+    }
+    const existingIdx = serverP2POrders.findIndex(o => o.id === order.id);
+    if (existingIdx !== -1) {
+      serverP2POrders[existingIdx] = order;
+    } else {
+      serverP2POrders.unshift(order);
+    }
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  // 7. Mark order as paid
+  app.post('/api/p2p/orders/:id/mark-paid', (req, res) => {
+    const { id } = req.params;
+    const { proofImageUrl, note } = req.body;
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    order.status = 'paid_pending_release';
+    order.paidAt = Date.now();
+    if (proofImageUrl) order.paymentProofImageUrl = proofImageUrl;
+
+    order.messages = order.messages || [];
+    order.messages.push({
+      id: `msg-${Date.now()}-paid`,
+      senderAddress: 'system',
+      senderName: 'Sistem Escrow',
+      text: 'Pembeli telah menandai pembayaran SELESAI. Penjual diwajibkan memeriksa mutasi rekening dan melepaskan aset kripto.',
+      timestamp: Date.now(),
+      isSystem: true
+    });
+    if (note) {
+      order.messages.push({
+        id: `msg-${Date.now()}-note`,
+        senderAddress: order.buyerAddress,
+        senderName: order.buyerName,
+        text: `Catatan pembayaran: ${note}`,
+        timestamp: Date.now() + 10
+      });
+    }
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  // 8. Release escrow
+  app.post('/api/p2p/orders/:id/release', (req, res) => {
+    const { id } = req.params;
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    order.status = 'completed';
+    order.escrowStatus = 'released';
+    order.completedAt = Date.now();
+    order.messages = order.messages || [];
+    order.messages.push({
+      id: `msg-${Date.now()}-rel`,
+      senderAddress: 'system',
+      senderName: 'Sistem Escrow',
+      text: `Escrow DILEPASKAN! Aset kripto ${order.cryptoAmount} ${order.cryptoSymbol} telah berhasil ditransfer ke pembeli.`,
+      timestamp: Date.now(),
+      isSystem: true
+    });
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  // 9. Cancel order
+  app.post('/api/p2p/orders/:id/cancel', (req, res) => {
+    const { id } = req.params;
+    const { reason } = req.body;
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    order.status = 'cancelled';
+    order.escrowStatus = 'refunded';
+    order.cancelledAt = Date.now();
+    order.messages = order.messages || [];
+    order.messages.push({
+      id: `msg-${Date.now()}-cancel`,
+      senderAddress: 'system',
+      senderName: 'Sistem Escrow',
+      text: `Pesanan dibatalkan: ${reason || 'Dibatalkan oleh pengguna'}. Escrow dikembalikan ke penjual.`,
+      timestamp: Date.now(),
+      isSystem: true
+    });
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  // 10. Dispute order
+  app.post('/api/p2p/orders/:id/dispute', (req, res) => {
+    const { id } = req.params;
+    const { reason } = req.body;
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    order.status = 'disputed';
+    order.disputedAt = Date.now();
+    order.disputeReason = reason || 'Sengketa diajukan';
+    order.messages = order.messages || [];
+    order.messages.push({
+      id: `msg-${Date.now()}-disp`,
+      senderAddress: 'system',
+      senderName: 'Sistem Mediasi Sengketa',
+      text: `⚠️ Sengketa diajukan: "${order.disputeReason}". Admin BaseRocky sedang memvalidasi mutasi perbankan.`,
+      timestamp: Date.now(),
+      isSystem: true
+    });
+    saveDatabase();
+    res.json({ success: true, order });
+  });
+
+  // 11. Send chat message
+  app.post('/api/p2p/orders/:id/chat', (req, res) => {
+    const { id } = req.params;
+    const msg = req.body;
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    order.messages = order.messages || [];
+    order.messages.push(msg);
+    saveDatabase();
+    res.json({ success: true, message: msg });
+  });
+
+  // 12. Admin resolve dispute
+  app.post('/api/admin/p2p/orders/:id/resolve', (req, res) => {
+    const { id } = req.params;
+    const { resolution, adminAddress, notes } = req.body; // 'release_to_buyer' | 'refund_to_seller'
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    if (resolution === 'release_to_buyer') {
+      order.status = 'completed';
+      order.escrowStatus = 'released';
+      order.completedAt = Date.now();
+      order.disputeResolvedBy = adminAddress || 'Admin BaseRocky';
+      order.messages = order.messages || [];
+      order.messages.push({
+        id: `msg-${Date.now()}-admin-rel`,
+        senderAddress: 'admin',
+        senderName: 'Admin Developer BaseRocky',
+        text: `⚖️ SENGKETA DISELESAIKAN OLEH ADMIN: Kripto resmi dilepaskan ke pembeli setelah bukti transfer bank terverifikasi sah. Catatan: ${notes || 'Valid'}`,
+        timestamp: Date.now(),
+        isSystem: true
+      });
+    } else {
+      order.status = 'cancelled';
+      order.escrowStatus = 'refunded';
+      order.cancelledAt = Date.now();
+      order.disputeResolvedBy = adminAddress || 'Admin BaseRocky';
+      order.messages = order.messages || [];
+      order.messages.push({
+        id: `msg-${Date.now()}-admin-ref`,
+        senderAddress: 'admin',
+        senderName: 'Admin Developer BaseRocky',
+        text: `⚖️ SENGKETA DISELESAIKAN OLEH ADMIN: Pesanan dibatalkan dan escrow dikembalikan ke penjual karena pembayaran tidak valid. Catatan: ${notes || 'Tidak ada dana masuk'}`,
+        timestamp: Date.now(),
+        isSystem: true
+      });
+    }
+    saveDatabase();
+    res.json({ success: true, order });
   });
 
   // Vite middleware for development vs static asset serving for production

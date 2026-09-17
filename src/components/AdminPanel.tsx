@@ -65,7 +65,9 @@ import {
   Pause,
   Flame,
   SlidersHorizontal,
-  Star
+  Star,
+  ArrowUpDown,
+  ShieldAlert
 } from 'lucide-react';
 import {
   getBotDevFeeConfig,
@@ -137,7 +139,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('feature_toggles');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -152,6 +154,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     dappsEnabled: settings.systemFeatures?.dappsEnabled ?? true,
     qrisEnabled: settings.systemFeatures?.qrisEnabled ?? true,
     sendEnabled: settings.systemFeatures?.sendEnabled ?? true,
+    p2pEnabled: settings.systemFeatures?.p2pEnabled ?? true,
+    p2pWhitelistOnly: settings.systemFeatures?.p2pWhitelistOnly ?? true,
+    p2pWhitelistedWallets: settings.systemFeatures?.p2pWhitelistedWallets || [
+      '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+    ],
     maintenanceMode: settings.systemFeatures?.maintenanceMode ?? false,
     maintenanceNotice: settings.systemFeatures?.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
     announcementNotice: settings.systemFeatures?.announcementNotice || '',
@@ -160,6 +167,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   }));
   const [isSavingFeatures, setIsSavingFeatures] = useState<boolean>(false);
   const [featureSavedSuccess, setFeatureSavedSuccess] = useState<boolean>(false);
+
+  // P2P Whitelist input state
+  const [newP2PWalletInput, setNewP2PWalletInput] = useState<string>('');
 
   useEffect(() => {
     if (settings.systemFeatures && !isSavingFeatures) {
@@ -222,6 +232,92 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     } catch (err) {
       console.warn('[AdminPanel] Failed to auto-broadcast feature flag change:', err);
     }
+  };
+
+  // --- P2P Marketplace & Whitelist Handlers ---
+  const handleAddP2PWhitelistWallet = async (addressToAdd?: string) => {
+    const rawAddr = (addressToAdd || newP2PWalletInput).trim();
+    if (!rawAddr) {
+      showToast({
+        type: 'error',
+        title: 'Alamat Kosong',
+        message: 'Masukkan alamat dompet EVM yang valid.'
+      });
+      return;
+    }
+
+    if (!rawAddr.startsWith('0x') || rawAddr.length < 20) {
+      showToast({
+        type: 'error',
+        title: 'Format Tidak Valid',
+        message: 'Alamat dompet harus berformat EVM (dimulai dengan 0x...).'
+      });
+      return;
+    }
+
+    const cleanAddr = rawAddr.trim();
+
+    const currentList = featureFlags.p2pWhitelistedWallets || [];
+    if (currentList.some(w => w.toLowerCase() === cleanAddr.toLowerCase())) {
+      showToast({
+        type: 'info',
+        title: 'Sudah Terdaftar',
+        message: 'Alamat dompet ini sudah ada di dalam Whitelist P2P.'
+      });
+      return;
+    }
+
+    NativeBridge.hapticFeedback('success');
+    const updatedList = [...currentList, cleanAddr];
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      p2pWhitelistedWallets: updatedList
+    };
+
+    setFeatureFlags(updated);
+    setNewP2PWalletInput('');
+
+    updateSettings({ systemFeatures: updated });
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+    } catch {}
+
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+    } catch {}
+
+    confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+    showToast({
+      type: 'success',
+      title: 'Dompet Terdaftar ke Whitelist!',
+      message: `${formatAddress(cleanAddr)} sekarang memiliki izin untuk memasang iklan di Pasar P2P.`
+    });
+  };
+
+  const handleRemoveP2PWhitelistWallet = async (walletToRemove: string) => {
+    NativeBridge.hapticFeedback('light');
+    const currentList = featureFlags.p2pWhitelistedWallets || [];
+    const updatedList = currentList.filter(w => w.toLowerCase() !== walletToRemove.toLowerCase());
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      p2pWhitelistedWallets: updatedList
+    };
+
+    setFeatureFlags(updated);
+    updateSettings({ systemFeatures: updated });
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+    } catch {}
+
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+    } catch {}
+
+    showToast({
+      type: 'info',
+      title: 'Dompet Dihapus',
+      message: `${formatAddress(walletToRemove)} telah dihapus dari Whitelist P2P.`
+    });
   };
 
   // --- Custom Token & Price Management State ---
@@ -1560,6 +1656,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           </button>
 
           <button
+            onClick={() => setActiveTab('p2p_whitelist')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'p2p_whitelist'
+                ? 'bg-gradient-to-r from-cyan-400 to-[#00f0ff] text-black font-extrabold shadow-md shadow-cyan-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            <span>P2P Whitelist & Iklan ({(featureFlags.p2pWhitelistedWallets || []).length} Wallet)</span>
+            {featureFlags.p2pWhitelistOnly && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
             onClick={() => { setActiveTab('presale'); setIsEditingCampaign(false); }}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
               activeTab === 'presale'
@@ -1875,6 +1986,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.qrisEnabled ? 'left-6' : 'left-0.5'}`} />
                     </button>
                   </div>
+
+                  {/* P2P Marketplace Express Feature */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>Pasar P2P Trading Express (IDR)</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.p2pEnabled !== false ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {featureFlags.p2pEnabled !== false ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Jual-beli kripto langsung dengan transfer bank (BCA/Mandiri/BRI) & e-wallet.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleFeatureFlag('p2pEnabled')}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.p2pEnabled !== false ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.p2pEnabled !== false ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* P2P Whitelist Only for Ad Creation */}
+                  <div className="p-3.5 bg-[#142332] border border-cyan-500/30 rounded-2xl flex items-center justify-between md:col-span-2">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                        <span>Batasi Pasang Iklan P2P Hanya Wallet Whitelist</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.p2pWhitelistOnly ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-700 text-slate-300'}`}>
+                          {featureFlags.p2pWhitelistOnly ? '🛡️ PROTEKSI WHITELIST AKTIF' : 'BEBAS SEMUA'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-cyan-200/80 mt-1">
+                        Hanya alamat wallet yang didaftarkan di Developer Control yang diizinkan memasang iklan penawaran (Maker). Menghindari iklan palsu / penipuan.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('p2p_whitelist')}
+                        className="mt-2 text-[11px] font-bold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 underline underline-offset-2"
+                      >
+                        <span>Kelola Daftar Wallet Whitelist ({(featureFlags.p2pWhitelistedWallets || []).length} Wallet)</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleFeatureFlag('p2pWhitelistOnly')}
+                      className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-3 ${featureFlags.p2pWhitelistOnly ? 'bg-emerald-400' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.p2pWhitelistOnly ? 'left-6' : 'left-0.5'}`} />
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -2048,6 +2212,190 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </>
                   )}
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: P2P MARKETPLACE & WHITELIST CONTROL */}
+          {activeTab === 'p2p_whitelist' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#11212b] via-[#152736] to-[#0d1c29] border border-cyan-500/30 p-4 sm:p-5 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center font-bold">
+                      <ShieldCheck className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <span>P2P Whitelist & Verifikasi Merchant</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          featureFlags.p2pWhitelistOnly
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                            : 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                        }`}>
+                          {featureFlags.p2pWhitelistOnly ? '🛡️ MODE WHITELIST AKTIF' : '🔓 PUBLIK BEBAS'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-300">
+                        Atur alamat wallet yang diizinkan untuk membuat & mempublikasikan penawaran iklan (*Maker*) di Pasar P2P IDR.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleFeatureFlag('p2pWhitelistOnly')}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 transition-all active:scale-95 border cursor-pointer ${
+                        featureFlags.p2pWhitelistOnly
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/30'
+                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>{featureFlags.p2pWhitelistOnly ? 'Whitelist Wajib Aktif' : 'Whitelist Nonaktif (Bebas)'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-cyan-950/40 border border-cyan-500/20 rounded-2xl text-xs text-cyan-200/90 leading-relaxed flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold text-white block mb-0.5">Keamanan Ekosistem P2P:</span>
+                    Saat mode Whitelist aktif, pengguna yang belum terdaftar tidak bisa memasang iklan penawaran (*Maker*). Pengguna umum tetap bebas membeli (*Buy*) dan menjual (*Sell*) ke penawaran Merchant terdaftar secara aman.
+                  </div>
+                </div>
+              </div>
+
+              {/* Add Wallet Section */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                    <Plus className="w-4 h-4 text-cyan-400" />
+                    <span>Daftarkan Alamat Dompet ke Whitelist</span>
+                  </h4>
+                  {activeAccount?.address && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddP2PWhitelistWallet(activeAccount.address)}
+                      className="text-xs font-bold text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>+ Daftarkan Dompet Aktif Saya ({formatAddress(activeAccount.address)})</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newP2PWalletInput}
+                    onChange={(e) => setNewP2PWalletInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddP2PWhitelistWallet();
+                      }
+                    }}
+                    placeholder="Masukkan alamat dompet EVM (0x...)"
+                    className="flex-1 bg-[#17202d] border border-[#222e40] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddP2PWhitelistWallet()}
+                    className="px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-teal-400 hover:from-cyan-400 hover:to-teal-300 text-black font-extrabold text-xs rounded-xl transition-all shadow-md shadow-cyan-500/20 flex items-center justify-center gap-2 shrink-0 active:scale-95 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 stroke-[3]" />
+                    <span>Tambah ke Whitelist</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Whitelisted Wallets List */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                      Daftar Wallet Terdaftar ({(featureFlags.p2pWhitelistedWallets || []).length})
+                    </h4>
+                  </div>
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    Tersinkronisasi Real-time
+                  </span>
+                </div>
+
+                {(featureFlags.p2pWhitelistedWallets || []).length === 0 ? (
+                  <div className="p-8 text-center bg-[#17202d] rounded-2xl border border-dashed border-[#26354a] space-y-2">
+                    <Lock className="w-8 h-8 text-slate-500 mx-auto" />
+                    <div className="text-xs font-bold text-slate-300">Belum Ada Dompet yang Didaftarkan</div>
+                    <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                      Klik "+ Daftarkan Dompet Aktif Saya" di atas untuk memberikan izin pasang iklan P2P ke akun Anda.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {(featureFlags.p2pWhitelistedWallets || []).map((addr, idx) => {
+                      const isCurrentActive = activeAccount?.address && addr.toLowerCase() === activeAccount.address.toLowerCase();
+                      return (
+                        <div
+                          key={addr + idx}
+                          className="p-3.5 bg-[#17202d] border border-[#222e40] hover:border-cyan-500/40 rounded-2xl flex items-center justify-between gap-3 transition-all"
+                        >
+                          <div className="flex items-center gap-3 overflow-hidden">
+                            <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shrink-0 font-mono text-xs font-bold">
+                              #{idx + 1}
+                            </div>
+                            <div className="overflow-hidden">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-white font-mono truncate">
+                                  {addr}
+                                </span>
+                                {isCurrentActive && (
+                                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black shrink-0">
+                                    DOMPET ANDA SAAT INI
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
+                                <span className="text-emerald-400 font-bold">● Status: Terverifikasi Maker</span>
+                                <span>• Izin Publikasi Iklan Aktif</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(addr);
+                                setCopiedText(addr);
+                                NativeBridge.hapticFeedback('light');
+                                setTimeout(() => setCopiedText(null), 2000);
+                              }}
+                              className="p-2 rounded-xl bg-[#1d293a] text-slate-400 hover:text-white hover:bg-[#25344a] transition-colors cursor-pointer"
+                              title="Salin Alamat"
+                            >
+                              {copiedText === addr ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveP2PWhitelistWallet(addr)}
+                              className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
+                              title="Hapus dari Whitelist"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -13,7 +13,8 @@ import {
   Rocket,
   Flame,
   Sparkles,
-  Star
+  Star,
+  ArrowUpDown
 } from 'lucide-react';
 
 interface HomeViewProps {
@@ -26,6 +27,7 @@ interface HomeViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
   onOpenAddFuturesPair?: () => void;
+  onOpenP2P?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -37,7 +39,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenPresale,
   onOpenFutures,
   onOpenTradingBot,
-  onOpenAddFuturesPair
+  onOpenAddFuturesPair,
+  onOpenP2P
 }) => {
   const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign } = useWallet();
   const [showPromo, setShowPromo] = useState(true);
@@ -141,6 +144,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </span>
           </button>
         )}
+
+        {/* P2P Trading Pill */}
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenP2P?.();
+          }}
+          className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-500/20 to-teal-500/20 hover:from-emerald-500/30 hover:to-teal-500/30 active:scale-95 border border-emerald-500/50 rounded-full text-xs font-extrabold text-emerald-300 transition-all shrink-0 shadow-lg shadow-emerald-500/10 group cursor-pointer"
+        >
+          <ArrowUpDown className="w-3.5 h-3.5 text-emerald-400 group-hover:rotate-180 transition-transform duration-300" />
+          <span className="flex items-center gap-1">
+            <span>P2P IDR</span>
+            <span className="text-[9px] bg-emerald-500 text-black px-1.5 py-0.2 rounded font-black">0% FEE</span>
+          </span>
+        </button>
 
         {/* QR pay */}
         <button

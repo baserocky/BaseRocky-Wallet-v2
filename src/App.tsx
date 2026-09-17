@@ -28,6 +28,7 @@ import { ReferralCenterModal } from './components/ReferralCenterModal';
 import { GoogleDriveBackupModal } from './components/GoogleDriveBackupModal';
 import { PresaleModal } from './components/PresaleModal';
 import { FuturesTradingModal } from './components/FuturesTradingModal';
+import { P2PTradingModal } from './components/P2PTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
 import { TradingBotModal } from './components/TradingBotModal';
 import { AddFuturesPairModal } from './components/AddFuturesPairModal';
@@ -77,6 +78,8 @@ const WalletAppContent: React.FC = () => {
   const [futuresInitialPair, setFuturesInitialPair] = useState<string>('BTC/USDT');
   const [showTradingBotModal, setShowTradingBotModal] = useState<boolean>(false);
   const [showAddFuturesPairModal, setShowAddFuturesPairModal] = useState<boolean>(false);
+  const [showP2PModal, setShowP2PModal] = useState<boolean>(false);
+  const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
 
   // Initialize automated background engines (Chart Bot MM & Memecoin Trading Bot)
@@ -192,6 +195,10 @@ const WalletAppContent: React.FC = () => {
               setShowTradingBotModal(true);
             }}
             onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
+            onOpenP2P={() => {
+              setP2pInitialTab('buy');
+              setShowP2PModal(true);
+            }}
           />
         )}
 
@@ -232,6 +239,10 @@ const WalletAppContent: React.FC = () => {
             onOpenHistory={() => handleTabChange('pay')}
             onOpenAccountModal={() => setShowAccountModal(true)}
             onSelectTokenDetail={(token) => setSelectedDetailToken(token)}
+            onOpenP2P={() => {
+              setP2pInitialTab('buy');
+              setShowP2PModal(true);
+            }}
           />
         )}
       </main>
@@ -348,6 +359,10 @@ const WalletAppContent: React.FC = () => {
             setBuyInitialTradeType('sell');
             setShowBuyModal(true);
           }}
+          onSelectP2P={() => {
+            setP2pInitialTab('buy');
+            setShowP2PModal(true);
+          }}
           onSelectReceiveCrypto={() => setShowReceiveModal(true)}
         />
       )}
@@ -429,6 +444,11 @@ const WalletAppContent: React.FC = () => {
           defaultMethod={buyDefaultMethod}
           initialTradeType={buyInitialTradeType}
           onClose={() => setShowBuyModal(false)}
+          onOpenP2P={() => {
+            setShowBuyModal(false);
+            setP2pInitialTab('buy');
+            setShowP2PModal(true);
+          }}
         />
       )}
 
@@ -485,6 +505,17 @@ const WalletAppContent: React.FC = () => {
       <ReferralCenterModal
         isOpen={showReferralCenterModal}
         onClose={() => setShowReferralCenterModal(false)}
+      />
+
+      {/* P2P Trading Marketplace Modal (BCA, Mandiri, BRI, DANA, GoPay, Escrow, Live Chat) */}
+      <P2PTradingModal
+        isOpen={showP2PModal}
+        initialTab={p2pInitialTab}
+        onClose={() => setShowP2PModal(false)}
+        onOpenAdmin={() => {
+          setShowP2PModal(false);
+          navigate('developer');
+        }}
       />
 
       {/* Google Drive Cloud Backup & Sync */}

@@ -256,6 +256,7 @@ interface WalletContextType {
   isLocked: boolean;
   encryptedVault: EncryptedVault | null;
   activeAccount: WalletAccount | null;
+  activeAddress: string;
   accounts: WalletAccount[];
   activeNetworkId: NetworkId;
   tokens: Token[];
@@ -678,21 +679,47 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, [showToast]);
 
-  const [settings, setSettings] = useState<WalletSettings>(() => ({
-    autoLockMinutes: 5,
-    language: getStoredAppLanguage(),
-    currency: 'USD',
-    activeNetworkId: 'ethereum',
-    developerMode: false,
-    hideDeveloperMode: true,
-    testnetsEnabled: false,
-    hapticsEnabled: true,
-    protocolFee: {
-      feePercent: 0.35,
-      feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-      enabled: true
-    }
-  }));
+  const [settings, setSettings] = useState<WalletSettings>(() => {
+    let initialFeatures: SystemFeatureFlags | undefined = undefined;
+    try {
+      const saved = localStorage.getItem('baserocky_system_features_v1');
+      if (saved) {
+        initialFeatures = JSON.parse(saved);
+      }
+    } catch {}
+
+    const defaultFeatures: SystemFeatureFlags = {
+      depositEnabled: true,
+      withdrawEnabled: true,
+      swapEnabled: true,
+      maintenanceMode: false,
+      p2pEnabled: true,
+      p2pWhitelistOnly: true,
+      p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435'],
+      futuresEnabled: true,
+      presaleEnabled: true,
+      dexSwapEnabled: true,
+      qrisDepositEnabled: true,
+      withdrawFiatEnabled: true
+    };
+
+    return {
+      autoLockMinutes: 5,
+      language: getStoredAppLanguage(),
+      currency: 'USD',
+      activeNetworkId: 'ethereum',
+      developerMode: false,
+      hideDeveloperMode: true,
+      testnetsEnabled: false,
+      hapticsEnabled: true,
+      systemFeatures: initialFeatures ? { ...defaultFeatures, ...initialFeatures } : defaultFeatures,
+      protocolFee: {
+        feePercent: 0.35,
+        feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+        enabled: true
+      }
+    };
+  });
 
   // Listen for global language changes across landing page, settings, and other views
   useEffect(() => {
@@ -5830,6 +5857,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isLocked,
         encryptedVault,
         activeAccount,
+        activeAddress: activeAccount?.address || (accounts.length > 0 ? accounts[0].address : '') || web3Connection?.address || '',
         accounts,
         activeNetworkId,
         tokens,

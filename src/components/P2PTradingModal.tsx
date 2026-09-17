@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { p2pService } from '../services/p2pService';
-import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId } from '../types';
+import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId, SystemFeatureFlags } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { compressImageFile } from '../services/imageCompressor';
 import confetti from 'canvas-confetti';
@@ -33,7 +33,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ShieldAlert,
-  Settings2
+  Shield
 } from 'lucide-react';
 
 interface P2PTradingModalProps {
@@ -49,16 +49,75 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   initialTab = 'buy',
   onOpenAdmin
 }) => {
-  const { activeAccount, activeAddress, tokens, showToast, settings } = useWallet();
+  const { activeAccount, activeAddress, accounts, web3Connection, tokens, showToast, settings } = useWallet();
+
+  // Resolved user wallet address
+  const userAddress = (
+    activeAddress ||
+    activeAccount?.address ||
+    (accounts && accounts.length > 0 ? accounts[0].address : '') ||
+    web3Connection?.address ||
+    ''
+  ).trim();
+
+  // Live synchronizer for developer control system feature flags
+  const [liveFeatures, setLiveFeatures] = useState<SystemFeatureFlags>(() => {
+    try {
+      const raw = localStorage.getItem('baserocky_system_features_v1');
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return settings?.systemFeatures || {
+      depositEnabled: true,
+      withdrawEnabled: true,
+      swapEnabled: true,
+      maintenanceMode: false,
+      p2pEnabled: true,
+      p2pWhitelistOnly: true,
+      p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435'],
+      futuresEnabled: true,
+      presaleEnabled: true,
+      dexSwapEnabled: true,
+      qrisDepositEnabled: true,
+      withdrawFiatEnabled: true
+    };
+  });
+
+  useEffect(() => {
+    const handleUpdate = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail) {
+        setLiveFeatures(detail);
+      }
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'baserocky_system_features_v1' && e.newValue) {
+        try {
+          setLiveFeatures(JSON.parse(e.newValue));
+        } catch {}
+      }
+    };
+    window.addEventListener('system-features-updated', handleUpdate);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('system-features-updated', handleUpdate);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (settings?.systemFeatures) {
+      setLiveFeatures(settings.systemFeatures);
+    }
+  }, [settings?.systemFeatures]);
 
   // Whitelist evaluation (configured from Developer Control)
-  const p2pWhitelistOnly = settings?.systemFeatures?.p2pWhitelistOnly ?? true;
-  const whitelistedWallets = (settings?.systemFeatures?.p2pWhitelistedWallets || [
+  const p2pWhitelistOnly = liveFeatures.p2pWhitelistOnly ?? true;
+  const whitelistedWallets = (liveFeatures.p2pWhitelistedWallets || [
     '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
   ]).map(w => w.toLowerCase().trim());
 
   const isCurrentWalletWhitelisted = !p2pWhitelistOnly || (
-    !!activeAddress && whitelistedWallets.includes(activeAddress.toLowerCase().trim())
+    !!userAddress && whitelistedWallets.some(w => w.toLowerCase() === userAddress.toLowerCase())
   );
 
   // Navigation tabs
@@ -240,7 +299,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       NativeBridge.hapticFeedback('success');
       const order = p2pService.createOrder({
         offer: activeOfferForTrade,
-        takerAddress: activeAddress || '0xUserWalletAddress',
+        takerAddress: userAddress || activeAddress || '0xUserWalletAddress',
         takerName: activeAccount?.name || 'Pengguna BaseRocky',
         takerType: tradeType,
         cryptoAmount,
@@ -429,7 +488,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       if (isNaN(min) || isNaN(max) || min >= max) throw new Error('Batas minimum harus lebih kecil dari maksimum');
 
       p2pService.createOffer({
-        creatorAddress: activeAddress || '0xMyAddress',
+        creatorAddress: userAddress || activeAddress || '0xMyAddress',
         creatorName: activeAccount?.name || 'Merchant Mandiri',
         creatorOrdersCompleted: 1,
         creatorCompletionRate: 100.0,
@@ -853,25 +912,25 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     Hanya Wallet Whitelist yang Diizinkan Pasang Iklan
                   </h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Untuk mencegah spam, iklan penipuan, dan menjamin likuiditas aman bagi para pengguna, hanya akun dompet yang didaftarkan di <strong>Developer Control</strong> yang dapat mempublikasikan iklan penawaran P2P (*Maker*).
+                    Untuk mencegah spam, penipuan, dan menjamin keamanan likuiditas pengguna, hanya akun dompet yang terdaftar di Whitelist Merchant yang diizinkan mempublikasikan iklan penawaran P2P (<em>Maker</em>).
                   </p>
                 </div>
 
                 {/* Current Wallet Status */}
                 <div className="p-3.5 bg-[#17202d] border border-[#243144] rounded-2xl max-w-md mx-auto text-left space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400 font-medium">Alamat Dompet Anda:</span>
+                    <span className="text-slate-400 font-medium">Alamat Dompet Terhubung:</span>
                     <span className="text-rose-400 font-bold flex items-center gap-1 text-[10px]">
                       <X className="w-3 h-3" /> Belum Terdaftar di Whitelist
                     </span>
                   </div>
                   <div className="flex items-center justify-between bg-[#111722] p-2.5 rounded-xl border border-[#1f2937] font-mono text-xs text-white">
-                    <span className="truncate mr-2 font-bold">{activeAddress || 'Dompet Tidak Terhubung'}</span>
-                    {activeAddress && (
+                    <span className="truncate mr-2 font-bold">{userAddress || 'Dompet Tidak Terhubung'}</span>
+                    {userAddress && (
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard.writeText(activeAddress);
+                          navigator.clipboard.writeText(userAddress);
                           NativeBridge.hapticFeedback('light');
                           showToast({
                             type: 'info',
@@ -888,22 +947,16 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   </div>
                 </div>
 
-                {/* Action button to open Developer Control */}
-                {onOpenAdmin && (
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={onOpenAdmin}
-                      className="px-5 py-2.5 bg-gradient-to-r from-cyan-500 to-[#00f0ff] hover:from-cyan-400 hover:to-[#00e0ef] text-black font-extrabold text-xs rounded-xl transition-all shadow-md shadow-cyan-500/20 active:scale-95 inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <Settings2 className="w-4 h-4" />
-                      <span>Buka Developer Control untuk Daftarkan Wallet</span>
-                    </button>
-                    <p className="text-[10px] text-slate-400 mt-2">
-                      Di Developer Control &gt; Tab &ldquo;P2P Whitelist & Iklan&rdquo; &gt; Klik &ldquo;+ Daftarkan Dompet Aktif Saya&rdquo;.
-                    </p>
-                  </div>
-                )}
+                {/* Information Notice without developer button */}
+                <div className="p-3 bg-[#101722] border border-[#1f2a3a] rounded-2xl max-w-md mx-auto text-left text-xs text-slate-400 space-y-1">
+                  <p className="text-[11px] text-slate-300 font-semibold flex items-center gap-1.5">
+                    <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Perlindungan Merchant Terverifikasi</span>
+                  </p>
+                  <p className="text-[10px] text-slate-400 leading-normal">
+                    Pengguna umum tetap bebas melakukan transaksi <strong>Beli (Buy)</strong> dan <strong>Jual (Sell)</strong> dengan aman pada daftar penawaran yang sudah disediakan oleh Merchant terdaftar.
+                  </p>
+                </div>
               </div>
             ) : (
               /* If Whitelisted, show verified maker banner */

@@ -123,6 +123,7 @@ export const subscribeToDeveloperControl = (
             if (data) {
               if (data.systemFeatures) {
                 localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
+                window.dispatchEvent(new CustomEvent('system-features-updated', { detail: data.systemFeatures }));
               }
               if (data.qrisConfig) {
                 localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));

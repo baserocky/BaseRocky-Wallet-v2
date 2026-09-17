@@ -512,10 +512,6 @@ const WalletAppContent: React.FC = () => {
         isOpen={showP2PModal}
         initialTab={p2pInitialTab}
         onClose={() => setShowP2PModal(false)}
-        onOpenAdmin={() => {
-          setShowP2PModal(false);
-          navigate('developer');
-        }}
       />
 
       {/* Google Drive Cloud Backup & Sync */}

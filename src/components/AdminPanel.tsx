@@ -223,6 +223,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     // 2. Immediately persist to localStorage for instant local reactivity
     try {
       localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
     } catch {}
     // 3. Broadcast globally to Firestore and server so Wallet A, Wallet B, and all APKs update in real-time
     try {
@@ -280,6 +281,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     updateSettings({ systemFeatures: updated });
     try {
       localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
     } catch {}
 
     try {
@@ -307,6 +309,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     updateSettings({ systemFeatures: updated });
     try {
       localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
     } catch {}
 
     try {

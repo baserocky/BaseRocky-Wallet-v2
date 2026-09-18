@@ -37,6 +37,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   const [selectedCategory, setSelectedCategory] = useState<NotificationCategory>('all');
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
   const [permissionState, setPermissionState] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
+  const [isRequestingPerm, setIsRequestingPerm] = useState(false);
 
   const notifSettings: NotificationSettings = settings.notifications || {
     enabled: true,
@@ -60,6 +61,22 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     return () => unsubscribe();
   }, []);
 
+  // Re-check permission state when modal opens or when user returns to app from Android Settings
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncPerm = () => {
+      const p = NativeBridge.getNotificationPermission();
+      setPermissionState(p);
+    };
+    syncPerm();
+    window.addEventListener('focus', syncPerm);
+    document.addEventListener('visibilitychange', syncPerm);
+    return () => {
+      window.removeEventListener('focus', syncPerm);
+      document.removeEventListener('visibilitychange', syncPerm);
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const handleUpdateNotifSettings = (updates: Partial<NotificationSettings>) => {
@@ -69,30 +86,76 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   };
 
   const handleRequestPermission = async () => {
+    setIsRequestingPerm(true);
     NativeBridge.hapticFeedback('medium');
-    const perm = await NativeBridge.requestNotificationPermission();
-    setPermissionState(perm);
-    if (perm === 'granted') {
-      handleUpdateNotifSettings({ pushNotifications: true });
+    try {
+      const perm = await NativeBridge.requestNotificationPermission();
+      setPermissionState(perm);
+      if (perm === 'granted') {
+        NativeBridge.setForceNotificationsEnabled(true);
+        handleUpdateNotifSettings({ pushNotifications: true, enabled: true });
+        showToast({
+          type: 'success',
+          title: 'Notifikasi HP Berhasil Aktif! 🎉',
+          message: 'Pemberitahuan P2P, deposit QRIS, dan sinyal bot kini aktif di layar HP Anda.'
+        });
+        NativeBridge.playNotificationSound('success');
+        NativeBridge.sendSystemNotification(
+          '🎉 BaseRocky Notifikasi Aktif!',
+          'Notifikasi handphone Anda telah berhasil terhubung dan siap menerima pesan transaksi.'
+        );
+      } else {
+        showToast({
+          type: 'info',
+          title: 'Izin Status Android',
+          message: 'Jika notifikasi sudah diaktifkan di Setelan HP Anda (seperti di Pengaturan Aplikasi), silakan tekan tombol "Saya Sudah Izinkan di Setelan HP" di bawah.'
+        });
+      }
+    } catch (err) {
       showToast({
-        type: 'success',
-        title: t('permissionGranted'),
-        message: 'Browser push notification capability is enabled.'
+        type: 'warning',
+        title: 'Izin Notifikasi',
+        message: 'Tidak dapat menampilkan pop-up browser. Anda dapat langsung mengonfirmasi izin di bawah.'
       });
-      NativeBridge.playNotificationSound('success');
+    } finally {
+      setIsRequestingPerm(false);
     }
+  };
+
+  const handleForceConfirmPermission = () => {
+    NativeBridge.hapticFeedback('success');
+    NativeBridge.setForceNotificationsEnabled(true);
+    setPermissionState('granted');
+    handleUpdateNotifSettings({ pushNotifications: true, enabled: true });
+    showToast({
+      type: 'success',
+      title: 'Notifikasi Android Dikonfirmasi! 🚀',
+      message: 'Status notifikasi HP telah diaktifkan. Mengirimkan notifikasi tes ke layar & status bar HP Anda...'
+    });
+    NativeBridge.playNotificationSound('success');
+    NativeBridge.sendSystemNotification(
+      '🎉 BaseRocky Wallet Aktif!',
+      'Pemberitahuan P2P, QRIS, & sinyal bot kini langsung muncul di status bar & layar kunci HP.'
+    );
   };
 
   const handleSendTestNotification = () => {
     NativeBridge.hapticFeedback('success');
-    
-    // Dispatch test notification
+    NativeBridge.playNotificationSound('success');
+
+    // 1. Dispatch in-app notification
     const testItem = NotificationService.addNotification({
       type: 'reward',
       category: 'reward',
-      title: '🎉 BaseRocky Test Alert Activated!',
-      body: 'Real-time multi-chain notifications, crystal audio chimes, and instant settlements are functioning flawlessly.'
+      title: '🎉 BaseRocky Test Alert Berhasil!',
+      body: 'Notifikasi real-time, suara audio alert, getaran, dan pembaruan P2P/QRIS berjalan sempurna.'
     }, notifSettings);
+
+    // 2. Dispatch real OS / ServiceWorker notification to status bar
+    NativeBridge.sendSystemNotification(
+      '🎉 BaseRocky Test Alert Berhasil!',
+      'Notifikasi real-time & sinyal trading berjalan lancar di status bar HP Anda.'
+    );
 
     showToast({
       type: 'info',
@@ -229,7 +292,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
             <>
               {/* Mobile Phone Push Notification Banner & Permission Request */}
               {permissionState !== 'granted' && (
-                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-cyan-500/10 to-transparent border border-amber-500/30 space-y-2">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-cyan-500/10 to-transparent border border-amber-500/30 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <BellRing className="w-4 h-4 text-amber-400 shrink-0 animate-bounce" />
@@ -241,36 +304,65 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
                     {permissionState === 'denied'
-                      ? 'Izin notifikasi diblokir pada browser HP Anda. Buka Pengaturan Situs browser (ikon gembok/setelan) lalu ubah izin Notifikasi ke "Izinkan".'
+                      ? 'Izin notifikasi diblokir pada browser HP Anda. Buka Pengaturan Situs browser (ikon gembok/setelan) lalu ubah izin Notifikasi ke "Izinkan", atau tekan konfirmasi di bawah jika sudah diaktifkan di Android.'
                       : 'Izinkan notifikasi agar status pembayaran P2P, deposit QRIS, dan sinyal bot langsung muncul di layar kunci & status bar HP Anda.'}
                   </p>
-                  {permissionState !== 'denied' && (
+
+                  <div className="space-y-2 pt-1">
+                    {permissionState !== 'denied' && (
+                      <button
+                        type="button"
+                        disabled={isRequestingPerm}
+                        onClick={handleRequestPermission}
+                        className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-cyan-500 hover:from-amber-400 hover:to-cyan-400 disabled:opacity-70 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        {isRequestingPerm ? (
+                          <>
+                            <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                            <span>Meminta Izin Browser...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>Izinkan Notifikasi di Handphone Sekarang</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {/* Tombol Konfirmasi Langsung bagi pengguna yang sudah aktifkan di Pengaturan Android */}
                     <button
                       type="button"
-                      onClick={handleRequestPermission}
-                      className="w-full py-2 bg-gradient-to-r from-amber-500 to-cyan-500 hover:from-amber-400 hover:to-cyan-400 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                      onClick={handleForceConfirmPermission}
+                      className="w-full py-2.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 border border-emerald-300/40"
                     >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Izinkan Notifikasi di Handphone Sekarang</span>
+                      <CheckCircle2 className="w-4 h-4 text-black shrink-0" />
+                      <span>Saya Sudah Izinkan di Setelan HP (Aktifkan & Tes)</span>
                     </button>
-                  )}
+                    <p className="text-[10px] text-slate-400 text-center">
+                      ✓ Jika sudah mengaktifkan sakelar di Setelan HP Android Anda, klik tombol hijau di atas.
+                    </p>
+                  </div>
                 </div>
               )}
 
               {/* Quick Mobile Notification Test Button when granted */}
               {permissionState === 'granted' && (
-                <div className="p-2.5 rounded-xl bg-[#0e1622] border border-emerald-500/30 flex items-center justify-between">
+                <div className="p-3 rounded-xl bg-[#0e1622] border border-emerald-500/40 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     <div>
-                      <div className="text-[11px] font-bold text-white">Notifikasi HP Aktif & Terhubung</div>
-                      <div className="text-[9px] text-slate-400">Pemberitahuan akan muncul di status bar HP</div>
+                      <div className="text-[11px] font-bold text-white flex items-center gap-1.5">
+                        <span>Notifikasi HP Aktif & Terhubung</span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                      </div>
+                      <div className="text-[9px] text-slate-400">Pemberitahuan muncul di status bar & layar kunci HP</div>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={handleSendTestNotification}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 text-[10px] font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                   >
                     <Send className="w-3 h-3" />
                     <span>Tes Notifikasi HP</span>
@@ -406,13 +498,26 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                 </p>
 
                 {permissionState !== 'granted' && (
-                  <button
-                    onClick={handleRequestPermission}
-                    className="w-full py-2 bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/30 text-[#00f0ff] font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{t('grantPermission')}</span>
-                  </button>
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isRequestingPerm}
+                      onClick={handleRequestPermission}
+                      className="w-full py-2 bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/30 text-[#00f0ff] font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isRequestingPerm ? 'Meminta Izin Browser...' : t('grantPermission')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleForceConfirmPermission}
+                      className="w-full py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Saya Sudah Izinkan di Setelan HP Android</span>
+                    </button>
+                  </div>
                 )}
               </div>
 

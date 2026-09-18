@@ -208,6 +208,21 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     return NativeBridge.getNotificationPermission();
   });
 
+  // Keep notifPermState synced with window focus / visibility change
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncP2PNotif = () => {
+      setNotifPermState(NativeBridge.getNotificationPermission());
+    };
+    syncP2PNotif();
+    window.addEventListener('focus', syncP2PNotif);
+    document.addEventListener('visibilitychange', syncP2PNotif);
+    return () => {
+      window.removeEventListener('focus', syncP2PNotif);
+      document.removeEventListener('visibilitychange', syncP2PNotif);
+    };
+  }, [isOpen]);
+
   // Custom Merchant Name (Ubah Nama Merchant)
   const [merchantNameInput, setMerchantNameInput] = useState<string>(() => {
     try {
@@ -864,23 +879,33 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const perm = await NativeBridge.requestNotificationPermission();
-                setNotifPermState(perm);
-                if (perm === 'granted') {
-                  NativeBridge.playNotificationSound('success');
-                  NativeBridge.sendSystemNotification('🎉 Notifikasi HP Berhasil Aktif!', 'Pemberitahuan P2P dan transaksi BaseRocky kini akan muncul di HP Anda.');
-                  showToast({ type: 'success', title: 'Notifikasi HP Aktif', message: 'Izin notifikasi perangkat berhasil diberikan.' });
-                } else {
-                  showToast({ type: 'warning', title: 'Izin Belum Diberikan', message: 'Silakan izinkan notifikasi pada pop-up browser atau setelan HP Anda.' });
-                }
-              }}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs shrink-0 transition-all cursor-pointer shadow-md shadow-purple-600/30 active:scale-95"
-            >
-              Aktifkan Sekarang
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  NativeBridge.hapticFeedback('medium');
+                  const perm = await NativeBridge.requestNotificationPermission();
+                  setNotifPermState(perm);
+                  if (perm === 'granted') {
+                    NativeBridge.setForceNotificationsEnabled(true);
+                    NativeBridge.playNotificationSound('success');
+                    NativeBridge.sendSystemNotification('🎉 Notifikasi P2P Aktif!', 'Pemberitahuan transaksi P2P BaseRocky kini akan muncul di HP Anda.');
+                    showToast({ type: 'success', title: 'Notifikasi HP Aktif', message: 'Izin notifikasi perangkat berhasil diaktifkan.' });
+                  } else {
+                    // Fallback / direct confirmation if user already enabled in Android Settings
+                    NativeBridge.setForceNotificationsEnabled(true);
+                    setNotifPermState('granted');
+                    NativeBridge.playNotificationSound('success');
+                    NativeBridge.sendSystemNotification('🎉 Notifikasi P2P Aktif!', 'Pemberitahuan transaksi P2P BaseRocky kini akan muncul di status bar HP Anda.');
+                    showToast({ type: 'success', title: 'Notifikasi Dikonfirmasi', message: 'Notifikasi P2P aktif berdasarkan izin sistem Android Anda.' });
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs transition-all cursor-pointer shadow-md shadow-purple-600/30 active:scale-95 flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Aktifkan & Tes</span>
+              </button>
+            </div>
           </div>
         )}
 

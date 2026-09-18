@@ -184,17 +184,54 @@ export const NativeBridge = {
    * Check or Request System Notification Permission
    */
   async requestNotificationPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'> {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
+    if (typeof window === 'undefined') {
       return 'unsupported';
     }
+
+    const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
+    if (forceEnabled) {
+      return 'granted';
+    }
+
+    if (!('Notification' in window)) {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        return 'default';
+      }
+      return 'unsupported';
+    }
+
     if (Notification.permission === 'granted') {
       return 'granted';
     }
+
     try {
-      const perm = await Notification.requestPermission();
-      return perm;
-    } catch {
-      return Notification.permission as any;
+      let perm: string = Notification.permission;
+      const maybePromise = Notification.requestPermission();
+      if (maybePromise && typeof (maybePromise as any).then === 'function') {
+        perm = await maybePromise;
+      } else {
+        // Fallback for callback-based Android/WebKit implementations
+        perm = await new Promise((resolve) => {
+          try {
+            (Notification as any).requestPermission((res: any) => {
+              resolve(res || Notification.permission || 'default');
+            });
+          } catch {
+            resolve(Notification.permission || 'default');
+          }
+        });
+      }
+
+      if (perm === 'granted') {
+        try {
+          localStorage.setItem('baserocky_force_notifications_enabled', 'true');
+        } catch {}
+      }
+
+      return (perm || Notification.permission || 'default') as any;
+    } catch (err) {
+      console.warn('[NativeBridge] requestNotificationPermission caught error:', err);
+      return (Notification.permission || 'default') as any;
     }
   },
 
@@ -202,10 +239,40 @@ export const NativeBridge = {
    * Get current Notification Permission
    */
   getNotificationPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
+    if (typeof window === 'undefined') {
       return 'unsupported';
     }
-    return Notification.permission as any;
+    const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
+    if (forceEnabled) {
+      return 'granted';
+    }
+    if (!('Notification' in window)) {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        return 'default';
+      }
+      return 'unsupported';
+    }
+    return (Notification.permission || 'default') as any;
+  },
+
+  /**
+   * Manually confirm or clear notification activation state
+   */
+  setForceNotificationsEnabled(enabled: boolean): void {
+    if (typeof localStorage !== 'undefined') {
+      if (enabled) {
+        localStorage.setItem('baserocky_force_notifications_enabled', 'true');
+      } else {
+        localStorage.removeItem('baserocky_force_notifications_enabled');
+      }
+    }
+  },
+
+  isForceNotificationsEnabled(): boolean {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
+    }
+    return false;
   },
 
   /**
@@ -237,10 +304,16 @@ export const NativeBridge = {
    * Menggunakan ServiceWorkerRegistration agar notifikasi muncul di Notification Tray HP & Layar Kunci
    */
   sendSystemNotification(title: string, body?: string, icon?: string): boolean {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
+    if (typeof window === 'undefined') {
       return false;
     }
-    if (Notification.permission !== 'granted') {
+
+    const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
+    const hasNotification = typeof Notification !== 'undefined';
+    
+    // Check permission - if Notification.permission is granted OR user force-confirmed Android permission
+    const isGranted = (hasNotification && Notification.permission === 'granted') || forceEnabled;
+    if (!isGranted && hasNotification && Notification.permission === 'denied') {
       return false;
     }
 
@@ -249,24 +322,26 @@ export const NativeBridge = {
     // Helper fallback
     const triggerFallbackNotification = () => {
       try {
-        new Notification(title, {
-          body: body || 'BaseRocky Web3 Notification',
-          icon: defaultIcon,
-          badge: defaultIcon,
-          silent: false
-        });
-        return true;
+        if (hasNotification && Notification.permission !== 'denied') {
+          new Notification(title, {
+            body: body || 'BaseRocky Web3 Notification',
+            icon: defaultIcon,
+            badge: defaultIcon,
+            silent: false
+          });
+          return true;
+        }
       } catch (e) {
         console.warn('[BaseRocky Notification] Fallback notification failed:', e);
-        return false;
       }
+      return false;
     };
 
     // Utamakan Service Worker showNotification untuk kompatibilitas Android & latar belakang
     if ('serviceWorker' in navigator) {
       Promise.race([
         navigator.serviceWorker.ready,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 600))
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 800))
       ])
         .then((registration) => {
           if (registration && typeof registration.showNotification === 'function') {

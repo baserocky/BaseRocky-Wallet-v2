@@ -12,7 +12,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   qrisAlerts: true,
   securityAlerts: true,
   rewardAlerts: true,
-  soundEnabled: false, // Default audio dimatikan agar tidak mengganggu suara pengguna
+  soundEnabled: true, // Audio aktif secara default untuk notifikasi transaksi & alert penting
   vibrationEnabled: true
 };
 

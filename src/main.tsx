@@ -11,7 +11,7 @@ createRoot(document.getElementById('root')!).render(
 
 // Register PWA Service Worker for Mobile, Offline, & Background Push Notifications
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
+  const registerSW = () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
       .then((reg) => {
@@ -20,5 +20,11 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       .catch((err) => {
         console.log('[BaseRocky SW] Registration notice:', err);
       });
-  });
+  };
+
+  if (document.readyState === 'complete') {
+    registerSW();
+  } else {
+    window.addEventListener('load', registerSW);
+  }
 }

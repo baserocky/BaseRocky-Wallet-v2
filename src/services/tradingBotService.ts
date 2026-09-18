@@ -1961,7 +1961,13 @@ export function getAlphaSignals(): MemecoinAlphaSignal[] {
       }
 
       saveAlphaSignals(fixed);
-      return fixed;
+      return fixed.slice(0, 30);
+    }
+
+    if (parsed.length > 30) {
+      const pruned = parsed.slice(0, 30);
+      saveAlphaSignals(pruned);
+      return pruned;
     }
 
     return parsed;
@@ -1972,8 +1978,9 @@ export function getAlphaSignals(): MemecoinAlphaSignal[] {
 
 export function saveAlphaSignals(signals: MemecoinAlphaSignal[]) {
   try {
-    localStorage.setItem(STORAGE_ALPHA_SIGNALS, JSON.stringify(signals));
-    window.dispatchEvent(new CustomEvent('alpha-signals-updated', { detail: signals }));
+    const capped = Array.isArray(signals) ? signals.slice(0, 30) : [];
+    localStorage.setItem(STORAGE_ALPHA_SIGNALS, JSON.stringify(capped));
+    window.dispatchEvent(new CustomEvent('alpha-signals-updated', { detail: capped }));
   } catch (e) {
     console.error('Failed to save alpha signals:', e);
   }

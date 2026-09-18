@@ -132,8 +132,29 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const [newBotSl, setNewBotSl] = useState('15');
   const [newBotTrailing, setNewBotTrailing] = useState(true);
 
+  // Synchronize activeTab with initialTab when opened
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      if (initialTab === 'memecoin' || initialTab === 'onchain_sniper' || initialTab === 'signals') {
+        setActiveTab(initialTab);
+      }
+    }
+  }, [isOpen, initialTab]);
+
   // Real-time event listeners
   useEffect(() => {
+    if (!isOpen) return;
+
+    // Refresh data on open in background smoothly
+    const initTimer = setTimeout(() => {
+      setTradeLogs(getBotTradeLogs());
+      setMemecoinBots(getMemecoinBots());
+      setDevFeeConfig(getBotDevFeeConfig());
+      setOnchainTokens(getOnChainTokens());
+      setAutoSniperConfig(getAutoSniperConfig());
+      setAlphaSignals(getAlphaSignals());
+    }, 100);
+
     const handleBotsUpdated = () => {
       setMemecoinBots(getMemecoinBots());
     };
@@ -170,17 +191,16 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     window.addEventListener('alpha-signals-updated', handleAlphaSignalsUpdated);
     window.addEventListener('alpha-signal-triggered', handleAlphaSignalsUpdated);
 
-    // Refresh logs periodically while open
+    // Refresh logs periodically while open with lightweight interval only when tab is visible
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setTradeLogs(getBotTradeLogs());
       setMemecoinBots(getMemecoinBots());
-      setDevFeeConfig(getBotDevFeeConfig());
-      setOnchainTokens(getOnChainTokens());
       setAutoSniperConfig(getAutoSniperConfig());
-      setAlphaSignals(getAlphaSignals());
-    }, 2000);
+    }, 12000);
 
     return () => {
+      clearTimeout(initTimer);
       window.removeEventListener('memecoin-bots-updated', handleBotsUpdated);
       window.removeEventListener('bot-log-added', handleLogAdded);
       window.removeEventListener('futures-pairs-updated', handlePairsUpdated);
@@ -191,7 +211,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       window.removeEventListener('alpha-signal-triggered', handleAlphaSignalsUpdated);
       clearInterval(interval);
     };
-  }, []);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

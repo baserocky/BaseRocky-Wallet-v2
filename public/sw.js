@@ -79,7 +79,8 @@ self.addEventListener('push', (event) => {
     body: data.body || 'Token memecoin baru dengan dev aman (0 rug) ditemukan di DEX!',
     icon: '/baserocky-192.png',
     badge: '/baserocky-192.png',
-    silent: true, // Tidak berbunyi agar tidak mengganggu suara handphone
+    silent: false,
+    vibrate: [200, 100, 200],
     tag: data.tag || 'baserocky-signal-' + Date.now(),
     renotify: true,
     data: {

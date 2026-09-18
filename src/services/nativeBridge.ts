@@ -213,14 +213,22 @@ export const NativeBridge = {
    */
   registerServiceWorker(): void {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .register('/sw.js', { scope: '/' })
-        .then((registration) => {
-          console.log('[BaseRocky SW] Registered with scope:', registration.scope);
-        })
-        .catch((err) => {
-          console.warn('[BaseRocky SW] Registration failed:', err);
-        });
+      const registerSW = () => {
+        navigator.serviceWorker
+          .register('/sw.js', { scope: '/' })
+          .then((registration) => {
+            console.log('[BaseRocky SW] Registered with scope:', registration.scope);
+          })
+          .catch((err) => {
+            console.warn('[BaseRocky SW] Registration failed:', err);
+          });
+      };
+
+      if (document.readyState === 'complete') {
+        registerSW();
+      } else {
+        window.addEventListener('load', registerSW);
+      }
     }
   },
 
@@ -238,50 +246,56 @@ export const NativeBridge = {
 
     const defaultIcon = icon || '/baserocky-192.png';
 
+    // Helper fallback
+    const triggerFallbackNotification = () => {
+      try {
+        new Notification(title, {
+          body: body || 'BaseRocky Web3 Notification',
+          icon: defaultIcon,
+          badge: defaultIcon,
+          silent: false
+        });
+        return true;
+      } catch (e) {
+        console.warn('[BaseRocky Notification] Fallback notification failed:', e);
+        return false;
+      }
+    };
+
     // Utamakan Service Worker showNotification untuk kompatibilitas Android & latar belakang
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.ready
+      Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 600))
+      ])
         .then((registration) => {
-          registration.showNotification(title, {
-            body: body || 'BaseRocky Web3 Notification',
-            icon: defaultIcon,
-            badge: defaultIcon,
-            silent: true,
-            tag: 'baserocky-' + Date.now(),
-            data: { url: window.location.origin },
-            actions: [
-              { action: 'open_radar', title: '🔍 Buka Radar' },
-              { action: 'snipe', title: '⚡ Snipe $10' }
-            ]
-          } as any);
-        })
-        .catch(() => {
-          try {
-            new Notification(title, {
+          if (registration && typeof registration.showNotification === 'function') {
+            registration.showNotification(title, {
               body: body || 'BaseRocky Web3 Notification',
               icon: defaultIcon,
               badge: defaultIcon,
-              silent: true
-            });
-          } catch (e) {
-            console.warn('Fallback notification failed:', e);
+              silent: false,
+              vibrate: [200, 100, 200],
+              tag: 'baserocky-' + Date.now(),
+              renotify: true,
+              data: { url: window.location.origin },
+              actions: [
+                { action: 'open_radar', title: '🔍 Buka Radar' },
+                { action: 'snipe', title: '⚡ Snipe $10' }
+              ]
+            } as any);
+          } else {
+            triggerFallbackNotification();
           }
+        })
+        .catch(() => {
+          triggerFallbackNotification();
         });
+
       return true;
     }
 
-    try {
-      new Notification(title, {
-        body: body || 'BaseRocky Web3 Notification',
-        icon: defaultIcon,
-        badge: defaultIcon,
-        silent: true
-      });
-      return true;
-    } catch (e) {
-      console.warn('Notification display failed:', e);
-      return false;
-    }
+    return triggerFallbackNotification();
   },
 
   /**

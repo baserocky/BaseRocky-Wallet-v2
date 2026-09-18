@@ -188,8 +188,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [newMerchantBadge, setNewMerchantBadge] = useState<P2PVerificationBadge>('gold');
   const [isPurgingSimulation, setIsPurgingSimulation] = useState<boolean>(false);
   const [activeMarketOffers, setActiveMarketOffers] = useState<P2POffer[]>([]);
+  const lastUserToggleTimeRef = useRef<number>(0);
 
   useEffect(() => {
+    // Prevent external sync/polling from reverting recently toggled switches
+    if (Date.now() - lastUserToggleTimeRef.current < 10000) return;
     if (settings.systemFeatures && !isSavingFeatures) {
       setFeatureFlags(prev => ({
         ...prev,
@@ -229,6 +232,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   // Instant auto-save & auto-broadcast whenever a feature flag is toggled
   const toggleFeatureFlag = async (key: keyof SystemFeatureFlags) => {
     NativeBridge.hapticFeedback('selection');
+    lastUserToggleTimeRef.current = Date.now();
     const updated: SystemFeatureFlags = {
       ...featureFlags,
       [key]: !featureFlags[key]

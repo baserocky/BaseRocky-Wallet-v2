@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Zap,
   ShieldCheck,
@@ -36,7 +36,8 @@ import {
   EyeOff,
   Download,
   Droplets,
-  Clock
+  Clock,
+  ChevronDown
 } from 'lucide-react';
 import { MemecoinAlphaSignal, AutoSniperConfig } from '../types';
 import {
@@ -347,6 +348,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   });
   const [vaultActionMsg, setVaultActionMsg] = useState<string>('');
   const [pushStatusMsg, setPushStatusMsg] = useState<string>('');
+  const [visibleSignalsLimit, setVisibleSignalsLimit] = useState<number>(12);
 
   // Autonomous Bot Auto-Signing Sub-Vault Keypair State
   const [subVaultCreds, setSubVaultCreds] = useState<BotSubVaultCredentials>(() => getOrCreateBotSubVaultCredentials());
@@ -415,26 +417,33 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   };
 
   useEffect(() => {
-    // Sinkronisasi data live on-chain otomatis di background
-    refreshOnChainAlphaSignals().catch(() => {});
+    // Sinkronisasi data live on-chain otomatis di background secara non-blocking
+    const timer = setTimeout(() => {
+      refreshOnChainAlphaSignals().catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    refreshGasBalance();
-    fetchServerBotStatus().then(st => {
-      if (st) setServerBotStatus(st);
-    });
-    fetchServerBotVault().then(res => {
-      if (res && res.vault) {
-        setBotVault(prev => {
-          const merged = { ...prev, ...res.vault };
-          try {
-            localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
-      }
-    });
+    // Muat saldo gas sub-vault dan status bot server secara bertahap setelah modal terbuka mulus
+    const timer = setTimeout(() => {
+      refreshGasBalance();
+      fetchServerBotStatus().then(st => {
+        if (st) setServerBotStatus(st);
+      });
+      fetchServerBotVault().then(res => {
+        if (res && res.vault) {
+          setBotVault(prev => {
+            const merged = { ...prev, ...res.vault };
+            try {
+              localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
+      });
+    }, 600);
+    return () => clearTimeout(timer);
   }, []);
 
   const handleToggleAutonomous = async () => {
@@ -531,42 +540,44 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     ? `${activeAccount.address.slice(0, 6)}...${activeAccount.address.slice(-4)}`
     : '0x691B...c390';
 
-  const filteredSignals = signals
-    .filter(sig => {
-      // 1. Network Filter
-      if (networkFilter !== 'all') {
-        if (networkFilter === 'robinhood-chain') {
-          if (!isRobinhoodSignal(sig)) return false;
-        } else if (networkFilter === 'arbitrum') {
-          const net = (sig.networkId || '').toLowerCase();
-          if ((net !== 'arbitrum' && net !== 'arbitrum-one') || isRobinhoodSignal(sig)) return false;
-        } else if (sig.networkId !== networkFilter) {
-          return false;
+  const filteredSignals = useMemo(() => {
+    return signals
+      .filter(sig => {
+        // 1. Network Filter
+        if (networkFilter !== 'all') {
+          if (networkFilter === 'robinhood-chain') {
+            if (!isRobinhoodSignal(sig)) return false;
+          } else if (networkFilter === 'arbitrum') {
+            const net = (sig.networkId || '').toLowerCase();
+            if ((net !== 'arbitrum' && net !== 'arbitrum-one') || isRobinhoodSignal(sig)) return false;
+          } else if (sig.networkId !== networkFilter) {
+            return false;
+          }
         }
-      }
 
-      // 2. AI Strategy / Category Filter
-      if (categoryFilter === 'new_liquidity') {
-        return Boolean(sig.isNewlyAddedLiquidity || (sig.marketCapUsd && sig.marketCapUsd < 150000));
-      }
-      if (categoryFilter === 'low_mc') {
-        return Boolean((sig.marketCapUsd && sig.marketCapUsd < 100000) || sig.isNewlyAddedLiquidity);
-      }
-      if (categoryFilter === 'moonshot_100x') {
-        return sig.targetMultiplier >= 75;
-      }
-      if (categoryFilter === 'audit_safe') {
-        return sig.safetyScore >= 96;
-      }
+        // 2. AI Strategy / Category Filter
+        if (categoryFilter === 'new_liquidity') {
+          return Boolean(sig.isNewlyAddedLiquidity || (sig.marketCapUsd && sig.marketCapUsd < 150000));
+        }
+        if (categoryFilter === 'low_mc') {
+          return Boolean((sig.marketCapUsd && sig.marketCapUsd < 100000) || sig.isNewlyAddedLiquidity);
+        }
+        if (categoryFilter === 'moonshot_100x') {
+          return sig.targetMultiplier >= 75;
+        }
+        if (categoryFilter === 'audit_safe') {
+          return sig.safetyScore >= 96;
+        }
 
-      return true;
-    })
-    .sort((a, b) => {
-      // Prioritize newly added liquidity tokens
-      if (a.isNewlyAddedLiquidity && !b.isNewlyAddedLiquidity) return -1;
-      if (!a.isNewlyAddedLiquidity && b.isNewlyAddedLiquidity) return 1;
-      return b.detectedAt - a.detectedAt;
-    });
+        return true;
+      })
+      .sort((a, b) => {
+        // Prioritize newly added liquidity tokens
+        if (a.isNewlyAddedLiquidity && !b.isNewlyAddedLiquidity) return -1;
+        if (!a.isNewlyAddedLiquidity && b.isNewlyAddedLiquidity) return 1;
+        return b.detectedAt - a.detectedAt;
+      });
+  }, [signals, networkFilter, categoryFilter]);
 
   const handleSnipe = (signal: MemecoinAlphaSignal) => {
     const capital = selectedCapital[signal.id] || 10;
@@ -1562,7 +1573,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             </p>
           </div>
         ) : (
-          filteredSignals.map(sig => {
+          filteredSignals.slice(0, visibleSignalsLimit).map(sig => {
             const isSniped = sig.status === 'SNIPED' || snipedSignalIds[sig.id];
             const currentCap = selectedCapital[sig.id] || 10;
             const targetMultiplier = (currentTpPercent / 100) + 1;
@@ -1882,6 +1893,18 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
               </div>
             );
           })
+        )}
+        {filteredSignals.length > visibleSignalsLimit && (
+          <div className="pt-2 text-center">
+            <button
+              type="button"
+              onClick={() => setVisibleSignalsLimit(prev => prev + 12)}
+              className="px-5 py-2.5 rounded-xl bg-[#121927] hover:bg-[#1a2337] border border-[#24334b] text-xs font-bold text-cyan-300 hover:text-white transition-all shadow-md active:scale-95 cursor-pointer inline-flex items-center gap-2"
+            >
+              <span>{isId ? `Tampilkan 12 Sinyal Lainnya (${filteredSignals.length - visibleSignalsLimit} tersisa)` : `Load 12 More Signals (${filteredSignals.length - visibleSignalsLimit} remaining)`}</span>
+              <ChevronDown className="w-4 h-4 text-cyan-400" />
+            </button>
+          </div>
         )}
       </div>
     </div>

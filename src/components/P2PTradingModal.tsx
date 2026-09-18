@@ -6,6 +6,7 @@ import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId, System
 import { CryptoIcon } from './CryptoIcon';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { compressImageFile } from '../services/imageCompressor';
+import { NotificationService } from '../services/notificationService';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -34,7 +35,12 @@ import {
   AlertTriangle,
   ArrowLeft,
   ShieldAlert,
-  Shield
+  Shield,
+  Bell,
+  Trash2,
+  Edit2,
+  User,
+  Wallet
 } from 'lucide-react';
 
 interface P2PTradingModalProps {
@@ -197,6 +203,39 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const [showCancelModal, setShowCancelModal] = useState<boolean>(false);
   const [cancelReasonInput, setCancelReasonInput] = useState<string>('');
 
+  // Push Notification Permission State for Mobile Alert
+  const [notifPermState, setNotifPermState] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() => {
+    return NativeBridge.getNotificationPermission();
+  });
+
+  // Custom Merchant Name (Ubah Nama Merchant)
+  const [merchantNameInput, setMerchantNameInput] = useState<string>(() => {
+    try {
+      return localStorage.getItem('baserocky_p2p_custom_merchant_name') || activeAccount?.name || 'Merchant Mandiri';
+    } catch {
+      return activeAccount?.name || 'Merchant Mandiri';
+    }
+  });
+
+  // Bank & E-Wallet Builder State for P2P Ad
+  const [pmMethodType, setPmMethodType] = useState<'bank_transfer' | 'e_wallet' | 'qris'>('bank_transfer');
+  const [pmProviderName, setPmProviderName] = useState<string>('BCA');
+  const [pmCustomProvider, setPmCustomProvider] = useState<string>('');
+  const [pmAccountNumber, setPmAccountNumber] = useState<string>('');
+  const [pmAccountHolder, setPmAccountHolder] = useState<string>(activeAccount?.name || 'Trader BaseRocky');
+
+  // Helper to get initial payment methods from localStorage
+  const getInitialPaymentMethods = (): P2PPaymentMethod[] => {
+    try {
+      const saved = localStorage.getItem('baserocky_p2p_saved_payment_methods');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [];
+  };
+
   // Create Ad Form State
   const [adForm, setAdForm] = useState({
     type: 'sell' as 'buy' | 'sell', // Maker perspective
@@ -207,16 +246,61 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     maxLimitFiat: '10000000',
     paymentTimeLimitMinutes: 15,
     terms: 'Transaksi aman & cepat. Harap transfer dengan rekening atas nama sendiri.',
-    paymentMethods: [
-      {
-        id: 'pm-1',
-        type: 'bank_transfer' as const,
-        name: 'Bank Central Asia (BCA)',
-        accountNumber: '8291029384',
-        accountHolder: activeAccount?.name || 'Trader BaseRocky'
-      }
-    ]
+    paymentMethods: getInitialPaymentMethods() as P2PPaymentMethod[]
   });
+
+  // Helper to add a new Bank / E-Wallet / QRIS to adForm
+  const handleAddPaymentMethod = () => {
+    const finalName = pmProviderName === 'LAINNYA' 
+      ? (pmCustomProvider.trim() || 'Bank Lainnya') 
+      : pmProviderName;
+    const accNum = pmAccountNumber.trim();
+    const accHolder = pmAccountHolder.trim();
+
+    if (!accNum) {
+      showToast({ type: 'error', title: 'Nomor Rekening Kosong', message: 'Masukkan nomor rekening atau nomor HP e-wallet Anda.' });
+      return;
+    }
+    if (!accHolder) {
+      showToast({ type: 'error', title: 'Atas Nama Kosong', message: 'Masukkan nama pemilik rekening / akun e-wallet.' });
+      return;
+    }
+
+    const newMethod: P2PPaymentMethod = {
+      id: 'pm-' + Date.now(),
+      type: pmMethodType,
+      name: finalName,
+      accountNumber: accNum,
+      accountHolder: accHolder
+    };
+
+    const updated = [...adForm.paymentMethods, newMethod];
+    setAdForm(prev => ({
+      ...prev,
+      paymentMethods: updated
+    }));
+
+    try {
+      localStorage.setItem('baserocky_p2p_saved_payment_methods', JSON.stringify(updated));
+    } catch {}
+
+    setPmAccountNumber('');
+    if (pmProviderName === 'LAINNYA') setPmCustomProvider('');
+    NativeBridge.hapticFeedback('success');
+    showToast({ type: 'success', title: 'Metode Ditambahkan', message: `${finalName} (${accNum}) ditambahkan ke iklan Anda.` });
+  };
+
+  const handleRemovePaymentMethod = (id: string) => {
+    const updated = adForm.paymentMethods.filter(m => m.id !== id);
+    setAdForm(prev => ({
+      ...prev,
+      paymentMethods: updated
+    }));
+    try {
+      localStorage.setItem('baserocky_p2p_saved_payment_methods', JSON.stringify(updated));
+    } catch {}
+    NativeBridge.hapticFeedback('light');
+  };
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -357,6 +441,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       setSelectedOrder(order);
       refreshOrders();
 
+      // Send Native & System notification for mobile alert
+      NotificationService.addNotification({
+        type: 'tx_incoming',
+        category: 'tx',
+        title: `Pesanan P2P #${order.orderNumber}`,
+        body: `Order ${order.cryptoAmount} ${order.cryptoSymbol} (Rp ${order.fiatAmount.toLocaleString('id-ID')}) telah dibuat. Dana escrow aman.`
+      }, settings?.notifications);
+
       showToast({
         type: 'success',
         title: 'Pesanan P2P Dibuat!',
@@ -379,6 +471,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       const updated = p2pService.markOrderAsPaid(selectedOrder.id, proofBase64, note);
       setSelectedOrder(updated);
       refreshOrders();
+
+      // Send push notification to mobile
+      NotificationService.addNotification({
+        type: 'qris_deposit',
+        category: 'qris',
+        title: `Pembayaran Terkirim #${updated.orderNumber}`,
+        body: `Pembeli telah mentransfer Rp ${updated.fiatAmount.toLocaleString('id-ID')}. Penjual segera konfirmasi & lepas escrow.`
+      }, settings?.notifications);
+
       showToast({
         type: 'success',
         title: 'Pembayaran Dikonfirmasi',
@@ -425,6 +526,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       setSelectedOrder(updated);
       refreshOrders();
       confetti({ particleCount: 75, spread: 70, origin: { y: 0.5 } });
+
+      // Send success push notification
+      NotificationService.addNotification({
+        type: 'reward',
+        category: 'reward',
+        title: `Escrow Dilepaskan #${updated.orderNumber}`,
+        body: `Transaksi sukses! ${updated.cryptoAmount} ${updated.cryptoSymbol} telah dikreditkan ke dompet pembeli.`
+      }, settings?.notifications);
+
       showToast({
         type: 'success',
         title: 'Kripto Berhasil Dilepaskan!',
@@ -503,6 +613,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       chatInputText.trim()
     );
 
+    // Alert notification for chat message
+    NotificationService.addNotification({
+      type: 'system',
+      category: 'tx',
+      title: `Pesan P2P Baru: #${selectedOrder.orderNumber}`,
+      body: `${activeAccount?.name || 'Mitra'}: ${chatInputText.trim()}`
+    }, settings?.notifications);
+
     setChatInputText('');
     const updated = p2pService.getOrderById(selectedOrder.id);
     if (updated) setSelectedOrder(updated);
@@ -535,7 +653,37 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       const authorAddress = userAddress || activeAddress || activeAccount?.address || '0xMyAddress';
       const creatorBadge = getMerchantBadge(authorAddress);
       const verifiedMerchantRecord = verifiedMerchantsList.find(m => m.walletAddress.toLowerCase().trim() === authorAddress.toLowerCase().trim());
-      const creatorName = verifiedMerchantRecord?.name || activeAccount?.name || 'Merchant Mandiri';
+      
+      // Ubah nama merchant sesuai input user
+      const creatorName = merchantNameInput.trim() || verifiedMerchantRecord?.name || activeAccount?.name || 'Merchant Mandiri';
+      try {
+        localStorage.setItem('baserocky_p2p_custom_merchant_name', creatorName);
+      } catch {}
+
+      // Validasi & gabungkan metode pembayaran (Bank / E-Wallet)
+      let finalPaymentMethods = [...adForm.paymentMethods];
+      if (pmAccountNumber.trim()) {
+        const finalName = pmProviderName === 'LAINNYA' ? (pmCustomProvider.trim() || 'Bank Lainnya') : pmProviderName;
+        const exists = finalPaymentMethods.some(m => m.accountNumber === pmAccountNumber.trim());
+        if (!exists) {
+          finalPaymentMethods.push({
+            id: 'pm-' + Date.now(),
+            type: pmMethodType,
+            name: finalName,
+            accountNumber: pmAccountNumber.trim(),
+            accountHolder: pmAccountHolder.trim() || activeAccount?.name || 'Trader BaseRocky'
+          });
+        }
+      }
+
+      if (finalPaymentMethods.length === 0) {
+        throw new Error('Harap tambahkan minimal 1 metode pembayaran (Bank atau E-Wallet)');
+      }
+
+      // Simpan metode pembayaran ke cache untuk iklan berikutnya
+      try {
+        localStorage.setItem('baserocky_p2p_saved_payment_methods', JSON.stringify(finalPaymentMethods));
+      } catch {}
 
       p2pService.createOffer({
         creatorAddress: authorAddress,
@@ -551,19 +699,26 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         availableAmount: amount,
         minLimitFiat: min,
         maxLimitFiat: max,
-        paymentMethods: adForm.paymentMethods,
+        paymentMethods: finalPaymentMethods,
         terms: adForm.terms,
         paymentTimeLimitMinutes: adForm.paymentTimeLimitMinutes,
         isMerchant: creatorBadge !== 'none',
         verificationBadge: creatorBadge
       });
 
+      NotificationService.addNotification({
+        type: 'tx_outgoing',
+        category: 'tx',
+        title: `Iklan P2P ${adForm.cryptoAsset} Terbit`,
+        body: `Iklan penawaran ${adForm.type === 'buy' ? 'Beli' : 'Jual'} ${adForm.availableAmount} ${adForm.cryptoAsset} oleh merchant ${creatorName} telah aktif di pasar.`
+      }, settings?.notifications);
+
       NativeBridge.hapticFeedback('success');
       confetti({ particleCount: 50, spread: 60 });
       showToast({
         type: 'success',
         title: 'Iklan P2P Berhasil Dibuat!',
-        message: `Iklan penawaran ${adForm.cryptoAsset} Anda kini aktif di pasar P2P.`
+        message: `Iklan penawaran ${adForm.cryptoAsset} dari merchant "${creatorName}" kini aktif di pasar P2P.`
       });
 
       setActiveMainTab('market');
@@ -691,6 +846,43 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Push Notification Banner for Mobile Alert */}
+        {notifPermState !== 'granted' && (
+          <div className="mx-4 mt-3 p-3 bg-gradient-to-r from-purple-950/70 via-indigo-950/60 to-[#0e1624] border border-purple-500/40 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs shadow-lg">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-300 shrink-0">
+                <Bell className="w-4 h-4 animate-bounce" />
+              </div>
+              <div>
+                <div className="font-bold text-white text-xs flex items-center gap-1.5">
+                  <span>Aktifkan Notifikasi HP untuk Transaksi P2P</span>
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">Penting</span>
+                </div>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Dapatkan notifikasi langsung di status bar / lockscreen HP saat ada pesanan masuk, pembeli transfer, atau chat P2P.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const perm = await NativeBridge.requestNotificationPermission();
+                setNotifPermState(perm);
+                if (perm === 'granted') {
+                  NativeBridge.playNotificationSound('success');
+                  NativeBridge.sendSystemNotification('🎉 Notifikasi HP Berhasil Aktif!', 'Pemberitahuan P2P dan transaksi BaseRocky kini akan muncul di HP Anda.');
+                  showToast({ type: 'success', title: 'Notifikasi HP Aktif', message: 'Izin notifikasi perangkat berhasil diberikan.' });
+                } else {
+                  showToast({ type: 'warning', title: 'Izin Belum Diberikan', message: 'Silakan izinkan notifikasi pada pop-up browser atau setelan HP Anda.' });
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs shrink-0 transition-all cursor-pointer shadow-md shadow-purple-600/30 active:scale-95"
+            >
+              Aktifkan Sekarang
+            </button>
+          </div>
+        )}
 
         {/* TAB 1: P2P MARKETPLACE */}
         {activeMainTab === 'market' && (
@@ -1090,6 +1282,27 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 </div>
               </div>
 
+              {/* Merchant Name Input (Ubah Nama Merchant) */}
+              <div className="pt-1">
+                <label className="text-[11px] font-bold text-slate-300 block mb-1 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Nama Toko / Merchant Anda (Bisa Diubah)</span>
+                  </span>
+                  <span className="text-[10px] text-cyan-400 font-normal">Tampil di Papan Iklan P2P</span>
+                </label>
+                <input
+                  type="text"
+                  value={merchantNameInput}
+                  onChange={(e) => setMerchantNameInput(e.target.value)}
+                  className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#00f0ff]"
+                  placeholder="Contoh: Sentosa Crypto Fast / Raja USDT"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Ubah nama toko/merchant Anda agar pembeli mengenali kredibilitas transaksi Anda.
+                </p>
+              </div>
+
               {/* Amount & Limits */}
               <div className="grid grid-cols-3 gap-2.5 pt-1">
                 <div>
@@ -1121,6 +1334,194 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs font-bold text-white outline-none"
                     placeholder="10000000"
                   />
+                </div>
+              </div>
+
+              {/* Bank & E-Wallet Builder Section */}
+              <div className="p-3.5 bg-[#0f1520] border border-[#1e293b] rounded-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Masukkan Rekening Bank / E-Wallet Anda</span>
+                  </label>
+                  <span className="text-[10px] text-cyan-400 font-bold">
+                    {adForm.paymentMethods.length} Metode Aktif
+                  </span>
+                </div>
+
+                {/* Category Selection Tabs */}
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#161f2e] rounded-xl border border-[#223047]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPmMethodType('bank_transfer');
+                      setPmProviderName('BCA');
+                    }}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                      pmMethodType === 'bank_transfer'
+                        ? 'bg-amber-500 text-black shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Building className="w-3 h-3" />
+                    <span>Transfer Bank</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPmMethodType('e_wallet');
+                      setPmProviderName('DANA');
+                    }}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                      pmMethodType === 'e_wallet'
+                        ? 'bg-cyan-500 text-black shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Smartphone className="w-3 h-3" />
+                    <span>E-Wallet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPmMethodType('qris');
+                      setPmProviderName('QRIS All Payment');
+                    }}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                      pmMethodType === 'qris'
+                        ? 'bg-emerald-500 text-black shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <QrCode className="w-3 h-3" />
+                    <span>QRIS</span>
+                  </button>
+                </div>
+
+                {/* Provider selection & details */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-400 block mb-1">Pilih Bank / Dompet Digital:</label>
+                    <select
+                      value={pmProviderName}
+                      onChange={(e) => setPmProviderName(e.target.value)}
+                      className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs font-bold text-white outline-none focus:border-[#00f0ff]"
+                    >
+                      {pmMethodType === 'bank_transfer' ? (
+                        <>
+                          <option value="BCA">Bank Central Asia (BCA)</option>
+                          <option value="Mandiri">Bank Mandiri</option>
+                          <option value="BRI">Bank Rakyat Indonesia (BRI)</option>
+                          <option value="BNI">Bank Negara Indonesia (BNI)</option>
+                          <option value="BSI">Bank Syariah Indonesia (BSI)</option>
+                          <option value="CIMB Niaga">CIMB Niaga</option>
+                          <option value="Permata">Bank Permata</option>
+                          <option value="Jago">Bank Jago</option>
+                          <option value="Seabank">SeaBank</option>
+                          <option value="LAINNYA">Bank Lainnya...</option>
+                        </>
+                      ) : pmMethodType === 'e_wallet' ? (
+                        <>
+                          <option value="DANA">DANA</option>
+                          <option value="GoPay">GoPay</option>
+                          <option value="OVO">OVO</option>
+                          <option value="ShopeePay">ShopeePay</option>
+                          <option value="LinkAja">LinkAja</option>
+                          <option value="LAINNYA">E-Wallet Lainnya...</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="QRIS All Payment">QRIS All Payment (Semua Bank & E-Wallet)</option>
+                          <option value="QRIS Dinamis">QRIS Dinamis Merchant</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  {pmProviderName === 'LAINNYA' && (
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">Tulis Nama Bank/Wallet:</label>
+                      <input
+                        type="text"
+                        value={pmCustomProvider}
+                        onChange={(e) => setPmCustomProvider(e.target.value)}
+                        placeholder="Misal: Bank Danamon / Bank Neo"
+                        className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                      {pmMethodType === 'e_wallet' ? 'Nomor HP E-Wallet:' : 'Nomor Rekening:'}
+                    </label>
+                    <input
+                      type="text"
+                      value={pmAccountNumber}
+                      onChange={(e) => setPmAccountNumber(e.target.value)}
+                      placeholder={pmMethodType === 'e_wallet' ? '081234567890' : '8291029384'}
+                      className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs font-mono text-white outline-none focus:border-[#00f0ff]"
+                    />
+                  </div>
+
+                  <div className={pmProviderName === 'LAINNYA' ? 'sm:col-span-2' : ''}>
+                    <label className="text-[10px] font-bold text-slate-400 block mb-1">Atas Nama Pemilik Rekening:</label>
+                    <input
+                      type="text"
+                      value={pmAccountHolder}
+                      onChange={(e) => setPmAccountHolder(e.target.value)}
+                      placeholder="Nama Lengkap sesuai KTP / Buku Tabungan"
+                      className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddPaymentMethod}
+                  className="w-full py-2 bg-gradient-to-r from-amber-500/20 to-cyan-500/20 hover:from-amber-500/30 hover:to-cyan-500/30 border border-amber-500/40 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5 text-amber-400" />
+                  <span>+ Tambahkan Rekening ke Iklan Ini</span>
+                </button>
+
+                {/* Added Payment Methods List */}
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[10px] font-bold text-slate-400 block">Daftar Rekening yang Disematkan pada Iklan Ini:</span>
+                  {adForm.paymentMethods.length === 0 ? (
+                    <div className="p-2.5 rounded-xl bg-[#141b26] border border-dashed border-rose-500/40 text-rose-300 text-xs text-center">
+                      ⚠️ Belum ada metode pembayaran. Silakan masukkan nomor rekening/HP di atas dan klik "+ Tambahkan Rekening".
+                    </div>
+                  ) : (
+                    adForm.paymentMethods.map((pm) => (
+                      <div key={pm.id} className="p-2.5 rounded-xl bg-[#141c28] border border-[#212d3e] flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2.5">
+                          {pm.type === 'bank_transfer' ? (
+                            <Building className="w-4 h-4 text-amber-400 shrink-0" />
+                          ) : pm.type === 'e_wallet' ? (
+                            <Smartphone className="w-4 h-4 text-cyan-400 shrink-0" />
+                          ) : (
+                            <QrCode className="w-4 h-4 text-emerald-400 shrink-0" />
+                          )}
+                          <div>
+                            <div className="font-bold text-white flex items-center gap-1.5">
+                              <span>{pm.name}</span>
+                              <span className="font-mono text-cyan-300 font-bold">{pm.accountNumber}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-400">a.n. {pm.accountHolder}</div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePaymentMethod(pm.id)}
+                          className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-all cursor-pointer"
+                          title="Hapus Rekening"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -1263,6 +1664,27 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               <div className="text-[10px] text-slate-400 bg-[#0d121a] p-2.5 rounded-xl border border-[#1a2332]">
                 <span className="font-bold text-slate-300 block mb-0.5">Catatan Penjual:</span>
                 <p>{activeOfferForTrade.terms}</p>
+              </div>
+
+              {/* Buyer / Recipient Address Box */}
+              <div className="p-3 bg-[#0e141e] rounded-xl border border-[#1b2536] space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-slate-300 flex items-center gap-1.5">
+                    <Wallet className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Alamat Dompet Penerima ({activeOfferForTrade.cryptoSymbol}):</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(userAddress || '', 'Alamat Penerima')}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#192333] hover:bg-[#222f44] text-cyan-300 text-[10px] font-bold transition-all cursor-pointer"
+                  >
+                    {copiedField === 'Alamat Penerima' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedField === 'Alamat Penerima' ? 'Tersalin' : 'Salin Alamat'}</span>
+                  </button>
+                </div>
+                <div className="font-mono text-[11px] text-cyan-200 truncate bg-[#141c28] px-2.5 py-1.5 rounded-lg border border-[#212d3f]">
+                  {userAddress || 'Dompet belum terhubung'}
+                </div>
               </div>
 
               {/* Confirm button */}
@@ -1408,6 +1830,67 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         >
                           {copiedField === 'Nominal' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                         </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Buyer & Seller Address Details (Salin Alamat Penerima / Pembeli) */}
+                <div className="p-4 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-black text-slate-300 uppercase tracking-wide flex items-center gap-1.5">
+                      <Wallet className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Alamat Dompet Pembeli / Penerima Aset</span>
+                    </h4>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 font-mono font-bold">
+                      {selectedOrder.cryptoSymbol}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    {/* Buyer / Recipient Address */}
+                    <div className="p-2.5 bg-[#0c1017] rounded-xl border border-[#192231] space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+                          <span>Alamat Pembeli (Penerima):</span>
+                          {selectedOrder.buyerAddress.toLowerCase() === (userAddress || '').toLowerCase() && (
+                            <span className="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 text-[9px] font-bold">Dompet Anda</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedOrder.buyerAddress, 'Alamat Pembeli')}
+                          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#182333] hover:bg-[#223046] text-cyan-300 text-[10px] font-bold transition-all cursor-pointer"
+                        >
+                          {copiedField === 'Alamat Pembeli' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedField === 'Alamat Pembeli' ? 'Tersalin' : 'Salin Alamat Pembeli'}</span>
+                        </button>
+                      </div>
+                      <div className="font-mono text-xs text-cyan-300 break-all bg-[#131b26] p-2 rounded-lg border border-[#1d2737]">
+                        {selectedOrder.buyerAddress}
+                      </div>
+                    </div>
+
+                    {/* Seller Address */}
+                    <div className="p-2.5 bg-[#0c1017] rounded-xl border border-[#192231] space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
+                          <span>Alamat Penjual (Escrow Maker):</span>
+                          {selectedOrder.sellerAddress.toLowerCase() === (userAddress || '').toLowerCase() && (
+                            <span className="px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 text-[9px] font-bold">Dompet Anda</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(selectedOrder.sellerAddress, 'Alamat Penjual')}
+                          className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#182333] hover:bg-[#223046] text-slate-300 text-[10px] font-bold transition-all cursor-pointer"
+                        >
+                          {copiedField === 'Alamat Penjual' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedField === 'Alamat Penjual' ? 'Tersalin' : 'Salin Alamat Penjual'}</span>
+                        </button>
+                      </div>
+                      <div className="font-mono text-xs text-slate-400 break-all bg-[#131b26] p-2 rounded-lg border border-[#1d2737]">
+                        {selectedOrder.sellerAddress}
                       </div>
                     </div>
                   </div>

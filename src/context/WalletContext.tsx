@@ -1009,11 +1009,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
+        // Guard against stale incoming payload reverting fresh user actions
+        if (updateTs > 0 && updateTs < lastDeveloperControlTimestampRef.current) {
+          return;
+        }
         if (updateTs > 0 && updateTs > lastDeveloperControlTimestampRef.current) {
           lastDeveloperControlTimestampRef.current = updateTs;
         }
 
         if (latest.systemFeatures) {
+          // If the user modified settings locally within the last 15 seconds, ignore incoming stale feature snapshots
+          const isRecentlyModifiedLocally = (Date.now() - (lastDeveloperControlTimestampRef.current || 0)) < 15000;
+          if (isRecentlyModifiedLocally && (!updateTs || updateTs <= lastDeveloperControlTimestampRef.current)) {
+            return;
+          }
+
           setSettings(prev => {
             const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
             try {
@@ -1123,7 +1133,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const data = robustJsonParse(text);
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
-                if (lastDeveloperControlTimestampRef.current === 0 || serverTs === 0 || serverTs >= lastDeveloperControlTimestampRef.current) {
+                // Guard: Only accept if server has a valid timestamp and is not older than our last update
+                if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
                   if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
                   if (data.systemFeatures) {
                     setSettings(prev => {
@@ -1351,8 +1362,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const cfgData = robustJsonParse(rawText);
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances)) {
                   const serverTs = cfgData.updatedAt || 0;
-                  // Guard: only apply if server timestamp is not older than what we received from Firestore
-                  if (lastDeveloperControlTimestampRef.current === 0 || serverTs === 0 || serverTs >= lastDeveloperControlTimestampRef.current) {
+                  // Guard: only apply if server timestamp is valid and not older than what we received or updated
+                  if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
                     if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
                     if (cfgData.qrisConfig) {
                       setQrisConfig(prev => {
@@ -5406,6 +5417,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setStoredAppLanguage(newSettings.language);
     }
     if (newSettings.systemFeatures) {
+      lastDeveloperControlTimestampRef.current = Date.now();
       try {
         localStorage.setItem('baserocky_system_features_v1', JSON.stringify(newSettings.systemFeatures));
       } catch {}

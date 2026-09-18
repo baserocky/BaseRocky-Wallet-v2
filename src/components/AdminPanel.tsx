@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress } from '../services/crypto';
 import { CryptoIcon } from './CryptoIcon';
+import { P2PVerifiedBadge } from './P2PVerifiedBadge';
+import { p2pService } from '../services/p2pService';
 import { getCustomDApps, saveCustomDApps, getAllMergedDApps, BASE_DAPPS, deleteDApp, getDeletedDAppIds, restoreAllDefaultDApps } from '../services/dapps';
 import { contractMonitorService } from '../services/contractMonitor';
 import { fetchTokenMetadata } from '../services/tokens';
@@ -159,6 +161,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     p2pWhitelistedWallets: settings.systemFeatures?.p2pWhitelistedWallets || [
       '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
     ],
+    p2pVerifiedMerchants: settings.systemFeatures?.p2pVerifiedMerchants || [
+      {
+        walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+        name: 'BaseRocky Official Desk',
+        badge: 'gold',
+        ordersCompleted: 1250,
+        completionRate: 100.0,
+        isActive: true,
+        createdAt: Date.now()
+      }
+    ],
     maintenanceMode: settings.systemFeatures?.maintenanceMode ?? false,
     maintenanceNotice: settings.systemFeatures?.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
     announcementNotice: settings.systemFeatures?.announcementNotice || '',
@@ -168,8 +181,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [isSavingFeatures, setIsSavingFeatures] = useState<boolean>(false);
   const [featureSavedSuccess, setFeatureSavedSuccess] = useState<boolean>(false);
 
-  // P2P Whitelist input state
+  // P2P Whitelist & Merchant Management States
   const [newP2PWalletInput, setNewP2PWalletInput] = useState<string>('');
+  const [newMerchantAddress, setNewMerchantAddress] = useState<string>('');
+  const [newMerchantName, setNewMerchantName] = useState<string>('');
+  const [newMerchantBadge, setNewMerchantBadge] = useState<P2PVerificationBadge>('gold');
+  const [isPurgingSimulation, setIsPurgingSimulation] = useState<boolean>(false);
+  const [activeMarketOffers, setActiveMarketOffers] = useState<P2POffer[]>([]);
 
   useEffect(() => {
     if (settings.systemFeatures && !isSavingFeatures) {
@@ -321,6 +339,330 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       title: 'Dompet Dihapus',
       message: `${formatAddress(walletToRemove)} telah dihapus dari Whitelist P2P.`
     });
+  };
+
+  // Fetch active P2P market offers when p2p tab is open or offers updated
+  const refreshActiveP2POffers = () => {
+    try {
+      const liveOffers = p2pService.getOffers();
+      setActiveMarketOffers(liveOffers);
+    } catch (err) {
+      console.warn('[AdminPanel] Error loading active P2P offers:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'p2p_whitelist') {
+      refreshActiveP2POffers();
+    }
+    const handleOffersChanged = () => {
+      refreshActiveP2POffers();
+    };
+    window.addEventListener('p2p-offers-updated', handleOffersChanged);
+    return () => {
+      window.removeEventListener('p2p-offers-updated', handleOffersChanged);
+    };
+  }, [activeTab]);
+
+  // Add or update a verified merchant (Gold / Blue Badge)
+  const handleAddOrUpdateMerchant = async (addressToAdd?: string) => {
+    const rawAddr = (addressToAdd || newMerchantAddress).trim();
+    if (!rawAddr || !rawAddr.startsWith('0x') || rawAddr.length < 20) {
+      showToast({
+        type: 'error',
+        title: 'Alamat Tidak Valid',
+        message: 'Masukkan alamat dompet EVM valid (0x...).'
+      });
+      return;
+    }
+
+    const cleanAddr = rawAddr.trim();
+    const merchantName = (newMerchantName || '').trim() || `Merchant ${formatAddress(cleanAddr)}`;
+    const currentMerchants = featureFlags.p2pVerifiedMerchants || [];
+    const existingIdx = currentMerchants.findIndex(m => m.walletAddress.toLowerCase() === cleanAddr.toLowerCase());
+
+    let updatedMerchants: P2PVerifiedMerchant[];
+    if (existingIdx !== -1) {
+      updatedMerchants = [...currentMerchants];
+      updatedMerchants[existingIdx] = {
+        ...updatedMerchants[existingIdx],
+        name: merchantName,
+        badge: newMerchantBadge,
+        isActive: true
+      };
+    } else {
+      updatedMerchants = [
+        ...currentMerchants,
+        {
+          walletAddress: cleanAddr,
+          name: merchantName,
+          badge: newMerchantBadge,
+          ordersCompleted: 100,
+          completionRate: 100.0,
+          isActive: true,
+          createdAt: Date.now()
+        }
+      ];
+    }
+
+    // Also ensure this merchant is in the whitelist so they can immediately post offers
+    const currentWhitelist = featureFlags.p2pWhitelistedWallets || [];
+    const updatedWhitelist = currentWhitelist.some(w => w.toLowerCase() === cleanAddr.toLowerCase())
+      ? currentWhitelist
+      : [...currentWhitelist, cleanAddr];
+
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      p2pVerifiedMerchants: updatedMerchants,
+      p2pWhitelistedWallets: updatedWhitelist
+    };
+
+    setFeatureFlags(updated);
+    setNewMerchantAddress('');
+    setNewMerchantName('');
+    updateSettings({ systemFeatures: updated });
+
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+    } catch {}
+
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+    } catch {}
+
+    // Update any live offers created by this merchant
+    try {
+      const allOffers = p2pService.getOffers();
+      allOffers.forEach(off => {
+        if (off.creatorAddress.toLowerCase() === cleanAddr.toLowerCase()) {
+          p2pService.updateOffer(off.id, {
+            creatorName: merchantName,
+            verificationBadge: newMerchantBadge,
+            isMerchant: newMerchantBadge !== 'none'
+          });
+        }
+      });
+      refreshActiveP2POffers();
+    } catch {}
+
+    NativeBridge.hapticFeedback('success');
+    confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
+    showToast({
+      type: 'success',
+      title: 'Merchant Terverifikasi Disimpan!',
+      message: `${merchantName} (${newMerchantBadge === 'gold' ? 'Centang Emas' : 'Centang Biru'}) berhasil diperbarui & diizinkan pasang iklan.`
+    });
+  };
+
+  // Change badge directly for a merchant address
+  const handleSetMerchantBadge = async (walletAddress: string, badge: P2PVerificationBadge, currentName?: string) => {
+    NativeBridge.hapticFeedback('selection');
+    const cleanAddr = walletAddress.trim();
+    const currentMerchants = featureFlags.p2pVerifiedMerchants || [];
+    const existingIdx = currentMerchants.findIndex(m => m.walletAddress.toLowerCase() === cleanAddr.toLowerCase());
+
+    let updatedMerchants: P2PVerifiedMerchant[];
+    if (existingIdx !== -1) {
+      updatedMerchants = [...currentMerchants];
+      updatedMerchants[existingIdx] = {
+        ...updatedMerchants[existingIdx],
+        badge,
+        isActive: badge !== 'none' ? true : updatedMerchants[existingIdx].isActive
+      };
+    } else {
+      updatedMerchants = [
+        ...currentMerchants,
+        {
+          walletAddress: cleanAddr,
+          name: currentName || `Merchant ${formatAddress(cleanAddr)}`,
+          badge,
+          ordersCompleted: 50,
+          completionRate: 100.0,
+          isActive: true,
+          createdAt: Date.now()
+        }
+      ];
+    }
+
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      p2pVerifiedMerchants: updatedMerchants
+    };
+
+    setFeatureFlags(updated);
+    updateSettings({ systemFeatures: updated });
+
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+    } catch {}
+
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+    } catch {}
+
+    // Update active offers in memory & storage
+    try {
+      const allOffers = p2pService.getOffers();
+      allOffers.forEach(off => {
+        if (off.creatorAddress.toLowerCase() === cleanAddr.toLowerCase()) {
+          p2pService.updateOffer(off.id, {
+            verificationBadge: badge,
+            isMerchant: badge !== 'none'
+          });
+        }
+      });
+      refreshActiveP2POffers();
+    } catch {}
+
+    showToast({
+      type: 'success',
+      title: 'Badge Diperbarui',
+      message: `Status verifikasi ${formatAddress(cleanAddr)} diubah menjadi ${badge === 'gold' ? 'Centang Emas 🌟' : badge === 'blue' ? 'Centang Biru 🔹' : 'Non-Verifikasi'}.`
+    });
+  };
+
+  // Toggle active status for merchant
+  const handleToggleMerchantActive = async (walletAddress: string) => {
+    NativeBridge.hapticFeedback('selection');
+    const cleanAddr = walletAddress.trim();
+    const currentMerchants = featureFlags.p2pVerifiedMerchants || [];
+    const updatedMerchants = currentMerchants.map(m => {
+      if (m.walletAddress.toLowerCase() === cleanAddr.toLowerCase()) {
+        return { ...m, isActive: !m.isActive };
+      }
+      return m;
+    });
+
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      p2pVerifiedMerchants: updatedMerchants
+    };
+
+    setFeatureFlags(updated);
+    updateSettings({ systemFeatures: updated });
+
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+    } catch {}
+
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+    } catch {}
+  };
+
+  // Remove verified merchant record
+  const handleRemoveMerchant = async (walletAddress: string) => {
+    NativeBridge.hapticFeedback('light');
+    const cleanAddr = walletAddress.trim();
+    const currentMerchants = featureFlags.p2pVerifiedMerchants || [];
+    const updatedMerchants = currentMerchants.filter(m => m.walletAddress.toLowerCase() !== cleanAddr.toLowerCase());
+
+    const updated: SystemFeatureFlags = {
+      ...featureFlags,
+      p2pVerifiedMerchants: updatedMerchants
+    };
+
+    setFeatureFlags(updated);
+    updateSettings({ systemFeatures: updated });
+
+    try {
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+    } catch {}
+
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+    } catch {}
+
+    // Reset badge on any active offers by this creator
+    try {
+      const allOffers = p2pService.getOffers();
+      allOffers.forEach(off => {
+        if (off.creatorAddress.toLowerCase() === cleanAddr.toLowerCase()) {
+          p2pService.updateOffer(off.id, {
+            verificationBadge: 'none',
+            isMerchant: false
+          });
+        }
+      });
+      refreshActiveP2POffers();
+    } catch {}
+
+    showToast({
+      type: 'info',
+      title: 'Merchant Dihapus',
+      message: `Status verifikasi merchant ${formatAddress(cleanAddr)} telah dihapus.`
+    });
+  };
+
+  // Purge all simulated / dummy / mock merchants and offers
+  const handlePurgeSimulationMerchants = async () => {
+    if (isPurgingSimulation) return;
+    setIsPurgingSimulation(true);
+    NativeBridge.hapticFeedback('warning');
+
+    try {
+      // 1. Purge client side
+      p2pService.purgeSimulationOffers();
+
+      // 2. Purge server side
+      try {
+        await fetch('/api/p2p/offers/purge-simulation', { method: 'POST' });
+      } catch (e) {
+        console.warn('Server purge call failed, client purged:', e);
+      }
+
+      // 3. Remove simulated merchant entries from verified list if any
+      const currentMerchants = featureFlags.p2pVerifiedMerchants || [];
+      const cleanMerchants = currentMerchants.filter(m => {
+        const name = (m.name || '').toLowerCase();
+        const addr = (m.walletAddress || '').toLowerCase();
+        return !(
+          name.includes('rockyexpress') ||
+          name.includes('garudacrypto') ||
+          name.includes('sultan') ||
+          name.includes('cashoutindo') ||
+          name.includes('simulasi') ||
+          name.includes('dummy')
+        );
+      });
+
+      const updated: SystemFeatureFlags = {
+        ...featureFlags,
+        p2pVerifiedMerchants: cleanMerchants
+      };
+      setFeatureFlags(updated);
+      updateSettings({ systemFeatures: updated });
+
+      try {
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+      } catch {}
+
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
+      } catch {}
+
+      refreshActiveP2POffers();
+
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Merchant Simulasi Dibersihkan!',
+        message: 'Semua iklan dan merchant simulasi telah dihapus permanen. Pasar kini hanya menampilkan merchant dan iklan riil.'
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Membersihkan',
+        message: err?.message || 'Terjadi kesalahan saat membersihkan merchant simulasi.'
+      });
+    } finally {
+      setIsPurgingSimulation(false);
+    }
   };
 
   // --- Custom Token & Price Management State ---
@@ -2231,7 +2573,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                        <span>P2P Whitelist & Verifikasi Merchant</span>
+                        <span>P2P Whitelist & Kontrol Verifikasi Merchant</span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                           featureFlags.p2pWhitelistOnly
                             ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
@@ -2241,12 +2583,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         </span>
                       </h3>
                       <p className="text-[11px] text-slate-300">
-                        Atur alamat wallet yang diizinkan untuk membuat & mempublikasikan penawaran iklan (*Maker*) di Pasar P2P IDR.
+                        Kelola merchant terverifikasi (Centang Emas & Biru), pantau merchant aktif di pasar, dan atur whitelist iklan P2P IDR.
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handlePurgeSimulationMerchants}
+                      disabled={isPurgingSimulation}
+                      className="px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                      title="Hapus permanen semua merchant dummy & penawaran bot simulasi agar pengguna tidak terjebak"
+                    >
+                      <Trash2 className={`w-3.5 h-3.5 ${isPurgingSimulation ? 'animate-spin text-rose-400' : ''}`} />
+                      <span>{isPurgingSimulation ? 'Membersihkan...' : 'Hapus Merchant Simulasi'}</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => toggleFeatureFlag('p2pWhitelistOnly')}
@@ -2257,7 +2610,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       }`}
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      <span>{featureFlags.p2pWhitelistOnly ? 'Whitelist Wajib Aktif' : 'Whitelist Nonaktif (Bebas)'}</span>
+                      <span>{featureFlags.p2pWhitelistOnly ? 'Whitelist Wajib' : 'Publik Bebas'}</span>
                     </button>
                   </div>
                 </div>
@@ -2265,19 +2618,378 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 <div className="p-3 bg-cyan-950/40 border border-cyan-500/20 rounded-2xl text-xs text-cyan-200/90 leading-relaxed flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold text-white block mb-0.5">Keamanan Ekosistem P2P:</span>
-                    Saat mode Whitelist aktif, pengguna yang belum terdaftar tidak bisa memasang iklan penawaran (*Maker*). Pengguna umum tetap bebas membeli (*Buy*) dan menjual (*Sell*) ke penawaran Merchant terdaftar secara aman.
+                    <span className="font-bold text-white block mb-0.5">Sistem Verifikasi Merchant & Keamanan:</span>
+                    Merchant terverifikasi mendapatkan tanda verifikasi resmi di samping nama mereka. <strong className="text-amber-300">Centang Emas 🌟</strong> untuk Mitra Resmi / Official Desk dan <strong className="text-[#00f0ff]">Centang Biru 🔹</strong> untuk Verified Merchant teruji. Merchant yang didaftarkan otomatis mendapat izin publikasi iklan.
                   </div>
                 </div>
               </div>
 
-              {/* Add Wallet Section */}
+              {/* SECTION 1: MANAJEMEN MERCHANT TERVERIFIKASI (CENTANG EMAS & BIRU) */}
               <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#1b2332] pb-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                      Daftar & Atur Merchant Terverifikasi ({(featureFlags.p2pVerifiedMerchants || []).length})
+                    </h4>
+                  </div>
+                  {activeAccount?.address && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewMerchantAddress(activeAccount.address);
+                        if (!newMerchantName) setNewMerchantName(activeAccount.name || 'Merchant Mandiri');
+                      }}
+                      className="text-xs font-bold text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>+ Isi Dompet Saya ({formatAddress(activeAccount.address)})</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Form Add / Update Verified Merchant */}
+                <div className="p-4 bg-[#16202c] border border-[#223042] rounded-2xl space-y-3">
+                  <div className="text-xs font-bold text-white flex items-center gap-2">
+                    <Plus className="w-4 h-4 text-emerald-400" />
+                    <span>Daftarkan Merchant Baru / Ubah Status Verifikasi</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                        Alamat Dompet EVM (0x...)
+                      </label>
+                      <input
+                        type="text"
+                        value={newMerchantAddress}
+                        onChange={(e) => setNewMerchantAddress(e.target.value)}
+                        placeholder="0x..."
+                        className="w-full bg-[#101721] border border-[#222e40] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400 font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                        Nama Toko / Merchant P2P
+                      </label>
+                      <input
+                        type="text"
+                        value={newMerchantName}
+                        onChange={(e) => setNewMerchantName(e.target.value)}
+                        placeholder="Contoh: BaseRocky Official Desk / Toko Kripto Aman"
+                        className="w-full bg-[#101721] border border-[#222e40] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold text-slate-400">Pilih Tanda Verifikasi:</span>
+                      <button
+                        type="button"
+                        onClick={() => setNewMerchantBadge('gold')}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                          newMerchantBadge === 'gold'
+                            ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20'
+                            : 'bg-[#101721] text-slate-400 border border-[#222e40] hover:text-white'
+                        }`}
+                      >
+                        <span>🌟 Centang Emas (Official Desk)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setNewMerchantBadge('blue')}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                          newMerchantBadge === 'blue'
+                            ? 'bg-[#00f0ff] text-black shadow-md shadow-cyan-500/20'
+                            : 'bg-[#101721] text-slate-400 border border-[#222e40] hover:text-white'
+                        }`}
+                      >
+                        <span>🔹 Centang Biru (Verified Merchant)</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleAddOrUpdateMerchant()}
+                      className="px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-extrabold text-xs rounded-xl transition-all shadow-md shadow-emerald-500/20 flex items-center justify-center gap-1.5 shrink-0 active:scale-95 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
+                      <span>Simpan & Verifikasi Merchant</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Verified Merchants List */}
+                <div className="space-y-2">
+                  {(featureFlags.p2pVerifiedMerchants || []).length === 0 ? (
+                    <div className="p-6 text-center bg-[#17202d] rounded-2xl border border-dashed border-[#26354a] space-y-1">
+                      <p className="text-xs text-slate-400">Belum ada merchant terverifikasi yang didaftarkan.</p>
+                      <p className="text-[11px] text-slate-500">Gunakan formulir di atas untuk mendaftarkan merchant pertama Anda.</p>
+                    </div>
+                  ) : (
+                    (featureFlags.p2pVerifiedMerchants || []).map((merchant, idx) => {
+                      const isCurrentActive = activeAccount?.address && merchant.walletAddress.toLowerCase() === activeAccount.address.toLowerCase();
+                      return (
+                        <div
+                          key={merchant.walletAddress + idx}
+                          className="p-3.5 bg-[#17202d] border border-[#222e40] hover:border-cyan-500/30 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 border border-white/10 flex items-center justify-center font-bold text-xs text-white shrink-0">
+                              {merchant.name.slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-black text-white">{merchant.name}</span>
+                                <P2PVerifiedBadge badge={merchant.badge} size="sm" showText={true} />
+                                {isCurrentActive && (
+                                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black shrink-0">
+                                    DOMPET ANDA
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 flex-wrap">
+                                <span className="font-mono text-slate-300">{formatAddress(merchant.walletAddress)}</span>
+                                <span>•</span>
+                                <span>{merchant.ordersCompleted || 0} pesanan</span>
+                                <span>•</span>
+                                <span className="text-emerald-400 font-bold">{merchant.completionRate || 100}% sukses</span>
+                                <span>•</span>
+                                <span className={merchant.isActive ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                                  {merchant.isActive ? '● Aktif' : '○ Nonaktif'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Quick Badge Switcher Controls */}
+                          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                            <div className="flex items-center bg-[#101721] p-1 rounded-xl border border-[#232f3f]">
+                              <button
+                                type="button"
+                                onClick={() => handleSetMerchantBadge(merchant.walletAddress, 'gold', merchant.name)}
+                                title="Beri Centang Emas"
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold transition-all cursor-pointer ${
+                                  merchant.badge === 'gold'
+                                    ? 'bg-amber-400 text-black shadow-sm'
+                                    : 'text-slate-400 hover:text-amber-300'
+                                }`}
+                              >
+                                🌟 Emas
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSetMerchantBadge(merchant.walletAddress, 'blue', merchant.name)}
+                                title="Beri Centang Biru"
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold transition-all cursor-pointer ${
+                                  merchant.badge === 'blue'
+                                    ? 'bg-[#00f0ff] text-black shadow-sm'
+                                    : 'text-slate-400 hover:text-[#00f0ff]'
+                                }`}
+                              >
+                                🔹 Biru
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSetMerchantBadge(merchant.walletAddress, 'none', merchant.name)}
+                                title="Hapus Verifikasi"
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                                  merchant.badge === 'none'
+                                    ? 'bg-slate-700 text-white'
+                                    : 'text-slate-500 hover:text-slate-300'
+                                }`}
+                              >
+                                ⚪ Nonaktif
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleMerchantActive(merchant.walletAddress)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                                merchant.isActive
+                                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                                  : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+                              }`}
+                            >
+                              {merchant.isActive ? 'Aktif' : 'Jeda'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(merchant.walletAddress);
+                                setCopiedText(merchant.walletAddress);
+                                NativeBridge.hapticFeedback('light');
+                                setTimeout(() => setCopiedText(null), 2000);
+                              }}
+                              className="p-2 rounded-xl bg-[#1d293a] text-slate-400 hover:text-white transition-colors cursor-pointer"
+                              title="Salin Alamat Dompet"
+                            >
+                              {copiedText === merchant.walletAddress ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMerchant(merchant.walletAddress)}
+                              className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
+                              title="Hapus dari Merchant Terverifikasi"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* SECTION 2: MERCHANT & IKLAN YANG SEDANG AKTIF DI PASAR */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between border-b border-[#1b2332] pb-3">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-[#00f0ff]" />
+                    <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                      Merchant yang Sedang Memasang Iklan di Pasar ({activeMarketOffers.length} Iklan Aktif)
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={refreshActiveP2POffers}
+                    className="text-xs font-bold text-cyan-400 hover:text-cyan-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Segarkan</span>
+                  </button>
+                </div>
+
+                {activeMarketOffers.length === 0 ? (
+                  <div className="p-6 text-center bg-[#17202d] rounded-2xl border border-dashed border-[#26354a] space-y-2">
+                    <p className="text-xs font-bold text-slate-300">Tidak ada iklan penawaran di pasar saat ini</p>
+                    <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                      Semua penawaran simulasi telah dibersihkan. Merchant yang terdaftar di atas dapat memasang iklan riil baru langsung dari modal P2P di aplikasi.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {activeMarketOffers.map((offer) => {
+                      const isOwner = activeAccount?.address && offer.creatorAddress.toLowerCase() === activeAccount.address.toLowerCase();
+                      const currentBadge = offer.verificationBadge || (offer.isMerchant ? 'blue' : 'none');
+
+                      return (
+                        <div
+                          key={offer.id}
+                          className="p-3.5 bg-[#17202d] border border-[#222e40] hover:border-cyan-500/30 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-[#101721] border border-[#232f3f] flex items-center justify-center font-black text-xs text-white shrink-0">
+                              {offer.cryptoSymbol.slice(0, 3)}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-black text-white">{offer.creatorName}</span>
+                                <P2PVerifiedBadge badge={currentBadge} size="sm" showText={true} />
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                  offer.type === 'sell' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                                }`}>
+                                  {offer.type === 'sell' ? 'JUAL (User Beli)' : 'BELI (User Jual)'} {offer.cryptoSymbol}
+                                </span>
+                                {isOwner && (
+                                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black">
+                                    IKLAN SAYA
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 flex-wrap">
+                                <span className="text-white font-bold font-mono">Rp {offer.pricePerUnit.toLocaleString('id-ID')}</span>
+                                <span>•</span>
+                                <span>Tersedia: {offer.availableAmount} {offer.cryptoSymbol}</span>
+                                <span>•</span>
+                                <span className="font-mono text-slate-400">Maker: {formatAddress(offer.creatorAddress)}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Quick Actions for this Live Offer */}
+                          <div className="flex items-center gap-2 flex-wrap shrink-0">
+                            <div className="flex items-center bg-[#101721] p-1 rounded-xl border border-[#232f3f]">
+                              <button
+                                type="button"
+                                onClick={() => handleSetMerchantBadge(offer.creatorAddress, 'gold', offer.creatorName)}
+                                title="Beri Centang Emas ke Pembuat Iklan Ini"
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold transition-all cursor-pointer ${
+                                  currentBadge === 'gold'
+                                    ? 'bg-amber-400 text-black shadow-sm'
+                                    : 'text-slate-400 hover:text-amber-300'
+                                }`}
+                              >
+                                🌟 Emas
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSetMerchantBadge(offer.creatorAddress, 'blue', offer.creatorName)}
+                                title="Beri Centang Biru ke Pembuat Iklan Ini"
+                                className={`px-2 py-1 rounded-lg text-[10px] font-extrabold transition-all cursor-pointer ${
+                                  currentBadge === 'blue'
+                                    ? 'bg-[#00f0ff] text-black shadow-sm'
+                                    : 'text-slate-400 hover:text-[#00f0ff]'
+                                }`}
+                              >
+                                🔹 Biru
+                              </button>
+                              {currentBadge !== 'none' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetMerchantBadge(offer.creatorAddress, 'none', offer.creatorName)}
+                                  title="Hapus Centang dari Iklan Ini"
+                                  className="px-2 py-1 rounded-lg text-[10px] font-bold text-slate-500 hover:text-slate-300 transition-all cursor-pointer"
+                                >
+                                  Hapus Centang
+                                </button>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                p2pService.deleteOffer(offer.id);
+                                refreshActiveP2POffers();
+                                showToast({
+                                  type: 'info',
+                                  title: 'Iklan Dihapus',
+                                  message: 'Iklan penawaran berhasil dihapus dari pasar P2P.'
+                                });
+                              }}
+                              className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
+                              title="Hapus Iklan Ini dari Pasar"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* SECTION 3: WHITELIST ALAMAT DOMPET UNTUK IZIN PASANG IKLAN */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#1b2332] pb-3">
+                  <div className="flex items-center gap-2">
                     <Plus className="w-4 h-4 text-cyan-400" />
-                    <span>Daftarkan Alamat Dompet ke Whitelist</span>
-                  </h4>
+                    <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                      Daftarkan Alamat Dompet ke Whitelist Iklan ({(featureFlags.p2pWhitelistedWallets || []).length})
+                    </h4>
+                  </div>
                   {activeAccount?.address && (
                     <button
                       type="button"
@@ -2313,32 +3025,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <span>Tambah ke Whitelist</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Whitelisted Wallets List */}
-              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                      Daftar Wallet Terdaftar ({(featureFlags.p2pWhitelistedWallets || []).length})
-                    </h4>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    Tersinkronisasi Real-time
-                  </span>
-                </div>
-
-                {(featureFlags.p2pWhitelistedWallets || []).length === 0 ? (
-                  <div className="p-8 text-center bg-[#17202d] rounded-2xl border border-dashed border-[#26354a] space-y-2">
-                    <Lock className="w-8 h-8 text-slate-500 mx-auto" />
-                    <div className="text-xs font-bold text-slate-300">Belum Ada Dompet yang Didaftarkan</div>
-                    <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
-                      Klik "+ Daftarkan Dompet Aktif Saya" di atas untuk memberikan izin pasang iklan P2P ke akun Anda.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {(featureFlags.p2pWhitelistedWallets || []).map((addr, idx) => {
+                {/* Whitelisted Wallets List */}
+                <div className="space-y-2 pt-2">
+                  {(featureFlags.p2pWhitelistedWallets || []).length === 0 ? (
+                    <div className="p-8 text-center bg-[#17202d] rounded-2xl border border-dashed border-[#26354a] space-y-2">
+                      <Lock className="w-8 h-8 text-slate-500 mx-auto" />
+                      <div className="text-xs font-bold text-slate-300">Belum Ada Dompet yang Didaftarkan</div>
+                      <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                        Klik "+ Daftarkan Dompet Aktif Saya" di atas untuk memberikan izin pasang iklan P2P ke akun Anda.
+                      </p>
+                    </div>
+                  ) : (
+                    (featureFlags.p2pWhitelistedWallets || []).map((addr, idx) => {
                       const isCurrentActive = activeAccount?.address && addr.toLowerCase() === activeAccount.address.toLowerCase();
                       return (
                         <div
@@ -2396,9 +3095,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           </div>
                         </div>
                       );
-                    })}
-                  </div>
-                )}
+                    })
+                  )}
+                </div>
               </div>
             </div>
           )}

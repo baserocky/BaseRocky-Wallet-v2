@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { p2pService } from '../services/p2pService';
-import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId, SystemFeatureFlags } from '../types';
+import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge } from '../types';
 import { CryptoIcon } from './CryptoIcon';
+import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { compressImageFile } from '../services/imageCompressor';
 import confetti from 'canvas-confetti';
 import {
@@ -82,6 +83,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     };
   });
 
+  // Navigation tabs
+  const [activeMainTab, setActiveMainTab] = useState<'market' | 'my_orders' | 'create_ad'>('market');
+
   useEffect(() => {
     const handleUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail;
@@ -96,13 +100,32 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         } catch {}
       }
     };
+    const handleOffersUpdated = () => {
+      loadData();
+    };
     window.addEventListener('system-features-updated', handleUpdate);
     window.addEventListener('storage', handleStorage);
+    window.addEventListener('p2p-offers-updated', handleOffersUpdated);
     return () => {
       window.removeEventListener('system-features-updated', handleUpdate);
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('p2p-offers-updated', handleOffersUpdated);
     };
   }, []);
+
+  // Ensure fresh features when modal opens or tab changes
+  useEffect(() => {
+    if (isOpen) {
+      try {
+        const raw = localStorage.getItem('baserocky_system_features_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setLiveFeatures(prev => ({ ...prev, ...parsed }));
+        }
+      } catch {}
+      loadData();
+    }
+  }, [isOpen, activeMainTab]);
 
   useEffect(() => {
     if (settings?.systemFeatures) {
@@ -114,14 +137,36 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const p2pWhitelistOnly = liveFeatures.p2pWhitelistOnly ?? true;
   const whitelistedWallets = (liveFeatures.p2pWhitelistedWallets || [
     '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
-  ]).map(w => w.toLowerCase().trim());
+  ]).map(w => String(w || '').toLowerCase().trim());
+
+  const verifiedMerchantsList: P2PVerifiedMerchant[] = (liveFeatures.p2pVerifiedMerchants || []);
+
+  // Check all potential wallet representations for current user
+  const candidateAddresses = [
+    userAddress,
+    activeAddress,
+    activeAccount?.address,
+    web3Connection?.address,
+    ...(accounts || []).map(a => a?.address)
+  ].filter((a): a is string => Boolean(a && typeof a === 'string')).map(a => a.toLowerCase().trim());
 
   const isCurrentWalletWhitelisted = !p2pWhitelistOnly || (
-    !!userAddress && whitelistedWallets.some(w => w.toLowerCase() === userAddress.toLowerCase())
+    candidateAddresses.some(addr => 
+      whitelistedWallets.includes(addr) ||
+      verifiedMerchantsList.some(m => m.isActive && m.walletAddress.toLowerCase().trim() === addr)
+    )
   );
 
+  // Helper to resolve verification badge for a merchant address or offer
+  const getMerchantBadge = (address?: string, currentBadge?: P2PVerificationBadge): P2PVerificationBadge => {
+    if (currentBadge && currentBadge !== 'none') return currentBadge;
+    if (!address) return 'none';
+    const cleanAddr = address.toLowerCase().trim();
+    const found = verifiedMerchantsList.find(m => m.isActive && m.walletAddress.toLowerCase().trim() === cleanAddr);
+    return found?.badge || 'none';
+  };
+
   // Navigation tabs
-  const [activeMainTab, setActiveMainTab] = useState<'market' | 'my_orders' | 'create_ad'>('market');
   const [tradeType, setTradeType] = useState<'buy' | 'sell'>(initialTab);
 
   // Filter state
@@ -487,11 +532,16 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       if (isNaN(amount) || amount <= 0) throw new Error('Jumlah koin tersedia harus valid');
       if (isNaN(min) || isNaN(max) || min >= max) throw new Error('Batas minimum harus lebih kecil dari maksimum');
 
+      const authorAddress = userAddress || activeAddress || activeAccount?.address || '0xMyAddress';
+      const creatorBadge = getMerchantBadge(authorAddress);
+      const verifiedMerchantRecord = verifiedMerchantsList.find(m => m.walletAddress.toLowerCase().trim() === authorAddress.toLowerCase().trim());
+      const creatorName = verifiedMerchantRecord?.name || activeAccount?.name || 'Merchant Mandiri';
+
       p2pService.createOffer({
-        creatorAddress: userAddress || activeAddress || '0xMyAddress',
-        creatorName: activeAccount?.name || 'Merchant Mandiri',
-        creatorOrdersCompleted: 1,
-        creatorCompletionRate: 100.0,
+        creatorAddress: authorAddress,
+        creatorName,
+        creatorOrdersCompleted: verifiedMerchantRecord?.ordersCompleted || 1,
+        creatorCompletionRate: verifiedMerchantRecord?.completionRate || 100.0,
         type: adForm.type,
         cryptoAsset: adForm.cryptoAsset,
         cryptoSymbol: adForm.cryptoAsset,
@@ -504,7 +554,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         paymentMethods: adForm.paymentMethods,
         terms: adForm.terms,
         paymentTimeLimitMinutes: adForm.paymentTimeLimitMinutes,
-        isMerchant: false
+        isMerchant: creatorBadge !== 'none',
+        verificationBadge: creatorBadge
       });
 
       NativeBridge.hapticFeedback('success');
@@ -718,13 +769,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                             {offer.creatorName.slice(0, 2).toUpperCase()}
                           </div>
                           <div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-xs font-black text-white">{offer.creatorName}</span>
-                              {offer.isMerchant && (
-                                <span className="w-3.5 h-3.5 rounded-full bg-[#00f0ff] text-black flex items-center justify-center text-[9px] font-black" title="Verified Merchant">
-                                  ✓
-                                </span>
-                              )}
+                              <P2PVerifiedBadge
+                                badge={offer.verificationBadge || getMerchantBadge(offer.creatorAddress, offer.isMerchant ? 'blue' : 'none')}
+                                size="sm"
+                                showText={false}
+                              />
                             </div>
                             <div className="text-[10px] text-slate-400 flex items-center gap-2">
                               <span>{offer.creatorOrdersCompleted} pesanan</span>
@@ -1119,7 +1170,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   }`}>
                     {tradeType === 'buy' ? 'BELI' : 'JUAL'} {activeOfferForTrade.cryptoSymbol}
                   </span>
-                  <span className="text-xs text-slate-400 font-semibold">{activeOfferForTrade.creatorName}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-slate-300 font-bold">{activeOfferForTrade.creatorName}</span>
+                    <P2PVerifiedBadge
+                      badge={activeOfferForTrade.verificationBadge || getMerchantBadge(activeOfferForTrade.creatorAddress, activeOfferForTrade.isMerchant ? 'blue' : 'none')}
+                      size="sm"
+                      showText={false}
+                    />
+                  </div>
                 </div>
                 <button
                   onClick={() => setActiveOfferForTrade(null)}

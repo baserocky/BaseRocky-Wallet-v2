@@ -541,7 +541,23 @@ function loadDatabase() {
           serverBotVault = { ...serverBotVault, ...parsed.botVault };
         }
         if (Array.isArray(parsed.p2pOffers)) {
-          serverP2POffers = parsed.p2pOffers;
+          serverP2POffers = parsed.p2pOffers.filter((o: any) => {
+            const id = String(o?.id || '').toLowerCase();
+            const name = String(o?.creatorName || '').toLowerCase();
+            return !(
+              id.startsWith('offer-usdt-rockyexpress') ||
+              id.startsWith('offer-usdt-garuda') ||
+              id.startsWith('offer-eth-sultan') ||
+              id.startsWith('offer-sell-usdt-cashout') ||
+              id.startsWith('offer-sell-brock-buyback') ||
+              id.startsWith('offer-brock-official') ||
+              name.includes('rockyexpress') ||
+              name.includes('garudacrypto') ||
+              name.includes('sultancrypto') ||
+              name.includes('cashoutindo') ||
+              name.includes('buyback desk')
+            );
+          });
         }
         if (Array.isArray(parsed.p2pOrders)) {
           serverP2POrders = parsed.p2pOrders;
@@ -2517,6 +2533,31 @@ async function startServer() {
     serverP2POffers = serverP2POffers.filter(o => o.id !== id);
     saveDatabase();
     res.json({ success: true, message: 'Iklan P2P berhasil dihapus' });
+  });
+
+  // 4b. Purge all simulation/mock offers
+  app.post('/api/p2p/offers/purge-simulation', (_req, res) => {
+    const countBefore = serverP2POffers.length;
+    serverP2POffers = serverP2POffers.filter(o => {
+      const id = String(o?.id || '').toLowerCase();
+      const name = String(o?.creatorName || '').toLowerCase();
+      return !(
+        id.startsWith('offer-usdt-rockyexpress') ||
+        id.startsWith('offer-usdt-garuda') ||
+        id.startsWith('offer-eth-sultan') ||
+        id.startsWith('offer-sell-usdt-cashout') ||
+        id.startsWith('offer-sell-brock-buyback') ||
+        id.startsWith('offer-brock-official') ||
+        name.includes('rockyexpress') ||
+        name.includes('garudacrypto') ||
+        name.includes('sultancrypto') ||
+        name.includes('cashoutindo') ||
+        name.includes('buyback desk')
+      );
+    });
+    const removedCount = countBefore - serverP2POffers.length;
+    saveDatabase();
+    res.json({ success: true, removedCount, remainingOffers: serverP2POffers.length });
   });
 
   // 5. Get orders

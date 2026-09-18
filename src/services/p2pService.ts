@@ -3,274 +3,28 @@ import { P2POffer, P2POrder, P2PChatMessage, P2PPaymentMethod, NetworkId } from 
 const STORAGE_OFFERS_KEY = 'baserocky_p2p_offers_v1';
 const STORAGE_ORDERS_KEY = 'baserocky_p2p_orders_v1';
 
-// Initial realistic default market offers for Indonesian Rupiah (IDR)
-export const DEFAULT_P2P_OFFERS: P2POffer[] = [
-  {
-    id: 'offer-usdt-rockyexpress',
-    creatorAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
-    creatorName: 'RockyExpress ⚡',
-    creatorOrdersCompleted: 1420,
-    creatorCompletionRate: 99.8,
-    type: 'sell', // Maker sells crypto -> User BUYS crypto
-    cryptoAsset: 'USDT',
-    cryptoSymbol: 'USDT',
-    networkId: 'base-mainnet' as NetworkId,
-    fiatCurrency: 'IDR',
-    pricePerUnit: 15820,
-    availableAmount: 8500,
-    minLimitFiat: 50000,
-    maxLimitFiat: 15000000,
-    terms: 'Transaksi super cepat 2-5 menit! Pastikan transfer menggunakan rekening atas nama sendiri. Sertakan nomor order pada berita transfer.',
-    paymentTimeLimitMinutes: 15,
-    createdAt: Date.now() - 3600000 * 24,
-    status: 'active',
-    isMerchant: true,
-    paymentMethods: [
-      {
-        id: 'pm-bca-1',
-        type: 'bank_transfer',
-        name: 'Bank Central Asia (BCA)',
-        accountNumber: '8295018291',
-        accountHolder: 'Rocky Express Global'
-      },
-      {
-        id: 'pm-dana-1',
-        type: 'e_wallet',
-        name: 'DANA',
-        accountNumber: '081299882211',
-        accountHolder: 'Rocky Express'
-      },
-      {
-        id: 'pm-gopay-1',
-        type: 'e_wallet',
-        name: 'GoPay',
-        accountNumber: '081299882211',
-        accountHolder: 'Rocky Express'
-      },
-      {
-        id: 'pm-qris-1',
-        type: 'qris',
-        name: 'QRIS Instan',
-        accountNumber: 'NMID-ID102030405060',
-        accountHolder: 'Rocky Express Merchant'
-      }
-    ]
-  },
-  {
-    id: 'offer-usdt-garuda',
-    creatorAddress: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
-    creatorName: 'GarudaCrypto Indo 🇮🇩',
-    creatorOrdersCompleted: 890,
-    creatorCompletionRate: 99.4,
-    type: 'sell', // Maker sells crypto -> User BUYS crypto
-    cryptoAsset: 'USDT',
-    cryptoSymbol: 'USDT',
-    networkId: 'base-mainnet' as NetworkId,
-    fiatCurrency: 'IDR',
-    pricePerUnit: 15835,
-    availableAmount: 14200,
-    minLimitFiat: 100000,
-    maxLimitFiat: 25000000,
-    terms: 'Menerima transfer dari Bank Mandiri, BRI, dan SeaBank. Mohon upload screenshot bukti transfer setelah bayar.',
-    paymentTimeLimitMinutes: 15,
-    createdAt: Date.now() - 3600000 * 18,
-    status: 'active',
-    isMerchant: true,
-    paymentMethods: [
-      {
-        id: 'pm-mandiri-1',
-        type: 'bank_transfer',
-        name: 'Bank Mandiri',
-        accountNumber: '1370019283741',
-        accountHolder: 'Garuda Crypto Mitra'
-      },
-      {
-        id: 'pm-bri-1',
-        type: 'bank_transfer',
-        name: 'Bank BRI',
-        accountNumber: '020601009823501',
-        accountHolder: 'Garuda Crypto Mitra'
-      },
-      {
-        id: 'pm-seabank-1',
-        type: 'bank_transfer',
-        name: 'SeaBank',
-        accountNumber: '901238491029',
-        accountHolder: 'Garuda Crypto Mitra'
-      }
-    ]
-  },
-  {
-    id: 'offer-brock-official',
-    creatorAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-    creatorName: 'BaseRocky Official Desk 🛡️',
-    creatorOrdersCompleted: 3210,
-    creatorCompletionRate: 100.0,
-    type: 'sell', // Maker sells crypto -> User BUYS crypto
-    cryptoAsset: 'BROCK',
-    cryptoSymbol: 'BROCK',
-    networkId: 'base-mainnet' as NetworkId,
-    fiatCurrency: 'IDR',
-    pricePerUnit: 0.85,
-    availableAmount: 50000000,
-    minLimitFiat: 20000,
-    maxLimitFiat: 10000000,
-    terms: 'Layanan P2P resmi BaseRocky Token. 0% Fee Escrow, konfirmasi otomatis, dan bonus reward loyalitas di dompet Anda.',
-    paymentTimeLimitMinutes: 15,
-    createdAt: Date.now() - 3600000 * 48,
-    status: 'active',
-    isMerchant: true,
-    paymentMethods: [
-      {
-        id: 'pm-bca-official',
-        type: 'bank_transfer',
-        name: 'Bank Central Asia (BCA)',
-        accountNumber: '7401928301',
-        accountHolder: 'PT BaseRocky Nusantara'
-      },
-      {
-        id: 'pm-qris-official',
-        type: 'qris',
-        name: 'QRIS Resmi BaseRocky',
-        accountNumber: 'ID102030998811',
-        accountHolder: 'BaseRocky Official'
-      },
-      {
-        id: 'pm-dana-official',
-        type: 'e_wallet',
-        name: 'DANA Bisnis',
-        accountNumber: '081388772299',
-        accountHolder: 'BaseRocky Official'
-      }
-    ]
-  },
-  {
-    id: 'offer-eth-sultan',
-    creatorAddress: '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
-    creatorName: 'SultanCrypto ETH 🚀',
-    creatorOrdersCompleted: 640,
-    creatorCompletionRate: 99.1,
-    type: 'sell', // Maker sells crypto -> User BUYS crypto
-    cryptoAsset: 'ETH',
-    cryptoSymbol: 'ETH',
-    networkId: 'base-mainnet' as NetworkId,
-    fiatCurrency: 'IDR',
-    pricePerUnit: 42500000,
-    availableAmount: 18.5,
-    minLimitFiat: 250000,
-    maxLimitFiat: 50000000,
-    terms: 'Ethereum jaringan Base & Mainnet. Transfer antar rekening BCA / BNI / Mandiri.',
-    paymentTimeLimitMinutes: 20,
-    createdAt: Date.now() - 3600000 * 12,
-    status: 'active',
-    isMerchant: true,
-    paymentMethods: [
-      {
-        id: 'pm-bca-sultan',
-        type: 'bank_transfer',
-        name: 'Bank Central Asia (BCA)',
-        accountNumber: '5271928374',
-        accountHolder: 'Sultan Crypto Mandiri'
-      },
-      {
-        id: 'pm-bni-sultan',
-        type: 'bank_transfer',
-        name: 'Bank BNI',
-        accountNumber: '0981726354',
-        accountHolder: 'Sultan Crypto Mandiri'
-      }
-    ]
-  },
-  // MAKER BUYS CRYPTO -> USER SELLS CRYPTO FOR RUPIAH
-  {
-    id: 'offer-sell-usdt-cashout',
-    creatorAddress: '0x9965507D1a55bcC2695C58ba16FB37d819B0A4df',
-    creatorName: 'CashOutIndo (Instant Rupiah) 💸',
-    creatorOrdersCompleted: 1150,
-    creatorCompletionRate: 99.7,
-    type: 'buy', // Maker buys crypto -> User SELLS crypto for fiat
-    cryptoAsset: 'USDT',
-    cryptoSymbol: 'USDT',
-    networkId: 'base-mainnet' as NetworkId,
-    fiatCurrency: 'IDR',
-    pricePerUnit: 15760,
-    availableAmount: 15000,
-    minLimitFiat: 100000,
-    maxLimitFiat: 30000000,
-    terms: 'Pencairan Rupiah instan langsung ke rekening Anda dalam 1-3 menit setelah Escrow terkunci. Pastikan nomor rekening Anda benar!',
-    paymentTimeLimitMinutes: 15,
-    createdAt: Date.now() - 3600000 * 8,
-    status: 'active',
-    isMerchant: true,
-    paymentMethods: [
-      {
-        id: 'pm-bca-cashout',
-        type: 'bank_transfer',
-        name: 'Bank Central Asia (BCA)',
-        accountNumber: 'Terima Transfer',
-        accountHolder: 'CashOut Indo'
-      },
-      {
-        id: 'pm-mandiri-cashout',
-        type: 'bank_transfer',
-        name: 'Bank Mandiri',
-        accountNumber: 'Terima Transfer',
-        accountHolder: 'CashOut Indo'
-      },
-      {
-        id: 'pm-dana-cashout',
-        type: 'e_wallet',
-        name: 'DANA',
-        accountNumber: 'Terima Transfer',
-        accountHolder: 'CashOut Indo'
-      },
-      {
-        id: 'pm-gopay-cashout',
-        type: 'e_wallet',
-        name: 'GoPay',
-        accountNumber: 'Terima Transfer',
-        accountHolder: 'CashOut Indo'
-      }
-    ]
-  },
-  {
-    id: 'offer-sell-brock-buyback',
-    creatorAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-    creatorName: 'BaseRocky Buyback Desk 🛡️',
-    creatorOrdersCompleted: 2900,
-    creatorCompletionRate: 100.0,
-    type: 'buy', // Maker buys crypto -> User SELLS crypto for fiat
-    cryptoAsset: 'BROCK',
-    cryptoSymbol: 'BROCK',
-    networkId: 'base-mainnet' as NetworkId,
-    fiatCurrency: 'IDR',
-    pricePerUnit: 0.82,
-    availableAmount: 40000000,
-    minLimitFiat: 50000,
-    maxLimitFiat: 10000000,
-    terms: 'Tukar token $BROCK Anda langsung menjadi Rupiah tunai. Dana dikirim instan via BCA / DANA / QRIS ke rekening Anda.',
-    paymentTimeLimitMinutes: 15,
-    createdAt: Date.now() - 3600000 * 30,
-    status: 'active',
-    isMerchant: true,
-    paymentMethods: [
-      {
-        id: 'pm-bca-bb',
-        type: 'bank_transfer',
-        name: 'Bank Central Asia (BCA)',
-        accountNumber: 'Terima Transfer',
-        accountHolder: 'BaseRocky Buyback'
-      },
-      {
-        id: 'pm-dana-bb',
-        type: 'e_wallet',
-        name: 'DANA',
-        accountNumber: 'Terima Transfer',
-        accountHolder: 'BaseRocky Buyback'
-      }
-    ]
-  }
-];
+// Default market offers - Empty by default so users are never misled by mock/simulated merchants
+export const DEFAULT_P2P_OFFERS: P2POffer[] = [];
+
+// Helper to identify and purge simulated/mock offers
+export const isSimulatedP2POffer = (offer: P2POffer | any): boolean => {
+  if (!offer) return false;
+  const id = String(offer.id || '').toLowerCase();
+  const name = String(offer.creatorName || '').toLowerCase();
+  return (
+    id.startsWith('offer-usdt-rockyexpress') ||
+    id.startsWith('offer-usdt-garuda') ||
+    id.startsWith('offer-eth-sultan') ||
+    id.startsWith('offer-sell-usdt-cashout') ||
+    id.startsWith('offer-sell-brock-buyback') ||
+    id.startsWith('offer-brock-official') ||
+    name.includes('rockyexpress') ||
+    name.includes('garudacrypto') ||
+    name.includes('sultancrypto') ||
+    name.includes('cashoutindo') ||
+    name.includes('buyback desk')
+  );
+};
 
 class P2PService {
   private offers: P2POffer[] = [];
@@ -286,14 +40,19 @@ class P2PService {
       const rawOffers = localStorage.getItem(STORAGE_OFFERS_KEY);
       if (rawOffers) {
         const parsed = JSON.parse(rawOffers);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          this.offers = parsed;
+        if (Array.isArray(parsed)) {
+          // Strictly purge all simulation offers
+          const cleaned = parsed.filter(o => !isSimulatedP2POffer(o));
+          this.offers = cleaned;
+          if (cleaned.length !== parsed.length) {
+            this.saveOffersToStorage();
+          }
         } else {
-          this.offers = [...DEFAULT_P2P_OFFERS];
+          this.offers = [];
           this.saveOffersToStorage();
         }
       } else {
-        this.offers = [...DEFAULT_P2P_OFFERS];
+        this.offers = [];
         this.saveOffersToStorage();
       }
 
@@ -305,7 +64,7 @@ class P2PService {
         }
       }
     } catch {
-      this.offers = [...DEFAULT_P2P_OFFERS];
+      this.offers = [];
       this.orders = [];
     }
     this.isInitialized = true;
@@ -333,8 +92,9 @@ class P2PService {
       const res = await fetch('/api/p2p/sync');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.offers) && data.offers.length > 0) {
-          this.offers = data.offers;
+        if (Array.isArray(data.offers)) {
+          const cleaned = data.offers.filter((o: any) => !isSimulatedP2POffer(o));
+          this.offers = cleaned;
           this.saveOffersToStorage();
         }
         if (Array.isArray(data.orders)) {
@@ -345,6 +105,27 @@ class P2PService {
     } catch {
       // Offline fallback is fine
     }
+  }
+
+  // Get all offers (for developer/admin control)
+  public getAllOffers(): P2POffer[] {
+    if (!this.isInitialized) this.loadFromStorage();
+    return [...this.offers];
+  }
+
+  // Purge any simulated or mock offers permanently
+  public purgeSimulationOffers(): number {
+    if (!this.isInitialized) this.loadFromStorage();
+    const countBefore = this.offers.length;
+    this.offers = this.offers.filter(o => !isSimulatedP2POffer(o));
+    const removedCount = countBefore - this.offers.length;
+    this.saveOffersToStorage();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+    }
+    // Also notify server
+    fetch('/api/p2p/offers/purge-simulation', { method: 'POST' }).catch(() => {});
+    return removedCount;
   }
 
   // Get offers with optional filters
@@ -387,6 +168,9 @@ class P2PService {
     };
     this.offers.unshift(offer);
     this.saveOffersToStorage();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+    }
 
     // Broadcast to server
     fetch('/api/p2p/offers', {
@@ -398,11 +182,38 @@ class P2PService {
     return offer;
   }
 
+  public updateOffer(id: string, updates: Partial<P2POffer>): P2POffer | null {
+    if (!this.isInitialized) this.loadFromStorage();
+    const idx = this.offers.findIndex(o => o.id === id);
+    if (idx === -1) return null;
+
+    this.offers[idx] = {
+      ...this.offers[idx],
+      ...updates
+    };
+
+    this.saveOffersToStorage();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+    }
+
+    fetch(`/api/p2p/offers/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(this.offers[idx])
+    }).catch(() => {});
+
+    return this.offers[idx];
+  }
+
   public deleteOffer(id: string): boolean {
     const idx = this.offers.findIndex(o => o.id === id);
     if (idx !== -1) {
       this.offers.splice(idx, 1);
       this.saveOffersToStorage();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+      }
       fetch(`/api/p2p/offers/${id}`, { method: 'DELETE' }).catch(() => {});
       return true;
     }

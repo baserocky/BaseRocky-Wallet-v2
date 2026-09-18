@@ -653,6 +653,7 @@ export interface SystemFeatureFlags {
   p2pEnabled?: boolean;
   p2pWhitelistOnly?: boolean;
   p2pWhitelistedWallets?: string[];
+  p2pVerifiedMerchants?: P2PVerifiedMerchant[];
   [key: string]: any;
 }
 
@@ -925,6 +926,19 @@ export interface P2POffer {
   createdAt: number;
   status: 'active' | 'paused' | 'closed';
   isMerchant?: boolean;
+  verificationBadge?: P2PVerificationBadge;
+}
+
+export type P2PVerificationBadge = 'none' | 'blue' | 'gold';
+
+export interface P2PVerifiedMerchant {
+  walletAddress: string;
+  name: string;
+  badge: P2PVerificationBadge;
+  ordersCompleted: number;
+  completionRate: number;
+  isActive: boolean;
+  createdAt: number;
 }
 
 export type P2POrderStatus =

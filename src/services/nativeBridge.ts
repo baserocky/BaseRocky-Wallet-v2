@@ -8,6 +8,9 @@
  * - Native Web3 injection helpers
  */
 
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+
 export interface DeviceInfo {
   isMobile: boolean;
   platform: 'ios' | 'android' | 'web';
@@ -182,6 +185,7 @@ export const NativeBridge = {
 
   /**
    * Check or Request System Notification Permission
+   * Supports Android Native (Capacitor POST_NOTIFICATIONS) and Standard Web Notification
    */
   async requestNotificationPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'> {
     if (typeof window === 'undefined') {
@@ -193,6 +197,28 @@ export const NativeBridge = {
       return 'granted';
     }
 
+    // 1. Android Native APK / Capacitor
+    if (this.isNativeApp()) {
+      try {
+        const check = await LocalNotifications.checkPermissions();
+        if (check.display === 'granted') {
+          this.setForceNotificationsEnabled(true);
+          return 'granted';
+        }
+        const req = await LocalNotifications.requestPermissions();
+        if (req.display === 'granted') {
+          this.setForceNotificationsEnabled(true);
+          return 'granted';
+        } else if (req.display === 'denied') {
+          return 'denied';
+        }
+        return 'default';
+      } catch (err) {
+        console.warn('[NativeBridge] LocalNotifications requestPermissions warning:', err);
+      }
+    }
+
+    // 2. Web Browser
     if (!('Notification' in window)) {
       if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         return 'default';
@@ -239,7 +265,14 @@ export const NativeBridge = {
    * Get raw browser permission from window.Notification without overrides
    */
   getRealBrowserPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
+    if (typeof window === 'undefined') {
+      return 'unsupported';
+    }
+    if (this.isNativeApp()) {
+      const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
+      return forceEnabled ? 'granted' : 'default';
+    }
+    if (!('Notification' in window)) {
       return 'unsupported';
     }
     return (Notification.permission || 'default') as any;
@@ -254,6 +287,9 @@ export const NativeBridge = {
     }
     const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
     if (forceEnabled) {
+      return 'granted';
+    }
+    if (this.isNativeApp()) {
       return 'granted';
     }
     if (!('Notification' in window)) {
@@ -310,8 +346,8 @@ export const NativeBridge = {
   },
 
   /**
-   * Dispatch a browser / Android OS system push notification
-   * Menggunakan ServiceWorkerRegistration agar notifikasi muncul di Notification Tray HP & Layar Kunci
+   * Dispatch a real OS system push notification to status bar & notification shade
+   * (Persis seperti notifikasi Bitget Wallet di Android)
    */
   sendSystemNotification(title: string, body?: string, icon?: string): boolean {
     if (typeof window === 'undefined') {
@@ -319,18 +355,31 @@ export const NativeBridge = {
     }
 
     const defaultIcon = icon || '/baserocky-192.png';
+    const finalBody = body || 'BaseRocky Web3 Notification';
 
-    // 1. Selalu luncurkan Heads-Up Push Banner di dalam aplikasi agar terlihat seketika di layar HP
-    window.dispatchEvent(
-      new CustomEvent('baserocky-heads-up-alert', {
-        detail: {
-          title,
-          body: body || 'BaseRocky Web3 Notification',
-          icon: defaultIcon,
-          timestamp: Date.now()
-        }
-      })
-    );
+    // 1. Android Native APK / Capacitor: Tembakkan langsung ke Android NotificationManager asli
+    if (this.isNativeApp()) {
+      try {
+        LocalNotifications.schedule({
+          notifications: [
+            {
+              id: Math.floor(Math.random() * 1000000) + 1,
+              title,
+              body: finalBody,
+              schedule: { at: new Date(Date.now() + 100) },
+              sound: undefined,
+              actionTypeId: '',
+              extra: null
+            }
+          ]
+        }).catch((err) => {
+          console.warn('[NativeBridge] LocalNotifications schedule error:', err);
+        });
+        return true;
+      } catch (e) {
+        console.warn('[NativeBridge] LocalNotifications.schedule native call error:', e);
+      }
+    }
 
     const realPermission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
     const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
@@ -345,7 +394,7 @@ export const NativeBridge = {
       try {
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           new Notification(title, {
-            body: body || 'BaseRocky Web3 Notification',
+            body: finalBody,
             icon: defaultIcon,
             badge: defaultIcon,
             silent: false
@@ -358,16 +407,15 @@ export const NativeBridge = {
       return false;
     };
 
-    // 2. Kirim ke System Notification Bar HP via Service Worker (bila izin browser granted)
-    if ('serviceWorker' in navigator && realPermission === 'granted') {
-      // Direct postMessage to active Service Worker controller
+    // 2. Web Browser: Kirim ke Notification Tray HP via Service Worker
+    if ('serviceWorker' in navigator && (realPermission === 'granted' || forceEnabled)) {
       if (navigator.serviceWorker.controller) {
         try {
           navigator.serviceWorker.controller.postMessage({
             type: 'SHOW_NOTIFICATION',
             title,
             options: {
-              body: body || 'BaseRocky Web3 Notification',
+              body: finalBody,
               icon: defaultIcon,
               badge: defaultIcon,
               vibrate: [200, 100, 200]
@@ -380,18 +428,14 @@ export const NativeBridge = {
         .then((registration) => {
           if (registration && typeof registration.showNotification === 'function') {
             return registration.showNotification(title, {
-              body: body || 'BaseRocky Web3 Notification',
+              body: finalBody,
               icon: defaultIcon,
               badge: defaultIcon,
               silent: false,
               vibrate: [200, 100, 200],
               tag: 'baserocky-' + Date.now(),
               renotify: true,
-              data: { url: window.location.origin },
-              actions: [
-                { action: 'open_radar', title: '🔍 Buka Radar' },
-                { action: 'snipe', title: '⚡ Snipe $10' }
-              ]
+              data: { url: window.location.origin }
             } as any);
           } else {
             triggerFallbackNotification();
@@ -411,21 +455,43 @@ export const NativeBridge = {
   },
 
   /**
-   * Mengirim notifikasi berjangka waktu (misal 5 detik).
-   * Memberikan kesempatan bagi pengguna untuk menekan tombol Home atau mematikan/mengunci layar HP,
-   * sehingga notifikasi muncul langsung di Notification Shade dan Lock Screen Android!
+   * Menjadwalkan notifikasi berjangka waktu (misal 8 detik).
+   * Pada Android Native APK (seperti Bitget Wallet), notifikasi didaftarkan ke AlarmManager OS Android
+   * sehingga notifikasi AKAN TETAP MUNCUL DI STATUS BAR BAHKAN SAAT APLIKASI DITUTUP / KELUAR!
    */
-  scheduleDelayedNotification(delaySeconds: number = 5, title?: string, body?: string): Promise<boolean> {
-    const finalTitle = title || '🎉 BaseRocky Wallet: Sinyal & Pembayaran';
-    const finalBody = body || 'Notifikasi masuk ke layar kunci & status bar HP Anda saat aplikasi di latar belakang!';
+  async scheduleDelayedNotification(delaySeconds: number = 8, title?: string, body?: string): Promise<boolean> {
+    const finalTitle = title || 'BTC breaks out';
+    const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
 
+    this.hapticFeedback('medium');
+
+    // 1. Android Native APK: Gunakan Capacitor LocalNotifications (terhubung langsung ke AlarmManager OS)
+    if (this.isNativeApp()) {
+      try {
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              id: Math.floor(Math.random() * 1000000) + 1,
+              title: finalTitle,
+              body: finalBody,
+              schedule: { at: new Date(Date.now() + delaySeconds * 1000) },
+              sound: undefined,
+              actionTypeId: '',
+              extra: null
+            }
+          ]
+        });
+        console.log(`[NativeBridge] Native Android alarm notification scheduled in ${delaySeconds}s`);
+        return true;
+      } catch (err) {
+        console.warn('[NativeBridge] LocalNotifications native schedule error:', err);
+      }
+    }
+
+    // 2. Web Browser Fallback
     return new Promise((resolve) => {
-      this.hapticFeedback('medium');
-      this.playNotificationSound('receive');
-
       setTimeout(() => {
         const sent = this.sendSystemNotification(finalTitle, finalBody);
-        this.playNotificationSound('success');
         resolve(sent);
       }, delaySeconds * 1000);
     });

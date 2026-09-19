@@ -196,32 +196,33 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     NativeBridge.hapticFeedback('success');
     NativeBridge.playNotificationSound('success');
 
-    // Jika izin Chrome masih default, minta izin secara interaktif dari klik user
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      try {
-        const res = await Notification.requestPermission();
-        setRealBrowserPerm(res as any);
-      } catch {}
-    }
+    // Minta izin jika masih default
+    await NativeBridge.requestNotificationPermission();
 
-    // 1. Dispatch in-app notification
-    const testItem = NotificationService.addNotification({
-      type: 'reward',
-      category: 'reward',
-      title: '🎉 BaseRocky Test Alert Berhasil!',
-      body: 'Notifikasi real-time, suara audio alert lonceng, getaran, dan pembaruan P2P/QRIS berjalan lancar.'
-    }, notifSettings);
-
-    // 2. Dispatch real OS / ServiceWorker notification to status bar & heads-up banner
+    // 1. Dispatch real OS / ServiceWorker notification to status bar
     NativeBridge.sendSystemNotification(
-      '🎉 BaseRocky Test Alert Berhasil!',
-      'Notifikasi real-time & sinyal trading berjalan lancar di status bar HP Anda.'
+      'BTC breaks out',
+      'BTC breaks above $81,000, now at $81,014.'
     );
+
+    // 2. Simpan ke riwayat lokal
+    NotificationService.saveNotifications([
+      {
+        id: 'notif-' + Date.now(),
+        type: 'price_alert',
+        category: 'price',
+        title: 'BTC breaks out',
+        body: 'BTC breaks above $81,000, now at $81,014.',
+        timestamp: Date.now(),
+        read: false
+      },
+      ...NotificationService.getStoredNotifications().slice(0, 99)
+    ]);
 
     showToast({
       type: 'success',
       title: 'Notifikasi Terkirim! 🚀',
-      message: 'Periksa spanduk atas layar dan bilah notifikasi HP Anda.'
+      message: 'Periksa status bar dan bilah notifikasi HP Anda.'
     });
   };
 
@@ -230,54 +231,21 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     setIsSchedulingPush(true);
     NativeBridge.hapticFeedback('medium');
 
-    // 1. Cek jika di dalam iFrame
-    if (WebPushService.isInsideIframe()) {
+    // 1. Cek jika di dalam iFrame (hanya bila bukan native APK)
+    if (!NativeBridge.isNativeApp() && WebPushService.isInsideIframe()) {
       setIsSchedulingPush(false);
       showToast({
         type: 'warning',
         title: '⚠️ Buka di Browser HP Langsung',
-        message: 'Browser melarang notifikasi di dalam jendela editor. Buka di tab baru atau install PWA.'
+        message: 'Buka di tab baru Chrome atau jalankan di APK untuk notifikasi latar belakang.'
       });
       return;
     }
 
-    // 2. Cek jika diblokir di Chrome
-    if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
-      setIsSchedulingPush(false);
-      showToast({
-        type: 'error',
-        title: 'Izin Notifikasi Diblokir di Chrome',
-        message: 'Ketuk ikon gembok di sebelah kiri alamat web Chrome > Izin > Notifikasi > Izinkan.'
-      });
-      return;
-    }
+    // 2. Minta izin jika masih default
+    await NativeBridge.requestNotificationPermission();
 
-    // 3. Minta izin jika masih default
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      try {
-        const res = await Notification.requestPermission();
-        setRealBrowserPerm(res as any);
-        if (res !== 'granted') {
-          setIsSchedulingPush(false);
-          showToast({
-            type: 'warning',
-            title: 'Izin Chrome Diperlukan',
-            message: 'Pilih "Izinkan" pada pop-up Chrome agar notifikasi dapat masuk ke status bar HP.'
-          });
-          return;
-        }
-      } catch (err: any) {
-        setIsSchedulingPush(false);
-        showToast({
-          type: 'error',
-          title: 'Gagal Meminta Izin Browser',
-          message: err?.message || 'Izin notifikasi tidak dapat diakses'
-        });
-        return;
-      }
-    }
-
-    // 4. Jadwalkan Server-Side Web Push (8 detik)
+    // 3. Jadwalkan background push / local alarm (8 detik)
     try {
       const pushResult = await WebPushService.scheduleServerBackgroundPush(
         8,
@@ -300,7 +268,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       showToast({
         type: 'success',
         title: '⏱️ Berhasil! SEGERA Tutup Aplikasi! (8s)',
-        message: 'Tekan tombol HOME atau matikan layar HP sekarang. Server akan mengirim notifikasi ke bilah atas HP Anda.'
+        message: 'Tekan tombol HOME atau matikan layar HP sekarang. Notifikasi akan muncul di status bar HP Anda.'
       });
 
       setCountdownSecs(8);
@@ -315,27 +283,14 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
           setCountdownSecs(null);
           NativeBridge.playNotificationSound('success');
           NativeBridge.hapticFeedback('success');
-
-          // Fallback jika aplikasi ternyata masih dibuka di layar depan
-          NativeBridge.sendSystemNotification(
-            'BTC breaks out',
-            'BTC breaks above $81,000, now at $81,014.'
-          );
-
-          NotificationService.addNotification({
-            type: 'price_alert',
-            category: 'price',
-            title: 'BTC breaks out',
-            body: 'BTC breaks above $81,000, now at $81,014.'
-          }, notifSettings);
         }
       }, 1000);
     } catch (err: any) {
       setIsSchedulingPush(false);
       showToast({
         type: 'error',
-        title: 'Koneksi Server Gagal',
-        message: err?.message || 'Tidak dapat terhubung ke server push'
+        title: 'Gagal',
+        message: err?.message || 'Gagal menjadwalkan notifikasi'
       });
     }
   };

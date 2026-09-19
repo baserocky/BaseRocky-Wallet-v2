@@ -25,16 +25,16 @@ jobs:
       with:
         node-version: 22
 
-    - name: Setup Java JDK 17 (Required for Android Gradle)
+    - name: Setup Java JDK 21 (Required for Android Gradle & Capacitor 8)
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
-        java-version: '17'
+        java-version: '21'
 
     - name: Install Dependencies & Capacitor
       run: |
         npm install --legacy-peer-deps
-        npm install @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0 --save --legacy-peer-deps
+        npm install @capacitor/core@^8.5.2 @capacitor/cli@^8.5.2 @capacitor/android@^8.5.2 @capacitor/local-notifications@^8.3.1 --save --legacy-peer-deps
 
     - name: Build Web Application
       run: npm run build
@@ -52,10 +52,13 @@ jobs:
 
     - name: Accept Android SDK Licenses & Build APK
       run: |
+        echo "Using Java JDK:"
+        java -version
+        echo "JAVA_HOME=$JAVA_HOME"
         yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
         cd android
         chmod +x gradlew
-        ./gradlew assembleDebug --no-daemon --stacktrace
+        ./gradlew assembleDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
 
     - name: Prepare APK Distribution Files
       run: |

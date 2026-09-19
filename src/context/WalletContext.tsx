@@ -830,8 +830,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             parsedSettings.protocolFee.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
           }
 
+          const canonicalLang = getStoredAppLanguage();
           setSettings({
             ...parsedSettings,
+            language: canonicalLang || parsedSettings.language || 'id',
             systemFeatures: initialFeatures || parsedSettings.systemFeatures
           });
           setActiveNetworkId(parsedSettings.activeNetworkId || 'ethereum');

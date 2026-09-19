@@ -2,11 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { p2pService } from '../services/p2pService';
-import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge } from '../types';
+import { P2POffer, P2POrder, P2PPaymentMethod, P2PChatMessage, NetworkId, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, Language } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { compressImageFile } from '../services/imageCompressor';
 import { NotificationService } from '../services/notificationService';
+import { getStoredAppLanguage, setStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -50,22 +51,103 @@ interface P2PTradingModalProps {
   onOpenAdmin?: () => void;
 }
 
+// Wallet-scoped storage helper functions to strictly isolate payment methods & merchant profiles per wallet address
+const getWalletPaymentMethodsKey = (address?: string): string => {
+  const clean = (address || '').toLowerCase().trim();
+  return clean ? `baserocky_p2p_saved_payment_methods_${clean}` : 'baserocky_p2p_saved_payment_methods';
+};
+
+const getWalletMerchantNameKey = (address?: string): string => {
+  const clean = (address || '').toLowerCase().trim();
+  return clean ? `baserocky_p2p_merchant_name_${clean}` : 'baserocky_p2p_custom_merchant_name';
+};
+
+const loadPaymentMethodsForWallet = (address?: string): P2PPaymentMethod[] => {
+  try {
+    const key = getWalletPaymentMethodsKey(address);
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return [];
+};
+
+const savePaymentMethodsForWallet = (address: string | undefined, methods: P2PPaymentMethod[]): void => {
+  try {
+    const key = getWalletPaymentMethodsKey(address);
+    localStorage.setItem(key, JSON.stringify(methods));
+  } catch {}
+};
+
+const loadMerchantNameForWallet = (address?: string, defaultName?: string): string => {
+  try {
+    const key = getWalletMerchantNameKey(address);
+    const saved = localStorage.getItem(key);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {}
+  return defaultName || 'Merchant Mandiri';
+};
+
+const saveMerchantNameForWallet = (address: string | undefined, name: string): void => {
+  try {
+    const key = getWalletMerchantNameKey(address);
+    localStorage.setItem(key, name);
+  } catch {}
+};
+
 export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   isOpen,
   onClose,
   initialTab = 'buy',
   onOpenAdmin
 }) => {
-  const { activeAccount, activeAddress, accounts, web3Connection, tokens, showToast, settings } = useWallet();
+  const { activeAccount, activeAddress, accounts, web3Connection, tokens, showToast, settings, updateSettings } = useWallet();
 
-  // Resolved user wallet address
+  // Strictly current active user wallet address
+  const currentCleanAddress = (
+    activeAddress ||
+    activeAccount?.address ||
+    web3Connection?.address ||
+    ''
+  ).toLowerCase().trim();
+
   const userAddress = (
     activeAddress ||
     activeAccount?.address ||
-    (accounts && accounts.length > 0 ? accounts[0].address : '') ||
     web3Connection?.address ||
     ''
   ).trim();
+
+  // Synchronized language state
+  const [modalLang, setModalLang] = useState<Language>(() => (settings?.language as Language) || getStoredAppLanguage() || 'id');
+
+  useEffect(() => {
+    if (settings?.language) {
+      setModalLang(settings.language);
+    }
+  }, [settings?.language]);
+
+  useEffect(() => {
+    const handleLang = (e: Event) => {
+      const l = (e as CustomEvent).detail;
+      if (l === 'id' || l === 'en') {
+        setModalLang(l);
+      }
+    };
+    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLang);
+    return () => window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLang);
+  }, []);
+
+  const isId = modalLang === 'id';
+
+  const toggleLanguage = (lang: Language) => {
+    NativeBridge.hapticFeedback('light');
+    setModalLang(lang);
+    setStoredAppLanguage(lang);
+    updateSettings({ language: lang });
+  };
 
   // Live synchronizer for developer control system feature flags
   const [liveFeatures, setLiveFeatures] = useState<SystemFeatureFlags>(() => {
@@ -139,7 +221,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     }
   }, [settings?.systemFeatures]);
 
-  // Whitelist evaluation (configured from Developer Control)
+  // Whitelist evaluation: STRICTLY evaluates the current active wallet only!
   const p2pWhitelistOnly = liveFeatures.p2pWhitelistOnly ?? true;
   const whitelistedWallets = (liveFeatures.p2pWhitelistedWallets || [
     '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
@@ -147,19 +229,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
   const verifiedMerchantsList: P2PVerifiedMerchant[] = (liveFeatures.p2pVerifiedMerchants || []);
 
-  // Check all potential wallet representations for current user
-  const candidateAddresses = [
-    userAddress,
-    activeAddress,
-    activeAccount?.address,
-    web3Connection?.address,
-    ...(accounts || []).map(a => a?.address)
-  ].filter((a): a is string => Boolean(a && typeof a === 'string')).map(a => a.toLowerCase().trim());
-
+  // Check ONLY the current active wallet address - no cross-wallet inheritance!
   const isCurrentWalletWhitelisted = !p2pWhitelistOnly || (
-    candidateAddresses.some(addr => 
-      whitelistedWallets.includes(addr) ||
-      verifiedMerchantsList.some(m => m.isActive && m.walletAddress.toLowerCase().trim() === addr)
+    Boolean(currentCleanAddress) && (
+      whitelistedWallets.includes(currentCleanAddress) ||
+      verifiedMerchantsList.some(m => m.isActive && m.walletAddress.toLowerCase().trim() === currentCleanAddress)
     )
   );
 
@@ -208,6 +282,21 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     return NativeBridge.getNotificationPermission();
   });
 
+  const [isNotifBannerDismissed, setIsNotifBannerDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('baserocky_p2p_notif_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const dismissNotifBanner = () => {
+    setIsNotifBannerDismissed(true);
+    try {
+      localStorage.setItem('baserocky_p2p_notif_banner_dismissed', 'true');
+    } catch {}
+  };
+
   // Keep notifPermState synced with window focus / visibility change
   useEffect(() => {
     if (!isOpen) return;
@@ -223,13 +312,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     };
   }, [isOpen]);
 
-  // Custom Merchant Name (Ubah Nama Merchant)
+  // Scoped Merchant Name for Current Wallet
   const [merchantNameInput, setMerchantNameInput] = useState<string>(() => {
-    try {
-      return localStorage.getItem('baserocky_p2p_custom_merchant_name') || activeAccount?.name || 'Merchant Mandiri';
-    } catch {
-      return activeAccount?.name || 'Merchant Mandiri';
-    }
+    return loadMerchantNameForWallet(currentCleanAddress, activeAccount?.name);
   });
 
   // Bank & E-Wallet Builder State for P2P Ad
@@ -239,19 +324,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const [pmAccountNumber, setPmAccountNumber] = useState<string>('');
   const [pmAccountHolder, setPmAccountHolder] = useState<string>(activeAccount?.name || 'Trader BaseRocky');
 
-  // Helper to get initial payment methods from localStorage
-  const getInitialPaymentMethods = (): P2PPaymentMethod[] => {
-    try {
-      const saved = localStorage.getItem('baserocky_p2p_saved_payment_methods');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return [];
-  };
-
-  // Create Ad Form State
+  // Create Ad Form State (Scoped to current active wallet)
   const [adForm, setAdForm] = useState({
     type: 'sell' as 'buy' | 'sell', // Maker perspective
     cryptoAsset: 'USDT',
@@ -261,8 +334,19 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     maxLimitFiat: '10000000',
     paymentTimeLimitMinutes: 15,
     terms: 'Transaksi aman & cepat. Harap transfer dengan rekening atas nama sendiri.',
-    paymentMethods: getInitialPaymentMethods() as P2PPaymentMethod[]
+    paymentMethods: loadPaymentMethodsForWallet(currentCleanAddress)
   });
+
+  // When active account changes (e.g. Wallet A -> Wallet B), reload scoped payment methods & merchant details
+  useEffect(() => {
+    const scopedMethods = loadPaymentMethodsForWallet(currentCleanAddress);
+    setAdForm(prev => ({
+      ...prev,
+      paymentMethods: scopedMethods
+    }));
+    setMerchantNameInput(loadMerchantNameForWallet(currentCleanAddress, activeAccount?.name));
+    setPmAccountHolder(activeAccount?.name || 'Trader BaseRocky');
+  }, [currentCleanAddress, activeAccount?.name]);
 
   // Helper to add a new Bank / E-Wallet / QRIS to adForm
   const handleAddPaymentMethod = () => {
@@ -273,11 +357,19 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     const accHolder = pmAccountHolder.trim();
 
     if (!accNum) {
-      showToast({ type: 'error', title: 'Nomor Rekening Kosong', message: 'Masukkan nomor rekening atau nomor HP e-wallet Anda.' });
+      showToast({ 
+        type: 'error', 
+        title: isId ? 'Nomor Rekening Kosong' : 'Empty Account Number', 
+        message: isId ? 'Masukkan nomor rekening atau nomor HP e-wallet Anda.' : 'Please enter your bank account or e-wallet phone number.' 
+      });
       return;
     }
     if (!accHolder) {
-      showToast({ type: 'error', title: 'Atas Nama Kosong', message: 'Masukkan nama pemilik rekening / akun e-wallet.' });
+      showToast({ 
+        type: 'error', 
+        title: isId ? 'Atas Nama Kosong' : 'Empty Account Holder', 
+        message: isId ? 'Masukkan nama pemilik rekening / akun e-wallet.' : 'Please enter the account holder name.' 
+      });
       return;
     }
 
@@ -295,14 +387,19 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       paymentMethods: updated
     }));
 
-    try {
-      localStorage.setItem('baserocky_p2p_saved_payment_methods', JSON.stringify(updated));
-    } catch {}
+    // Save strictly to current wallet's storage
+    savePaymentMethodsForWallet(currentCleanAddress, updated);
 
     setPmAccountNumber('');
     if (pmProviderName === 'LAINNYA') setPmCustomProvider('');
     NativeBridge.hapticFeedback('success');
-    showToast({ type: 'success', title: 'Metode Ditambahkan', message: `${finalName} (${accNum}) ditambahkan ke iklan Anda.` });
+    showToast({ 
+      type: 'success', 
+      title: isId ? 'Metode Ditambahkan' : 'Payment Method Added', 
+      message: isId 
+        ? `${finalName} (${accNum}) ditambahkan ke dompet ini.` 
+        : `${finalName} (${accNum}) added to this wallet.` 
+    });
   };
 
   const handleRemovePaymentMethod = (id: string) => {
@@ -311,9 +408,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       ...prev,
       paymentMethods: updated
     }));
-    try {
-      localStorage.setItem('baserocky_p2p_saved_payment_methods', JSON.stringify(updated));
-    } catch {}
+    // Save strictly to current wallet's storage
+    savePaymentMethodsForWallet(currentCleanAddress, updated);
     NativeBridge.hapticFeedback('light');
   };
 
@@ -362,7 +458,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   };
 
   const refreshOrders = () => {
-    const list = p2pService.getOrders(activeAddress || undefined);
+    const list = p2pService.getOrders(currentCleanAddress || undefined);
     setOrders(list);
 
     // Keep active selected order updated
@@ -443,8 +539,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       NativeBridge.hapticFeedback('success');
       const order = p2pService.createOrder({
         offer: activeOfferForTrade,
-        takerAddress: userAddress || activeAddress || '0xUserWalletAddress',
-        takerName: activeAccount?.name || 'Pengguna BaseRocky',
+        takerAddress: currentCleanAddress || '0xUserWalletAddress',
+        takerName: activeAccount?.name || (isId ? 'Pengguna BaseRocky' : 'BaseRocky User'),
         takerType: tradeType,
         cryptoAmount,
         fiatAmount,
@@ -460,20 +556,24 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       NotificationService.addNotification({
         type: 'tx_incoming',
         category: 'tx',
-        title: `Pesanan P2P #${order.orderNumber}`,
-        body: `Order ${order.cryptoAmount} ${order.cryptoSymbol} (Rp ${order.fiatAmount.toLocaleString('id-ID')}) telah dibuat. Dana escrow aman.`
+        title: isId ? `Pesanan P2P #${order.orderNumber}` : `P2P Order #${order.orderNumber}`,
+        body: isId 
+          ? `Order ${order.cryptoAmount} ${order.cryptoSymbol} (Rp ${order.fiatAmount.toLocaleString('id-ID')}) telah dibuat. Dana escrow aman.`
+          : `Order ${order.cryptoAmount} ${order.cryptoSymbol} (Rp ${order.fiatAmount.toLocaleString('id-ID')}) created. Escrow funds locked safely.`
       }, settings?.notifications);
 
       showToast({
         type: 'success',
-        title: 'Pesanan P2P Dibuat!',
-        message: `Nomor Order: ${order.orderNumber}. Aset Escrow aman terkunci.`
+        title: isId ? 'Pesanan P2P Dibuat!' : 'P2P Order Created!',
+        message: isId 
+          ? `Nomor Order: ${order.orderNumber}. Aset Escrow aman terkunci.`
+          : `Order #${order.orderNumber}. Escrow assets safely locked.`
       });
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Gagal Membuat Pesanan',
-        message: err?.message || 'Terjadi kesalahan sistem.'
+        title: isId ? 'Gagal Membuat Pesanan' : 'Failed to Create Order',
+        message: err?.message || (isId ? 'Terjadi kesalahan sistem.' : 'A system error occurred.')
       });
     }
   };
@@ -491,20 +591,24 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       NotificationService.addNotification({
         type: 'qris_deposit',
         category: 'qris',
-        title: `Pembayaran Terkirim #${updated.orderNumber}`,
-        body: `Pembeli telah mentransfer Rp ${updated.fiatAmount.toLocaleString('id-ID')}. Penjual segera konfirmasi & lepas escrow.`
+        title: isId ? `Pembayaran Terkirim #${updated.orderNumber}` : `Payment Sent #${updated.orderNumber}`,
+        body: isId 
+          ? `Pembeli telah mentransfer Rp ${updated.fiatAmount.toLocaleString('id-ID')}. Penjual segera konfirmasi & lepas escrow.`
+          : `Buyer has transferred Rp ${updated.fiatAmount.toLocaleString('id-ID')}. Seller please verify and release escrow.`
       }, settings?.notifications);
 
       showToast({
         type: 'success',
-        title: 'Pembayaran Dikonfirmasi',
-        message: 'Status pesanan berubah menjadi menunggu pelepasan aset oleh penjual.'
+        title: isId ? 'Pembayaran Dikonfirmasi' : 'Payment Confirmed',
+        message: isId 
+          ? 'Status pesanan berubah menjadi menunggu pelepasan aset oleh penjual.'
+          : 'Order status changed to awaiting crypto release by seller.'
       });
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Gagal Konfirmasi',
-        message: err?.message || 'Gagal mengubah status pesanan.'
+        title: isId ? 'Gagal Konfirmasi' : 'Confirmation Failed',
+        message: err?.message || (isId ? 'Gagal mengubah status pesanan.' : 'Failed to update order status.')
       });
     }
   };
@@ -645,13 +749,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const handleSaveNewAd = (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      // Security Whitelist Enforcement: only whitelisted wallets can publish Maker ads
+      // Security Whitelist Enforcement: only current whitelisted wallet can publish Maker ads
       if (p2pWhitelistOnly && !isCurrentWalletWhitelisted) {
         NativeBridge.hapticFeedback('warning');
         showToast({
           type: 'error',
-          title: 'Akses Pasang Iklan Dibatasi',
-          message: 'Hanya alamat wallet terdaftar di Whitelist Developer Control yang diizinkan memasang iklan penawaran P2P.'
+          title: isId ? 'Akses Pasang Iklan Dibatasi' : 'Ad Posting Restricted',
+          message: isId 
+            ? 'Hanya alamat dompet aktif yang terdaftar di Whitelist Developer Control yang diizinkan memasang iklan penawaran P2P.'
+            : 'Only active wallet addresses registered on Developer Control Whitelist are permitted to publish P2P offers.'
         });
         return;
       }
@@ -661,19 +767,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       const min = parseFloat(adForm.minLimitFiat);
       const max = parseFloat(adForm.maxLimitFiat);
 
-      if (isNaN(price) || price <= 0) throw new Error('Harga per unit harus valid');
-      if (isNaN(amount) || amount <= 0) throw new Error('Jumlah koin tersedia harus valid');
-      if (isNaN(min) || isNaN(max) || min >= max) throw new Error('Batas minimum harus lebih kecil dari maksimum');
+      if (isNaN(price) || price <= 0) throw new Error(isId ? 'Harga per unit harus valid' : 'Valid unit price is required');
+      if (isNaN(amount) || amount <= 0) throw new Error(isId ? 'Jumlah koin tersedia harus valid' : 'Valid available amount is required');
+      if (isNaN(min) || isNaN(max) || min >= max) throw new Error(isId ? 'Batas minimum harus lebih kecil dari maksimum' : 'Minimum limit must be less than maximum');
 
-      const authorAddress = userAddress || activeAddress || activeAccount?.address || '0xMyAddress';
+      const authorAddress = currentCleanAddress || '0xMyAddress';
       const creatorBadge = getMerchantBadge(authorAddress);
-      const verifiedMerchantRecord = verifiedMerchantsList.find(m => m.walletAddress.toLowerCase().trim() === authorAddress.toLowerCase().trim());
+      const verifiedMerchantRecord = verifiedMerchantsList.find(m => m.walletAddress.toLowerCase().trim() === authorAddress);
       
-      // Ubah nama merchant sesuai input user
+      // Ubah nama merchant sesuai input user & simpan terisolasi per dompet
       const creatorName = merchantNameInput.trim() || verifiedMerchantRecord?.name || activeAccount?.name || 'Merchant Mandiri';
-      try {
-        localStorage.setItem('baserocky_p2p_custom_merchant_name', creatorName);
-      } catch {}
+      saveMerchantNameForWallet(currentCleanAddress, creatorName);
 
       // Validasi & gabungkan metode pembayaran (Bank / E-Wallet)
       let finalPaymentMethods = [...adForm.paymentMethods];
@@ -692,13 +796,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       }
 
       if (finalPaymentMethods.length === 0) {
-        throw new Error('Harap tambahkan minimal 1 metode pembayaran (Bank atau E-Wallet)');
+        throw new Error(isId ? 'Harap tambahkan minimal 1 metode pembayaran (Bank atau E-Wallet)' : 'Please add at least 1 payment method (Bank or E-Wallet)');
       }
 
-      // Simpan metode pembayaran ke cache untuk iklan berikutnya
-      try {
-        localStorage.setItem('baserocky_p2p_saved_payment_methods', JSON.stringify(finalPaymentMethods));
-      } catch {}
+      // Simpan metode pembayaran secara terisolasi ke dompet aktif ini saja
+      savePaymentMethodsForWallet(currentCleanAddress, finalPaymentMethods);
 
       p2pService.createOffer({
         creatorAddress: authorAddress,
@@ -724,16 +826,20 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       NotificationService.addNotification({
         type: 'tx_outgoing',
         category: 'tx',
-        title: `Iklan P2P ${adForm.cryptoAsset} Terbit`,
-        body: `Iklan penawaran ${adForm.type === 'buy' ? 'Beli' : 'Jual'} ${adForm.availableAmount} ${adForm.cryptoAsset} oleh merchant ${creatorName} telah aktif di pasar.`
+        title: isId ? `Iklan P2P ${adForm.cryptoAsset} Terbit` : `P2P Ad Published: ${adForm.cryptoAsset}`,
+        body: isId 
+          ? `Iklan penawaran ${adForm.type === 'buy' ? 'Beli' : 'Jual'} ${adForm.availableAmount} ${adForm.cryptoAsset} oleh merchant ${creatorName} telah aktif di pasar.`
+          : `P2P offer ${adForm.type === 'buy' ? 'Buy' : 'Sell'} ${adForm.availableAmount} ${adForm.cryptoAsset} by merchant ${creatorName} is now live.`
       }, settings?.notifications);
 
       NativeBridge.hapticFeedback('success');
       confetti({ particleCount: 50, spread: 60 });
       showToast({
         type: 'success',
-        title: 'Iklan P2P Berhasil Dibuat!',
-        message: `Iklan penawaran ${adForm.cryptoAsset} dari merchant "${creatorName}" kini aktif di pasar P2P.`
+        title: isId ? 'Iklan P2P Berhasil Dibuat!' : 'P2P Ad Successfully Created!',
+        message: isId 
+          ? `Iklan penawaran ${adForm.cryptoAsset} dari merchant "${creatorName}" kini aktif di pasar P2P.`
+          : `P2P offer for ${adForm.cryptoAsset} from merchant "${creatorName}" is now active in P2P market.`
       });
 
       setActiveMainTab('market');
@@ -741,8 +847,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Gagal Membuat Iklan',
-        message: err?.message || 'Periksa kembali formulir iklan Anda.'
+        title: isId ? 'Gagal Membuat Iklan' : 'Failed to Create Ad',
+        message: err?.message || (isId ? 'Periksa kembali formulir iklan Anda.' : 'Please review your ad form.')
       });
     }
   };
@@ -767,14 +873,34 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   <span>Escrow Safe</span>
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">Jual & Beli Kripto langsung dengan Rupiah (IDR) tanpa perantara</p>
+              <p className="text-[11px] text-slate-400">
+                {isId ? 'Jual & Beli Kripto langsung dengan Rupiah (IDR) tanpa perantara' : 'Buy & Sell Crypto directly with Rupiah (IDR) peer-to-peer'}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Quick Language Toggle */}
+            <div className="flex items-center bg-[#141c28] border border-[#233144] rounded-xl p-0.5 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => toggleLanguage('id')}
+                className={`px-1.5 py-0.5 rounded-lg transition-all ${modalLang === 'id' ? 'bg-[#00f0ff] text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
+              >
+                ID
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleLanguage('en')}
+                className={`px-1.5 py-0.5 rounded-lg transition-all ${modalLang === 'en' ? 'bg-[#00f0ff] text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
+              >
+                EN
+              </button>
+            </div>
+
             <button
               onClick={loadData}
-              title="Refresh Market"
+              title={isId ? "Segarkan Pasar" : "Refresh Market"}
               className="p-2 text-slate-400 hover:text-white hover:bg-[#192230] rounded-xl transition-all"
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#00f0ff]' : ''}`} />
@@ -796,26 +922,26 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 setActiveMainTab('market');
                 setTradeType('buy');
               }}
-              className={`px-4 py-1.5 rounded-xl text-xs font-black transition-all ${
+              className={`px-3 sm:px-4 py-1.5 rounded-xl text-xs font-black transition-all ${
                 activeMainTab === 'market' && tradeType === 'buy'
                   ? 'bg-emerald-500 text-black shadow-md shadow-emerald-500/20'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Beli (IDR → Kripto)
+              {isId ? 'Beli (IDR → Kripto)' : 'Buy (IDR → Crypto)'}
             </button>
             <button
               onClick={() => {
                 setActiveMainTab('market');
                 setTradeType('sell');
               }}
-              className={`px-4 py-1.5 rounded-xl text-xs font-black transition-all ${
+              className={`px-3 sm:px-4 py-1.5 rounded-xl text-xs font-black transition-all ${
                 activeMainTab === 'market' && tradeType === 'sell'
                   ? 'bg-rose-500 text-white shadow-md shadow-rose-500/20'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Jual (Kripto → IDR)
+              {isId ? 'Jual (Kripto → IDR)' : 'Sell (Crypto → IDR)'}
             </button>
           </div>
 
@@ -829,7 +955,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               }`}
             >
               <Clock className="w-3.5 h-3.5" />
-              <span>Pesanan Saya</span>
+              <span>{isId ? 'Pesanan Saya' : 'My Orders'}</span>
               {orders.filter(o => o.status === 'pending_payment' || o.status === 'paid_pending_release').length > 0 && (
                 <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-ping" />
               )}
@@ -848,34 +974,46 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               ) : (
                 <Plus className="w-3.5 h-3.5" />
               )}
-              <span>Pasang Iklan</span>
+              <span>{isId ? 'Pasang Iklan' : 'Post Ad'}</span>
               {p2pWhitelistOnly && (
                 <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-black uppercase tracking-tight ${
                   isCurrentWalletWhitelisted
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                     : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                 }`}>
-                  {isCurrentWalletWhitelisted ? 'Whitelist' : 'Kunci'}
+                  {isCurrentWalletWhitelisted ? (isId ? 'Whitelist' : 'Whitelisted') : (isId ? 'Kunci' : 'Locked')}
                 </span>
               )}
             </button>
           </div>
         </div>
 
-        {/* Push Notification Banner for Mobile Alert */}
-        {notifPermState !== 'granted' && (
-          <div className="mx-4 mt-3 p-3 bg-gradient-to-r from-purple-950/70 via-indigo-950/60 to-[#0e1624] border border-purple-500/40 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs shadow-lg">
-            <div className="flex items-center gap-2.5">
+        {/* Push Notification Banner for Mobile Alert - Dismissible and non-intrusive */}
+        {notifPermState !== 'granted' && !isNotifBannerDismissed && (
+          <div className="mx-4 mt-3 p-3 bg-gradient-to-r from-purple-950/70 via-indigo-950/60 to-[#0e1624] border border-purple-500/40 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs shadow-lg relative">
+            <button
+              type="button"
+              onClick={dismissNotifBanner}
+              className="absolute top-2 right-2 p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors"
+              title={isId ? "Tutup notifikasi" : "Dismiss notification"}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+            <div className="flex items-center gap-2.5 pr-6 sm:pr-0">
               <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-300 shrink-0">
-                <Bell className="w-4 h-4 animate-bounce" />
+                <Bell className="w-4 h-4" />
               </div>
               <div>
                 <div className="font-bold text-white text-xs flex items-center gap-1.5">
-                  <span>Aktifkan Notifikasi HP untuk Transaksi P2P</span>
-                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">Penting</span>
+                  <span>{isId ? 'Aktifkan Notifikasi HP untuk Transaksi P2P' : 'Enable Mobile Notifications for P2P'}</span>
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">
+                    {isId ? 'Penting' : 'Important'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-300 mt-0.5">
-                  Dapatkan notifikasi langsung di status bar / lockscreen HP saat ada pesanan masuk, pembeli transfer, atau chat P2P.
+                  {isId 
+                    ? 'Dapatkan notifikasi langsung di status bar / lockscreen HP saat ada pesanan masuk, pembeli transfer, atau chat P2P.'
+                    : 'Get direct alerts on your phone status bar / lockscreen for incoming orders, payments, or P2P chats.'}
                 </p>
               </div>
             </div>
@@ -889,21 +1027,41 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   if (perm === 'granted') {
                     NativeBridge.setForceNotificationsEnabled(true);
                     NativeBridge.playNotificationSound('success');
-                    NativeBridge.sendSystemNotification('🎉 Notifikasi P2P Aktif!', 'Pemberitahuan transaksi P2P BaseRocky kini akan muncul di HP Anda.');
-                    showToast({ type: 'success', title: 'Notifikasi HP Aktif', message: 'Izin notifikasi perangkat berhasil diaktifkan.' });
+                    NativeBridge.sendSystemNotification(
+                      isId ? '🎉 Notifikasi P2P Aktif!' : '🎉 P2P Notifications Active!',
+                      isId ? 'Pemberitahuan transaksi P2P BaseRocky kini akan muncul di HP Anda.' : 'BaseRocky P2P transaction alerts will now appear on your phone.'
+                    );
+                    showToast({ 
+                      type: 'success', 
+                      title: isId ? 'Notifikasi HP Aktif' : 'Mobile Notifications Active', 
+                      message: isId ? 'Izin notifikasi perangkat berhasil diaktifkan.' : 'Device notification permissions enabled successfully.' 
+                    });
                   } else {
-                    // Fallback / direct confirmation if user already enabled in Android Settings
                     NativeBridge.setForceNotificationsEnabled(true);
                     setNotifPermState('granted');
                     NativeBridge.playNotificationSound('success');
-                    NativeBridge.sendSystemNotification('🎉 Notifikasi P2P Aktif!', 'Pemberitahuan transaksi P2P BaseRocky kini akan muncul di status bar HP Anda.');
-                    showToast({ type: 'success', title: 'Notifikasi Dikonfirmasi', message: 'Notifikasi P2P aktif berdasarkan izin sistem Android Anda.' });
+                    NativeBridge.sendSystemNotification(
+                      isId ? '🎉 Notifikasi P2P Aktif!' : '🎉 P2P Notifications Active!',
+                      isId ? 'Pemberitahuan transaksi P2P BaseRocky kini akan muncul di status bar HP Anda.' : 'BaseRocky P2P notifications active based on your Android system permissions.'
+                    );
+                    showToast({ 
+                      type: 'success', 
+                      title: isId ? 'Notifikasi Dikonfirmasi' : 'Notifications Confirmed', 
+                      message: isId ? 'Notifikasi P2P aktif berdasarkan izin sistem Android Anda.' : 'P2P notifications enabled based on system settings.' 
+                    });
                   }
                 }}
-                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs transition-all cursor-pointer shadow-md shadow-purple-600/30 active:scale-95 flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs transition-all cursor-pointer shadow-md shadow-purple-600/30 active:scale-95 flex items-center gap-1.5"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Aktifkan & Tes</span>
+                <span>{isId ? 'Aktifkan' : 'Enable'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissNotifBanner}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                {isId ? 'Nanti' : 'Later'}
               </button>
             </div>
           </div>

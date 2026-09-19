@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
+import { WebPushService } from '../services/webPushService';
 import { AppNotificationItem, NotificationCategory, NotificationSettings } from '../types';
 import {
   X,
@@ -73,6 +74,9 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       const p = NativeBridge.getNotificationPermission();
       setPermissionState(p);
       setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
+      if (p === 'granted') {
+        WebPushService.subscribeUser().catch(() => {});
+      }
     };
     syncPerm();
     window.addEventListener('focus', syncPerm);
@@ -199,14 +203,27 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       } catch {}
     }
 
+    // 1. Jadwalkan Server-Side Web Push (8 detik)
+    // Server Node.js akan mengirim push FCM langsung ke Android OS!
+    // Ini dieksekusi oleh server bahkan jika aplikasi DITUTUP / KELUAR!
+    try {
+      await WebPushService.scheduleServerBackgroundPush(
+        8,
+        'BTC breaks out',
+        'BTC breaks above $81,000, now at $81,014.'
+      );
+    } catch (err) {
+      console.warn('Failed to schedule server push:', err);
+    }
+
     showToast({
       type: 'info',
-      title: '⏱️ Hitung Mundur 5 Detik Dimulai!',
-      message: 'Segera tekan tombol HOME atau matikan/kunci layar HP Anda sekarang untuk menguji notifikasi di lock screen.'
+      title: '⏱️ Segera Tutup / Keluar Aplikasi! (8s)',
+      message: 'Tekan tombol HOME atau kunci layar HP sekarang. Server akan mengirim notifikasi ke HP Anda dalam 8 detik.'
     });
 
-    setCountdownSecs(5);
-    let count = 5;
+    setCountdownSecs(8);
+    let count = 8;
     const interval = setInterval(() => {
       count -= 1;
       if (count > 0) {
@@ -218,16 +235,17 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
         NativeBridge.playNotificationSound('success');
         NativeBridge.hapticFeedback('success');
 
+        // Fallback jika aplikasi ternyata masih dibuka di layar depan
         NativeBridge.sendSystemNotification(
-          '🎯 BaseRocky: Sinyal Trading & Pembayaran!',
-          'Notifikasi berhasil masuk saat HP terkunci / di layar latar belakang!'
+          'BTC breaks out',
+          'BTC breaks above $81,000, now at $81,014.'
         );
 
         NotificationService.addNotification({
-          type: 'reward',
-          category: 'reward',
-          title: '🎯 BaseRocky: Sinyal Trading & Pembayaran!',
-          body: 'Notifikasi berhasil masuk saat HP terkunci / di layar latar belakang!'
+          type: 'price_alert',
+          category: 'price',
+          title: 'BTC breaks out',
+          body: 'BTC breaks above $81,000, now at $81,014.'
         }, notifSettings);
       }
     }, 1000);
@@ -479,7 +497,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 border border-emerald-500/50 text-emerald-300 text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
                     >
                       <Send className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      <span>⚡ Tes Notifikasi Cepat</span>
+                      <span>⚡ Tes Langsung (App Aktif)</span>
                     </button>
 
                     <button
@@ -492,18 +510,24 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                           : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 hover:from-cyan-500/30 hover:to-blue-500/30 border-cyan-500/50 text-cyan-300'
                       }`}
                     >
-                      <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span>
                         {countdownSecs !== null
-                          ? `⏱️ Kunci Layar HP (${countdownSecs}s)...`
-                          : '⏳ Tes Latar Belakang (5s)'}
+                          ? `⏱️ TUTUP APP SEKARANG (${countdownSecs}s)...`
+                          : '📲 Tes Saat App DITUTUP (8s)'}
                       </span>
                     </button>
                   </div>
 
-                  <p className="text-[9.5px] text-slate-400 text-center leading-relaxed">
-                    💡 <b>Tips:</b> Ketuk <i>"Tes Latar Belakang (5s)"</i> lalu segera tekan tombol Home atau matikan/kunci layar HP Anda untuk menguji notifikasi di lock screen Android.
-                  </p>
+                  <div className="p-2 rounded-xl bg-[#09101a] border border-cyan-500/20 text-[10px] text-slate-300 leading-relaxed space-y-1">
+                    <div className="flex items-center gap-1.5 text-cyan-300 font-bold">
+                      <Sparkles className="w-3 h-3 text-cyan-400 shrink-0" />
+                      <span>Sesuai Permintaan Anda (Persis Notifikasi Bitget Wallet):</span>
+                    </div>
+                    <p className="text-slate-400 text-[9.5px]">
+                      Ketuk tombol <b>"📲 Tes Saat App DITUTUP (8s)"</b>, lalu <b>segera tekan tombol Home / keluarkan aplikasi atau kunci layar HP</b>. Notifikasi <i>"BTC breaks out"</i> akan ditembakkan langsung dari server Google FCM ke bilah notifikasi HP Anda meskipun aplikasi sudah ditutup.
+                    </p>
+                  </div>
                 </div>
               )}
 

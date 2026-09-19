@@ -63,7 +63,7 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Background Push Notification Event (Saat HP terkunci atau aplikasi diminimalkan)
+// Background Push Notification Event (Saat HP terkunci atau aplikasi ditutup/keluar)
 self.addEventListener('push', (event) => {
   let data = {};
   if (event.data) {
@@ -74,22 +74,22 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const title = data.title || '🎯 BaseRocky: Sinyal 100x On-Chain Terdeteksi!';
+  const title = data.title || 'BTC breaks out 🚀';
   const options = {
-    body: data.body || 'Token memecoin baru dengan dev aman (0 rug) ditemukan di DEX!',
-    icon: '/baserocky-192.png',
-    badge: '/baserocky-192.png',
+    body: data.body || 'BTC breaks above $83,000, now at $83,240.',
+    icon: data.icon || '/baserocky-192.png',
+    badge: data.badge || '/baserocky-192.png',
     silent: false,
-    vibrate: [200, 100, 200],
-    tag: data.tag || 'baserocky-signal-' + Date.now(),
+    vibrate: [250, 100, 250, 100, 400],
+    tag: data.tag || 'baserocky-' + Date.now(),
     renotify: true,
+    requireInteraction: true,
     data: {
       url: data.url || '/',
       timestamp: Date.now()
     },
     actions: [
-      { action: 'open_radar', title: '🔍 Buka Radar' },
-      { action: 'snipe', title: '⚡ Snipe $10' }
+      { action: 'open_app', title: '📱 Buka BaseRocky' }
     ]
   };
 

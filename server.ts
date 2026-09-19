@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import webpush from 'web-push';
 
 // Server-side persistent disk store path (survives process reboots and container restarts)
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -13,6 +14,90 @@ if (!fs.existsSync(DATA_DIR)) {
   } catch (err) {
     console.error('Failed to create data directory:', err);
   }
+}
+
+// Web Push VAPID Keys & Setup for Background Android Push Notifications
+const VAPID_FILE_PATH = path.join(DATA_DIR, 'vapid_keys.json');
+let vapidKeys: { publicKey: string; privateKey: string };
+
+if (fs.existsSync(VAPID_FILE_PATH)) {
+  try {
+    vapidKeys = JSON.parse(fs.readFileSync(VAPID_FILE_PATH, 'utf-8'));
+  } catch {
+    vapidKeys = webpush.generateVAPIDKeys();
+    fs.writeFileSync(VAPID_FILE_PATH, JSON.stringify(vapidKeys, null, 2));
+  }
+} else {
+  vapidKeys = webpush.generateVAPIDKeys();
+  try {
+    fs.writeFileSync(VAPID_FILE_PATH, JSON.stringify(vapidKeys, null, 2));
+  } catch (err) {
+    console.error('Failed to write vapid keys:', err);
+  }
+}
+
+try {
+  webpush.setVapidDetails(
+    'mailto:support@baserocky.com',
+    vapidKeys.publicKey,
+    vapidKeys.privateKey
+  );
+} catch (err) {
+  console.warn('[WebPush] setVapidDetails warning:', err);
+}
+
+const PUSH_SUBS_FILE_PATH = path.join(DATA_DIR, 'push_subscriptions.json');
+interface PushSubscriptionRecord {
+  id: string;
+  subscription: webpush.PushSubscription;
+  createdAt: number;
+}
+let pushSubscriptions: PushSubscriptionRecord[] = [];
+if (fs.existsSync(PUSH_SUBS_FILE_PATH)) {
+  try {
+    pushSubscriptions = JSON.parse(fs.readFileSync(PUSH_SUBS_FILE_PATH, 'utf-8'));
+  } catch {
+    pushSubscriptions = [];
+  }
+}
+
+function savePushSubscriptions() {
+  try {
+    fs.writeFileSync(PUSH_SUBS_FILE_PATH, JSON.stringify(pushSubscriptions, null, 2));
+  } catch (e) {
+    console.error('Failed to save push subscriptions:', e);
+  }
+}
+
+async function broadcastPushNotification(payload: { title: string; body: string; url?: string; tag?: string }) {
+  if (!pushSubscriptions.length) {
+    console.log('[WebPush] No active push subscriptions on server.');
+    return { sent: 0, failed: 0 };
+  }
+  const payloadString = JSON.stringify(payload);
+  const staleEndpoints: string[] = [];
+  let sentCount = 0;
+
+  for (const subRecord of pushSubscriptions) {
+    try {
+      await webpush.sendNotification(subRecord.subscription, payloadString);
+      sentCount++;
+    } catch (error: any) {
+      if (error.statusCode === 404 || error.statusCode === 410) {
+        staleEndpoints.push(subRecord.subscription.endpoint);
+      } else {
+        console.warn('[WebPush] Send error:', error?.message || error);
+      }
+    }
+  }
+
+  if (staleEndpoints.length > 0) {
+    pushSubscriptions = pushSubscriptions.filter(s => !staleEndpoints.includes(s.subscription.endpoint));
+    savePushSubscriptions();
+  }
+
+  console.log(`[WebPush] Push broadcast sent to ${sentCount} devices (purged ${staleEndpoints.length} stale).`);
+  return { sent: sentCount, failed: staleEndpoints.length };
 }
 
 // In-Memory persistent server store (survives client reloads)
@@ -900,6 +985,72 @@ async function startServer() {
   });
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ status: 'ok' });
+  });
+
+  // Web Push Notification Endpoints (Memungkinkan notifikasi muncul saat aplikasi DITUTUP / KELUAR)
+  app.get('/api/push/public-key', (_req, res) => {
+    res.json({ success: true, publicKey: vapidKeys.publicKey });
+  });
+
+  app.post('/api/push/subscribe', (req, res) => {
+    const { subscription } = req.body;
+    if (!subscription || !subscription.endpoint) {
+      return res.status(400).json({ success: false, error: 'Invalid subscription object' });
+    }
+    const existingIndex = pushSubscriptions.findIndex(s => s.subscription.endpoint === subscription.endpoint);
+    if (existingIndex >= 0) {
+      pushSubscriptions[existingIndex] = {
+        id: `sub_${Date.now()}`,
+        subscription,
+        createdAt: Date.now()
+      };
+    } else {
+      pushSubscriptions.push({
+        id: `sub_${Date.now()}`,
+        subscription,
+        createdAt: Date.now()
+      });
+    }
+    savePushSubscriptions();
+    console.log(`[WebPush] New client subscribed! Total registered devices: ${pushSubscriptions.length}`);
+    res.json({ success: true, count: pushSubscriptions.length });
+  });
+
+  app.post('/api/push/send-test', async (req, res) => {
+    const { title, body, delaySeconds } = req.body;
+    const finalTitle = title || 'BTC breaks out';
+    const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
+    const delay = Number(delaySeconds) || 0;
+
+    if (delay > 0) {
+      console.log(`[WebPush] Scheduling background push in ${delay} seconds. User can now CLOSE the app.`);
+      setTimeout(async () => {
+        console.log(`[WebPush] Executing background push to ${pushSubscriptions.length} device(s)...`);
+        await broadcastPushNotification({
+          title: finalTitle,
+          body: finalBody,
+          url: '/'
+        });
+      }, delay * 1000);
+
+      return res.json({
+        success: true,
+        message: `Notifikasi dijadwalkan dalam ${delay} detik. Segera tutup aplikasi / kunci layar HP!`,
+        scheduledIn: delay
+      });
+    }
+
+    const result = await broadcastPushNotification({
+      title: finalTitle,
+      body: finalBody,
+      url: '/'
+    });
+
+    res.json({
+      success: true,
+      message: 'Notifikasi terkirim langsung dari server!',
+      ...result
+    });
   });
 
   // App version & OTA Live update endpoint

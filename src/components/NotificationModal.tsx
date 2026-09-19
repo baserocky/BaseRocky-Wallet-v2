@@ -23,7 +23,9 @@ import {
   SlidersHorizontal,
   Inbox,
   Send,
-  AlertTriangle
+  AlertTriangle,
+  Timer,
+  Smartphone
 } from 'lucide-react';
 
 interface NotificationModalProps {
@@ -37,7 +39,9 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   const [selectedCategory, setSelectedCategory] = useState<NotificationCategory>('all');
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
   const [permissionState, setPermissionState] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
+  const [realBrowserPerm, setRealBrowserPerm] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
   const [isRequestingPerm, setIsRequestingPerm] = useState(false);
+  const [countdownSecs, setCountdownSecs] = useState<number | null>(null);
 
   const notifSettings: NotificationSettings = settings.notifications || {
     enabled: true,
@@ -54,6 +58,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   useEffect(() => {
     setNotifications(NotificationService.getStoredNotifications());
     setPermissionState(NativeBridge.getNotificationPermission());
+    setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
 
     const unsubscribe = NotificationService.subscribe(items => {
       setNotifications(items);
@@ -67,6 +72,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     const syncPerm = () => {
       const p = NativeBridge.getNotificationPermission();
       setPermissionState(p);
+      setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
     };
     syncPerm();
     window.addEventListener('focus', syncPerm);
@@ -139,29 +145,92 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     );
   };
 
-  const handleSendTestNotification = () => {
+  const handleSendTestNotification = async () => {
     NativeBridge.hapticFeedback('success');
     NativeBridge.playNotificationSound('success');
+
+    // Jika izin Chrome masih default, minta izin secara interaktif dari klik user
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        const res = await Notification.requestPermission();
+        setRealBrowserPerm(res as any);
+      } catch {}
+    }
 
     // 1. Dispatch in-app notification
     const testItem = NotificationService.addNotification({
       type: 'reward',
       category: 'reward',
       title: '🎉 BaseRocky Test Alert Berhasil!',
-      body: 'Notifikasi real-time, suara audio alert, getaran, dan pembaruan P2P/QRIS berjalan sempurna.'
+      body: 'Notifikasi real-time, suara audio alert lonceng, getaran, dan pembaruan P2P/QRIS berjalan lancar.'
     }, notifSettings);
 
-    // 2. Dispatch real OS / ServiceWorker notification to status bar
+    // 2. Dispatch real OS / ServiceWorker notification to status bar & heads-up banner
     NativeBridge.sendSystemNotification(
       '🎉 BaseRocky Test Alert Berhasil!',
       'Notifikasi real-time & sinyal trading berjalan lancar di status bar HP Anda.'
     );
 
     showToast({
-      type: 'info',
-      title: t('notificationTriggered'),
-      message: testItem.body
+      type: 'success',
+      title: 'Notifikasi Terkirim! 🚀',
+      message: 'Periksa spanduk atas layar dan bilah notifikasi HP Anda.'
     });
+  };
+
+  const handleBackgroundTest = async () => {
+    if (countdownSecs !== null) return;
+    NativeBridge.hapticFeedback('medium');
+    NativeBridge.playNotificationSound('alert');
+
+    // Minta izin Chrome jika masih default
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        const res = await Notification.requestPermission();
+        setRealBrowserPerm(res as any);
+        if (res !== 'granted') {
+          showToast({
+            type: 'warning',
+            title: 'Izin Chrome Diperlukan',
+            message: 'Pilih "Izinkan" pada pop-up Chrome agar notifikasi dapat masuk ke status bar HP.'
+          });
+          return;
+        }
+      } catch {}
+    }
+
+    showToast({
+      type: 'info',
+      title: '⏱️ Hitung Mundur 5 Detik Dimulai!',
+      message: 'Segera tekan tombol HOME atau matikan/kunci layar HP Anda sekarang untuk menguji notifikasi di lock screen.'
+    });
+
+    setCountdownSecs(5);
+    let count = 5;
+    const interval = setInterval(() => {
+      count -= 1;
+      if (count > 0) {
+        setCountdownSecs(count);
+        NativeBridge.hapticFeedback('light');
+      } else {
+        clearInterval(interval);
+        setCountdownSecs(null);
+        NativeBridge.playNotificationSound('success');
+        NativeBridge.hapticFeedback('success');
+
+        NativeBridge.sendSystemNotification(
+          '🎯 BaseRocky: Sinyal Trading & Pembayaran!',
+          'Notifikasi berhasil masuk saat HP terkunci / di layar latar belakang!'
+        );
+
+        NotificationService.addNotification({
+          type: 'reward',
+          category: 'reward',
+          title: '🎯 BaseRocky: Sinyal Trading & Pembayaran!',
+          body: 'Notifikasi berhasil masuk saat HP terkunci / di layar latar belakang!'
+        }, notifSettings);
+      }
+    }, 1000);
   };
 
   const handleMarkAllRead = () => {
@@ -348,25 +417,93 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
 
               {/* Quick Mobile Notification Test Button when granted */}
               {permissionState === 'granted' && (
-                <div className="p-3 rounded-xl bg-[#0e1622] border border-emerald-500/40 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <div>
-                      <div className="text-[11px] font-bold text-white flex items-center gap-1.5">
-                        <span>Notifikasi HP Aktif & Terhubung</span>
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                <div className="p-3.5 rounded-2xl bg-[#0e1622] border border-emerald-500/40 space-y-3 shadow-lg">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                       </div>
-                      <div className="text-[9px] text-slate-400">Pemberitahuan muncul di status bar & layar kunci HP</div>
+                      <div>
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>Notifikasi HP Aktif & Terhubung</span>
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
+                          Pemberitahuan muncul di status bar, bilah notifikasi & layar kunci HP.
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSendTestNotification}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 text-[10px] font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>Tes Notifikasi HP</span>
-                  </button>
+
+                  {/* Deteksi izin riil browser Chrome */}
+                  {realBrowserPerm === 'default' && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>Satu Langkah Lagi untuk Status Bar Chrome:</span>
+                      </div>
+                      <p className="text-[10px] text-amber-100/80 leading-relaxed">
+                        Pengaturan Android Anda sudah aktif. Ketuk tombol di bawah untuk mengizinkan pop-up izin browser Chrome agar ikon notifikasi muncul di bilah atas HP:
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isRequestingPerm}
+                        onClick={handleRequestPermission}
+                        className="w-full py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-extrabold text-[11px] rounded-lg shadow transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <BellRing className="w-3.5 h-3.5" />
+                        <span>Izinkan Pop-up Chrome Sekarang</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {realBrowserPerm === 'denied' && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-[10px] space-y-1">
+                      <div className="flex items-center gap-1.5 font-bold text-rose-300">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span>Izin Notifikasi Diblokir di Chrome:</span>
+                      </div>
+                      <p className="text-slate-300 leading-relaxed">
+                        1. Ketuk ikon gembok/setelan di bilah alamat atas browser (URL bar).<br />
+                        2. Pilih <b>Izin</b> &gt; <b>Notifikasi</b> &gt; ubah ke <b>Izinkan</b>.<br />
+                        3. Setelah diubah, notifikasi akan langsung masuk ke bilah status HP.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Pilihan Tombol Uji Coba Notifikasi */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleSendTestNotification}
+                      className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 border border-emerald-500/50 text-emerald-300 text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                    >
+                      <Send className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span>⚡ Tes Notifikasi Cepat</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={countdownSecs !== null}
+                      onClick={handleBackgroundTest}
+                      className={`w-full py-2.5 px-3 rounded-xl border text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm ${
+                        countdownSecs !== null
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
+                          : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 hover:from-cyan-500/30 hover:to-blue-500/30 border-cyan-500/50 text-cyan-300'
+                      }`}
+                    >
+                      <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>
+                        {countdownSecs !== null
+                          ? `⏱️ Kunci Layar HP (${countdownSecs}s)...`
+                          : '⏳ Tes Latar Belakang (5s)'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <p className="text-[9.5px] text-slate-400 text-center leading-relaxed">
+                    💡 <b>Tips:</b> Ketuk <i>"Tes Latar Belakang (5s)"</i> lalu segera tekan tombol Home atau matikan/kunci layar HP Anda untuk menguji notifikasi di lock screen Android.
+                  </p>
                 </div>
               )}
 

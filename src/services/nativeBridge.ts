@@ -236,7 +236,17 @@ export const NativeBridge = {
   },
 
   /**
-   * Get current Notification Permission
+   * Get raw browser permission from window.Notification without overrides
+   */
+  getRealBrowserPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'unsupported';
+    }
+    return (Notification.permission || 'default') as any;
+  },
+
+  /**
+   * Get current Notification Permission (considers force confirmed Android OS permission)
    */
   getNotificationPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
     if (typeof window === 'undefined') {
@@ -308,21 +318,32 @@ export const NativeBridge = {
       return false;
     }
 
+    const defaultIcon = icon || '/baserocky-192.png';
+
+    // 1. Selalu luncurkan Heads-Up Push Banner di dalam aplikasi agar terlihat seketika di layar HP
+    window.dispatchEvent(
+      new CustomEvent('baserocky-heads-up-alert', {
+        detail: {
+          title,
+          body: body || 'BaseRocky Web3 Notification',
+          icon: defaultIcon,
+          timestamp: Date.now()
+        }
+      })
+    );
+
+    const realPermission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
     const forceEnabled = typeof localStorage !== 'undefined' && localStorage.getItem('baserocky_force_notifications_enabled') === 'true';
-    const hasNotification = typeof Notification !== 'undefined';
-    
-    // Check permission - if Notification.permission is granted OR user force-confirmed Android permission
-    const isGranted = (hasNotification && Notification.permission === 'granted') || forceEnabled;
-    if (!isGranted && hasNotification && Notification.permission === 'denied') {
+    const isAllowed = realPermission === 'granted' || forceEnabled;
+
+    if (!isAllowed && realPermission === 'denied') {
       return false;
     }
-
-    const defaultIcon = icon || '/baserocky-192.png';
 
     // Helper fallback
     const triggerFallbackNotification = () => {
       try {
-        if (hasNotification && Notification.permission !== 'denied') {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           new Notification(title, {
             body: body || 'BaseRocky Web3 Notification',
             icon: defaultIcon,
@@ -337,15 +358,28 @@ export const NativeBridge = {
       return false;
     };
 
-    // Utamakan Service Worker showNotification untuk kompatibilitas Android & latar belakang
-    if ('serviceWorker' in navigator) {
-      Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 800))
-      ])
+    // 2. Kirim ke System Notification Bar HP via Service Worker (bila izin browser granted)
+    if ('serviceWorker' in navigator && realPermission === 'granted') {
+      // Direct postMessage to active Service Worker controller
+      if (navigator.serviceWorker.controller) {
+        try {
+          navigator.serviceWorker.controller.postMessage({
+            type: 'SHOW_NOTIFICATION',
+            title,
+            options: {
+              body: body || 'BaseRocky Web3 Notification',
+              icon: defaultIcon,
+              badge: defaultIcon,
+              vibrate: [200, 100, 200]
+            }
+          });
+        } catch {}
+      }
+
+      navigator.serviceWorker.ready
         .then((registration) => {
           if (registration && typeof registration.showNotification === 'function') {
-            registration.showNotification(title, {
+            return registration.showNotification(title, {
               body: body || 'BaseRocky Web3 Notification',
               icon: defaultIcon,
               badge: defaultIcon,
@@ -363,23 +397,109 @@ export const NativeBridge = {
             triggerFallbackNotification();
           }
         })
-        .catch(() => {
+        .catch((err) => {
+          console.warn('[BaseRocky SW] showNotification error:', err);
           triggerFallbackNotification();
         });
 
       return true;
+    } else if (realPermission === 'granted') {
+      return triggerFallbackNotification();
     }
 
-    return triggerFallbackNotification();
+    return true;
+  },
+
+  /**
+   * Mengirim notifikasi berjangka waktu (misal 5 detik).
+   * Memberikan kesempatan bagi pengguna untuk menekan tombol Home atau mematikan/mengunci layar HP,
+   * sehingga notifikasi muncul langsung di Notification Shade dan Lock Screen Android!
+   */
+  scheduleDelayedNotification(delaySeconds: number = 5, title?: string, body?: string): Promise<boolean> {
+    const finalTitle = title || '🎉 BaseRocky Wallet: Sinyal & Pembayaran';
+    const finalBody = body || 'Notifikasi masuk ke layar kunci & status bar HP Anda saat aplikasi di latar belakang!';
+
+    return new Promise((resolve) => {
+      this.hapticFeedback('medium');
+      this.playNotificationSound('receive');
+
+      setTimeout(() => {
+        const sent = this.sendSystemNotification(finalTitle, finalBody);
+        this.playNotificationSound('success');
+        resolve(sent);
+      }, delaySeconds * 1000);
+    });
   },
 
   /**
    * Synthesize clean audio chimes for notification events using Web Audio API
-   * Dinonaktifkan (Silent) sesuai permintaan pengguna agar audio notifikasi tidak mengganggu
+   * Menghasilkan nada lonceng jernih dan terdengar jelas di speaker HP Android
    */
-  playNotificationSound(_type: 'success' | 'alert' | 'receive' | 'warning' = 'success'): void {
-    // Silent mode: Audio notifikasi dimatikan sepenuhnya atas permintaan pengguna
-    return;
+  playNotificationSound(type: 'success' | 'alert' | 'receive' | 'warning' = 'success'): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtxClass) return;
+      
+      const ctx = new AudioCtxClass();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const now = ctx.currentTime;
+      const masterGain = ctx.createGain();
+      masterGain.gain.setValueAtTime(0.35, now);
+      masterGain.connect(ctx.destination);
+
+      if (type === 'success' || type === 'receive') {
+        // Dual-tone harmonic chime (E5: 659.25Hz -> A5: 880Hz)
+        const osc1 = ctx.createOscillator();
+        const gain1 = ctx.createGain();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(659.25, now);
+        gain1.gain.setValueAtTime(0.28, now);
+        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc1.connect(gain1);
+        gain1.connect(masterGain);
+        osc1.start(now);
+        osc1.stop(now + 0.22);
+
+        const osc2 = ctx.createOscillator();
+        const gain2 = ctx.createGain();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(880.0, now + 0.1);
+        gain2.gain.setValueAtTime(0.001, now);
+        gain2.gain.setValueAtTime(0.35, now + 0.1);
+        gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        osc2.connect(gain2);
+        gain2.connect(masterGain);
+        osc2.start(now + 0.1);
+        osc2.stop(now + 0.45);
+      } else {
+        // Alert chime (C5 -> E5 -> G5)
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(523.25, now);
+        osc.frequency.setValueAtTime(659.25, now + 0.08);
+        osc.frequency.setValueAtTime(783.99, now + 0.16);
+        gain.gain.setValueAtTime(0.3, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+        osc.connect(gain);
+        gain.connect(masterGain);
+        osc.start(now);
+        osc.stop(now + 0.4);
+      }
+
+      // Cleanup
+      setTimeout(() => {
+        try {
+          ctx.close();
+        } catch {}
+      }, 1000);
+    } catch (e) {
+      console.warn('[Audio] Failed to synthesize notification sound:', e);
+    }
   },
 
   deferredInstallPrompt: null as any,

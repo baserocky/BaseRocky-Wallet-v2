@@ -96,6 +96,34 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+// Listener untuk pesan internal dari aplikasi (misal: Tes Notifikasi Latar Belakang / Status Bar HP)
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
+    const { title, options } = event.data;
+    const finalTitle = title || 'BaseRocky Wallet';
+    const finalOptions = {
+      icon: '/baserocky-192.png',
+      badge: '/baserocky-192.png',
+      vibrate: [200, 100, 200],
+      silent: false,
+      requireInteraction: true,
+      tag: 'baserocky-alert-' + Date.now(),
+      renotify: true,
+      data: {
+        url: '/',
+        timestamp: Date.now()
+      },
+      ...options
+    };
+
+    event.waitUntil(
+      self.registration.showNotification(finalTitle, finalOptions).catch((err) => {
+        console.warn('[SW] showNotification error:', err);
+      })
+    );
+  }
+});
+
 // Penanganan Klik Notifikasi di Notification Tray HP
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

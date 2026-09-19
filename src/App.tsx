@@ -35,6 +35,7 @@ import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
+import { HeadsUpNotificationBanner } from './components/HeadsUpNotificationBanner';
 import { Token } from './types';
 import { NativeBridge } from './services/nativeBridge';
 import { BaseRockyLogo } from './components/BaseRockyLogo';
@@ -560,6 +561,7 @@ export default function App() {
   return (
     <RouterProvider>
       <WalletProvider>
+        <HeadsUpNotificationBanner />
         <GlobalToastManager />
         <MainAppRouter />
       </WalletProvider>

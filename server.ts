@@ -992,10 +992,14 @@ async function startServer() {
     res.json({ success: true, publicKey: vapidKeys.publicKey });
   });
 
+  app.get('/api/push/status', (_req, res) => {
+    res.json({ success: true, count: pushSubscriptions.length });
+  });
+
   app.post('/api/push/subscribe', (req, res) => {
     const { subscription } = req.body;
     if (!subscription || !subscription.endpoint) {
-      return res.status(400).json({ success: false, error: 'Invalid subscription object' });
+      return res.status(400).json({ success: false, error: 'Invalid subscription object: missing endpoint' });
     }
     const existingIndex = pushSubscriptions.findIndex(s => s.subscription.endpoint === subscription.endpoint);
     if (existingIndex >= 0) {
@@ -1022,8 +1026,15 @@ async function startServer() {
     const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
     const delay = Number(delaySeconds) || 0;
 
+    if (pushSubscriptions.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Perangkat belum terdaftar di server. Pastikan izin notifikasi diaktifkan dan situs dibuka langsung di tab browser Chrome.'
+      });
+    }
+
     if (delay > 0) {
-      console.log(`[WebPush] Scheduling background push in ${delay} seconds. User can now CLOSE the app.`);
+      console.log(`[WebPush] Scheduling background push in ${delay} seconds for ${pushSubscriptions.length} device(s). User can now CLOSE the app.`);
       setTimeout(async () => {
         console.log(`[WebPush] Executing background push to ${pushSubscriptions.length} device(s)...`);
         await broadcastPushNotification({
@@ -1035,8 +1046,9 @@ async function startServer() {
 
       return res.json({
         success: true,
-        message: `Notifikasi dijadwalkan dalam ${delay} detik. Segera tutup aplikasi / kunci layar HP!`,
-        scheduledIn: delay
+        message: `Notifikasi server dijadwalkan dalam ${delay} detik. Segera tutup aplikasi / kunci layar HP Anda!`,
+        scheduledIn: delay,
+        registeredDevices: pushSubscriptions.length
       });
     }
 

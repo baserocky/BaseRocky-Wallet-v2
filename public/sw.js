@@ -70,30 +70,36 @@ self.addEventListener('push', (event) => {
     try {
       data = event.data.json();
     } catch {
-      data = { title: 'BaseRocky Alert', body: event.data.text() };
+      data = { title: 'BTC breaks out', body: event.data.text() };
     }
   }
 
-  const title = data.title || 'BTC breaks out 🚀';
+  const title = data.title || 'BTC breaks out';
+  const body = data.body || 'BTC breaks above $81,000, now at $81,014.';
+
   const options = {
-    body: data.body || 'BTC breaks above $83,000, now at $83,240.',
-    icon: data.icon || '/baserocky-192.png',
-    badge: data.badge || '/baserocky-192.png',
+    body: body,
+    icon: '/baserocky-192.png',
+    badge: '/baserocky-192.png',
     silent: false,
-    vibrate: [250, 100, 250, 100, 400],
-    tag: data.tag || 'baserocky-' + Date.now(),
+    vibrate: [300, 100, 300, 100, 400],
+    tag: data.tag || 'baserocky-push-' + Date.now(),
     renotify: true,
-    requireInteraction: true,
     data: {
       url: data.url || '/',
       timestamp: Date.now()
-    },
-    actions: [
-      { action: 'open_app', title: '📱 Buka BaseRocky' }
-    ]
+    }
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    self.registration.showNotification(title, options).catch((err) => {
+      console.warn('[SW] showNotification error, falling back to minimal notification:', err);
+      return self.registration.showNotification(title, {
+        body: body,
+        icon: '/baserocky-192.png'
+      });
+    })
+  );
 });
 
 // Listener untuk pesan internal dari aplikasi (misal: Tes Notifikasi Latar Belakang / Status Bar HP)

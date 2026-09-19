@@ -26,7 +26,12 @@ import {
   Send,
   AlertTriangle,
   Timer,
-  Smartphone
+  Smartphone,
+  ExternalLink,
+  Copy,
+  Check,
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 
 interface NotificationModalProps {
@@ -43,6 +48,11 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   const [realBrowserPerm, setRealBrowserPerm] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default');
   const [isRequestingPerm, setIsRequestingPerm] = useState(false);
   const [countdownSecs, setCountdownSecs] = useState<number | null>(null);
+  const [isSchedulingPush, setIsSchedulingPush] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [isInsideIframe, setIsInsideIframe] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [pushDeviceCount, setPushDeviceCount] = useState<number | null>(null);
 
   const notifSettings: NotificationSettings = settings.notifications || {
     enabled: true,
@@ -70,13 +80,27 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   // Re-check permission state when modal opens or when user returns to app from Android Settings
   useEffect(() => {
     if (!isOpen) return;
-    const syncPerm = () => {
+    const syncPerm = async () => {
       const p = NativeBridge.getNotificationPermission();
       setPermissionState(p);
       setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
-      if (p === 'granted') {
-        WebPushService.subscribeUser().catch(() => {});
+      const inIframe = WebPushService.isInsideIframe();
+      setIsInsideIframe(inIframe);
+
+      if (p === 'granted' && !inIframe) {
+        const subRes = await WebPushService.subscribeUser().catch(() => ({ success: false }));
+        if (subRes.success) {
+          setPushSubscribed(true);
+        }
       }
+
+      try {
+        const statusRes = await fetch('/api/push/status');
+        const statusData = await statusRes.json();
+        if (statusData.success) {
+          setPushDeviceCount(statusData.count);
+        }
+      } catch {}
     };
     syncPerm();
     window.addEventListener('focus', syncPerm);
@@ -88,6 +112,25 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const handleOpenDirect = () => {
+    NativeBridge.hapticFeedback('medium');
+    const directUrl = window.location.href;
+    window.open(directUrl, '_blank');
+  };
+
+  const handleCopyLink = () => {
+    NativeBridge.hapticFeedback('light');
+    const directUrl = window.location.href;
+    navigator.clipboard.writeText(directUrl);
+    setCopiedLink(true);
+    showToast({
+      type: 'success',
+      title: 'Tautan Disalin! 📋',
+      message: 'Buka Google Chrome di HP Anda lalu tempel tautan ini di bilah alamat.'
+    });
+    setTimeout(() => setCopiedLink(false), 3000);
+  };
 
   const handleUpdateNotifSettings = (updates: Partial<NotificationSettings>) => {
     NativeBridge.hapticFeedback('light');
@@ -183,16 +226,39 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   };
 
   const handleBackgroundTest = async () => {
-    if (countdownSecs !== null) return;
+    if (countdownSecs !== null || isSchedulingPush) return;
+    setIsSchedulingPush(true);
     NativeBridge.hapticFeedback('medium');
-    NativeBridge.playNotificationSound('alert');
 
-    // Minta izin Chrome jika masih default
+    // 1. Cek jika di dalam iFrame
+    if (WebPushService.isInsideIframe()) {
+      setIsSchedulingPush(false);
+      showToast({
+        type: 'warning',
+        title: '⚠️ Buka di Browser HP Langsung',
+        message: 'Browser melarang notifikasi di dalam jendela editor. Buka di tab baru atau install PWA.'
+      });
+      return;
+    }
+
+    // 2. Cek jika diblokir di Chrome
+    if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+      setIsSchedulingPush(false);
+      showToast({
+        type: 'error',
+        title: 'Izin Notifikasi Diblokir di Chrome',
+        message: 'Ketuk ikon gembok di sebelah kiri alamat web Chrome > Izin > Notifikasi > Izinkan.'
+      });
+      return;
+    }
+
+    // 3. Minta izin jika masih default
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       try {
         const res = await Notification.requestPermission();
         setRealBrowserPerm(res as any);
         if (res !== 'granted') {
+          setIsSchedulingPush(false);
           showToast({
             type: 'warning',
             title: 'Izin Chrome Diperlukan',
@@ -200,55 +266,78 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
           });
           return;
         }
-      } catch {}
+      } catch (err: any) {
+        setIsSchedulingPush(false);
+        showToast({
+          type: 'error',
+          title: 'Gagal Meminta Izin Browser',
+          message: err?.message || 'Izin notifikasi tidak dapat diakses'
+        });
+        return;
+      }
     }
 
-    // 1. Jadwalkan Server-Side Web Push (8 detik)
-    // Server Node.js akan mengirim push FCM langsung ke Android OS!
-    // Ini dieksekusi oleh server bahkan jika aplikasi DITUTUP / KELUAR!
+    // 4. Jadwalkan Server-Side Web Push (8 detik)
     try {
-      await WebPushService.scheduleServerBackgroundPush(
+      const pushResult = await WebPushService.scheduleServerBackgroundPush(
         8,
         'BTC breaks out',
         'BTC breaks above $81,000, now at $81,014.'
       );
-    } catch (err) {
-      console.warn('Failed to schedule server push:', err);
-    }
 
-    showToast({
-      type: 'info',
-      title: '⏱️ Segera Tutup / Keluar Aplikasi! (8s)',
-      message: 'Tekan tombol HOME atau kunci layar HP sekarang. Server akan mengirim notifikasi ke HP Anda dalam 8 detik.'
-    });
+      setIsSchedulingPush(false);
 
-    setCountdownSecs(8);
-    let count = 8;
-    const interval = setInterval(() => {
-      count -= 1;
-      if (count > 0) {
-        setCountdownSecs(count);
-        NativeBridge.hapticFeedback('light');
-      } else {
-        clearInterval(interval);
-        setCountdownSecs(null);
-        NativeBridge.playNotificationSound('success');
-        NativeBridge.hapticFeedback('success');
-
-        // Fallback jika aplikasi ternyata masih dibuka di layar depan
-        NativeBridge.sendSystemNotification(
-          'BTC breaks out',
-          'BTC breaks above $81,000, now at $81,014.'
-        );
-
-        NotificationService.addNotification({
-          type: 'price_alert',
-          category: 'price',
-          title: 'BTC breaks out',
-          body: 'BTC breaks above $81,000, now at $81,014.'
-        }, notifSettings);
+      if (!pushResult.success) {
+        showToast({
+          type: 'error',
+          title: 'Push Belum Siap',
+          message: pushResult.message || 'Gagal menjadwalkan notifikasi latar belakang'
+        });
+        return;
       }
-    }, 1000);
+
+      setPushSubscribed(true);
+      showToast({
+        type: 'success',
+        title: '⏱️ Berhasil! SEGERA Tutup Aplikasi! (8s)',
+        message: 'Tekan tombol HOME atau matikan layar HP sekarang. Server akan mengirim notifikasi ke bilah atas HP Anda.'
+      });
+
+      setCountdownSecs(8);
+      let count = 8;
+      const interval = setInterval(() => {
+        count -= 1;
+        if (count > 0) {
+          setCountdownSecs(count);
+          NativeBridge.hapticFeedback('light');
+        } else {
+          clearInterval(interval);
+          setCountdownSecs(null);
+          NativeBridge.playNotificationSound('success');
+          NativeBridge.hapticFeedback('success');
+
+          // Fallback jika aplikasi ternyata masih dibuka di layar depan
+          NativeBridge.sendSystemNotification(
+            'BTC breaks out',
+            'BTC breaks above $81,000, now at $81,014.'
+          );
+
+          NotificationService.addNotification({
+            type: 'price_alert',
+            category: 'price',
+            title: 'BTC breaks out',
+            body: 'BTC breaks above $81,000, now at $81,014.'
+          }, notifSettings);
+        }
+      }, 1000);
+    } catch (err: any) {
+      setIsSchedulingPush(false);
+      showToast({
+        type: 'error',
+        title: 'Koneksi Server Gagal',
+        message: err?.message || 'Tidak dapat terhubung ke server push'
+      });
+    }
   };
 
   const handleMarkAllRead = () => {
@@ -377,6 +466,39 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
         <div className="flex-1 overflow-y-auto pr-0.5 space-y-3">
           {activeTab === 'inbox' ? (
             <>
+              {/* Peringatan iFrame Preview untuk Pengujian Notifikasi Mobile */}
+              {isInsideIframe && (
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 border border-amber-500/40 space-y-2.5 text-xs text-amber-200 shadow-md">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold text-white text-xs">Penting: Buka di Browser HP (Bukan iFrame)</div>
+                      <div className="text-[10.5px] text-amber-100/80 leading-relaxed mt-0.5">
+                        Browser Chrome melarang Web Push jika situs dibuka di dalam jendela pratinjau editor. Untuk menguji notifikasi saat aplikasi ditutup (seperti Bitget Wallet), Anda wajib membuka tautan aplikasi langsung di tab baru browser Chrome HP.
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={handleOpenDirect}
+                      className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-[11px] transition-all flex items-center justify-center gap-1.5 shadow cursor-pointer active:scale-95"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Buka di Tab Baru Chrome</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyLink}
+                      className="py-2 px-3 rounded-xl bg-[#141b26] hover:bg-[#1a2332] border border-amber-500/40 text-amber-200 font-bold text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                    >
+                      {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedLink ? 'Tersalin!' : 'Salin URL'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Mobile Phone Push Notification Banner & Permission Request */}
               {permissionState !== 'granted' && (
                 <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-cyan-500/10 to-transparent border border-amber-500/30 space-y-2.5">
@@ -451,6 +573,11 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                         </div>
                       </div>
                     </div>
+
+                    <div className="flex items-center gap-1.5 text-[10px] bg-[#141b26] border border-slate-700/60 px-2.5 py-1 rounded-lg text-slate-300 shrink-0">
+                      <span className={`w-2 h-2 rounded-full ${pushSubscribed ? 'bg-emerald-400' : 'bg-cyan-400 animate-pulse'}`} />
+                      <span className="font-semibold text-[10px]">{pushSubscribed ? 'FCM Siap' : 'Web Push Siap'}</span>
+                    </div>
                   </div>
 
                   {/* Deteksi izin riil browser Chrome */}
@@ -502,20 +629,32 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
 
                     <button
                       type="button"
-                      disabled={countdownSecs !== null}
+                      disabled={countdownSecs !== null || isSchedulingPush}
                       onClick={handleBackgroundTest}
                       className={`w-full py-2.5 px-3 rounded-xl border text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm ${
                         countdownSecs !== null
                           ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
+                          : isSchedulingPush
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
                           : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 hover:from-cyan-500/30 hover:to-blue-500/30 border-cyan-500/50 text-cyan-300'
                       }`}
                     >
-                      <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>
-                        {countdownSecs !== null
-                          ? `⏱️ TUTUP APP SEKARANG (${countdownSecs}s)...`
-                          : '📲 Tes Saat App DITUTUP (8s)'}
-                      </span>
+                      {isSchedulingPush ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400 shrink-0" />
+                          <span>Menghubungkan FCM...</span>
+                        </>
+                      ) : countdownSecs !== null ? (
+                        <>
+                          <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-spin" />
+                          <span>⏱️ TUTUP APP SEKARANG ({countdownSecs}s)...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>📲 Tes Saat App DITUTUP (8s)</span>
+                        </>
+                      )}
                     </button>
                   </div>
 

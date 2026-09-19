@@ -19,10 +19,23 @@ export interface WebPushSubscriptionStatus {
   isSupported: boolean;
   isSubscribed: boolean;
   permission: NotificationPermission | 'unsupported';
+  isInsideIframe: boolean;
   endpoint?: string;
+  registeredOnServer?: boolean;
 }
 
 export const WebPushService = {
+  /**
+   * Cek apakah aplikasi sedang dibuka di dalam iframe preview
+   */
+  isInsideIframe(): boolean {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  },
+
   /**
    * Cek apakah Web Push & Service Worker didukung di browser HP pengguna
    */
@@ -39,20 +52,37 @@ export const WebPushService = {
    * Dapatkan status langganan Push saat ini
    */
   async getSubscriptionStatus(): Promise<WebPushSubscriptionStatus> {
+    const isIframe = this.isInsideIframe();
+
     if (!this.isSupported()) {
       return {
         isSupported: false,
         isSubscribed: false,
+        isInsideIframe: isIframe,
         permission: 'unsupported'
       };
     }
 
     try {
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+      ]);
+
+      if (!reg) {
+        return {
+          isSupported: true,
+          isSubscribed: false,
+          isInsideIframe: isIframe,
+          permission: Notification.permission
+        };
+      }
+
       const sub = await reg.pushManager.getSubscription();
       return {
         isSupported: true,
         isSubscribed: !!sub,
+        isInsideIframe: isIframe,
         permission: Notification.permission,
         endpoint: sub?.endpoint
       };
@@ -60,6 +90,7 @@ export const WebPushService = {
       return {
         isSupported: true,
         isSubscribed: false,
+        isInsideIframe: isIframe,
         permission: Notification.permission
       };
     }
@@ -68,35 +99,61 @@ export const WebPushService = {
   /**
    * Daftarkan perangkat pengguna ke server Web Push VAPID
    */
-  async subscribeUser(): Promise<{ success: boolean; error?: string; subscription?: any }> {
+  async subscribeUser(): Promise<{ success: boolean; error?: string; subscription?: any; isIframe?: boolean }> {
+    if (this.isInsideIframe()) {
+      return {
+        success: false,
+        isIframe: true,
+        error: 'Aplikasi sedang berjalan di dalam pratinjau iFrame. Notifikasi latar belakang Android hanya dapat aktif jika dibuka langsung di browser HP (tab baru) atau diinstall sebagai PWA.'
+      };
+    }
+
     if (!this.isSupported()) {
-      return { success: false, error: 'Web Push tidak didukung pada browser ini.' };
+      return { success: false, error: 'Web Push & Service Worker tidak didukung pada browser ini.' };
     }
 
     try {
-      // 1. Minta izin Notifikasi jika belum granted
-      if (Notification.permission !== 'granted') {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') {
+      // 1. Cek izin notifikasi
+      if (typeof Notification !== 'undefined') {
+        if (Notification.permission === 'denied') {
           return {
             success: false,
-            error: 'Izin notifikasi tidak diberikan oleh pengguna.'
+            error: 'Izin notifikasi diblokir di browser Chrome Anda. Ketuk ikon gembok di sebelah kiri alamat web (URL) > Izin > Notifikasi > ubah ke "Izinkan".'
           };
+        }
+
+        if (Notification.permission !== 'granted') {
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') {
+            return {
+              success: false,
+              error: 'Izin notifikasi belum diberikan. Pilih "Izinkan" pada pop-up Chrome agar notifikasi dapat muncul di bilah atas HP.'
+            };
+          }
         }
       }
 
       // 2. Ambil VAPID Public Key dari server
       const keyRes = await fetch('/api/push/public-key');
       if (!keyRes.ok) {
-        throw new Error('Gagal mengambil VAPID Public Key dari server');
+        throw new Error('Gagal mengambil kunci otentikasi Push dari server (Status ' + keyRes.status + ')');
       }
-      const { publicKey } = await keyRes.json();
+      const keyData = await keyRes.json();
+      const publicKey = keyData.publicKey;
       if (!publicKey) {
-        throw new Error('Public key kosong');
+        throw new Error('Kunci publik Push kosong dari server');
       }
 
       // 3. Daftarkan Service Worker PushManager
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<any>((_, reject) => setTimeout(() => reject(new Error('Timeout menunggu Service Worker aktif')), 5000))
+      ]);
+
+      if (!reg || !reg.pushManager) {
+        throw new Error('Service Worker PushManager tidak tersedia pada perangkat.');
+      }
+
       let subscription = await reg.pushManager.getSubscription();
 
       if (!subscription) {
@@ -107,22 +164,37 @@ export const WebPushService = {
         });
       }
 
-      // 4. Kirim langganan ke server
+      // 4. Serialize subscription secara aman dengan toJSON()
+      const subJSON = subscription.toJSON ? subscription.toJSON() : {
+        endpoint: subscription.endpoint,
+        keys: {
+          p256dh: (subscription as any).getKey ? btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array((subscription as any).getKey('p256dh'))))) : '',
+          auth: (subscription as any).getKey ? btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array((subscription as any).getKey('auth'))))) : ''
+        }
+      };
+
+      if (!subJSON.endpoint) {
+        throw new Error('Endpoint langganan Push tidak valid.');
+      }
+
+      // 5. Kirim langganan ke server
       const subRes = await fetch('/api/push/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription })
+        body: JSON.stringify({ subscription: subJSON })
       });
 
       if (!subRes.ok) {
-        throw new Error('Gagal mendaftarkan langganan ke server');
+        const errJson = await subRes.json().catch(() => ({}));
+        throw new Error(errJson.error || 'Server menolak pendaftaran perangkat (' + subRes.status + ')');
       }
 
       localStorage.setItem('baserocky_webpush_subscribed', 'true');
-      return { success: true, subscription };
+      console.log('[WebPush] Successfully subscribed device to server:', subJSON.endpoint);
+      return { success: true, subscription: subJSON };
     } catch (err: any) {
       console.warn('[WebPush] Subscription error:', err);
-      return { success: false, error: err?.message || 'Gagal berlangganan notifikasi' };
+      return { success: false, error: err?.message || 'Gagal mendaftarkan perangkat ke server notifikasi' };
     }
   },
 
@@ -131,32 +203,38 @@ export const WebPushService = {
    * Notifikasi ini dikirim langsung dari SERVER ke Google FCM, sehingga
    * AKAN MASUK KE STATUS BAR HP MESKIPUN APLIKASI TELAH DITUTUP / KELUAR!
    */
-  async scheduleServerBackgroundPush(delaySeconds: number = 5, title?: string, body?: string): Promise<{ success: boolean; message?: string }> {
+  async scheduleServerBackgroundPush(delaySeconds: number = 8, title?: string, body?: string): Promise<{ success: boolean; message?: string; isIframe?: boolean }> {
     try {
+      if (this.isInsideIframe()) {
+        return {
+          success: false,
+          isIframe: true,
+          message: 'Anda membuka aplikasi di jendela preview iFrame. Notifikasi push Android memerlukan aplikasi dibuka langsung di browser tab baru.'
+        };
+      }
+
       // Pastikan langganan aktif dulu
-      const status = await this.getSubscriptionStatus();
-      if (!status.isSubscribed) {
-        const subResult = await this.subscribeUser();
-        if (!subResult.success) {
-          return { success: false, message: subResult.error };
-        }
+      const subResult = await this.subscribeUser();
+      if (!subResult.success) {
+        return { success: false, message: subResult.error, isIframe: subResult.isIframe };
       }
 
       const res = await fetch('/api/push/send-test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title || 'BTC breaks out 🚀',
-          body: body || 'BTC breaks above $83,000, now at $83,240. Sinyal trading BaseRocky aktif.',
+          title: title || 'BTC breaks out',
+          body: body || 'BTC breaks above $81,000, now at $81,014.',
           delaySeconds
         })
       });
 
-      if (!res.ok) {
-        throw new Error('Server gagal menjadwalkan push notification');
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || data.message || 'Server gagal menjadwalkan push notification');
       }
 
-      const data = await res.json();
       return { success: true, message: data.message };
     } catch (err: any) {
       console.warn('[WebPush] Schedule test error:', err);

@@ -40,7 +40,7 @@ type SheetType =
   | 'import_pk';
 
 export const Onboarding: React.FC = () => {
-  const { createWallet, createSocialWallet, importWalletMnemonic, importWalletPK, settings, updateSettings, t } = useWallet();
+  const { createWallet, createSocialWallet, importWalletMnemonic, importWalletPK, settings, updateSettings, toggleLanguage, t } = useWallet();
   const currentLang = settings?.language || 'id';
 
   const [activeSheet, setActiveSheet] = useState<SheetType>('none');
@@ -296,12 +296,13 @@ export const Onboarding: React.FC = () => {
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('light');
-            updateSettings({ language: currentLang === 'id' ? 'en' : 'id' });
+            toggleLanguage();
           }}
-          className="px-2.5 py-1 rounded-full bg-[#161c24] border border-[#2b3749] text-[11px] font-bold text-slate-300 hover:text-white transition-all flex items-center gap-1 active:scale-95"
+          className="px-2.5 py-1 rounded-full bg-[#161c24] border border-[#2b3749] text-[11px] font-bold text-slate-300 hover:text-white transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer shadow-sm"
+          title={currentLang === 'id' ? 'Ganti ke English' : 'Switch to Bahasa Indonesia'}
         >
-          <span>🌐</span>
-          <span>{(currentLang || 'ID').toUpperCase()}</span>
+          <span>{currentLang === 'id' ? '🇮🇩' : '🇺🇸'}</span>
+          <span className="font-mono text-[10px] text-[#00f0ff] uppercase">{currentLang || 'ID'}</span>
         </button>
       </div>
 

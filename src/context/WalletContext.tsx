@@ -92,7 +92,8 @@ import {
   TRANSLATIONS,
   getStoredAppLanguage,
   setStoredAppLanguage,
-  LANGUAGE_CHANGED_EVENT
+  LANGUAGE_CHANGED_EVENT,
+  APP_LANGUAGE_KEY
 } from '../services/i18n';
 import { DEX_ROUTERS } from '../services/swapRouter';
 import {
@@ -324,6 +325,8 @@ interface WalletContextType {
   updateFuturesConfig: (newConfig: Partial<FuturesConfig>) => Promise<void>;
   settings: WalletSettings;
   t: (key: keyof typeof TRANSLATIONS['en']) => string;
+  setAppLanguage: (lang: Language) => void;
+  toggleLanguage: () => void;
   formatCurrency: (amountUsd: number, options?: FormatCurrencyOptions) => string;
   convertCurrency: (amountUsd: number) => number;
   currencySymbol: string;
@@ -721,17 +724,94 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   });
 
-  // Listen for global language changes across landing page, settings, and other views
+  // Listen for global language changes across landing page, settings, P2P, Header, and other views
   useEffect(() => {
-    const handleLangChange = (e: Event) => {
+    const applyNewLanguage = (newLang: Language) => {
+      if (newLang !== 'id' && newLang !== 'en') return;
+      
+      // Update DOM attribute immediately
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.lang = newLang;
+      }
+
+      setSettings(prev => {
+        if (prev.language === newLang) return prev;
+        const updated = { ...prev, language: newLang };
+        try {
+          localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+    };
+
+    const handleCustomLangChange = (e: Event) => {
       const newLang = (e as CustomEvent).detail;
-      if (newLang === 'id' || newLang === 'en') {
-        setSettings(prev => prev.language === newLang ? prev : { ...prev, language: newLang });
+      applyNewLanguage(newLang);
+    };
+
+    // Cross-tab / WebView storage event listener
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === APP_LANGUAGE_KEY || e.key === 'baserocky_landing_lang') {
+        if (e.newValue === 'id' || e.newValue === 'en') {
+          applyNewLanguage(e.newValue as Language);
+        }
+      } else if (e.key === STORAGE_SETTINGS_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.language === 'id' || parsed?.language === 'en') {
+            applyNewLanguage(parsed.language);
+          }
+        } catch {}
       }
     };
-    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
-    return () => window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
+
+    // BroadcastChannel listener
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        channel = new BroadcastChannel('baserocky_language_channel');
+        channel.onmessage = (msgEvent) => {
+          if (msgEvent.data?.type === 'LANGUAGE_CHANGED' && (msgEvent.data.language === 'id' || msgEvent.data.language === 'en')) {
+            applyNewLanguage(msgEvent.data.language);
+          }
+        };
+      }
+    } catch {}
+
+    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleCustomLangChange);
+    window.addEventListener('storage', handleStorageChange);
+
+    // Initial sync of document.documentElement.lang
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.lang = settings.language || 'id';
+    }
+
+    return () => {
+      window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleCustomLangChange);
+      window.removeEventListener('storage', handleStorageChange);
+      if (channel) {
+        try { channel.close(); } catch {}
+      }
+    };
   }, []);
+
+  // Dedicated global language switcher functions
+  const setAppLanguage = useCallback((lang: Language) => {
+    if (lang !== 'id' && lang !== 'en') return;
+    setStoredAppLanguage(lang);
+    setSettings(prev => {
+      const updated = { ...prev, language: lang };
+      try {
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  }, []);
+
+  const toggleLanguage = useCallback(() => {
+    const nextLang = (settings.language === 'id' ? 'en' : 'id') as Language;
+    setAppLanguage(nextLang);
+  }, [settings.language, setAppLanguage]);
 
   const totalRevenueEarnedUsd = tradeRevenues.reduce((acc, curr) => acc + (curr.feeAmountUsd || 0), 0);
 
@@ -5914,6 +5994,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateFuturesConfig,
         settings,
         t,
+        setAppLanguage,
+        toggleLanguage,
         formatCurrency,
         convertCurrency,
         currencySymbol,

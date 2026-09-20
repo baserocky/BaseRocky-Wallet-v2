@@ -391,7 +391,14 @@ export const TRANSLATIONS = {
     alarmAudio: 'Alarm Sound',
     officialDex: 'Official DEX',
     liveChart: 'Live Chart',
-    copyContract: 'Copy Contract'
+    copyContract: 'Copy Contract',
+    enterPasscode: 'Enter Passcode',
+    enterPasscodeDesc: 'Enter your 6-digit passcode to unlock',
+    forgot: 'Forgot?',
+    deleteWalletPrompt: 'Delete wallet?',
+    deleteSeedWarning: "If I don't back up my seed phrase, my assets will be unrecoverable.",
+    deleteRestoreWarning: "If I don't have my seed phrase, I won't be able to restore this wallet.",
+    languageLabel: 'Language / Bahasa'
   },
   id: {
     appName: 'BaseRocky Wallet',
@@ -783,25 +790,43 @@ export const TRANSLATIONS = {
     alarmAudio: 'Suara Alarm',
     officialDex: 'DEX Resmi',
     liveChart: 'Chart Live',
-    copyContract: 'Salin Kontrak'
+    copyContract: 'Salin Kontrak',
+    enterPasscode: 'Masukkan Kode Sandi',
+    enterPasscodeDesc: 'Masukkan 6 digit kode sandi untuk membuka dompet',
+    forgot: 'Lupa?',
+    deleteWalletPrompt: 'Hapus dompet?',
+    deleteSeedWarning: 'Jika saya tidak mencadangkan frasa pemulihan, aset saya tidak dapat dipulihkan.',
+    deleteRestoreWarning: 'Jika saya tidak memiliki frasa pemulihan, saya tidak dapat memulihkan dompet ini.',
+    languageLabel: 'Bahasa / Language'
   }
 };
 
 export const APP_LANGUAGE_KEY = 'baserocky_language';
 export const LANGUAGE_CHANGED_EVENT = 'baserocky_language_changed';
+export const LANGUAGE_BROADCAST_CHANNEL = 'baserocky_language_channel';
+
+// Singleton BroadcastChannel for cross-context / cross-tab / WebView synchronization
+let i18nChannel: BroadcastChannel | null = null;
+try {
+  if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+    i18nChannel = new BroadcastChannel(LANGUAGE_BROADCAST_CHANNEL);
+  }
+} catch {}
 
 export function getStoredAppLanguage(): Language {
   if (typeof window === 'undefined') return 'id';
   try {
     const canonical = localStorage.getItem(APP_LANGUAGE_KEY);
-    if (canonical === 'id' || canonical === 'en') return canonical;
-    const landing = localStorage.getItem('baserocky_landing_lang');
-    if (landing === 'id' || landing === 'en') return landing;
+    if (canonical === 'id' || canonical === 'en') return canonical as Language;
+    
     const settingsStr = localStorage.getItem('baserocky_settings_v2');
     if (settingsStr) {
       const parsed = JSON.parse(settingsStr);
-      if (parsed?.language === 'id' || parsed?.language === 'en') return parsed.language;
+      if (parsed?.language === 'id' || parsed?.language === 'en') return parsed.language as Language;
     }
+
+    const landing = localStorage.getItem('baserocky_landing_lang');
+    if (landing === 'id' || landing === 'en') return landing as Language;
   } catch {}
   return 'id';
 }
@@ -821,8 +846,21 @@ export function setStoredAppLanguage(lang: Language): void {
         localStorage.setItem('baserocky_settings_v2', JSON.stringify(parsed));
       } catch {}
     }
+
+    // Set HTML lang attribute for screen readers & browser consistency
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.lang = lang;
+    }
     
+    // Dispatch in-window custom event
     window.dispatchEvent(new CustomEvent(LANGUAGE_CHANGED_EVENT, { detail: lang }));
+
+    // Broadcast across iframes, tabs, and webviews
+    if (i18nChannel) {
+      try {
+        i18nChannel.postMessage({ type: 'LANGUAGE_CHANGED', language: lang });
+      } catch {}
+    }
   } catch {}
 }
 

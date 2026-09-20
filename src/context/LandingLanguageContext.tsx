@@ -516,27 +516,56 @@ export const LandingLanguageProvider: React.FC<{ children: React.ReactNode }> = 
   });
 
   useEffect(() => {
+    const applyLang = (val: Language) => {
+      if (val === 'id' || val === 'en') {
+        setLanguageState(val);
+        if (typeof document !== 'undefined' && document.documentElement) {
+          document.documentElement.lang = val;
+        }
+      }
+    };
+
     const handleLangChange = (e: Event) => {
       const detail = (e as CustomEvent).detail;
-      if (detail === 'id' || detail === 'en') {
-        setLanguageState(detail);
-      }
+      applyLang(detail);
     };
 
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'baserocky_language' || e.key === 'baserocky_landing_lang') {
         const val = e.newValue;
         if (val === 'id' || val === 'en') {
-          setLanguageState(val as Language);
+          applyLang(val as Language);
         }
+      } else if (e.key === 'baserocky_settings_v2' && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.language === 'id' || parsed?.language === 'en') {
+            applyLang(parsed.language);
+          }
+        } catch {}
       }
     };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        channel = new BroadcastChannel('baserocky_language_channel');
+        channel.onmessage = (msgEvent) => {
+          if (msgEvent.data?.type === 'LANGUAGE_CHANGED' && (msgEvent.data.language === 'id' || msgEvent.data.language === 'en')) {
+            applyLang(msgEvent.data.language);
+          }
+        };
+      }
+    } catch {}
 
     window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
     window.addEventListener('storage', handleStorageChange);
     return () => {
       window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLangChange);
       window.removeEventListener('storage', handleStorageChange);
+      if (channel) {
+        try { channel.close(); } catch {}
+      }
     };
   }, []);
 

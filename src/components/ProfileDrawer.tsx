@@ -50,7 +50,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   onOpenLanding,
   onOpenDeveloper
 }) => {
-  const { activeAccount, tokens, activeNetworkId, settings, formatCurrency, totalPortfolioUsd, t } = useWallet();
+  const { activeAccount, tokens, activeNetworkId, settings, setAppLanguage, formatCurrency, totalPortfolioUsd, t } = useWallet();
   const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showApkModal, setShowApkModal] = useState(false);
@@ -172,6 +172,54 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
               </span>
             </div>
             <span className="text-[#00f0ff] text-[11px] font-semibold">{t('active')}</span>
+          </div>
+        </div>
+
+        {/* Card: Language Switcher (Global ID / EN) */}
+        <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-3xl flex items-center justify-between shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-[#1c2430] border border-[#2b3749] flex items-center justify-center text-sm">
+              🌐
+            </div>
+            <div>
+              <div className="text-xs font-bold text-white tracking-tight">
+                {t('language')}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                {settings.language === 'id' ? 'Bahasa Indonesia aktif' : 'English active'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 bg-[#0d1117] p-1 rounded-2xl border border-[#212835]">
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setAppLanguage('id');
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1 cursor-pointer active:scale-95 ${
+                settings.language === 'id'
+                  ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/20'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>🇮🇩</span>
+              <span>ID</span>
+            </button>
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setAppLanguage('en');
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1 cursor-pointer active:scale-95 ${
+                settings.language === 'en'
+                  ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/20'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>🇺🇸</span>
+              <span>EN</span>
+            </button>
           </div>
         </div>
 

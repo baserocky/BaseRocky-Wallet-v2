@@ -73,6 +73,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
     addContact,
     removeContact,
     updateSettings,
+    setAppLanguage,
     exportMnemonic,
     exportPrivateKey,
     resetWallet,
@@ -851,6 +852,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                       key={l.code}
                       onClick={() => {
                         NativeBridge.hapticFeedback('light');
+                        setAppLanguage(l.code as any);
                         updateSettings({ language: l.code as any });
                       }}
                       className={`p-3 rounded-2xl border text-xs font-semibold transition-all ${

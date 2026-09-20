@@ -24,6 +24,8 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const {
     lock,
+    settings,
+    toggleLanguage,
     t
   } = useWallet();
 
@@ -66,17 +68,30 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right: Globe Network Selector Button + Lock */}
+        {/* Right: Language Switcher + Globe Network Selector Button + Lock */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Quick Language Switcher */}
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              toggleLanguage();
+            }}
+            className="h-9 px-2.5 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] text-[11px] font-extrabold text-slate-200 hover:text-white transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer shadow-sm"
+            title={settings.language === 'id' ? 'Ganti ke English' : 'Switch to Bahasa Indonesia'}
+          >
+            <span className="text-xs">{settings.language === 'id' ? '🇮🇩' : '🇺🇸'}</span>
+            <span className="font-mono text-[10px] text-[#00f0ff] uppercase">{settings.language || 'ID'}</span>
+          </button>
+
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');
               onOpenNetworkModal();
             }}
-            className="w-10 h-10 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] flex items-center justify-center text-slate-300 hover:text-white transition-all"
-            title="Select Network"
+            className="w-9 h-9 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] flex items-center justify-center text-slate-300 hover:text-white transition-all"
+            title={t('network')}
           >
-            <Globe className="w-5 h-5 text-slate-300" />
+            <Globe className="w-4 h-4 text-slate-300" />
           </button>
 
           {/* Quick Lock */}

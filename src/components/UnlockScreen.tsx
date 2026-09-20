@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 export const UnlockScreen: React.FC = () => {
-  const { activeAccount, unlock, resetWallet, t } = useWallet();
+  const { activeAccount, unlock, resetWallet, settings, toggleLanguage, t } = useWallet();
   const [passcode, setPasscode] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -36,7 +36,7 @@ export const UnlockScreen: React.FC = () => {
           const success = await unlock(nextPin);
           if (!success) {
             NativeBridge.hapticFeedback('error');
-            setError('Kode sandi salah. Silakan coba lagi.');
+            setError(t('wrongPassword'));
             setTimeout(() => {
               setPasscode('');
             }, 600);
@@ -45,7 +45,7 @@ export const UnlockScreen: React.FC = () => {
           }
         } catch {
           NativeBridge.hapticFeedback('error');
-          setError('Kode sandi salah. Silakan coba lagi.');
+          setError(t('wrongPassword'));
           setTimeout(() => {
             setPasscode('');
           }, 600);
@@ -65,31 +65,47 @@ export const UnlockScreen: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0d1117] flex flex-col justify-between p-6 max-w-md mx-auto text-white select-none">
-      {/* Top Header / Account profile info (Screenshot 5) */}
-      <div className="pt-4 flex flex-col items-center space-y-3 text-center">
-        {/* Avatar badge (BaseRocky mascot puppy) */}
-        <div className="relative">
-          <BaseRockyLogo size={72} showGlow={true} />
-          <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#00f0ff] border-2 border-[#0d1117] flex items-center justify-center text-[10px] text-black font-bold">
-            ✓
-          </div>
+      {/* Top Header / Account profile info + Language Switcher */}
+      <div>
+        <div className="flex justify-end pt-1">
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              toggleLanguage();
+            }}
+            className="px-2.5 py-1 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#2b3749] text-xs font-bold text-slate-300 hover:text-white transition-all flex items-center gap-1 active:scale-95 shadow-sm cursor-pointer"
+            title={settings.language === 'id' ? 'Ganti ke English' : 'Switch to Bahasa Indonesia'}
+          >
+            <span>{settings.language === 'id' ? '🇮🇩' : '🇺🇸'}</span>
+            <span className="font-mono text-[10px] text-[#00f0ff] uppercase">{settings.language || 'ID'}</span>
+          </button>
         </div>
 
-        <div className="space-y-0.5">
-          <h2 className="text-lg font-bold text-white tracking-tight">
-            {activeAccount?.name || 'Dompet Saya2'}
-          </h2>
-          <p className="text-xs font-mono text-slate-400">
-            ID: {activeAccount ? formatAddress(activeAccount.address, 4, 4) : ''}
-          </p>
+        <div className="pt-2 flex flex-col items-center space-y-3 text-center">
+          {/* Avatar badge (BaseRocky mascot puppy) */}
+          <div className="relative">
+            <BaseRockyLogo size={72} showGlow={true} />
+            <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#00f0ff] border-2 border-[#0d1117] flex items-center justify-center text-[10px] text-black font-bold">
+              ✓
+            </div>
+          </div>
+
+          <div className="space-y-0.5">
+            <h2 className="text-lg font-bold text-white tracking-tight">
+              {activeAccount?.name || (settings.language === 'id' ? 'Dompet Saya' : 'My Wallet')}
+            </h2>
+            <p className="text-xs font-mono text-slate-400">
+              ID: {activeAccount ? formatAddress(activeAccount.address, 4, 4) : ''}
+            </p>
+          </div>
         </div>
       </div>
 
       {/* Center / Passcode section (Screenshot 4 & 5) */}
       <div className="space-y-6">
         <div className="space-y-1 text-center">
-          <h1 className="text-2xl font-bold text-white tracking-tight">Enter passcode</h1>
-          <p className="text-xs text-slate-400">Enter your 6-digit passcode to unlock</p>
+          <h1 className="text-2xl font-bold text-white tracking-tight">{t('enterPasscode')}</h1>
+          <p className="text-xs text-slate-400">{t('enterPasscodeDesc')}</p>
         </div>
 
         {/* 6 Indicator boxes */}
@@ -145,10 +161,10 @@ export const UnlockScreen: React.FC = () => {
               NativeBridge.hapticFeedback('light');
               setShowResetModal(true);
             }}
-            title="Reset wallet"
+            title={t('resetWallet')}
             className="h-15 rounded-2xl bg-transparent hover:bg-slate-800/60 active:bg-slate-700/60 text-xs font-semibold text-slate-400 flex items-center justify-center transition-all"
           >
-            Forgot?
+            {t('forgot')}
           </button>
 
           <button
@@ -178,7 +194,7 @@ export const UnlockScreen: React.FC = () => {
               <div className="w-16 h-16 rounded-2xl bg-[#ff3b69]/10 border border-[#ff3b69]/30 flex items-center justify-center text-[#ff3b69] shadow-lg shadow-[#ff3b69]/20">
                 <AlertTriangle className="w-8 h-8" />
               </div>
-              <h2 className="text-2xl font-bold text-white tracking-tight">Delete wallet?</h2>
+              <h2 className="text-2xl font-bold text-white tracking-tight">{t('deleteWalletPrompt')}</h2>
             </div>
 
             {/* Checkbox Cards (Screenshot 6) */}
@@ -197,7 +213,7 @@ export const UnlockScreen: React.FC = () => {
                   {checkedLostSeed && <span className="font-black text-xs">✓</span>}
                 </div>
                 <span className="text-xs text-slate-200 leading-relaxed">
-                  If I don't back up my seed phrase, my assets will be unrecoverable.
+                  {t('deleteSeedWarning')}
                 </span>
               </div>
 
@@ -215,7 +231,7 @@ export const UnlockScreen: React.FC = () => {
                   {checkedRestoreSeed && <span className="font-black text-xs">✓</span>}
                 </div>
                 <span className="text-xs text-slate-200 leading-relaxed">
-                  I can restore this wallet by importing the seed phrase.
+                  {t('deleteRestoreWarning')}
                 </span>
               </div>
             </div>
@@ -231,14 +247,14 @@ export const UnlockScreen: React.FC = () => {
                     : 'bg-[#1c2430] text-slate-500 cursor-not-allowed'
                 }`}
               >
-                Confirm
+                {settings.language === 'id' ? 'Konfirmasi Hapus' : 'Confirm Delete'}
               </button>
 
               <button
                 onClick={() => setShowResetModal(false)}
                 className="w-full py-4 bg-[#09262c] hover:bg-[#0d343c] border border-[#164752] text-[#00f0ff] font-bold text-sm rounded-full transition-all text-center"
               >
-                Cancel
+                {t('cancel')}
               </button>
             </div>
           </div>

@@ -13,6 +13,7 @@ import { fetchTokenMetadata } from '../services/tokens';
 import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } from '../services/liveMarket';
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
+import { getTokenCreationFees, saveTokenCreationFees, DEFAULT_TOKEN_CREATION_FEES } from '../services/tokenDeployer';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -971,6 +972,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [newMasterPin, setNewMasterPin] = useState<string>(currentFeeConfig.ownerMasterPin || '888888');
   const [hideDeveloperMode, setHideDeveloperMode] = useState<boolean>(settings.hideDeveloperMode || false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
+  const [tokenCreationFees, setTokenCreationFees] = useState(() => getTokenCreationFees());
 
   // --- QRIS state ---
   const [merchantName, setMerchantName] = useState<string>(qrisConfig.merchantName || 'ALINA CELL');
@@ -1832,10 +1834,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       ownerMasterPin: newMasterPin.trim() || '888888'
     };
 
+    saveTokenCreationFees(tokenCreationFees);
     updateSettings({
       protocolFee: updatedFee,
       hideDeveloperMode: hideDeveloperMode
     });
+    try {
+      globalDeveloperSyncService.broadcastUpdate({
+        tokenCreationFees
+      });
+    } catch {}
     setSavedSuccess(true);
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     setTimeout(() => setSavedSuccess(false), 3000);
@@ -5798,6 +5806,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     placeholder="0x..."
                     className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                   />
+                </div>
+
+                {/* PENGATURAN BIAYA PEMBUATAN TOKEN (CREATE TOKEN FEE) */}
+                <div className="pt-3 border-t border-[#212c3d] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Coins className="w-3.5 h-3.5 text-[#00f0ff]" />
+                        <span>Biaya Pembuatan Token On-Chain (Create Token Fee)</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-400">
+                        Atur besaran fee deployment smart contract per blockchain. Fee otomatis masuk ke Treasury.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {Object.entries(tokenCreationFees).map(([netId, rawCfg]) => {
+                      const netDef = SUPPORTED_NETWORKS[netId];
+                      const feeCfg = rawCfg as { feeAmount: number; currencySymbol: string; isEnabled: boolean };
+                      return (
+                        <div
+                          key={netId}
+                          className="p-2.5 bg-[#0d121a] border border-[#212c3d] rounded-xl space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-200 truncate">
+                              {netDef?.name || netId}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTokenCreationFees(prev => ({
+                                  ...prev,
+                                  [netId]: {
+                                    ...prev[netId],
+                                    isEnabled: !prev[netId]?.isEnabled
+                                  }
+                                }));
+                              }}
+                              className={`text-[9px] px-1.5 py-0.5 rounded font-bold transition-all ${
+                                feeCfg.isEnabled !== false
+                                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                  : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                              }`}
+                            >
+                              {feeCfg.isEnabled !== false ? 'AKTIF' : 'GRATIS'}
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="0.0001"
+                              min="0"
+                              disabled={feeCfg.isEnabled === false}
+                              value={feeCfg.feeAmount}
+                              onChange={e => {
+                                const val = parseFloat(e.target.value) || 0;
+                                setTokenCreationFees(prev => ({
+                                  ...prev,
+                                  [netId]: {
+                                    ...prev[netId],
+                                    feeAmount: Math.max(0, val)
+                                  }
+                                }));
+                              }}
+                              className="w-full bg-[#161d28] border border-[#263447] disabled:opacity-40 rounded-lg py-1 px-2 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                            />
+                            <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                              {feeCfg.currencySymbol}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <button

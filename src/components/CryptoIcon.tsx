@@ -3,6 +3,25 @@ import { BaseRockyLogo } from './BaseRockyLogo';
 
 const failedImageUrls = new Set<string>();
 
+const getStoredCustomLogo = (sym: string): string | undefined => {
+  if (typeof window === 'undefined' || !sym) return undefined;
+  try {
+    const raw = localStorage.getItem('baserocky_custom_tokens');
+    if (raw) {
+      const list = JSON.parse(raw);
+      const found = list.find((t: any) => t.symbol?.toUpperCase() === sym.toUpperCase());
+      if (found?.logoUrl) return found.logoUrl;
+    }
+    const deployedRaw = localStorage.getItem('baserocky_deployed_tokens_v1');
+    if (deployedRaw) {
+      const list = JSON.parse(deployedRaw);
+      const found = list.find((t: any) => t.symbol?.toUpperCase() === sym.toUpperCase());
+      if (found?.logoUrl) return found.logoUrl;
+    }
+  } catch {}
+  return undefined;
+};
+
 interface CryptoIconProps {
   symbol: string;
   size?: number | string;
@@ -20,15 +39,30 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
   logoUrl,
   alt
 }) => {
-  const sym = (symbol || '').toUpperCase().trim();
-  const isUrlFailed = logoUrl ? failedImageUrls.has(logoUrl) : false;
+  let rawSym = (symbol || '').toUpperCase().trim();
+  // Strip quote pair or delimiters like /USDT, -USDT, /USDC, /USD, _USDT
+  if (rawSym.includes('/')) {
+    rawSym = rawSym.split('/')[0].trim();
+  } else if (rawSym.includes('-')) {
+    rawSym = rawSym.split('-')[0].trim();
+  } else if (rawSym.includes('_')) {
+    rawSym = rawSym.split('_')[0].trim();
+  } else if (rawSym.endsWith('USDT') && rawSym.length > 4) {
+    rawSym = rawSym.replace(/USDT$/, '');
+  } else if (rawSym.endsWith('USDC') && rawSym.length > 4) {
+    rawSym = rawSym.replace(/USDC$/, '');
+  }
+  const sym = rawSym;
+
+  const effectiveLogoUrl = logoUrl || getStoredCustomLogo(sym);
+  const isUrlFailed = effectiveLogoUrl ? failedImageUrls.has(effectiveLogoUrl) : false;
   const [imageError, setImageError] = useState<boolean>(isUrlFailed);
 
   useEffect(() => {
-    if (logoUrl) {
-      setImageError(failedImageUrls.has(logoUrl));
+    if (effectiveLogoUrl) {
+      setImageError(failedImageUrls.has(effectiveLogoUrl));
     }
-  }, [logoUrl]);
+  }, [effectiveLogoUrl]);
   
   // Resolve size safely for numbers, named size aliases, or explicit CSS units
   let dimension = '40px';
@@ -110,15 +144,15 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
     }
 
     // 2. If a valid custom logo URL is provided and has not errored out, render cleanly
-    if (logoUrl && !imageError && !isUrlFailed && logoUrl.trim() !== '') {
+    if (effectiveLogoUrl && !imageError && !isUrlFailed && effectiveLogoUrl.trim() !== '') {
       return (
         <div className="relative w-full h-full rounded-full overflow-hidden border border-[#00f0ff]/40 bg-[#0d141e] shadow-sm flex items-center justify-center">
           <img
-            src={logoUrl}
+            src={effectiveLogoUrl}
             alt=""
             className="w-full h-full object-cover"
             onError={() => {
-              failedImageUrls.add(logoUrl);
+              failedImageUrls.add(effectiveLogoUrl);
               setImageError(true);
             }}
             referrerPolicy="no-referrer"
@@ -594,15 +628,41 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
           </svg>
         );
 
+      case 'XAUT':
+      case 'PAXG':
+      case 'GOLD':
+        return (
+          <div className="relative w-full h-full rounded-full overflow-hidden border border-amber-300/50 shadow-sm flex items-center justify-center">
+            <svg viewBox="0 0 32 32" className="w-full h-full">
+              <defs>
+                <linearGradient id="gold-tether-grad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                  <stop stopColor="#FFE066" />
+                  <stop offset="0.5" stopColor="#E5A910" />
+                  <stop offset="1" stopColor="#996F00" />
+                </linearGradient>
+              </defs>
+              <circle cx="16" cy="16" r="16" fill="url(#gold-tether-grad)" />
+              <path
+                d="M17.5 12.5v-1.8h4.5V8.5H10v2.2h4.5v1.8c-3.2.1-5.7.8-5.7 1.7 0 .9 2.5 1.6 5.7 1.7v7.6h3v-7.6c3.2-.1 5.7-.8 5.7-1.7 0-.9-2.5-1.6-5.7-1.7zm0 2.4c-2.4 0-4.4-.4-4.5-1 0-.6 2-1 4.5-1s4.5.4 4.5 1c-.1.6-2.1 1-4.5 1z"
+                fill="#FFFFFF"
+              />
+            </svg>
+          </div>
+        );
+
       default:
-        // High-end dynamic monogram badge with aesthetic color gradient
+        // Ultra-clear high-contrast monogram badge
+        const monogramText = sym.length > 5 ? sym.slice(0, 3) : (sym || 'COIN');
         return (
           <div
-            className="w-full h-full rounded-full flex items-center justify-center text-white font-extrabold text-xs shadow-inner border border-white/20 select-none overflow-hidden"
-            style={{ background: getDeterministicGradient(sym || 'TOKEN') }}
+            className="w-full h-full rounded-full flex items-center justify-center text-white font-black shadow-inner border border-white/30 select-none overflow-hidden"
+            style={{
+              background: getDeterministicGradient(sym || 'TOKEN'),
+              textShadow: '0 1px 2px rgba(0,0,0,0.7)'
+            }}
           >
-            <span className="tracking-tight scale-90">
-              {sym.length > 4 ? sym.slice(0, 3) : sym || 'COIN'}
+            <span className={monogramText.length >= 4 ? 'text-[9px] font-black tracking-tighter' : 'text-xs font-black tracking-tight'}>
+              {monogramText}
             </span>
           </div>
         );

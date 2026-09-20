@@ -4,20 +4,58 @@ import { SUPPORTED_NETWORKS, getProviderForNetwork } from './networks';
 import { ERC20_ABI, ERC20_BYTECODE, ERC20_SOURCE } from '../contracts/erc20Token';
 
 export const STORAGE_DEPLOYED_TOKENS_KEY = 'baserocky_deployed_tokens_v1';
+export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
+export const TOKEN_CREATION_FEES_UPDATED_EVENT = 'token_creation_fees_updated';
 
-export const TOKEN_CREATION_FEES: Record<string, { feeAmount: number; currencySymbol: string }> = {
-  'ethereum': { feeAmount: 0.008, currencySymbol: 'ETH' },
-  'base-mainnet': { feeAmount: 0.002, currencySymbol: 'ETH' },
-  'solana': { feeAmount: 0.05, currencySymbol: 'SOL' },
-  'bsc': { feeAmount: 0.02, currencySymbol: 'BNB' },
-  'arbitrum': { feeAmount: 0.002, currencySymbol: 'ETH' },
-  'polygon': { feeAmount: 5.0, currencySymbol: 'POL' },
-  'optimism': { feeAmount: 0.002, currencySymbol: 'ETH' },
-  'avalanche': { feeAmount: 0.1, currencySymbol: 'AVAX' },
-  'morph': { feeAmount: 0.002, currencySymbol: 'ETH' },
-  'robinhood-chain': { feeAmount: 0.002, currencySymbol: 'ETH' },
-  'base-sepolia': { feeAmount: 0.0001, currencySymbol: 'ETH' }
+export const DEFAULT_TOKEN_CREATION_FEES: Record<string, { feeAmount: number; currencySymbol: string; isEnabled?: boolean }> = {
+  'ethereum': { feeAmount: 0.008, currencySymbol: 'ETH', isEnabled: true },
+  'base-mainnet': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+  'solana': { feeAmount: 0.05, currencySymbol: 'SOL', isEnabled: true },
+  'bsc': { feeAmount: 0.02, currencySymbol: 'BNB', isEnabled: true },
+  'arbitrum': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+  'polygon': { feeAmount: 5.0, currencySymbol: 'POL', isEnabled: true },
+  'optimism': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+  'avalanche': { feeAmount: 0.1, currencySymbol: 'AVAX', isEnabled: true },
+  'morph': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+  'robinhood-chain': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+  'base-sepolia': { feeAmount: 0.0001, currencySymbol: 'ETH', isEnabled: true }
 };
+
+export function getTokenCreationFees(): Record<string, { feeAmount: number; currencySymbol: string; isEnabled?: boolean }> {
+  try {
+    const raw = localStorage.getItem(STORAGE_TOKEN_CREATION_FEES_KEY);
+    if (!raw) return { ...DEFAULT_TOKEN_CREATION_FEES };
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_TOKEN_CREATION_FEES, ...parsed };
+  } catch {
+    return { ...DEFAULT_TOKEN_CREATION_FEES };
+  }
+}
+
+export function saveTokenCreationFees(fees: Record<string, { feeAmount: number; currencySymbol: string; isEnabled?: boolean }>): void {
+  try {
+    localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
+    }
+  } catch (e) {
+    console.warn('[TokenDeployer] Failed to save token creation fees:', e);
+  }
+}
+
+export function updateSingleTokenCreationFee(networkId: string, feeAmount: number, isEnabled?: boolean): void {
+  const current = getTokenCreationFees();
+  const existing = current[networkId] || DEFAULT_TOKEN_CREATION_FEES[networkId] || { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true };
+  current[networkId] = {
+    ...existing,
+    feeAmount: Math.max(0, feeAmount),
+    isEnabled: isEnabled !== undefined ? isEnabled : (existing.isEnabled ?? true)
+  };
+  saveTokenCreationFees(current);
+}
+
+// Backward compatibility export
+export const TOKEN_CREATION_FEES = DEFAULT_TOKEN_CREATION_FEES;
 
 export const DEFAULT_DEPLOYED_TOKENS: DeployedTokenRecord[] = [
   {
@@ -141,7 +179,8 @@ export async function executeOnChainTokenDeployment(
 ): Promise<DeploymentResult> {
   const cleanSupply = params.totalSupply.replace(/,/g, '').trim();
   const network = SUPPORTED_NETWORKS[params.networkId] || SUPPORTED_NETWORKS['base-mainnet'];
-  const feeInfo = TOKEN_CREATION_FEES[params.networkId] || { feeAmount: 0.002, currencySymbol: 'ETH' };
+  const activeFees = getTokenCreationFees();
+  const feeInfo = activeFees[params.networkId] || { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true };
   const treasuryRecipient = params.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
   if (!params.creatorAddress) {

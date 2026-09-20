@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NetworkId, DeployedTokenRecord } from '../types';
 import { SUPPORTED_NETWORKS, getProviderForNetwork } from '../services/networks';
-import { TOKEN_CREATION_FEES, generateContractAddress, syncDeployedTokenToServer } from '../services/tokenDeployer';
+import {
+  getTokenCreationFees,
+  TOKEN_CREATION_FEES_UPDATED_EVENT,
+  generateContractAddress,
+  syncDeployedTokenToServer
+} from '../services/tokenDeployer';
 import { NativeBridge } from '../services/nativeBridge';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { ethers } from 'ethers';
@@ -64,8 +69,23 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
   const [createdToken, setCreatedToken] = useState<DeployedTokenRecord | null>(null);
   const [error, setError] = useState<string>('');
 
+  const [dynamicFees, setDynamicFees] = useState(() => getTokenCreationFees());
+
+  useEffect(() => {
+    const handleFeeUpdate = (e: Event) => {
+      const updated = (e as CustomEvent).detail || getTokenCreationFees();
+      setDynamicFees(updated);
+    };
+    window.addEventListener(TOKEN_CREATION_FEES_UPDATED_EVENT, handleFeeUpdate);
+    return () => window.removeEventListener(TOKEN_CREATION_FEES_UPDATED_EVENT, handleFeeUpdate);
+  }, []);
+
   const networkDef = SUPPORTED_NETWORKS[selectedNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
-  const feeInfo = TOKEN_CREATION_FEES[selectedNetworkId] || { feeAmount: 0.002, currencySymbol: 'ETH' };
+  const feeConfig = dynamicFees[selectedNetworkId] || { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true };
+  const feeInfo = {
+    feeAmount: feeConfig.isEnabled !== false ? feeConfig.feeAmount : 0,
+    currencySymbol: feeConfig.currencySymbol
+  };
   const treasuryRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
   // Preset logo options for fast token creation
@@ -288,7 +308,9 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                       }`}
                     >
                       <span className="text-xs font-extrabold truncate max-w-full">{net.shortName || net.name}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">{TOKEN_CREATION_FEES[netId]?.feeAmount} {TOKEN_CREATION_FEES[netId]?.currencySymbol}</span>
+                      <span className="text-[10px] text-slate-500 font-mono">
+                        {dynamicFees[netId]?.isEnabled !== false ? `${dynamicFees[netId]?.feeAmount ?? 0.002} ${dynamicFees[netId]?.currencySymbol || 'ETH'}` : 'GRATIS'}
+                      </span>
                     </button>
                   );
                 })}

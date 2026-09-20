@@ -1,4 +1,5 @@
 import { Language } from '../types';
+export type { Language };
 
 export const TRANSLATIONS = {
   en: {

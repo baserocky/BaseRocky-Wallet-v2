@@ -41,6 +41,7 @@ export interface GlobalDeveloperControlPayload {
   depositOrders?: BuyOrderRecord[];
   withdrawalOrders?: WithdrawalOrderRecord[];
   accountBalances?: Record<string, any>;
+  tokenCreationFees?: Record<string, any>;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }

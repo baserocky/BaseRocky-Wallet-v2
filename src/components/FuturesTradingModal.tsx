@@ -45,7 +45,40 @@ import { CryptoIcon } from './CryptoIcon';
 import { getAllFuturesPairs } from '../services/tradingBotService';
 import { AddFuturesPairModal } from './AddFuturesPairModal';
 import { TradingBotModal } from './TradingBotModal';
-import { FuturesMarketPair } from '../types';
+import { FuturesMarketPair, Language } from '../types';
+import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
+import { TOKEN_METADATA_CATALOG } from '../services/tokenMetadata';
+
+const parseNumericSupply = (supplyStr?: string): number => {
+  if (!supplyStr) return 0;
+  const clean = supplyStr.replace(/[^0-9.]/g, '');
+  const val = parseFloat(clean);
+  return isNaN(val) ? 0 : val;
+};
+
+const priceTierUsd = (price: number): number => {
+  if (price >= 10000) return 4500;
+  if (price >= 1000) return 2500;
+  if (price >= 10) return 1500;
+  if (price >= 1) return 800;
+  return 400;
+};
+
+const formatOrderBookAmount = (amt: number): string => {
+  if (amt >= 1_000_000_000) return `${(amt / 1_000_000_000).toFixed(2)}B`;
+  if (amt >= 1_000_000) return `${(amt / 1_000_000).toFixed(2)}M`;
+  if (amt >= 10_000) return `${(amt / 1_000).toFixed(1)}K`;
+  if (amt >= 100) return amt.toFixed(1);
+  if (amt >= 1) return amt.toFixed(2);
+  return amt.toFixed(4);
+};
+
+const formatOrderBookPrice = (price: number, precision: number): string => {
+  if (price >= 1000) {
+    return price.toLocaleString(undefined, { minimumFractionDigits: precision, maximumFractionDigits: precision });
+  }
+  return price.toFixed(precision);
+};
 
 interface FuturesTradingModalProps {
   isOpen: boolean;
@@ -162,8 +195,28 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     closeFuturesPosition,
     updatePositionTpSl,
     formatCurrency,
-    showToast
+    showToast,
+    settings
   } = useWallet();
+
+  // Language synchronization (ID / EN)
+  const [modalLang, setModalLang] = useState<Language>(() => getStoredAppLanguage());
+  const isId = (settings?.language || modalLang) === 'id';
+
+  useEffect(() => {
+    const handleLang = (e: any) => {
+      const l = e?.detail || getStoredAppLanguage();
+      setModalLang(l);
+    };
+    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLang);
+    return () => window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLang);
+  }, []);
+
+  useEffect(() => {
+    if (settings?.language && settings.language !== modalLang) {
+      setModalLang(settings.language as Language);
+    }
+  }, [settings?.language]);
 
   // Primary view screen: 'chart' (Bitget Overview & Chart) or 'trade' (Bitget Trade screen with Orderbook & Controls)
   const [viewMode, setViewMode] = useState<'chart' | 'trade'>('chart');
@@ -266,43 +319,122 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     bids: []
   });
 
-  // Generate realistic order book depth based on current price
+  // Helper to determine token circulating/max supply for orderbook depth sizing
+  const getEffectiveTokenSupply = (sym: string): number => {
+    const about = COIN_ABOUT_DATA[sym];
+    if (about?.maxSupply) {
+      const s = parseNumericSupply(about.maxSupply);
+      if (s > 0) return s;
+    }
+    const meta = (TOKEN_METADATA_CATALOG as Record<string, any>)[sym];
+    if (meta?.totalSupply) {
+      const s = parseNumericSupply(meta.totalSupply);
+      if (s > 0) return s;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const customRaw = localStorage.getItem('baserocky_custom_tokens');
+        if (customRaw) {
+          const list = JSON.parse(customRaw);
+          const f = list.find((t: any) => t.symbol?.toUpperCase() === sym.toUpperCase());
+          if (f?.totalSupply) {
+            const s = parseNumericSupply(String(f.totalSupply));
+            if (s > 0) return s;
+          }
+        }
+        const depRaw = localStorage.getItem('baserocky_deployed_tokens_v1');
+        if (depRaw) {
+          const list = JSON.parse(depRaw);
+          const f = list.find((t: any) => t.symbol?.toUpperCase() === sym.toUpperCase());
+          if (f?.totalSupply) {
+            const s = parseNumericSupply(String(f.totalSupply));
+            if (s > 0) return s;
+          }
+        }
+      } catch {}
+    }
+    return 100_000_000;
+  };
+
+  // Generate realistic order book depth based on coin supply & current market price
   useEffect(() => {
     if (!currentPrice || currentPrice <= 0) return;
 
     const generateBook = () => {
-      const step = currentPrice > 1000 ? 0.1 : currentPrice > 1 ? 0.01 : 0.0001;
+      const sym = currentPairMeta.baseSymbol;
+      const tokenSupply = getEffectiveTokenSupply(sym);
+      const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
+      
+      const minStep = Math.pow(10, -precision);
+      const rawStep = currentPrice * 0.0006;
+      const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
+
       const asks: OrderBookRow[] = [];
       const bids: OrderBookRow[] = [];
-
       let askTotal = 0;
       let bidTotal = 0;
+      const now = Date.now();
+
+      let maxAskAmt = 0;
+      let maxBidAmt = 0;
 
       // Generate 7 ask orders (higher than current price)
-      const askAmounts = [0.0001, 0.0033, 0.0037, 0.0897, 0.0451, 0.0001, 5.4577, 0.1245, 0.4502, 1.2504];
+      const generatedAsks: { p: number; amt: number }[] = [];
       for (let i = 6; i >= 0; i--) {
-        const p = currentPrice + (i + 1) * step + (Math.sin(Date.now() / 2000 + i) * step * 0.2);
-        const amt = askAmounts[i] || (Math.random() * 0.5 + 0.0001);
-        askTotal += amt;
+        const jitter = Math.sin(now / 3000 + i * 1.5) * step * 0.25;
+        const p = Math.max(minStep, currentPrice + (i + 1) * step + jitter);
+        
+        const depthNoise = Math.sin(now / 2500 + i * 2.2) * 0.35 + 0.65;
+        const isWall = i === 1 || i === 4;
+        const wallMultiplier = isWall ? 2.6 : 1.0;
+        const targetNotionalUsd = priceTierUsd(currentPrice) * depthNoise * wallMultiplier;
+        
+        let amt = targetNotionalUsd / Math.max(minStep, currentPrice);
+        const supplyOrderRatio = tokenSupply * 0.0000025 * depthNoise * wallMultiplier;
+        amt = (amt * 0.75) + (supplyOrderRatio * 0.25);
+        amt = Math.max(minStep, amt);
+
+        if (amt > maxAskAmt) maxAskAmt = amt;
+        generatedAsks.push({ p, amt });
+      }
+
+      for (const item of generatedAsks) {
+        askTotal += item.amt;
         asks.push({
-          price: p,
-          amount: parseFloat(amt.toFixed(4)),
+          price: item.p,
+          amount: item.amt,
           total: askTotal,
-          depthPct: Math.min(100, Math.max(10, (amt / 5.5) * 100))
+          depthPct: Math.min(100, Math.max(12, (item.amt / Math.max(0.0001, maxAskAmt)) * 100))
         });
       }
 
       // Generate 7 bid orders (lower than current price)
-      const bidAmounts = [3.6273, 0.0034, 0.0001, 0.0001, 0.1346, 2.9231, 0.0001, 0.0521, 0.3120, 1.8500];
+      const generatedBids: { p: number; amt: number }[] = [];
       for (let i = 0; i < 7; i++) {
-        const p = currentPrice - (i * step) - (Math.cos(Date.now() / 2000 + i) * step * 0.2);
-        const amt = bidAmounts[i] || (Math.random() * 0.5 + 0.0001);
-        bidTotal += amt;
+        const jitter = Math.cos(now / 3000 + i * 1.5) * step * 0.25;
+        const p = Math.max(minStep * 0.5, currentPrice - (i + 1) * step - jitter);
+
+        const depthNoise = Math.cos(now / 2500 + i * 2.2) * 0.35 + 0.65;
+        const isWall = i === 2 || i === 5;
+        const wallMultiplier = isWall ? 2.6 : 1.0;
+        const targetNotionalUsd = priceTierUsd(currentPrice) * depthNoise * wallMultiplier;
+
+        let amt = targetNotionalUsd / Math.max(minStep, currentPrice);
+        const supplyOrderRatio = tokenSupply * 0.0000025 * depthNoise * wallMultiplier;
+        amt = (amt * 0.75) + (supplyOrderRatio * 0.25);
+        amt = Math.max(minStep, amt);
+
+        if (amt > maxBidAmt) maxBidAmt = amt;
+        generatedBids.push({ p, amt });
+      }
+
+      for (const item of generatedBids) {
+        bidTotal += item.amt;
         bids.push({
-          price: p,
-          amount: parseFloat(amt.toFixed(4)),
+          price: item.p,
+          amount: item.amt,
           total: bidTotal,
-          depthPct: Math.min(100, Math.max(10, (amt / 4.0) * 100))
+          depthPct: Math.min(100, Math.max(12, (item.amt / Math.max(0.0001, maxBidAmt)) * 100))
         });
       }
 
@@ -312,7 +444,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     generateBook();
     const interval = setInterval(generateBook, 1500);
     return () => clearInterval(interval);
-  }, [currentPrice]);
+  }, [currentPrice, currentPairMeta]);
 
   // Active positions for current user
   const openPositions = useMemo(() => {
@@ -494,13 +626,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   };
 
   // Helper for Coin Icon
-  const renderCoinIcon = (symbol: string, showTetherBadge = false, customLogoUrl?: string) => {
-    const resolvedLogo = customLogoUrl || (currentPairMeta?.baseSymbol === symbol ? currentPairMeta?.logoUrl : futuresPairsList.find(p => p.baseSymbol === symbol)?.logoUrl);
+  const renderCoinIcon = (symbol: string, showTetherBadge = false, customLogoUrl?: string, size = 26) => {
+    const pairObj = futuresPairsList.find(p => p.baseSymbol === symbol || p.symbol === symbol);
+    const resolvedLogo = customLogoUrl || (currentPairMeta?.baseSymbol === symbol ? currentPairMeta?.logoUrl : pairObj?.logoUrl);
     return (
-      <div className="relative inline-flex items-center justify-center">
-        <CryptoIcon symbol={symbol} logoUrl={resolvedLogo} size={24} className="rounded-full shrink-0" />
+      <div className="relative inline-flex items-center justify-center shrink-0">
+        <CryptoIcon symbol={symbol} logoUrl={resolvedLogo} size={size} className="rounded-full shrink-0 shadow-sm" />
         {showTetherBadge && (
-          <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#26a17b] border border-[#0c0e12] flex items-center justify-center text-[8px] font-bold text-white shadow">
+          <div className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#26a17b] border border-[#0c0e12] flex items-center justify-center text-[8px] font-black text-white shadow">
             ₮
           </div>
         )}
@@ -684,8 +817,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   
                   {/* Orderbook Column Headers */}
                   <div className="flex items-center justify-between text-[10px] text-neutral-500 pb-1">
-                    <span>Price ($)</span>
-                    <span>Amount ({currentPairMeta.baseSymbol})</span>
+                    <span>{isId ? 'Harga ($)' : 'Price ($)'}</span>
+                    <span>{isId ? `Jml (${currentPairMeta.baseSymbol})` : `Qty (${currentPairMeta.baseSymbol})`}</span>
                   </div>
 
                   {/* Asks (Sell Orders - Pink/Red) */}
@@ -694,7 +827,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       <div
                         key={`ask-${idx}`}
                         className="relative flex items-center justify-between py-0.5 px-0.5 text-[11px] cursor-pointer hover:bg-neutral-800/40 rounded"
-                        onClick={() => setAmountInput(ask.amount.toString())}
+                        onClick={() => setAmountInput(ask.amount >= 1 ? ask.amount.toFixed(ask.amount >= 100 ? 0 : 2) : ask.amount.toFixed(4))}
                       >
                         {/* Background Depth Bar */}
                         <div
@@ -702,10 +835,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           style={{ width: `${ask.depthPct}%` }}
                         />
                         <span className="text-[#fa3481] font-bold z-10">
-                          {ask.price >= 1 ? ask.price.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : ask.price.toFixed(4)}
+                          {formatOrderBookPrice(ask.price, currentPairMeta.pricePrecision ?? (ask.price >= 1 ? 2 : 4))}
                         </span>
                         <span className="text-neutral-400 text-[10px] z-10">
-                          {ask.amount.toFixed(4)}
+                          {formatOrderBookAmount(ask.amount)}
                         </span>
                       </div>
                     ))}
@@ -714,10 +847,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   {/* Mid Price & Index Price Banner */}
                   <div className="my-2 py-1 border-y border-neutral-900 text-left">
                     <div className="text-base font-extrabold font-mono text-[#fa3481] leading-tight">
-                      {currentPrice >= 1 ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : currentPrice.toFixed(4)}
+                      {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
                     </div>
                     <div className="text-[10px] font-mono text-neutral-500">
-                      {currentPrice >= 1 ? (currentPrice + 6).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : (currentPrice * 1.0001).toFixed(4)}
+                      {formatOrderBookPrice(currentPrice >= 1 ? currentPrice + 6 : currentPrice * 1.0001, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
                     </div>
                   </div>
 
@@ -727,7 +860,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       <div
                         key={`bid-${idx}`}
                         className="relative flex items-center justify-between py-0.5 px-0.5 text-[11px] cursor-pointer hover:bg-neutral-800/40 rounded"
-                        onClick={() => setAmountInput(bid.amount.toString())}
+                        onClick={() => setAmountInput(bid.amount >= 1 ? bid.amount.toFixed(bid.amount >= 100 ? 0 : 2) : bid.amount.toFixed(4))}
                       >
                         {/* Background Depth Bar */}
                         <div
@@ -735,10 +868,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           style={{ width: `${bid.depthPct}%` }}
                         />
                         <span className="text-[#00e5ff] font-bold z-10">
-                          {bid.price >= 1 ? bid.price.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : bid.price.toFixed(4)}
+                          {formatOrderBookPrice(bid.price, currentPairMeta.pricePrecision ?? (bid.price >= 1 ? 2 : 4))}
                         </span>
                         <span className="text-neutral-400 text-[10px] z-10">
-                          {bid.amount.toFixed(4)}
+                          {formatOrderBookAmount(bid.amount)}
                         </span>
                       </div>
                     ))}
@@ -1368,7 +1501,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     activeTab === 'overview' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
-                  Overview
+                  {isId ? 'Ringkasan' : 'Overview'}
                   {activeTab === 'overview' && (
                     <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
                   )}
@@ -1381,7 +1514,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     activeTab === 'positions' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
-                  Positions
+                  {isId ? 'Posisi' : 'Positions'}
                   {openPositions.length > 0 && (
                     <span className="px-1.5 py-0.2 bg-[#00e5ff] text-black text-[10px] font-black rounded-full">
                       {openPositions.length}
@@ -1401,9 +1534,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   <div className="p-3.5 bg-[#141820] border border-neutral-800/80 rounded-2xl space-y-1">
                     <div className="flex items-center justify-between text-xs text-neutral-400">
                       <span className="font-bold text-[#00e5ff] flex items-center gap-1">
-                        <Sparkles className="w-3.5 h-3.5" /> Market Insights
+                        <Sparkles className="w-3.5 h-3.5" /> {isId ? 'Wawasan Pasar' : 'Market Insights'}
                       </span>
-                      <span className="text-[10px] font-mono">20m ago</span>
+                      <span className="text-[10px] font-mono">{isId ? '20m lalu' : '20m ago'}</span>
                     </div>
                     <h4 className="text-xs font-bold text-white leading-snug">
                       {currentPairMeta.baseSymbol}, Ether ETFs Pull In $2.6B In Strongest Week Since October
@@ -1416,24 +1549,24 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     className="p-4 bg-[#141820] hover:bg-[#181d27] border border-neutral-800/80 rounded-2xl space-y-3.5 cursor-pointer transition-all"
                   >
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold text-white">Order book</h3>
+                      <h3 className="text-sm font-extrabold text-white">{isId ? 'Buku Pesanan' : 'Order book'}</h3>
                       <ChevronRight className="w-4 h-4 text-neutral-500" />
                     </div>
 
                     <p className="text-xs text-neutral-400 leading-relaxed">
                       {isDrop
-                        ? 'Sell activity dominated over the past 5 minutes, accounting for 61.63%.'
-                        : 'Buy momentum dominated over the past 5 minutes, accounting for 64.20%.'}
+                        ? (isId ? 'Aktivitas jual mendominasi selama 5 menit terakhir (61.63%).' : 'Sell activity dominated over the past 5 minutes, accounting for 61.63%.')
+                        : (isId ? 'Momentum beli mendominasi selama 5 menit terakhir (64.20%).' : 'Buy momentum dominated over the past 5 minutes, accounting for 64.20%.')}
                     </p>
 
                     {/* Top 20 Order Volume Dual Progress Bar */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-neutral-400">Top 20 order volume</span>
+                        <span className="text-neutral-400">{isId ? 'Volume 20 pesanan teratas' : 'Top 20 order volume'}</span>
                       </div>
                       <div className="flex items-center justify-between text-xs font-mono font-bold pb-1">
-                        <span className="text-[#00e5ff]">Buy {top20Buy}%</span>
-                        <span className="text-[#fa3481]">{top20Sell}% Sell</span>
+                        <span className="text-[#00e5ff]">{isId ? 'Beli' : 'Buy'} {top20Buy}%</span>
+                        <span className="text-[#fa3481]">{top20Sell}% {isId ? 'Jual' : 'Sell'}</span>
                       </div>
                       <div className="h-2 w-full bg-neutral-800 rounded-full overflow-hidden flex">
                         <div style={{ width: `${top20Buy}%` }} className="bg-[#00e5ff] h-full" />
@@ -1444,11 +1577,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     {/* 5m Taker Volume Dual Progress Bar */}
                     <div className="space-y-1.5 pt-1">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-neutral-400">5m taker volume</span>
+                        <span className="text-neutral-400">{isId ? 'Volume taker 5m' : '5m taker volume'}</span>
                       </div>
                       <div className="flex items-center justify-between text-xs font-mono font-bold pb-1">
-                        <span className="text-[#00e5ff]">Buy {buyRatio}%</span>
-                        <span className="text-[#fa3481]">{sellRatio}% Sell</span>
+                        <span className="text-[#00e5ff]">{isId ? 'Beli' : 'Buy'} {buyRatio}%</span>
+                        <span className="text-[#fa3481]">{sellRatio}% {isId ? 'Jual' : 'Sell'}</span>
                       </div>
                       <div className="h-2 w-full bg-neutral-800 rounded-full overflow-hidden flex">
                         <div style={{ width: `${buyRatio}%` }} className="bg-[#00e5ff] h-full" />
@@ -1460,7 +1593,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   {/* About Coin */}
                   <div className="p-4 bg-[#141820] border border-neutral-800/80 rounded-2xl space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold text-white">About {currentPairMeta.baseSymbol}</h3>
+                      <h3 className="text-sm font-extrabold text-white">{isId ? `Tentang ${currentPairMeta.baseSymbol}` : `About ${currentPairMeta.baseSymbol}`}</h3>
                       <ChevronRight className="w-4 h-4 text-neutral-500" />
                     </div>
 
@@ -1470,15 +1603,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                     <div className="space-y-2 pt-2 border-t border-neutral-800/80 text-xs font-mono">
                       <div className="flex justify-between">
-                        <span className="text-neutral-500">Coin name</span>
+                        <span className="text-neutral-500">{isId ? 'Nama koin' : 'Coin name'}</span>
                         <span className="text-white font-sans font-bold">{currentCoinAbout.name}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-neutral-500">Consensus</span>
+                        <span className="text-neutral-500">{isId ? 'Konsensus' : 'Consensus'}</span>
                         <span className="text-neutral-200">{currentCoinAbout.consensus}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-neutral-500">Max Supply</span>
+                        <span className="text-neutral-500">{isId ? 'Pasokan Maks' : 'Max Supply'}</span>
                         <span className="text-neutral-200">{currentCoinAbout.maxSupply}</span>
                       </div>
                     </div>
@@ -1492,9 +1625,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <div className="px-4 space-y-3 animate-fade-in">
                   {openPositions.length === 0 ? (
                     <div className="py-12 text-center text-xs text-neutral-500 space-y-3 bg-[#141820] border border-neutral-800 rounded-2xl p-6">
-                      <p>Belum ada posisi futures yang aktif.</p>
+                      <p>{isId ? 'Belum ada posisi futures yang aktif.' : 'No active futures positions.'}</p>
                       <p className="text-[11px] text-neutral-400">
-                        Klik tombol <strong className="text-[#00e5ff]">Buy long</strong> atau <strong className="text-[#fa3481]">Sell short</strong> di bawah untuk membuka posisi.
+                        {isId ? 'Klik tombol Beli / Long atau Jual / Short di bawah untuk membuka posisi.' : 'Click Buy long or Sell short below to open a position.'}
                       </p>
                     </div>
                   ) : (
@@ -1518,7 +1651,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 onClick={() => handleClosePosition(pos.id)}
                                 className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-bold transition-all"
                               >
-                                {closingPositionId === pos.id ? 'Menutup...' : 'Market Close'}
+                                {closingPositionId === pos.id ? (isId ? 'Menutup...' : 'Closing...') : (isId ? 'Tutup Posisi' : 'Market Close')}
                               </button>
                             </div>
                           </div>
@@ -1538,7 +1671,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 onClick={() => handleStartTrade('long')}
                 className="flex-1 h-12 sm:h-14 bg-[#00e5ff] hover:bg-[#00d0e6] active:scale-[0.98] text-black font-extrabold text-sm sm:text-base rounded-2xl shadow-lg shadow-[#00e5ff]/25 transition-all flex items-center justify-center tracking-tight"
               >
-                Buy long
+                {isId ? 'Beli / Long' : 'Buy long'}
               </button>
 
               <button
@@ -1546,7 +1679,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 onClick={() => handleStartTrade('short')}
                 className="flex-1 h-12 sm:h-14 bg-[#fa3481] hover:bg-[#e92773] active:scale-[0.98] text-white font-extrabold text-sm sm:text-base rounded-2xl shadow-lg shadow-[#fa3481]/25 transition-all flex items-center justify-center tracking-tight"
               >
-                Sell short
+                {isId ? 'Jual / Short' : 'Sell short'}
               </button>
             </div>
 
@@ -1606,8 +1739,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               {/* Sentiment Progress Bar */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs font-mono font-bold">
-                  <span className="text-[#00e5ff]">Buy {buyRatio}%</span>
-                  <span className="text-[#fa3481]">{sellRatio}% Sell</span>
+                  <span className="text-[#00e5ff]">{isId ? 'Beli' : 'Buy'} {buyRatio}%</span>
+                  <span className="text-[#fa3481]">{sellRatio}% {isId ? 'Jual' : 'Sell'}</span>
                 </div>
                 <div className="h-2 w-full bg-neutral-800 rounded-full overflow-hidden flex">
                   <div style={{ width: `${buyRatio}%` }} className="bg-[#00e5ff] h-full" />
@@ -1618,38 +1751,65 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               {/* 4-Column Order Book Table (Screenshot 2: Buy | Buy Price | Sell Price | Sell) */}
               <div className="flex-1 overflow-y-auto custom-scrollbar font-mono text-xs space-y-1 pr-1">
                 <div className="grid grid-cols-4 text-[10px] text-neutral-500 pb-1 sticky top-0 bg-[#10141c] z-10">
-                  <span>Buy</span>
-                  <span className="text-right">Price</span>
-                  <span className="text-left pl-3">Price</span>
-                  <span className="text-right">Sell</span>
+                  <span>{isId ? 'Beli (Jml)' : 'Buy (Qty)'}</span>
+                  <span className="text-right">{isId ? 'Harga Beli' : 'Bid Price'}</span>
+                  <span className="text-left pl-3">{isId ? 'Harga Jual' : 'Ask Price'}</span>
+                  <span className="text-right">{isId ? 'Jual (Jml)' : 'Sell (Qty)'}</span>
                 </div>
 
-                {/* 16 Parallel Bid/Ask Rows */}
+                {/* 16 Parallel Bid/Ask Rows synced with supply */}
                 {Array.from({ length: 16 }).map((_, i) => {
-                  const buyPrice = currentPrice - (i * 0.4);
-                  const sellPrice = currentPrice + (i * 0.4);
-                  const buyAmt = (Math.sin(i * 1.5 + Date.now() / 3000) * 0.8 + 0.9).toFixed(i % 3 === 0 ? 1 : 4);
-                  const sellAmt = (Math.cos(i * 1.2 + Date.now() / 3000) * 0.8 + 0.9).toFixed(i % 2 === 0 ? 2 : 4);
-                  const depthBuy = Math.min(100, Math.max(5, parseFloat(buyAmt) * 40));
-                  const depthSell = Math.min(100, Math.max(5, parseFloat(sellAmt) * 40));
+                  const sym = currentPairMeta.baseSymbol;
+                  const tokenSupply = getEffectiveTokenSupply(sym);
+                  const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
+                  const minStep = Math.pow(10, -precision);
+                  const rawStep = currentPrice * 0.0006;
+                  const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
+
+                  const jitterBuy = Math.cos(Date.now() / 3000 + i * 1.5) * step * 0.25;
+                  const buyPrice = Math.max(minStep * 0.5, currentPrice - (i + 1) * step - jitterBuy);
+
+                  const jitterSell = Math.sin(Date.now() / 3000 + i * 1.5) * step * 0.25;
+                  const sellPrice = Math.max(minStep, currentPrice + (i + 1) * step + jitterSell);
+
+                  const depthNoiseBuy = Math.cos(Date.now() / 2500 + i * 2.2) * 0.35 + 0.65;
+                  const depthNoiseSell = Math.sin(Date.now() / 2500 + i * 2.2) * 0.35 + 0.65;
+
+                  const targetNotionalUsdBuy = priceTierUsd(currentPrice) * depthNoiseBuy * (i === 3 || i === 8 ? 2.5 : 1.0);
+                  let rawBuyAmt = targetNotionalUsdBuy / Math.max(minStep, currentPrice);
+                  rawBuyAmt = (rawBuyAmt * 0.75) + (tokenSupply * 0.0000025 * depthNoiseBuy * 0.25);
+
+                  const targetNotionalUsdSell = priceTierUsd(currentPrice) * depthNoiseSell * (i === 2 || i === 7 ? 2.5 : 1.0);
+                  let rawSellAmt = targetNotionalUsdSell / Math.max(minStep, currentPrice);
+                  rawSellAmt = (rawSellAmt * 0.75) + (tokenSupply * 0.0000025 * depthNoiseSell * 0.25);
+
+                  const depthBuy = Math.min(100, Math.max(10, depthNoiseBuy * 80));
+                  const depthSell = Math.min(100, Math.max(10, depthNoiseSell * 80));
 
                   return (
-                    <div key={`full-book-${i}`} className="grid grid-cols-4 py-0.5 text-[11px] relative">
+                    <div
+                      key={`full-book-${i}`}
+                      className="grid grid-cols-4 py-0.5 text-[11px] relative cursor-pointer hover:bg-neutral-800/30 rounded"
+                      onClick={() => {
+                        setAmountInput(rawBuyAmt >= 1 ? rawBuyAmt.toFixed(rawBuyAmt >= 100 ? 0 : 2) : rawBuyAmt.toFixed(4));
+                        setIsOrderBookModalOpen(false);
+                      }}
+                    >
                       {/* Buy Size */}
-                      <span className="text-neutral-300 z-10">{buyAmt}</span>
+                      <span className="text-neutral-300 z-10">{formatOrderBookAmount(rawBuyAmt)}</span>
 
                       {/* Buy Price (Cyan) */}
                       <span className="text-[#00e5ff] font-bold text-right z-10 pr-1">
-                        {buyPrice.toFixed(1)}
+                        {formatOrderBookPrice(buyPrice, precision)}
                       </span>
 
                       {/* Sell Price (Pink) */}
                       <span className="text-[#fa3481] font-bold text-left pl-3 z-10">
-                        {sellPrice.toFixed(0)}
+                        {formatOrderBookPrice(sellPrice, precision)}
                       </span>
 
                       {/* Sell Size */}
-                      <span className="text-neutral-300 text-right z-10">{sellAmt}</span>
+                      <span className="text-neutral-300 text-right z-10">{formatOrderBookAmount(rawSellAmt)}</span>
 
                       {/* Cyan depth bar behind left */}
                       <div

@@ -457,12 +457,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 {/* Left Item Info */}
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <div className="shrink-0">
-                    <CryptoIcon symbol={item.baseSymbol} size={36} />
+                    <CryptoIcon symbol={item.baseSymbol} logoUrl={item.logoUrl} size={36} />
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold text-white group-hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 truncate">
-                      <span className="truncate">{item.symbol}</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors whitespace-nowrap">
+                        {item.symbol}
+                      </span>
                       {item.isCustom ? (
                         <span className="text-[9px] bg-[#00f0ff]/20 text-[#00f0ff] px-1.5 py-0.2 rounded font-bold shrink-0 border border-[#00f0ff]/40">
                           CUSTOM
@@ -476,7 +478,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         {item.maxLeverage}x
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1 truncate">
+                    <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1 truncate mt-0.5">
                       <span className="truncate">{item.volume24hUsd}</span>
                       <span>•</span>
                       <span className="text-amber-400 text-[10px] shrink-0">Fee {futuresConfig?.tradingFeePercent ?? 0.08}%</span>

@@ -29,7 +29,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   onSelectSellCrypto,
   onSelectP2P
 }) => {
-  const { settings, showToast } = useWallet();
+  const { settings, showToast, t } = useWallet();
 
   const isDepositEnabled = settings.systemFeatures?.depositEnabled !== false;
   const isWithdrawEnabled = settings.systemFeatures?.withdrawEnabled !== false;
@@ -39,12 +39,12 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   const handleDepositClick = (action: () => void, isQris: boolean = false) => {
     if (isQris && !isQRISEnabled) {
       NativeBridge.hapticFeedback('warning');
-      showToast?.('Fitur QRIS dinonaktifkan sementara oleh developer.', 'error');
+      showToast?.(t('temporarilyClosed'), 'error');
       return;
     }
     if (!isDepositEnabled) {
       NativeBridge.hapticFeedback('warning');
-      showToast?.('Fitur Deposit dinonaktifkan sementara oleh developer.', 'error');
+      showToast?.(t('temporarilyClosed'), 'error');
       return;
     }
     NativeBridge.hapticFeedback('medium');
@@ -55,7 +55,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   const handleWithdrawClick = () => {
     if (!isWithdrawEnabled) {
       NativeBridge.hapticFeedback('warning');
-      showToast?.('Fitur Penarikan (Withdraw) dinonaktifkan sementara oleh developer.', 'error');
+      showToast?.(t('temporarilyClosed'), 'error');
       return;
     }
     NativeBridge.hapticFeedback('medium');
@@ -71,7 +71,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
         {/* Header */}
         <div className="flex items-center justify-between pt-1">
-          <h2 className="text-xl font-bold text-white tracking-tight">Deposit & Tarik Dana</h2>
+          <h2 className="text-xl font-bold text-white tracking-tight">{t('depositAndWithdraw')}</h2>
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');
@@ -86,7 +86,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         {maintenanceMode && (
           <div className="p-3 bg-amber-500/15 border border-amber-500/40 rounded-2xl flex items-center gap-2.5 text-xs text-amber-300">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-            <span>{settings.systemFeatures?.maintenanceNotice || 'Sistem sedang dalam mode pemeliharaan.'}</span>
+            <span>{settings.systemFeatures?.maintenanceNotice || 'System under maintenance.'}</span>
           </div>
         )}
 
@@ -113,11 +113,11 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                 </span>
                 {isQRISEnabled ? (
                   <span className="px-2 py-0.5 rounded-full bg-[#00f0ff]/15 border border-[#00f0ff]/30 text-[#00f0ff] text-[10px] font-bold">
-                    Recommended
+                    {t('recommended')}
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 text-[10px] font-bold">
-                    Tutup Sementara
+                    {t('temporarilyClosed')}
                   </span>
                 )}
               </div>
@@ -144,14 +144,14 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
-                      P2P Trading Express
+                      {t('p2pTrading')}
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black">
                       0% FEE
                     </span>
                   </div>
                   <div className="text-xs text-slate-400">
-                    Beli & Jual USDT/IDR via BCA, Mandiri, BRI, DANA, GoPay
+                    {t('p2pTradingDesc')}
                   </div>
                 </div>
               </div>
@@ -177,16 +177,16 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <span className={`text-base font-bold text-white ${isDepositEnabled ? 'group-hover:text-[#00f0ff]' : ''} transition-colors`}>
-                    Buy crypto
+                    {t('buyCrypto')}
                   </span>
                   {!isDepositEnabled && (
                     <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 text-[10px] font-bold">
-                      Tutup Sementara
+                      {t('temporarilyClosed')}
                     </span>
                   )}
                 </div>
                 <div className="text-xs text-slate-400">
-                  Debit/credit card, instant transfer, etc.
+                  {t('buyCryptoDesc')}
                 </div>
               </div>
             </div>
@@ -212,7 +212,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <span className={`text-base font-bold text-white ${isWithdrawEnabled ? 'group-hover:text-[#ff3b69]' : ''} transition-colors`}>
-                      Sell / Tarik Saldo (Withdraw)
+                      {t('sellCrypto')}
                     </span>
                     {isWithdrawEnabled ? (
                       <span className="px-2 py-0.5 rounded-full bg-[#ff3b69]/15 border border-[#ff3b69]/30 text-[#ff3b69] text-[10px] font-bold">
@@ -220,12 +220,12 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400 text-[10px] font-bold">
-                        Tutup Sementara
+                        {t('temporarilyClosed')}
                       </span>
                     )}
                   </div>
                   <div className="text-xs text-slate-400">
-                    Tarik saldo onchain & offchain ke BCA, Mandiri, DANA, OVO dll
+                    {t('sellCryptoDesc')}
                   </div>
                 </div>
               </div>
@@ -250,10 +250,10 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
               <div>
                 <div className="text-base font-bold text-white group-hover:text-[#00f0ff] transition-colors">
-                  Receive crypto assets
+                  {t('receive')}
                 </div>
                 <div className="text-xs text-slate-400">
-                  Send from another wallet or exchange
+                  {t('depositCryptoDesc')}
                 </div>
               </div>
             </div>

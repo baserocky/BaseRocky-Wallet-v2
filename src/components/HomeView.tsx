@@ -42,7 +42,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenAddFuturesPair,
   onOpenP2P
 }) => {
-  const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign } = useWallet();
+  const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign, settings, language } = useWallet();
+  const isId = language === 'id' || settings?.language === 'id';
   const [showPromo, setShowPromo] = useState(true);
   const [showRockyPromo, setShowRockyPromo] = useState(true);
 
@@ -265,17 +266,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <div className="flex items-center gap-3 text-xs font-mono pt-0.5">
                 <div>
-                  <span className="text-slate-400 text-[10px] block">Harga Presale</span>
+                  <span className="text-slate-400 text-[10px] block">{isId ? 'Harga Presale' : 'Presale Price'}</span>
                   <span className="text-[#00f0ff] font-bold">${currentPresale.presalePriceUsd}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 text-[10px] block">Terkumpul</span>
+                  <span className="text-slate-400 text-[10px] block">{isId ? 'Terkumpul' : 'Raised'}</span>
                   <span className="text-emerald-400 font-bold">{currentPresale.totalRaisedEth || 0} / {currentPresale.hardCapEth} ETH</span>
                 </div>
               </div>
 
               <div className="pt-1 flex items-center gap-1 text-xs font-extrabold text-[#00f0ff] group-hover:translate-x-1 transition-transform">
-                <span>Buka Launchpad Presale</span>
+                <span>{isId ? 'Buka Launchpad Presale' : 'Open Presale Launchpad'}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </div>
             </div>
@@ -345,9 +346,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* 4. Section: Happening now (Screenshot 3) */}
       <div className="space-y-3 pt-2">
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-white tracking-tight">Happening now</h3>
+          <h3 className="text-base font-bold text-white tracking-tight">{isId ? 'Sedang Hangat' : 'Happening now'}</h3>
           <button className="flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-white">
-            <span>All</span>
+            <span>{isId ? 'Semua' : 'All'}</span>
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -357,7 +358,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Card 1: Coinbase news */}
           <div className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl space-y-3 cursor-pointer transition-all shadow-md group">
             <h4 className="text-sm font-bold text-white leading-snug group-hover:text-[#00f0ff] transition-colors">
-              Coinbase falls below key level, Clarity Act uncertainty intensifies
+              {isId ? 'Coinbase terkoreksi di bawah level kunci, ketidakpastian Clarity Act meningkat' : 'Coinbase falls below key level, Clarity Act uncertainty intensifies'}
             </h4>
 
             <div className="flex items-center justify-between">
@@ -370,9 +371,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                <span>1h ago</span>
+                <span>{isId ? '1 jam lalu' : '1h ago'}</span>
                 <span>•</span>
-                <span className="text-slate-400">Trending news</span>
+                <span className="text-slate-400">{isId ? 'Berita Populer' : 'Trending news'}</span>
               </div>
             </div>
           </div>
@@ -380,7 +381,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Card 2: Whale profit on SOL */}
           <div className="p-4 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-3xl space-y-3 cursor-pointer transition-all shadow-md group">
             <h4 className="text-sm font-bold text-white leading-snug group-hover:text-[#00f0ff] transition-colors">
-              Whale takes profit on 246K SOL following multi-week market rally
+              {isId ? 'Paus lakukan take profit 246K SOL setelah reli pasar multi-pekan' : 'Whale takes profit on 246K SOL following multi-week market rally'}
             </h4>
 
             <div className="flex items-center justify-between">
@@ -395,9 +396,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                <span>2h ago</span>
+                <span>{isId ? '2 jam lalu' : '2h ago'}</span>
                 <span>•</span>
-                <span className="text-slate-400">Whale alert</span>
+                <span className="text-slate-400">{isId ? 'Peringatan Paus' : 'Whale alert'}</span>
               </div>
             </div>
           </div>

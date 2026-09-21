@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { NetworkId, MonitoredContract } from '../types';
+import { NetworkId, MonitoredContract, Language } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
 import { formatAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
+import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT, setStoredAppLanguage } from '../services/i18n';
 import runningDogsImg from '../assets/running_dogs.png';
 import {
   Sparkles,
@@ -56,7 +57,8 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     refreshActiveCampaignOnChainData,
     applyMonitoredContractToPresale,
     checkUserOnChainBalance,
-    settings
+    settings,
+    updateSettings
   } = useWallet();
 
   const campaign = activeCampaign || presaleCampaigns[0] || {
@@ -85,6 +87,36 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
 
   // Active View Tab inside modal
   const [activeTab, setActiveTab] = useState<'presale' | 'monitor'>('presale');
+
+  // Language synchronization (ID / EN)
+  const [modalLang, setModalLang] = useState<Language>(() => (settings?.language as Language) || getStoredAppLanguage() || 'id');
+  const isId = modalLang === 'id';
+
+  useEffect(() => {
+    if (settings?.language && settings.language !== modalLang) {
+      setModalLang(settings.language as Language);
+    }
+  }, [settings?.language]);
+
+  useEffect(() => {
+    const handleLang = (e: any) => {
+      const l = e?.detail || getStoredAppLanguage();
+      if (l === 'id' || l === 'en') {
+        setModalLang(l);
+      }
+    };
+    window.addEventListener(LANGUAGE_CHANGED_EVENT, handleLang);
+    return () => window.removeEventListener(LANGUAGE_CHANGED_EVENT, handleLang);
+  }, []);
+
+  const toggleLanguage = (lang: Language) => {
+    NativeBridge.hapticFeedback('light');
+    setModalLang(lang);
+    setStoredAppLanguage(lang);
+    if (updateSettings) {
+      updateSettings({ language: lang });
+    }
+  };
 
   // Presale Form State
   const [payCurrency, setPayCurrency] = useState<'ETH' | 'USDT' | 'USDC' | 'BNB'>('ETH');
@@ -225,7 +257,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
 
     if (userBalance < parsedPayAmount) {
       NativeBridge.hapticFeedback('error');
-      alert(`Saldo ${payCurrency} Anda (${userBalance.toFixed(4)}) tidak mencukupi untuk membeli ${parsedPayAmount} ${payCurrency}.`);
+      alert(isId
+        ? `Saldo ${payCurrency} Anda (${userBalance.toFixed(4)}) tidak mencukupi untuk membeli ${parsedPayAmount} ${payCurrency}.`
+        : `Your ${payCurrency} balance (${userBalance.toFixed(4)}) is insufficient to buy ${parsedPayAmount} ${payCurrency}.`);
       return;
     }
 
@@ -236,13 +270,13 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
 
   const handleVerifyPinAndConfirmBuy = async () => {
     if (pinInput.length !== 6) {
-      setPinError('Masukkan 6 digit PIN keamanan dompet');
+      setPinError(isId ? 'Masukkan 6 digit PIN keamanan dompet' : 'Enter 6-digit wallet security PIN');
       return;
     }
 
     const isValid = await verifyWalletPin(pinInput);
     if (!isValid) {
-      setPinError('PIN dompet salah. Silakan coba lagi.');
+      setPinError(isId ? 'PIN dompet salah. Silakan coba lagi.' : 'Incorrect wallet PIN. Please try again.');
       NativeBridge.hapticFeedback('error');
       return;
     }
@@ -259,7 +293,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
       setShowSuccess(true);
     } catch (err: any) {
       setIsBuying(false);
-      const errMsg = err?.message || 'Transaksi presale gagal diproses.';
+      const errMsg = err?.message || (isId ? 'Transaksi presale gagal diproses.' : 'Presale transaction processing failed.');
       alert(errMsg);
     }
   };
@@ -267,7 +301,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
   // Contract Monitor Handlers
   const handleInspectCustomContract = async () => {
     if (!customContractInput || customContractInput.trim().length < 10) {
-      setInspectionError('Masukkan alamat smart contract yang valid (EVM 0x... atau Solana Mint)');
+      setInspectionError(isId
+        ? 'Masukkan alamat smart contract yang valid (EVM 0x... atau Solana Mint)'
+        : 'Enter a valid smart contract address (EVM 0x... or Solana Mint)');
       return;
     }
     setInspectionError('');
@@ -280,7 +316,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
       setInspectedContractResult(result);
       NativeBridge.hapticFeedback('success');
     } catch (e: any) {
-      setInspectionError(e?.message || 'Gagal membaca smart contract di blockchain');
+      setInspectionError(e?.message || (isId ? 'Gagal membaca smart contract di blockchain' : 'Failed to inspect smart contract on blockchain'));
       NativeBridge.hapticFeedback('error');
     } finally {
       setIsInspecting(false);
@@ -336,17 +372,19 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     if (isCheckingOnChainBal) return;
 
     if (liveOnChainBal !== null && liveOnChainBal < devFeeEth) {
-      setDevFeePinError(`Gagal: Saldo On-Chain Anda (${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}) tidak mencukupi untuk biaya developer on-chain (${devFeeEth} ${selectedNetworkObj.currencySymbol}). Saldo off-chain tidak didukung.`);
+      setDevFeePinError(isId
+        ? `Gagal: Saldo On-Chain Anda (${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}) tidak mencukupi untuk biaya developer on-chain (${devFeeEth} ${selectedNetworkObj.currencySymbol}). Saldo off-chain tidak didukung.`
+        : `Failed: Your On-Chain balance (${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}) is insufficient for developer fee (${devFeeEth} ${selectedNetworkObj.currencySymbol}). Off-chain balance not supported.`);
       NativeBridge.hapticFeedback('error');
       return;
     }
 
     if (!devFeePinInput || devFeePinInput.length !== 6) {
-      setDevFeePinError('Masukkan 6 digit PIN dompet Anda.');
+      setDevFeePinError(isId ? 'Masukkan 6 digit PIN dompet Anda.' : 'Enter your 6-digit wallet PIN.');
       return;
     }
     if (!verifyWalletPin(devFeePinInput)) {
-      setDevFeePinError('PIN salah! Silakan coba lagi.');
+      setDevFeePinError(isId ? 'PIN salah! Silakan coba lagi.' : 'Incorrect PIN! Please try again.');
       return;
     }
     if (!selectedContractForDevFee) return;
@@ -362,7 +400,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
       setShowDevFeeSuccess(true);
       NativeBridge.hapticFeedback('success');
     } catch (e: any) {
-      setDevFeePinError(e?.message || 'Gagal memproses pembayaran fee developer on-chain.');
+      setDevFeePinError(e?.message || (isId ? 'Gagal memproses pembayaran fee developer on-chain.' : 'Failed to process developer fee on-chain.'));
       NativeBridge.hapticFeedback('error');
     } finally {
       setIsPayingDevFee(false);
@@ -399,10 +437,28 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Quick Language Toggle */}
+            <div className="flex items-center bg-[#141c28] border border-[#233144] rounded-xl p-0.5 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => toggleLanguage('id')}
+                className={`px-1.5 py-0.5 rounded-lg transition-all ${modalLang === 'id' ? 'bg-[#00f0ff] text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
+              >
+                ID
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleLanguage('en')}
+                className={`px-1.5 py-0.5 rounded-lg transition-all ${modalLang === 'en' ? 'bg-[#00f0ff] text-black font-extrabold' : 'text-slate-400 hover:text-white'}`}
+              >
+                EN
+              </button>
+            </div>
+
             <button
               onClick={handleRefreshOnChain}
               disabled={isSyncingOnChain}
-              title="Sinkronkan data live on-chain"
+              title={isId ? 'Sinkronkan data live on-chain' : 'Sync live on-chain data'}
               className="p-2 rounded-xl bg-[#1a2432] hover:bg-[#233144] border border-[#2c3d54] text-[#00f0ff] transition-all flex items-center gap-1 text-xs font-mono"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOnChain ? 'animate-spin' : ''}`} />
@@ -432,7 +488,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
             }`}
           >
             <Rocket className="w-3.5 h-3.5" />
-            <span>Presale & Beli Token</span>
+            <span>{isId ? 'Presale & Beli Token' : 'Presale & Buy Token'}</span>
           </button>
 
           <button
@@ -447,7 +503,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
             }`}
           >
             <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-400" />
-            <span>Contract Monitor</span>
+            <span>{isId ? 'Monitor Kontrak' : 'Contract Monitor'}</span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping absolute right-2 top-2" />
           </button>
         </div>
@@ -479,7 +535,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               {/* Campaign Switcher if multiple coins exist */}
               {(presaleCampaigns?.length || 0) > 1 && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none shrink-0">
-                  <span className="text-[11px] text-slate-400 shrink-0">Pilih Koin:</span>
+                  <span className="text-[11px] text-slate-400 shrink-0">{isId ? 'Pilih Koin:' : 'Select Coin:'}</span>
                   {(presaleCampaigns || []).map(c => {
                     const isPending = c.approvalStatus === 'pending' || c.status === 'pending_approval';
                     const isRejected = c.approvalStatus === 'rejected' || c.status === 'rejected';
@@ -505,7 +561,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                           </span>
                         ) : isRejected ? (
                           <span className="px-1.5 py-0.2 rounded text-[9px] bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                            Ditolak
+                            {isId ? 'Ditolak' : 'Rejected'}
                           </span>
                         ) : (
                           c.isVerifiedOnChain && <ShieldCheck className="w-3 h-3 text-emerald-400" />
@@ -521,9 +577,11 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-start gap-2.5">
                   <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                   <div>
-                    <div className="font-bold">Menunggu Persetujuan Admin Developer</div>
+                    <div className="font-bold">{isId ? 'Menunggu Persetujuan Admin Developer' : 'Pending Developer Admin Approval'}</div>
                     <div className="text-[11px] text-amber-200/80 mt-0.5">
-                      Presale token ${campaign.tokenSymbol} telah disubmit dan saat ini sedang dalam proses review/konfirmasi oleh developer di Admin Panel. Pembelian belum dibuka untuk umum.
+                      {isId
+                        ? `Presale token $${campaign.tokenSymbol} telah disubmit dan saat ini sedang dalam proses review/konfirmasi oleh developer di Admin Panel. Pembelian belum dibuka untuk umum.`
+                        : `Presale token $${campaign.tokenSymbol} has been submitted and is currently under review/confirmation by developers in the Admin Panel. Public purchase is not yet open.`}
                     </div>
                   </div>
                 </div>
@@ -533,9 +591,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
                   <div>
-                    <div className="font-bold">Presale Listing Ditolak</div>
+                    <div className="font-bold">{isId ? 'Presale Listing Ditolak' : 'Presale Listing Rejected'}</div>
                     <div className="text-[11px] text-rose-200/80 mt-0.5">
-                      Alasan: {campaign.rejectionReason || 'Tidak memenuhi kriteria protokol listing.'}
+                      {isId ? 'Alasan:' : 'Reason:'} {campaign.rejectionReason || (isId ? 'Tidak memenuhi kriteria protokol listing.' : 'Does not meet protocol listing criteria.')}
                     </div>
                   </div>
                 </div>
@@ -551,11 +609,11 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-[#00f0ff]">
                     <Clock className="w-3.5 h-3.5" />
-                    <span>Berakhir Dalam:</span>
+                    <span>{isId ? 'Berakhir Dalam:' : 'Ends In:'}</span>
                   </div>
                   <div className="flex items-center gap-1 font-mono text-xs font-bold">
-                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.days}h</span>:
-                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.hours}j</span>:
+                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.days}{isId ? 'h' : 'd'}</span>:
+                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.hours}{isId ? 'j' : 'h'}</span>:
                     <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.minutes}m</span>:
                     <span className="px-1.5 py-0.5 rounded bg-[#162232] text-[#00f0ff]">{timeLeft.seconds}s</span>
                   </div>
@@ -565,10 +623,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-mono">
                     <span className="text-slate-300 font-semibold">
-                      Terkumpul: <b className="text-white font-bold">{currentRaised.toFixed(2)} ETH</b>
+                      {isId ? 'Terkumpul:' : 'Raised:'} <b className="text-white font-bold">{currentRaised.toFixed(2)} ETH</b>
                     </span>
                     <span className="text-[#00f0ff] font-bold">
-                      Target: {hardCap} ETH ({progressPercent.toFixed(1)}%)
+                      {isId ? 'Target:' : 'Target:'} {hardCap} ETH ({progressPercent.toFixed(1)}%)
                     </span>
                   </div>
 
@@ -583,14 +641,14 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 {/* Stage Price Comparison */}
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="bg-[#0b141f]/80 border border-[#1b2636] rounded-xl p-2">
-                    <div className="text-[10px] text-slate-400">Harga Presale Saat Ini</div>
+                    <div className="text-[10px] text-slate-400">{isId ? 'Harga Presale Saat Ini' : 'Current Presale Price'}</div>
                     <div className="text-xs font-mono font-extrabold text-[#00f0ff]">
                       ${campaign.presalePriceUsd}
                     </div>
                   </div>
 
                   <div className="bg-[#0b141f]/80 border border-[#1b2636] rounded-xl p-2">
-                    <div className="text-[10px] text-slate-400">Estimasi Listing CEX/DEX</div>
+                    <div className="text-[10px] text-slate-400">{isId ? 'Estimasi Listing CEX/DEX' : 'Est. CEX/DEX Listing'}</div>
                     <div className="text-xs font-mono font-extrabold text-emerald-400 flex items-center gap-1">
                       <span>${listingPriceUsd}</span>
                       <span className="text-[9px] bg-emerald-500/20 px-1 rounded">
@@ -604,9 +662,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               {/* Interactive Buy Box */}
               <div className="bg-[#161c24] border border-[#212c3d] rounded-2xl p-4 space-y-3.5 shadow-sm">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-300">Pilih Mata Uang Pembayaran</span>
+                  <span className="text-xs font-bold text-slate-300">{isId ? 'Pilih Mata Uang Pembayaran' : 'Select Payment Currency'}</span>
                   <span className="text-[11px] text-slate-400 font-mono">
-                    Saldo: {userBalance.toFixed(4)} {payCurrency}
+                    {isId ? 'Saldo:' : 'Balance:'} {userBalance.toFixed(4)} {payCurrency}
                   </span>
                 </div>
 
@@ -634,7 +692,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 {/* Amount Input */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Jumlah yang Dibayar</span>
+                    <span>{isId ? 'Jumlah yang Dibayar' : 'Amount to Pay'}</span>
                     <div className="flex items-center gap-1">
                       {[0.25, 0.5, 0.75, 1].map(pct => (
                         <button
@@ -666,7 +724,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 {/* Output Calculation Preview */}
                 <div className="bg-[#0c1b26] border border-[#00f0ff]/20 rounded-2xl p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs text-slate-300">
-                    <span>Anda Mendapatkan:</span>
+                    <span>{isId ? 'Anda Mendapatkan:' : 'You Receive:'}</span>
                     <span className="text-[11px] text-emerald-400 font-medium">On-Chain Smart Distribution</span>
                   </div>
 
@@ -680,7 +738,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   </div>
 
                   <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono pt-1 border-t border-[#1a2d3d]">
-                    <span>Nilai Estimasi Listing:</span>
+                    <span>{isId ? 'Nilai Estimasi Listing:' : 'Est. Listing Value:'}</span>
                     <span className="text-emerald-400 font-bold">
                       ≈ {formatCurrency(potentialListingValueUsd)}
                     </span>
@@ -691,7 +749,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                       <span>⚡ Developer Protocol Fee ({settings.protocolFee?.feePercent || 0.35}%):</span>
                     </span>
                     <span className="text-amber-300 font-bold">
-                      {(parsedPayAmount * ((settings.protocolFee?.feePercent || 0.35) / 100)).toFixed(5)} {payCurrency} (Dipotong On-Chain)
+                      {(parsedPayAmount * ((settings.protocolFee?.feePercent || 0.35) / 100)).toFixed(5)} {payCurrency} {isId ? '(Dipotong On-Chain)' : '(Deducted On-Chain)'}
                     </span>
                   </div>
                 </div>
@@ -703,7 +761,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     className="w-full py-3.5 rounded-2xl bg-[#1c2533] border border-amber-500/30 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
                   >
                     <Clock className="w-4 h-4 text-amber-400" />
-                    <span>Menunggu Konfirmasi Developer di Admin Panel</span>
+                    <span>{isId ? 'Menunggu Konfirmasi Developer di Admin Panel' : 'Waiting for Developer Approval in Admin Panel'}</span>
                   </button>
                 ) : campaign.approvalStatus === 'rejected' || campaign.status === 'rejected' ? (
                   <button
@@ -711,7 +769,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     className="w-full py-3.5 rounded-2xl bg-[#1c2533] border border-rose-500/30 text-rose-300 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
                   >
                     <AlertTriangle className="w-4 h-4 text-rose-400" />
-                    <span>Presale Ditolak oleh Admin</span>
+                    <span>{isId ? 'Presale Ditolak oleh Admin' : 'Presale Rejected by Admin'}</span>
                   </button>
                 ) : (
                   <button
@@ -722,12 +780,12 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     {isBuying ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Memproses On-Chain Smart Contract...</span>
+                        <span>{isId ? 'Memproses On-Chain Smart Contract...' : 'Processing On-Chain Smart Contract...'}</span>
                       </>
                     ) : (
                       <>
                         <Rocket className="w-4 h-4" />
-                        <span>Beli Presale ${campaign.tokenSymbol}</span>
+                        <span>{isId ? 'Beli Presale' : 'Buy Presale'} ${campaign.tokenSymbol}</span>
                       </>
                     )}
                   </button>
@@ -746,7 +804,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     onClick={handleAddTokenToWallet}
                     className="text-[10px] px-2 py-1 rounded-lg bg-[#1f2a3a] hover:bg-[#28374d] text-slate-200 border border-[#2c3d54] transition-colors"
                   >
-                    {addedToWallet ? '✓ Ditambahkan!' : '+ Tambah ke Dompet'}
+                    {addedToWallet ? (isId ? '✓ Ditambahkan!' : '✓ Added!') : (isId ? '+ Tambah ke Dompet' : '+ Add to Wallet')}
                   </button>
                 </div>
 
@@ -765,14 +823,14 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                         target="_blank"
                         rel="noreferrer"
                         className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
-                        title="Buka di Explorer"
+                        title={isId ? 'Buka di Explorer' : 'View on Explorer'}
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                       <button
                         onClick={() => handleCopy(campaign.tokenContractAddress, 'token')}
                         className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
-                        title="Salin Alamat Token"
+                        title={isId ? 'Salin Alamat Token' : 'Copy Token Address'}
                       >
                         {copiedContract === 'token' ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
@@ -794,14 +852,14 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                       target="_blank"
                       rel="noreferrer"
                       className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
-                      title="Buka di Explorer"
+                      title={isId ? 'Buka di Explorer' : 'View on Explorer'}
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                     <button
                       onClick={() => handleCopy(campaign.treasuryRecipientAddress || campaign.presaleContractAddress, 'presale')}
                       className="p-1.5 bg-[#1c2430] hover:bg-[#252e3e] rounded-lg text-slate-300"
-                      title="Salin Alamat Presale"
+                      title={isId ? 'Salin Alamat Presale' : 'Copy Presale Address'}
                     >
                       {copiedContract === 'presale' ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
@@ -821,7 +879,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     </div>
                     <div>
                       <h3 className="text-sm font-extrabold text-white">Blockchain Contract Monitor</h3>
-                      <p className="text-[11px] text-slate-400">Pemindai deployment smart contract & verifikasi live data</p>
+                      <p className="text-[11px] text-slate-400">
+                        {isId ? 'Pemindai deployment smart contract & verifikasi live data' : 'Smart contract deployment scanner & live data verification'}
+                      </p>
                     </div>
                   </div>
 
@@ -850,19 +910,19 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 {/* Scanner Status Bar */}
                 <div className="grid grid-cols-3 gap-2 bg-[#09121c] p-2.5 rounded-xl border border-[#1b2a3d] text-center font-mono">
                   <div>
-                    <div className="text-[9px] text-slate-400">Block Terakhir</div>
+                    <div className="text-[9px] text-slate-400">{isId ? 'Block Terakhir' : 'Last Block'}</div>
                     <div className="text-xs font-extrabold text-[#00f0ff]">
                       #{contractMonitorState.lastScannedBlock.toLocaleString()}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[9px] text-slate-400">Total Terdeteksi</div>
+                    <div className="text-[9px] text-slate-400">{isId ? 'Total Terdeteksi' : 'Total Detected'}</div>
                     <div className="text-xs font-extrabold text-emerald-400">
-                      {contractMonitorState?.detectedContracts?.length || 0} Kontrak
+                      {contractMonitorState?.detectedContracts?.length || 0} {isId ? 'Kontrak' : 'Contracts'}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[9px] text-slate-400">Interval Scan</div>
+                    <div className="text-[9px] text-slate-400">{isId ? 'Interval Scan' : 'Scan Interval'}</div>
                     <div className="text-xs font-extrabold text-white">
                       {contractMonitorState.scanIntervalSeconds}s
                     </div>
@@ -890,7 +950,11 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     className="w-1/2 py-2 rounded-xl bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs font-mono flex items-center justify-center gap-1.5 shadow-md shadow-[#00f0ff]/20 disabled:opacity-50 transition-all"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isManualScanning || contractMonitorState.isScanning ? 'animate-spin' : ''}`} />
-                    <span>{isManualScanning || contractMonitorState.isScanning ? 'Memindai...' : 'Pindai Block'}</span>
+                    <span>
+                      {isManualScanning || contractMonitorState.isScanning
+                        ? (isId ? 'Memindai...' : 'Scanning...')
+                        : (isId ? 'Pindai Block' : 'Scan Blocks')}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -900,7 +964,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
                     <Search className="w-3.5 h-3.5 text-[#00f0ff]" />
-                    <span>Inspeksi Kontrak Langsung (Live RPC)</span>
+                    <span>{isId ? 'Inspeksi Kontrak Langsung (Live RPC)' : 'Direct Contract Inspection (Live RPC)'}</span>
                   </div>
                   <span className="text-[10px] text-slate-400 font-mono">Bytecode & Metadata</span>
                 </div>
@@ -910,7 +974,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     type="text"
                     value={customContractInput}
                     onChange={e => setCustomContractInput(e.target.value)}
-                    placeholder="Masukkan alamat kontrak (0x... atau Solana Mint)"
+                    placeholder={isId ? 'Masukkan alamat kontrak (0x... atau Solana Mint)' : 'Enter contract address (0x... or Solana Mint)'}
                     className="flex-1 bg-[#0e1218] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                   />
                   <button
@@ -918,7 +982,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     disabled={isInspecting}
                     className="px-4 py-2 bg-[#1f2b3c] hover:bg-[#28384f] border border-[#2e4057] text-[#00f0ff] rounded-xl text-xs font-bold font-mono transition-colors disabled:opacity-50"
                   >
-                    {isInspecting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Periksa'}
+                    {isInspecting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : (isId ? 'Periksa' : 'Inspect')}
                   </button>
                 </div>
 
@@ -943,7 +1007,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                             </span>
                           </div>
                           <div className="text-[10px] font-mono text-slate-400 flex items-center gap-2 mt-0.5">
-                            <span>Jaringan: <b className="text-amber-400 capitalize">{SUPPORTED_NETWORKS[inspectedContractResult.networkId]?.shortName || inspectedContractResult.networkId}</b></span>
+                            <span>{isId ? 'Jaringan:' : 'Network:'} <b className="text-amber-400 capitalize">{SUPPORTED_NETWORKS[inspectedContractResult.networkId]?.shortName || inspectedContractResult.networkId}</b></span>
                             <span>•</span>
                             <span>Decimals: <b className="text-white">{inspectedContractResult.decimals}</b></span>
                           </div>
@@ -951,18 +1015,18 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                       </div>
                       <div className="text-right">
                         <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 rounded-full font-mono text-[10px] font-bold border border-emerald-500/30">
-                          Skor: {inspectedContractResult.securityScore}/100
+                          {isId ? 'Skor:' : 'Score:'} {inspectedContractResult.securityScore}/100
                         </span>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-slate-300 bg-[#070b10] p-2.5 rounded-xl border border-[#1b2533]">
                       <div>Total Supply: <b className="text-white block truncate">{inspectedContractResult.totalSupply}</b></div>
-                      <div>Total Pemegang (Holders): <b className="text-emerald-400 block">{inspectedContractResult.holdersCount || '2,141+'}</b></div>
+                      <div>{isId ? 'Total Pemegang:' : 'Holders Count:'} <b className="text-emerald-400 block">{inspectedContractResult.holdersCount || '2,141+'}</b></div>
                       <div>Bytecode Size: <b className="text-[#00f0ff] block">{inspectedContractResult.bytecodeSize} bytes</b></div>
-                      <div>Cadangan Jaringan: <b className="text-amber-300 block">{inspectedContractResult.treasuryBalanceEth || '0.0000'}</b></div>
+                      <div>{isId ? 'Cadangan Jaringan:' : 'Network Treasury:'} <b className="text-amber-300 block">{inspectedContractResult.treasuryBalanceEth || '0.0000'}</b></div>
                       <div className="col-span-2 flex items-center justify-between pt-1 border-t border-[#1a2330] text-[10px]">
-                        <span className="text-slate-400">Keamanan Mint & Honeypot: <b className="text-emerald-400">Terverifikasi Aman</b></span>
+                        <span className="text-slate-400">{isId ? 'Keamanan Mint & Honeypot:' : 'Mint & Honeypot Safety:'} <b className="text-emerald-400">{isId ? 'Terverifikasi Aman' : 'Verified Safe'}</b></span>
                         {inspectedContractResult.explorerUrl && (
                           <a
                             href={inspectedContractResult.explorerUrl}
@@ -970,7 +1034,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                             rel="noopener noreferrer"
                             className="text-[#00f0ff] hover:underline flex items-center gap-1"
                           >
-                            <span>Lihat Explorer</span>
+                            <span>{isId ? 'Lihat Explorer' : 'View Explorer'}</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         )}
@@ -982,7 +1046,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                       className="w-full py-2.5 bg-gradient-to-r from-[#00b4d8] to-[#00f0ff] hover:from-[#0096c7] hover:to-[#00d4e6] text-black font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-[0.99] transition-all"
                     >
                       <Rocket className="w-4 h-4" />
-                      <span>Jadikan Presale Aktif (${inspectedContractResult.symbol})</span>
+                      <span>{isId ? 'Jadikan Presale Aktif' : 'Set as Active Presale'} (${inspectedContractResult.symbol})</span>
                     </button>
                   </div>
                 )}
@@ -991,8 +1055,8 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               {/* Detected Smart Contracts Stream */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span className="font-bold text-slate-300">Kontrak Terdeteksi & Terverifikasi di Blockchain:</span>
-                  <span className="font-mono text-[11px]">{contractMonitorState?.detectedContracts?.length || 0} item</span>
+                  <span className="font-bold text-slate-300">{isId ? 'Kontrak Terdeteksi & Terverifikasi di Blockchain:' : 'Detected & Verified On-Chain Contracts:'}</span>
+                  <span className="font-mono text-[11px]">{contractMonitorState?.detectedContracts?.length || 0} {isId ? 'item' : 'items'}</span>
                 </div>
 
                 <div className="space-y-2">
@@ -1021,7 +1085,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
 
                         <div className="text-right">
                           <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono font-bold">
-                            ✓ Terverifikasi
+                            ✓ {isId ? 'Terverifikasi' : 'Verified'}
                           </span>
                         </div>
                       </div>
@@ -1043,7 +1107,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                           className="flex-1 py-1.5 bg-[#1b2636] hover:bg-[#233247] text-[#00f0ff] font-extrabold rounded-xl text-[11px] transition-all flex items-center justify-center gap-1"
                         >
                           <Rocket className="w-3 h-3" />
-                          <span>Pilih untuk Presale</span>
+                          <span>{isId ? 'Pilih untuk Presale' : 'Select for Presale'}</span>
                         </button>
 
                         <a
@@ -1073,9 +1137,11 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               </div>
 
               <div>
-                <h3 className="text-sm font-extrabold text-white">Konfirmasi Pembelian Presale</h3>
+                <h3 className="text-sm font-extrabold text-white">{isId ? 'Konfirmasi Pembelian Presale' : 'Confirm Presale Purchase'}</h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Masukkan PIN 6-digit dompet Anda untuk menyetujui transfer {payAmount} {payCurrency}
+                  {isId
+                    ? `Masukkan PIN 6-digit dompet Anda untuk menyetujui transfer ${payAmount} ${payCurrency}`
+                    : `Enter your 6-digit wallet PIN to authorize transferring ${payAmount} ${payCurrency}`}
                 </p>
               </div>
 
@@ -1103,13 +1169,13 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   onClick={() => setShowPinAuth(false)}
                   className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-semibold text-xs rounded-xl"
                 >
-                  Batal
+                  {isId ? 'Batal' : 'Cancel'}
                 </button>
                 <button
                   onClick={handleVerifyPinAndConfirmBuy}
                   className="w-1/2 py-2.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md"
                 >
-                  Konfirmasi
+                  {isId ? 'Konfirmasi' : 'Confirm'}
                 </button>
               </div>
             </div>
@@ -1125,29 +1191,31 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               </div>
 
               <div>
-                <h3 className="text-base font-extrabold text-white">Pembelian Presale Berhasil!</h3>
+                <h3 className="text-base font-extrabold text-white">{isId ? 'Pembelian Presale Berhasil!' : 'Presale Purchase Successful!'}</h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Token ${campaign.tokenSymbol} telah berhasil dialokasikan dan dikreditkan ke saldo dompet Anda on-chain.
+                  {isId
+                    ? `Token $${campaign.tokenSymbol} telah berhasil dialokasikan dan dikreditkan ke saldo dompet Anda on-chain.`
+                    : `Token $${campaign.tokenSymbol} has been successfully allocated and credited to your wallet balance on-chain.`}
                 </p>
               </div>
 
               <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-3.5 space-y-2 text-left text-xs font-mono">
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Total Diterima:</span>
+                  <span>{isId ? 'Total Diterima:' : 'Total Received:'}</span>
                   <span className="text-emerald-400 font-bold font-mono">
                     +{purchasedAmount} ${campaign.tokenSymbol}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Dibayar:</span>
+                  <span>{isId ? 'Dibayar:' : 'Paid:'}</span>
                   <span className="text-white font-bold font-mono">
                     {payAmount} {payCurrency}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Status Jaringan:</span>
+                  <span>{isId ? 'Status Jaringan:' : 'Network Status:'}</span>
                   <span className="text-[#00f0ff] font-bold">Confirmed ({campaign.networkId})</span>
                 </div>
 
@@ -1165,7 +1233,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   }}
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20"
                 >
-                  Selesai & Lihat Dompet
+                  {isId ? 'Selesai & Lihat Dompet' : 'Done & View Wallet'}
                 </button>
               </div>
             </div>
@@ -1181,45 +1249,47 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               </div>
 
               <div>
-                <h3 className="text-sm font-extrabold text-white">Pembayaran Biaya Khusus Developer</h3>
+                <h3 className="text-sm font-extrabold text-white">{isId ? 'Pembayaran Biaya Khusus Developer' : 'Developer Special Fee Payment'}</h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Aktivasi Presale On-Chain Token <b className="text-white">${selectedContractForDevFee.symbol}</b> ({selectedContractForDevFee.name})
+                  {isId
+                    ? <>Aktivasi Presale On-Chain Token <b className="text-white">${selectedContractForDevFee.symbol}</b> ({selectedContractForDevFee.name})</>
+                    : <>On-Chain Presale Activation for <b className="text-white">${selectedContractForDevFee.symbol}</b> ({selectedContractForDevFee.name})</>}
                 </p>
               </div>
 
               {/* Fee & Balance Breakdown Card */}
               <div className="bg-[#0e131a] border border-[#212c3d] rounded-2xl p-3.5 space-y-2.5 text-left text-xs font-mono">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Biaya Developer Protokol:</span>
+                  <span className="text-slate-400">{isId ? 'Biaya Developer Protokol:' : 'Protocol Developer Fee:'}</span>
                   <span className="text-amber-400 font-bold font-mono text-sm">
                     {devFeeEth} {selectedNetworkObj.currencySymbol}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[#1b2533] pt-2">
-                  <span className="text-slate-400">Penerima Treasury Dev:</span>
+                  <span className="text-slate-400">{isId ? 'Penerima Treasury Dev:' : 'Dev Treasury Recipient:'}</span>
                   <span className="text-slate-300 font-mono text-[11px]">{formatAddress(devFeeRecipient, 6, 4)}</span>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[#1b2533] pt-2">
                   <span className="text-slate-400 flex items-center gap-1">
-                    <span>Saldo On-Chain (Blockchain):</span>
+                    <span>{isId ? 'Saldo On-Chain (Blockchain):' : 'On-Chain Balance (Blockchain):'}</span>
                     {isCheckingOnChainBal && <RefreshCw className="w-3 h-3 animate-spin text-[#00f0ff]" />}
                   </span>
                   <span className={`font-bold font-mono ${hasSufficientOnChainBal ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {liveOnChainBal !== null ? `${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}` : 'Memeriksa...'}
+                    {liveOnChainBal !== null ? `${liveOnChainBal.toFixed(4)} ${selectedNetworkObj.currencySymbol}` : (isId ? 'Memeriksa...' : 'Checking...')}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[#1b2533] pt-2 text-[11px]">
-                  <span className="text-slate-500">Saldo Off-Chain / Dompet:</span>
+                  <span className="text-slate-500">{isId ? 'Saldo Off-Chain / Dompet:' : 'Off-Chain / Wallet Balance:'}</span>
                   <span className="text-slate-400 font-mono">
                     {userNativeBalance.toFixed(4)} {selectedNetworkObj.currencySymbol}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-[#1b2533] pt-2 text-[11px]">
-                  <span className="text-slate-400">Estimasi Gas Fee:</span>
+                  <span className="text-slate-400">{isId ? 'Estimasi Gas Fee:' : 'Estimated Gas Fee:'}</span>
                   <span className="text-slate-300 font-mono">&lt; 0.0001 {selectedNetworkObj.currencySymbol}</span>
                 </div>
               </div>
@@ -1229,9 +1299,11 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[11px] text-left flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold block">Aktivitas Presale Hanya Tersedia Saldo On-Chain!</span>
+                    <span className="font-bold block">{isId ? 'Aktivitas Presale Hanya Tersedia Saldo On-Chain!' : 'Presale Activity Requires On-Chain Balance!'}</span>
                     <span>
-                      Saldo on-chain Anda ({liveOnChainBal !== null ? liveOnChainBal.toFixed(4) : 0} {selectedNetworkObj.currencySymbol}) kurang dari biaya listing {devFeeEth} {selectedNetworkObj.currencySymbol}. Saldo off-chain/lokal tidak dapat digunakan.
+                      {isId
+                        ? `Saldo on-chain Anda (${liveOnChainBal !== null ? liveOnChainBal.toFixed(4) : 0} ${selectedNetworkObj.currencySymbol}) kurang dari biaya listing ${devFeeEth} ${selectedNetworkObj.currencySymbol}. Saldo off-chain/lokal tidak dapat digunakan.`
+                        : `Your on-chain balance (${liveOnChainBal !== null ? liveOnChainBal.toFixed(4) : 0} ${selectedNetworkObj.currencySymbol}) is less than listing fee ${devFeeEth} ${selectedNetworkObj.currencySymbol}. Off-chain/local balance cannot be used.`}
                     </span>
                   </div>
                 </div>
@@ -1239,12 +1311,14 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
 
               {/* Notice that fee is deducted on-chain */}
               <p className="text-[10px] text-slate-400 leading-relaxed bg-[#101722] p-2.5 rounded-xl border border-[#1d2737]">
-                💡 <b>Keterangan:</b> Biaya ini wajib dipotong secara sah on-chain dari blockchain. Setelah dibayar, token listing akan masuk antrian konfirmasi developer di Admin Panel.
+                💡 <b>{isId ? 'Keterangan:' : 'Note:'}</b> {isId
+                  ? 'Biaya ini wajib dipotong secara sah on-chain dari blockchain. Setelah dibayar, token listing akan masuk antrian konfirmasi developer di Admin Panel.'
+                  : 'This fee must be legitimately deducted on-chain from the blockchain. Once paid, the listed token will enter developer confirmation queue in Admin Panel.'}
               </p>
 
               {/* PIN Input */}
               <div className="space-y-1.5 text-left">
-                <label className="text-[11px] font-semibold text-slate-300">Masukkan PIN Dompet (6-Digit):</label>
+                <label className="text-[11px] font-semibold text-slate-300">{isId ? 'Masukkan PIN Dompet (6-Digit):' : 'Enter Wallet PIN (6-Digit):'}</label>
                 <input
                   type="password"
                   maxLength={6}
@@ -1264,7 +1338,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   disabled={isPayingDevFee}
                   className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-semibold text-xs rounded-xl transition-all"
                 >
-                  Batal
+                  {isId ? 'Batal' : 'Cancel'}
                 </button>
                 <button
                   onClick={handleConfirmPayDevFee}
@@ -1274,10 +1348,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   {isPayingDevFee ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Memproses...</span>
+                      <span>{isId ? 'Memproses...' : 'Processing...'}</span>
                     </>
                   ) : (
-                    <span>Bayar On-Chain</span>
+                    <span>{isId ? 'Bayar On-Chain' : 'Pay On-Chain'}</span>
                   )}
                 </button>
               </div>
@@ -1294,34 +1368,36 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               </div>
 
               <div>
-                <h3 className="text-base font-extrabold text-white">Pembayaran Developer Fee Sah On-Chain!</h3>
+                <h3 className="text-base font-extrabold text-white">{isId ? 'Pembayaran Developer Fee Sah On-Chain!' : 'Developer Fee Paid On-Chain!'}</h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Biaya developer telah dipotong dari saldo dompet Anda dan transaksi disiarkan ke blockchain. Listing sekarang menunggu konfirmasi admin developer.
+                  {isId
+                    ? 'Biaya developer telah dipotong dari saldo dompet Anda dan transaksi disiarkan ke blockchain. Listing sekarang menunggu konfirmasi admin developer.'
+                    : 'Developer fee has been deducted from your wallet balance and broadcast to the blockchain. The listing is now awaiting developer admin confirmation.'}
                 </p>
               </div>
 
               <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-3.5 space-y-2 text-left text-xs font-mono">
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Status Listing:</span>
+                  <span>{isId ? 'Status Listing:' : 'Listing Status:'}</span>
                   <span className="text-amber-400 font-bold font-mono">
-                    ⏳ Menunggu Konfirmasi Developer (${selectedContractForDevFee?.symbol})
+                    ⏳ {isId ? 'Menunggu Konfirmasi Developer' : 'Waiting Developer Confirmation'} (${selectedContractForDevFee?.symbol})
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Biaya Developer Dipotong:</span>
+                  <span>{isId ? 'Biaya Developer Dipotong:' : 'Deducted Dev Fee:'}</span>
                   <span className="text-rose-400 font-bold font-mono">
                     -{devFeeEth} {selectedNetworkObj.currencySymbol}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Penerima Treasury:</span>
+                  <span>{isId ? 'Penerima Treasury:' : 'Treasury Recipient:'}</span>
                   <span className="text-slate-300">{formatAddress(devFeeRecipient, 6, 4)}</span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Jaringan:</span>
+                  <span>{isId ? 'Jaringan:' : 'Network:'}</span>
                   <span className="text-[#00f0ff] font-bold">{selectedContractForDevFee?.networkId}</span>
                 </div>
 
@@ -1341,7 +1417,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     rel="noreferrer"
                     className="w-full py-2.5 bg-[#1a2330] hover:bg-[#222e40] border border-[#2c3d52] text-[#00f0ff] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all font-mono"
                   >
-                    <span>Lihat di Block Explorer</span>
+                    <span>{isId ? 'Lihat di Block Explorer' : 'View on Block Explorer'}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
@@ -1353,7 +1429,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   }}
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20"
                 >
-                  Lihat Daftar Presale
+                  {isId ? 'Lihat Daftar Presale' : 'View Presale List'}
                 </button>
               </div>
             </div>

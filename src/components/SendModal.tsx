@@ -73,8 +73,11 @@ export const SendModal: React.FC<SendModalProps> = ({
     verifyWalletPin,
     formatCurrency,
     settings,
-    t
+    t,
+    language
   } = useWallet();
+
+  const isId = language === 'id' || settings?.language === 'id';
 
   // Find live token with real-time balance
   const liveToken = tokens.find(
@@ -207,16 +210,16 @@ export const SendModal: React.FC<SendModalProps> = ({
   const handleOpenPinVerification = () => {
     NativeBridge.hapticFeedback('medium');
     if (settings.systemFeatures?.sendEnabled === false) {
-      setError('Fitur transfer token (Send) saat ini dinonaktifkan sementara oleh developer.');
+      setError(t('temporarilyClosed'));
       return;
     }
     const sendNum = parseFloat(amount || '0');
     if (sendNum <= 0) {
-      setError('Masukkan jumlah token yang valid untuk dikirim.');
+      setError(t('enterValidAmount'));
       return;
     }
     if (sendNum > availableBalance) {
-      setError(`Saldo tidak mencukupi! Saldo Anda: ${selectedToken.balance} ${selectedToken.symbol}`);
+      setError(t('insufficientBalanceAlert').replace('{balance}', selectedToken.balance || '0').replace('{symbol}', selectedToken.symbol));
       return;
     }
     setError('');
@@ -249,12 +252,12 @@ export const SendModal: React.FC<SendModalProps> = ({
             executeBroadcastTransaction();
           } else {
             NativeBridge.hapticFeedback('error');
-            setPinError('PIN Transaksi Salah! Silakan coba lagi.');
+            setPinError(t('incorrectPin'));
             setPinInput('');
           }
         } catch (e: any) {
           NativeBridge.hapticFeedback('error');
-          setPinError(e?.message || 'Gagal memverifikasi PIN.');
+          setPinError(e?.message || t('pinVerificationFailed'));
           setPinInput('');
         } finally {
           setPinLoading(false);
@@ -284,7 +287,7 @@ export const SendModal: React.FC<SendModalProps> = ({
       // Refresh balances immediately to reflect deducted balance
       refreshBalances().catch(() => {});
     } catch (err: any) {
-      const errorMsg = err?.message || 'Transfer gagal disiarkan ke blockchain.';
+      const errorMsg = err?.message || t('transferBroadcastFailed');
       setError(errorMsg);
       setFailReason(errorMsg);
       setTxFailed(true);
@@ -316,11 +319,11 @@ export const SendModal: React.FC<SendModalProps> = ({
 
             <div className="space-y-1.5">
               <span className="px-3 py-1 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold font-mono uppercase tracking-wider">
-                Transaksi Gagal Disiarkan
+                {t('transferFailed')}
               </span>
-              <h2 className="text-2xl font-black text-white pt-1">Transfer Gagal!</h2>
+              <h2 className="text-2xl font-black text-white pt-1">{t('transferFailed')}</h2>
               <p className="text-xs text-slate-400 max-w-xs mx-auto">
-                Transaksi tidak dieksekusi di blockchain. Saldo dompet Anda tidak berkurang.
+                {t('transferFailedDesc')}
               </p>
             </div>
 
@@ -337,24 +340,24 @@ export const SendModal: React.FC<SendModalProps> = ({
             {/* Error Cause Report */}
             <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 text-left shadow-sm text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
-                <span className="text-slate-400">Status Eksekusi</span>
-                <span className="text-rose-400 font-bold font-mono">FAILED (Reverted / Rejected)</span>
+                <span className="text-slate-400">{t('executionStatus')}</span>
+                <span className="text-rose-400 font-bold font-mono">{t('failedReverted')}</span>
               </div>
 
               <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
-                <span className="text-slate-400">Jaringan (Network)</span>
+                <span className="text-slate-400">{t('network')}</span>
                 <span className="text-white font-semibold">{currentNetwork.name}</span>
               </div>
 
               <div className="space-y-1.5 pb-2 border-b border-[#212835]">
-                <span className="text-slate-400">Alasan Kegagalan On-Chain:</span>
+                <span className="text-slate-400">{t('onChainFailReason')}</span>
                 <div className="bg-rose-950/40 border border-rose-800/40 rounded-xl p-3 text-rose-200 text-xs font-mono leading-relaxed break-words">
-                  {failReason || 'Saldo gas atau token on-chain tidak mencukupi untuk memproses transaksi di blockchain.'}
+                  {failReason || t('defaultFailReason')}
                 </div>
               </div>
 
               <div className="space-y-1">
-                <span className="text-slate-400">Alamat Tujuan</span>
+                <span className="text-slate-400">{t('destinationAddress')}</span>
                 <div className="text-slate-300 font-mono text-[11px] bg-[#0e1218] p-2 rounded-xl border border-[#212835] break-all">
                   {toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'}
                 </div>
@@ -371,7 +374,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               }}
               className="w-full py-4 bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 active:scale-[0.98] text-white font-extrabold text-sm rounded-full shadow-lg shadow-rose-500/20 transition-all text-center"
             >
-              Coba Lagi (Perbaiki Data / Saldo)
+              {t('tryAgain')}
             </button>
             <button
               onClick={() => {
@@ -380,7 +383,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               }}
               className="w-full py-3 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] text-slate-300 font-semibold text-xs rounded-full transition-all text-center"
             >
-              Tutup ke Menu Utama
+              {t('closeToMainMenu')}
             </button>
           </div>
         </div>
@@ -406,11 +409,11 @@ export const SendModal: React.FC<SendModalProps> = ({
 
             <div className="space-y-1.5">
               <span className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold font-mono uppercase tracking-wider">
-                Transaksi Berhasil Terkirim
+                {t('transferSuccess')}
               </span>
-              <h2 className="text-2xl font-black text-white pt-1">Transfer Sukses!</h2>
+              <h2 className="text-2xl font-black text-white pt-1">{t('transferSuccess')}</h2>
               <p className="text-xs text-slate-400">
-                Aset kripto telah disiarkan secara on-chain ke jaringan blockchain.
+                {t('transferredSuccessfully')}
               </p>
             </div>
 
@@ -427,20 +430,20 @@ export const SendModal: React.FC<SendModalProps> = ({
             {/* Transaction Receipt Details */}
             <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 text-left shadow-sm text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
-                <span className="text-slate-400">Status</span>
+                <span className="text-slate-400">{t('status')}</span>
                 <div className="flex items-center gap-1.5 text-emerald-400 font-bold">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Confirmed On-Chain</span>
+                  <span>{t('confirmedOnChain')}</span>
                 </div>
               </div>
 
               <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
-                <span className="text-slate-400">Jaringan (Network)</span>
+                <span className="text-slate-400">{t('network')}</span>
                 <span className="text-white font-semibold">{currentNetwork.name}</span>
               </div>
 
               <div className="space-y-1 pb-2 border-b border-[#212835]">
-                <span className="text-slate-400">Alamat Penerima</span>
+                <span className="text-slate-400">{t('recipient')}</span>
                 <div className="flex items-center justify-between text-slate-200 font-mono break-all text-[11px] bg-[#0e1218] p-2 rounded-xl border border-[#212835]">
                   <span>{toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'}</span>
                   <button onClick={() => handleCopy(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a')} className="p-1 hover:text-white text-slate-400 shrink-0">
@@ -481,7 +484,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               }}
               className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-black font-extrabold text-sm rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
             >
-              Selesai (Kembali ke Dompet)
+              {t('backToWallet')}
             </button>
           </div>
         </div>
@@ -505,7 +508,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 className="flex items-center gap-2 text-slate-400 hover:text-white"
               >
                 <ArrowLeft className="w-5 h-5" />
-                <span className="text-base font-bold text-white">Alamat Penerima (Send)</span>
+                <span className="text-base font-bold text-white">{t('sendRecipientHeader')}</span>
               </button>
 
               <button
@@ -515,7 +518,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                   setIsRefreshing(false);
                 }}
                 className="p-2 text-slate-400 hover:text-white"
-                title="Sinkronisasi Saldo Real-Time"
+                title={t('syncBalances')}
               >
                 <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
               </button>
@@ -531,8 +534,8 @@ export const SendModal: React.FC<SendModalProps> = ({
                 }}
                 placeholder={
                   (selectedToken.networkId === 'solana' || activeNetworkId === 'solana')
-                    ? 'Masukkan alamat wallet Solana tujuan (Base58, cth: 7Yw...)'
-                    : 'Masukkan alamat wallet tujuan (0x... / ENS)'
+                    ? t('enterSolanaAddress')
+                    : t('enterDestinationAddress')
                 }
                 rows={3}
                 className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none resize-none font-mono"
@@ -545,7 +548,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                   className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] rounded-full flex items-center justify-center gap-2 text-xs font-bold text-white transition-all"
                 >
                   <Scan className="w-4 h-4 text-[#00f0ff]" />
-                  <span>Scan QR</span>
+                  <span>{t('scanQr')}</span>
                 </button>
 
                 <button
@@ -553,7 +556,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                   className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] rounded-full flex items-center justify-center gap-2 text-xs font-bold text-white transition-all"
                 >
                   <ClipboardPaste className="w-4 h-4 text-[#00f0ff]" />
-                  <span>Tempel (Paste)</span>
+                  <span>{t('paste')}</span>
                 </button>
               </div>
             </div>
@@ -565,12 +568,12 @@ export const SendModal: React.FC<SendModalProps> = ({
                   const clean = toAddress.trim();
                   if (isSol) {
                     if (!isValidSolanaAddress(clean)) {
-                      setError('Format alamat Solana (Base58) tidak valid.');
+                      setError(t('invalidSolanaAddress'));
                       return;
                     }
                   } else {
                     if (!clean.startsWith('0x') || clean.length !== 42) {
-                      setError('Format alamat EVM harus diawali 0x (42 karakter).');
+                      setError(t('invalidEvmAddress'));
                       return;
                     }
                   }
@@ -580,7 +583,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 }}
                 className="w-full py-3.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
               >
-                Lanjutkan ke Nominal Transfer
+                {t('continueToAmount')}
               </button>
             )}
 
@@ -590,19 +593,19 @@ export const SendModal: React.FC<SendModalProps> = ({
                 onClick={() => setAddressTab('recent')}
                 className={`transition-colors ${addressTab === 'recent' ? 'text-white' : 'text-slate-500'}`}
               >
-                Riwayat Terakhir
+                {t('recentHistory')}
               </button>
               <button
                 onClick={() => setAddressTab('my')}
                 className={`transition-colors ${addressTab === 'my' ? 'text-white' : 'text-slate-500'}`}
               >
-                Dompet Saya
+                {t('myWallets')}
               </button>
               <button
                 onClick={() => setAddressTab('book')}
                 className={`transition-colors ${addressTab === 'book' ? 'text-white' : 'text-slate-500'}`}
               >
-                Buku Kontak
+                {t('contactBook')}
               </button>
             </div>
 
@@ -628,7 +631,9 @@ export const SendModal: React.FC<SendModalProps> = ({
                   <div className="text-[11px] text-slate-400 font-mono break-all leading-tight">
                     {item.address}
                   </div>
-                  <div className="text-[10px] text-slate-500 font-mono pt-0.5">{item.date}</div>
+                  <div className="text-[10px] text-slate-500 font-mono pt-0.5">
+                    {item.date === 'Hari ini' ? (isId ? 'Hari ini' : 'Today') : item.date === 'Kemarin' ? (isId ? 'Kemarin' : 'Yesterday') : item.date}
+                  </div>
                 </div>
               ))}
             </div>
@@ -647,7 +652,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 className="flex items-center gap-2 text-slate-400 hover:text-white"
               >
                 <ArrowLeft className="w-5 h-5" />
-                <span className="text-base font-bold text-white">Nominal Transfer</span>
+                <span className="text-base font-bold text-white">{t('transferAmount')}</span>
               </button>
 
               <button
@@ -659,7 +664,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
-                <span className="text-[11px]">Real-time</span>
+                <span className="text-[11px]">{t('realTimeClock')}</span>
               </button>
             </div>
 
@@ -690,7 +695,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 <span className="text-slate-400 ml-2 text-2xl font-bold">{selectedToken.symbol}</span>
               </div>
               <div className="text-xs text-slate-400 font-mono">
-                {parseFloat(amount || '0') > 0 ? `≈ ${formattedFiatEstimate}` : 'Saldo Tersedia: ' + (selectedToken.balance || '0') + ' ' + selectedToken.symbol}
+                {parseFloat(amount || '0') > 0 ? `≈ ${formattedFiatEstimate}` : `${t('availableBalance')} ${selectedToken.balance || '0'} ${selectedToken.symbol}`}
               </div>
             </div>
 
@@ -700,7 +705,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 onClick={() => setStep(1)}
                 className="flex items-center justify-between cursor-pointer text-xs"
               >
-                <span className="text-slate-400">Penerima</span>
+                <span className="text-slate-400">{t('recipient')}</span>
                 <div className="flex items-center gap-1 text-slate-200 font-mono font-semibold">
                   <span>{formatAddress(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a', 5, 5)}</span>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
@@ -708,7 +713,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-xs pt-1.5 border-t border-[#212835]">
-                <span className="text-slate-400">Jaringan Aktif</span>
+                <span className="text-slate-400">{t('activeNetwork')}</span>
                 <div className="flex items-center gap-1.5 text-white font-semibold">
                   <CryptoIcon symbol={selectedToken.symbol === 'BNB' ? 'BSC' : selectedToken.symbol} size={15} />
                   <span>{selectedToken.symbol === 'BNB' ? 'BNB Smart Chain' : currentNetwork.name}</span>
@@ -761,11 +766,11 @@ export const SendModal: React.FC<SendModalProps> = ({
             <button
               onClick={() => {
                 if (!amount || parseFloat(amount) <= 0) {
-                  setError('Silakan masukkan jumlah token yang ingin dikirim.');
+                  setError(t('enterValidAmount'));
                   return;
                 }
                 if (parseFloat(amount) > availableBalance) {
-                  setError(`Saldo tidak mencukupi! Saldo aktif Anda: ${selectedToken.balance} ${selectedToken.symbol}`);
+                  setError(t('insufficientBalanceAlert').replace('{balance}', selectedToken.balance || '0').replace('{symbol}', selectedToken.symbol));
                   return;
                 }
                 setError('');
@@ -774,7 +779,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               }}
               className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-[0.98] text-black font-extrabold text-base rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
             >
-              Lanjutkan Konfirmasi
+              {t('continueConfirmation')}
             </button>
           </div>
         )}
@@ -791,7 +796,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 className="flex items-center gap-2 text-slate-400 hover:text-white"
               >
                 <ArrowLeft className="w-5 h-5" />
-                <span className="text-base font-bold text-white">Konfirmasi Pengiriman</span>
+                <span className="text-base font-bold text-white">{t('sendConfirmation')}</span>
               </button>
               <div />
             </div>
@@ -818,7 +823,7 @@ export const SendModal: React.FC<SendModalProps> = ({
 
             {/* Card 1: Receiving address */}
             <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-1.5 shadow-sm">
-              <div className="text-xs text-slate-400 font-medium">Alamat Tujuan Penerima</div>
+              <div className="text-xs text-slate-400 font-medium">{t('destinationAddress')}</div>
               <div className="flex items-start justify-between gap-2">
                 <div className="text-xs text-slate-200 font-mono break-all leading-snug">
                   {toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'}
@@ -835,7 +840,7 @@ export const SendModal: React.FC<SendModalProps> = ({
             {/* Card 2: Sending address & Network fee */}
             <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-sm">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">Dari Dompet Anda</span>
+                <span className="text-slate-400">{t('fromYourWallet')}</span>
                 <div className="flex items-center gap-1.5 text-slate-200 font-mono font-semibold">
                   <span>{formatAddress(effectiveSenderAddress, 6, 6)}</span>
                   <button onClick={() => handleCopy(effectiveSenderAddress)} className="text-slate-400 hover:text-white">
@@ -845,17 +850,17 @@ export const SendModal: React.FC<SendModalProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-xs pt-2 border-t border-[#212835]">
-                <span className="text-slate-400">Perkiraan Gas Fee Jaringan</span>
+                <span className="text-slate-400">{t('gasFee')}</span>
                 <div className="flex items-center gap-1 text-emerald-400 font-mono font-semibold">
                   <span>{`<0.0001 ${selectedToken.symbol} (<$0.01)`}</span>
                 </div>
               </div>
 
               <div className="flex items-center justify-between text-xs pt-2 border-t border-[#212835]">
-                <span className="text-slate-400">Verifikasi Keamanan</span>
+                <span className="text-slate-400">{t('securityVerification')}</span>
                 <div className="flex items-center gap-1 text-[#00f0ff] font-semibold">
                   <ShieldCheck className="w-4 h-4" />
-                  <span>PIN Diperlukan</span>
+                  <span>{t('pinRequired')}</span>
                 </div>
               </div>
             </div>
@@ -875,12 +880,12 @@ export const SendModal: React.FC<SendModalProps> = ({
               {loading ? (
                 <>
                   <RefreshCw className="w-5 h-5 animate-spin" />
-                  <span>Memproses Transaksi...</span>
+                  <span>{t('processingTransaction')}</span>
                 </>
               ) : (
                 <>
                   <Lock className="w-4 h-4" />
-                  <span>Konfirmasi & Masukkan PIN</span>
+                  <span>{t('confirmAndEnterPin')}</span>
                 </>
               )}
             </button>
@@ -890,7 +895,7 @@ export const SendModal: React.FC<SendModalProps> = ({
         {/* Multi-Chain Token Selector Modal */}
         {showTokenSelector && (
           <TokenSelectModal
-            title="Pilih Token untuk Dikirim"
+            title={isId ? 'Pilih Token untuk Dikirim' : 'Select Token to Send'}
             selectedTokenSymbol={selectedToken.symbol}
             onSelectToken={(tok) => {
               setSelectedToken(tok);
@@ -911,7 +916,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               <div className="flex items-center justify-between border-b border-[#212835] pb-3">
                 <div className="flex items-center gap-2 text-white font-bold text-base">
                   <ShieldCheck className="w-5 h-5 text-[#00f0ff]" />
-                  <span>Verifikasi PIN Dompet</span>
+                  <span>{t('verifyWalletPin')}</span>
                 </div>
                 <button
                   onClick={() => setShowPinModal(false)}
@@ -923,12 +928,12 @@ export const SendModal: React.FC<SendModalProps> = ({
 
               {/* Transfer Details Hint */}
               <div className="p-3 bg-[#0e1218] border border-[#212835] rounded-2xl text-center space-y-0.5">
-                <div className="text-xs text-slate-400">Mengirim Aset</div>
+                <div className="text-xs text-slate-400">{t('sendingAssets')}</div>
                 <div className="text-sm font-black text-white font-mono">
                   {amount} {selectedToken.symbol}
                 </div>
                 <div className="text-[10px] text-slate-500 font-mono">
-                  ke {formatAddress(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a', 6, 6)}
+                  {t('to')} {formatAddress(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a', 6, 6)}
                 </div>
               </div>
 
@@ -989,7 +994,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               {pinLoading && (
                 <div className="text-center text-xs text-[#00f0ff] font-medium flex items-center justify-center gap-2">
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Memverifikasi enkripsi PIN...</span>
+                  <span>{t('verifyingPinEncryption')}</span>
                 </div>
               )}
             </div>

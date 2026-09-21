@@ -290,7 +290,11 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   const handleExecuteAddLiquidity = async () => {
     if (!selectedPoolForAdd || !addAmountA || !addAmountB) return;
     if (!activeAccount) {
-      showToast({ type: 'error', title: 'Wallet Belum Siap', message: 'Silakan buka kunci dompet Anda.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Dompet Belum Siap' : 'Wallet Not Ready',
+        message: isId ? 'Silakan buka kunci dompet Anda terlebih dahulu.' : 'Please unlock your wallet first.'
+      });
       return;
     }
 
@@ -913,7 +917,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
 
                     <div className="text-right">
                       <div className="text-xs font-extrabold text-[#00f0ff] font-mono">${pos.valueUsd.toFixed(2)}</div>
-                      <div className="text-[10px] text-emerald-400 font-semibold">+${pos.accruedFeesUsd.toFixed(2)} Yield</div>
+                      <div className="text-[10px] text-emerald-400 font-semibold">+{pos.accruedFeesUsd.toFixed(2)} {isId ? 'Imbal Hasil' : 'Yield'}</div>
                     </div>
                   </div>
 
@@ -980,7 +984,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-400 font-mono">
-                        Reserves: {pool.tokenA.reserve} {pool.tokenA.symbol} / {pool.tokenB.reserve} {pool.tokenB.symbol}
+                        {isId ? 'Cadangan:' : 'Reserves:'} {pool.tokenA.reserve} {pool.tokenA.symbol} / {pool.tokenB.reserve} {pool.tokenB.symbol}
                       </div>
                     </div>
                   </div>
@@ -1043,7 +1047,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 {/* Token A Input */}
                 <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] space-y-1.5">
                   <div className="flex justify-between text-slate-400">
-                    <span>Deposit {selectedPoolForAdd.tokenA.symbol}</span>
+                    <span>{isId ? 'Setor' : 'Deposit'} {selectedPoolForAdd.tokenA.symbol}</span>
                     <div className="flex items-center gap-2">
                       <span className={`font-mono ${isInsufficientA ? 'text-rose-400 font-bold' : 'text-slate-300'}`}>
                         {t('balance')}: {balA.toLocaleString('en-US', { maximumFractionDigits: 4 })}
@@ -1081,7 +1085,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 {/* Token B Input */}
                 <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] space-y-1.5">
                   <div className="flex justify-between text-slate-400">
-                    <span>Deposit {selectedPoolForAdd.tokenB.symbol} ({isId ? 'Rasio Otomatis' : 'Auto Ratio'})</span>
+                    <span>{isId ? 'Setor' : 'Deposit'} {selectedPoolForAdd.tokenB.symbol} ({isId ? 'Rasio Otomatis' : 'Auto Ratio'})</span>
                     <span className={`font-mono ${isInsufficientB ? 'text-rose-400 font-bold' : 'text-slate-300'}`}>
                       {t('balance')}: {balB.toLocaleString('en-US', { maximumFractionDigits: 4 })}
                     </span>

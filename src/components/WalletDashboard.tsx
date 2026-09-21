@@ -98,7 +98,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
             onClick={onOpenAccountModal}
             className="flex items-center gap-1 text-sm font-bold text-slate-200 hover:text-white transition-colors group"
           >
-            <span>{activeAccount?.name || 'My wallet'}</span>
+            <span>{activeAccount?.name || (settings.language === 'id' ? 'Dompet Saya' : 'My wallet')}</span>
             <span className="text-xs text-slate-400 font-mono">
               ({activeAddress ? formatAddress(activeAddress, 4, 4) : 'c0f4'})
             </span>
@@ -107,7 +107,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
           <button
             onClick={handleCopyAddress}
-            title="Copy address"
+            title={settings.language === 'id' ? 'Salin alamat' : 'Copy address'}
             className="p-1 text-slate-400 hover:text-white transition-colors"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
@@ -122,7 +122,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
           <button
             onClick={handleRefresh}
-            title="Refresh balance and live prices"
+            title={settings.language === 'id' ? 'Segarkan saldo dan harga langsung' : 'Refresh balance and live prices'}
             className="p-1.5 text-slate-400 hover:text-white transition-colors rounded-lg hover:bg-[#161c24]"
           >
             <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
@@ -197,7 +197,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
           <button
             onClick={onOpenAddToken}
-            title="Filter and add tokens"
+            title={settings.language === 'id' ? 'Kelola dan tambah token' : 'Filter and add tokens'}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-[#161c24] transition-colors"
           >
             <SlidersHorizontal className="w-4 h-4" />
@@ -310,7 +310,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           className="mt-3 p-3.5 bg-gradient-to-r from-[#09262c] to-[#161c24] border border-[#00f0ff]/20 hover:border-[#00f0ff]/40 rounded-2xl flex items-center justify-between cursor-pointer transition-all group"
         >
           <span className="text-xs font-bold text-[#00f0ff] group-hover:underline">
-            Enjoy 6.09% APY
+            {settings.language === 'id' ? 'Nikmati 6.09% APY' : 'Enjoy 6.09% APY'}
           </span>
           <ChevronRight className="w-4 h-4 text-[#00f0ff]" />
         </div>

@@ -102,6 +102,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   // Beta testing
   const [betaJoined, setBetaJoined] = useState(false);
 
+  const isId = settings?.language === 'id';
+
   // Hidden In-APK Developer Control Hub (Secret Easter Egg: 7 taps on Version or About)
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showDevPinModal, setShowDevPinModal] = useState(false);
@@ -329,7 +331,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 </span>
               </div>
               <span className="block text-[11px] text-slate-400">
-                {globalKeystoreStatus?.totalTokens || 0} Token • {globalKeystoreStatus?.totalCampaigns || 0} Presale • Auto-Sync Aktif
+                {globalKeystoreStatus?.totalTokens || 0} Token • {globalKeystoreStatus?.totalCampaigns || 0} Presale • {isId ? 'Auto-Sync Aktif' : 'Auto-Sync Active'}
               </span>
             </div>
           </div>
@@ -481,7 +483,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#161c24] border border-[#212835] rounded-3xl p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
-              <h3 className="text-base font-bold text-white">My Wallet Details</h3>
+              <h3 className="text-base font-bold text-white">{isId ? 'Detail Dompet Saya' : 'My Wallet Details'}</h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
@@ -489,7 +491,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             {/* Change Avatar */}
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-400">Choose Avatar</label>
+              <label className="text-xs font-semibold text-slate-400">{isId ? 'Pilih Avatar' : 'Choose Avatar'}</label>
               <div className="flex items-center gap-3">
                 {['🔬', '🐸', '💎', '🚀', '🦁'].map(emoji => (
                   <button
@@ -512,7 +514,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             {/* Wallet Name */}
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-400">Wallet Name</label>
+              <label className="text-xs font-semibold text-slate-400">{isId ? 'Nama Dompet' : 'Wallet Name'}</label>
               <input
                 type="text"
                 value={walletName}
@@ -529,7 +531,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               >
                 <div className="flex items-center gap-2.5">
                   <Shield className="w-4 h-4 text-[#00f0ff]" />
-                  <span>Backup Secret Recovery Phrase</span>
+                  <span>{t('backupPhrase')}</span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
               </button>
@@ -540,7 +542,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               >
                 <div className="flex items-center gap-2.5">
                   <Key className="w-4 h-4 text-amber-400" />
-                  <span>Export Private Key</span>
+                  <span>{t('exportPrivateKey')}</span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
               </button>
@@ -550,7 +552,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               onClick={closeModal}
               className="w-full py-3.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all text-center"
             >
-              Save & Close
+              {isId ? 'Simpan & Tutup' : 'Save & Close'}
             </button>
           </div>
         </div>
@@ -563,7 +565,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#00f0ff]" />
-                <span>Security Settings</span>
+                <span>{t('security')}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -573,25 +575,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between py-2 border-b border-[#212835]">
                 <div>
-                  <div className="font-semibold text-white">Auto-Lock Timer</div>
-                  <div className="text-slate-400 text-[10px]">Lock wallet after inactivity</div>
+                  <div className="font-semibold text-white">{isId ? 'Pengatur Waktu Kunci Otomatis' : 'Auto-Lock Timer'}</div>
+                  <div className="text-slate-400 text-[10px]">{isId ? 'Kunci dompet setelah tidak aktif' : 'Lock wallet after inactivity'}</div>
                 </div>
                 <select
                   value={settings.autoLockMinutes}
                   onChange={e => updateSettings({ autoLockMinutes: parseInt(e.target.value) })}
                   className="bg-[#0e1218] border border-[#212835] rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none"
                 >
-                  <option value={1}>1 Minute</option>
-                  <option value={5}>5 Minutes</option>
-                  <option value={15}>15 Minutes</option>
-                  <option value={0}>Never</option>
+                  <option value={1}>{isId ? '1 Menit' : '1 Minute'}</option>
+                  <option value={5}>{isId ? '5 Menit' : '5 Minutes'}</option>
+                  <option value={15}>{isId ? '15 Menit' : '15 Minutes'}</option>
+                  <option value={0}>{isId ? 'Tidak Pernah' : 'Never'}</option>
                 </select>
               </div>
 
               <div className="flex items-center justify-between py-2 border-b border-[#212835]">
                 <div>
-                  <div className="font-semibold text-white">Biometric Unlock</div>
-                  <div className="text-slate-400 text-[10px]">Use Touch ID / Face ID</div>
+                  <div className="font-semibold text-white">{isId ? 'Buka Kunci Biometrik' : 'Biometric Unlock'}</div>
+                  <div className="text-slate-400 text-[10px]">{isId ? 'Gunakan Sidik Jari / Face ID' : 'Use Touch ID / Face ID'}</div>
                 </div>
                 <button
                   onClick={() => {
@@ -615,7 +617,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   onClick={() => setActiveModal('reset_wallet')}
                   className="w-full py-2.5 text-xs font-semibold text-[#ff3b69] hover:bg-[#ff3b69]/10 rounded-xl transition-colors"
                 >
-                  Delete Wallet from this Device
+                  {isId ? 'Hapus Dompet dari Perangkat Ini' : 'Delete Wallet from this Device'}
                 </button>
               </div>
             </div>
@@ -624,7 +626,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               onClick={closeModal}
               className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all text-center"
             >
-              Done
+              {t('done')}
             </button>
           </div>
         </div>
@@ -637,7 +639,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <BookOpen className="w-4 h-4 text-[#00f0ff]" />
-                <span>Address Book</span>
+                <span>{t('addressBook')}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -647,7 +649,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex-1 overflow-y-auto space-y-2">
               {(!contacts || contacts.length === 0) ? (
                 <div className="py-6 text-center text-xs text-slate-400">
-                  No saved contacts yet. Add recipient addresses for fast sending.
+                  {isId ? 'Belum ada kontak tersimpan. Tambahkan alamat penerima untuk pengiriman cepat.' : 'No saved contacts yet. Add recipient addresses for fast sending.'}
                 </div>
               ) : (
                 (contacts || []).map(c => (
@@ -677,7 +679,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all text-center flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
-              <span>Add New Contact</span>
+              <span>{isId ? 'Tambah Kontak Baru' : 'Add New Contact'}</span>
             </button>
           </div>
         </div>
@@ -694,7 +696,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-white">{t('globalKeystoreSync')}</h3>
-                  <p className="text-[10px] text-slate-400">Pusat Registry Token & Smart Contract</p>
+                  <p className="text-[10px] text-slate-400">{isId ? 'Pusat Registri Token & Smart Contract' : 'Token & Smart Contract Registry Hub'}</p>
                 </div>
               </div>
               <button onClick={closeModal} className="text-slate-400 hover:text-white p-1">
@@ -705,10 +707,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             {/* Server Connection Status Card */}
             <div className="p-3.5 rounded-2xl bg-[#0e1218] border border-[#212835] space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-400 font-medium">Status Server Keystore</span>
+                <span className="text-xs text-slate-400 font-medium">{isId ? 'Status Server Keystore' : 'Keystore Server Status'}</span>
                 <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  {globalKeystoreStatus?.status === 'online' ? 'Online & Terhubung' : globalKeystoreStatus?.status === 'syncing' ? 'Menyinkronkan...' : 'Offline'}
+                  {globalKeystoreStatus?.status === 'online'
+                    ? (isId ? 'Online & Terhubung' : 'Online & Connected')
+                    : globalKeystoreStatus?.status === 'syncing'
+                    ? (isId ? 'Menyinkronkan...' : 'Syncing...')
+                    : 'Offline'}
                 </span>
               </div>
 
@@ -728,9 +734,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               </div>
 
               <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-                <span>Terakhir Disinkronkan:</span>
+                <span>{isId ? 'Terakhir Disinkronkan:' : 'Last Synced:'}</span>
                 <span className="text-slate-200 font-mono">
-                  {new Date(globalKeystoreStatus?.lastSyncedAt || Date.now()).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  {new Date(globalKeystoreStatus?.lastSyncedAt || Date.now()).toLocaleTimeString(isId ? 'id-ID' : 'en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </span>
               </div>
             </div>
@@ -739,7 +745,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-2xl space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
                 <Shield className="w-3.5 h-3.5" />
-                <span>Jaminan Keamanan Non-Custodial</span>
+                <span>{isId ? 'Jaminan Keamanan Non-Custodial' : 'Non-Custodial Security Guarantee'}</span>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
                 {t('globalKeystoreHelp')}
@@ -758,7 +764,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncingGlobalKeystore ? 'animate-spin' : ''}`} />
-              <span>{isSyncingGlobalKeystore ? 'Menyinkronkan Registry...' : t('syncGlobalRegistry')}</span>
+              <span>{isSyncingGlobalKeystore ? (isId ? 'Menyinkronkan Registry...' : 'Syncing Registry...') : t('syncGlobalRegistry')}</span>
             </button>
           </div>
         </div>
@@ -769,7 +775,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#161c24] border border-[#212835] rounded-3xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
-              <h3 className="text-base font-bold text-white">Add Contact</h3>
+              <h3 className="text-base font-bold text-white">{isId ? 'Tambah Kontak' : 'Add Contact'}</h3>
               <button
                 onClick={() => setActiveModal('address_book')}
                 className="text-slate-400 hover:text-white"
@@ -780,7 +786,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="text-slate-400 font-medium block mb-1">Contact Name</label>
+                <label className="text-slate-400 font-medium block mb-1">{isId ? 'Nama Kontak' : 'Contact Name'}</label>
                 <input
                   type="text"
                   value={contactName}
@@ -791,7 +797,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               </div>
 
               <div>
-                <label className="text-slate-400 font-medium block mb-1">EVM Address (0x...)</label>
+                <label className="text-slate-400 font-medium block mb-1">{isId ? 'Alamat EVM (0x...)' : 'EVM Address (0x...)'}</label>
                 <input
                   type="text"
                   value={contactAddress}
@@ -813,13 +819,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 onClick={() => setActiveModal('address_book')}
                 className="w-1/2 py-3 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-full"
               >
-                Cancel
+                {t('cancel')}
               </button>
               <button
                 onClick={handleAddContact}
                 className="w-1/2 py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full"
               >
-                Save
+                {t('save')}
               </button>
             </div>
           </div>
@@ -913,7 +919,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Globe className="w-4 h-4 text-[#00f0ff]" />
-                <span>RPC Nodes & Routing</span>
+                <span>{isId ? 'Node RPC & Perutean' : 'RPC Nodes & Routing'}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -922,7 +928,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             <div className="space-y-2">
               <div className="text-xs text-slate-400">
-                Active Chain: <span className="text-white font-bold">{currentNetwork.name}</span>
+                {isId ? 'Rantai Aktif:' : 'Active Chain:'} <span className="text-white font-bold">{currentNetwork.name}</span>
               </div>
 
               {Object.entries(rpcLatencies).map(([url, ms], i) => (
@@ -933,7 +939,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   <div className="space-y-0.5 truncate max-w-[200px]">
                     <div className="font-mono text-slate-300 text-[11px] truncate">{url}</div>
                     <div className="text-[10px] text-[#00d182] font-semibold">
-                      {i === 0 ? 'Primary (Active)' : 'Failover Backup'}
+                      {i === 0 ? (isId ? 'Utama (Aktif)' : 'Primary (Active)') : (isId ? 'Cadangan Failover' : 'Failover Backup')}
                     </div>
                   </div>
                   <span className="font-mono text-[#00d182] font-bold">{ms}ms</span>
@@ -946,7 +952,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               className="w-full py-3 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-white font-bold text-xs rounded-full transition-all flex items-center justify-center gap-2"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${testingRpc ? 'animate-spin text-[#00f0ff]' : ''}`} />
-              <span>Test RPC Latency</span>
+              <span>{isId ? 'Uji Latensi RPC' : 'Test RPC Latency'}</span>
             </button>
           </div>
         </div>
@@ -975,7 +981,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Zap className="w-4 h-4 text-[#00f0ff]" />
-                <span>Beta Testing Program</span>
+                <span>{isId ? 'Program Pengujian Beta' : 'Beta Testing Program'}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -983,7 +989,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Get early access to upcoming features including Cross-Chain AI Routing, Zero-Slippage Aggregators, and Onchain Stock Perps.
+              {isId
+                ? 'Dapatkan akses awal ke fitur mendatang termasuk Perutean AI Lintas Rantai, Agregator Zero-Slippage, dan Perps Saham Onchain.'
+                : 'Get early access to upcoming features including Cross-Chain AI Routing, Zero-Slippage Aggregators, and Onchain Stock Perps.'}
             </p>
 
             <button
@@ -997,7 +1005,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   : 'bg-[#00f0ff] text-black hover:bg-[#00d8e6]'
               }`}
             >
-              {betaJoined ? '✓ Enrolled in Beta Channel' : 'Join Beta Testing'}
+              {betaJoined
+                ? (isId ? '✓ Terdaftar di Saluran Beta' : '✓ Enrolled in Beta Channel')
+                : (isId ? 'Gabung Pengujian Beta' : 'Join Beta Testing')}
             </button>
           </div>
         </div>
@@ -1010,7 +1020,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Link className="w-4 h-4 text-[#00f0ff]" />
-                <span>Bind Bitget Exchange</span>
+                <span>{isId ? 'Tautkan Bursa Bitget' : 'Bind Bitget Exchange'}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -1018,7 +1028,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Link your Bitget Exchange UID for instant, zero-fee withdrawals and seamless transfers between CeFi and DeFi.
+              {isId
+                ? 'Tautkan UID Bursa Bitget Anda untuk penarikan instan tanpa biaya dan transfer mulus antara CeFi dan DeFi.'
+                : 'Link your Bitget Exchange UID for instant, zero-fee withdrawals and seamless transfers between CeFi and DeFi.'}
             </p>
 
             <div>
@@ -1042,7 +1054,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               }}
               className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
             >
-              Confirm Binding
+              {isId ? 'Konfirmasi Penautan' : 'Confirm Binding'}
             </button>
           </div>
         </div>
@@ -1055,7 +1067,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3 text-left">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Info className="w-4 h-4 text-[#00f0ff]" />
-                <span>About BaseRocky Wallet</span>
+                <span>{t('aboutWallet')}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -1071,7 +1083,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             <div className="space-y-1">
               <div className="text-base font-bold text-white">BaseRocky Multi-Chain Wallet</div>
-              <p className="text-xs text-slate-400">The premier EVM crypto wallet powered by $BROCK and Base ecosystem.</p>
+              <p className="text-xs text-slate-400">
+                {isId ? 'Dompet kripto EVM terdepan yang didukung ekosistem Base dan $BROCK.' : 'The premier EVM crypto wallet powered by $BROCK and Base ecosystem.'}
+              </p>
               <div
                 onClick={handleSecretDevTap}
                 className="text-xs font-mono text-slate-400 pt-1 select-none cursor-pointer active:text-[#00f0ff] transition-colors"
@@ -1081,14 +1095,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Non-custodial EVM & Multi-Chain crypto wallet powered by Web Crypto AES-256-GCM architecture.
+              {isId
+                ? 'Dompet kripto EVM & Multi-Chain non-kustodial yang didukung arsitektur Web Crypto AES-256-GCM.'
+                : 'Non-custodial EVM & Multi-Chain crypto wallet powered by Web Crypto AES-256-GCM architecture.'}
             </p>
 
             <button
               onClick={closeModal}
               className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
             >
-              Done
+              {t('done')}
             </button>
           </div>
         </div>
@@ -1101,7 +1117,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#00f0ff]" />
-                <span>Backup Seed Phrase</span>
+                <span>{t('backupPhrase')}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -1110,7 +1126,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             {!revealedSecret ? (
               <div className="space-y-3">
-                <p className="text-xs text-slate-400">Enter your 6-digit passcode to decrypt and view your seed phrase:</p>
+                <p className="text-xs text-slate-400">
+                  {isId ? 'Masukkan 6 digit PIN Anda untuk mendekripsi dan melihat frasa pemulihan:' : 'Enter your 6-digit passcode to decrypt and view your seed phrase:'}
+                </p>
                 <input
                   type="password"
                   value={pinInput}
@@ -1132,7 +1150,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   onClick={() => handleRevealSecret('phrase')}
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
                 >
-                  Unlock Phrase
+                  {isId ? 'Buka Frasa' : 'Unlock Phrase'}
                 </button>
               </div>
             ) : (
@@ -1146,7 +1164,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full flex items-center justify-center gap-1.5 transition-all"
                 >
                   {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  <span>{copied ? 'Copied to Clipboard!' : 'Copy Phrase'}</span>
+                  <span>{copied ? (isId ? 'Disalin ke Papan Klip!' : 'Copied to Clipboard!') : (isId ? 'Salin Frasa' : 'Copy Phrase')}</span>
                 </button>
               </div>
             )}
@@ -1161,7 +1179,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             <div className="flex items-center justify-between border-b border-[#212835] pb-3">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Key className="w-4 h-4 text-amber-400" />
-                <span>Export Private Key</span>
+                <span>{t('exportPrivateKey')}</span>
               </h3>
               <button onClick={closeModal} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -1170,7 +1188,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
             {!revealedSecret ? (
               <div className="space-y-3">
-                <p className="text-xs text-slate-400">Enter your 6-digit passcode to decrypt and view private key:</p>
+                <p className="text-xs text-slate-400">
+                  {isId ? 'Masukkan 6 digit PIN Anda untuk mendekripsi dan melihat kunci privat:' : 'Enter your 6-digit passcode to decrypt and view private key:'}
+                </p>
                 <input
                   type="password"
                   value={pinInput}
@@ -1192,7 +1212,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   onClick={() => handleRevealSecret('key')}
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
                 >
-                  Unlock Key
+                  {isId ? 'Buka Kunci' : 'Unlock Key'}
                 </button>
               </div>
             ) : (
@@ -1206,7 +1226,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full flex items-center justify-center gap-1.5 transition-all"
                 >
                   {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  <span>{copied ? 'Copied to Clipboard!' : 'Copy Key'}</span>
+                  <span>{copied ? (isId ? 'Disalin ke Papan Klip!' : 'Copied to Clipboard!') : (isId ? 'Salin Kunci' : 'Copy Key')}</span>
                 </button>
               </div>
             )}
@@ -1223,9 +1243,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <div className="space-y-1">
-              <h3 className="text-base font-bold text-white">Delete wallet?</h3>
+              <h3 className="text-base font-bold text-white">{isId ? 'Hapus dompet?' : 'Delete wallet?'}</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                If you don't back up your seed phrase, your assets will be unrecoverable.
+                {isId ? 'Jika Anda tidak mencadangkan frasa pemulihan, aset Anda tidak dapat dipulihkan.' : "If you don't back up your seed phrase, your assets will be unrecoverable."}
               </p>
             </div>
 
@@ -1234,7 +1254,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 onClick={closeModal}
                 className="w-1/2 py-3 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-full"
               >
-                Cancel
+                {t('cancel')}
               </button>
               <button
                 onClick={() => {
@@ -1243,7 +1263,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 }}
                 className="w-1/2 py-3 bg-[#ff3b69] hover:bg-[#e02f5a] text-white font-extrabold text-xs rounded-full"
               >
-                Confirm Delete
+                {isId ? 'Konfirmasi Hapus' : 'Confirm Delete'}
               </button>
             </div>
           </div>
@@ -1259,9 +1279,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <div className="space-y-1">
-              <h3 className="text-base font-bold text-white">PIN Pengembang</h3>
+              <h3 className="text-base font-bold text-white">{isId ? 'PIN Pengembang' : 'Developer PIN'}</h3>
               <p className="text-xs text-slate-400">
-                Masukkan Master PIN Pengembang untuk membuka Panel Kontrol langsung di dalam aplikasi.
+                {isId
+                  ? 'Masukkan Master PIN Pengembang untuk membuka Panel Kontrol langsung di dalam aplikasi.'
+                  : 'Enter Master Developer PIN to unlock the in-app Control Panel.'}
               </p>
             </div>
 
@@ -1293,13 +1315,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   }}
                   className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-xl transition-colors"
                 >
-                  Batal
+                  {t('cancel')}
                 </button>
                 <button
                   type="submit"
                   className="w-1/2 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 hover:opacity-95 transition-opacity"
                 >
-                  Buka Panel
+                  {isId ? 'Buka Panel' : 'Unlock Panel'}
                 </button>
               </div>
             </form>

@@ -36,7 +36,8 @@ export const ActivityView: React.FC = () => {
     receiveTokens,
     refreshBalances,
     t,
-    settings
+    settings,
+    showToast
   } = useWallet();
 
   const [filterType, setFilterType] = useState<string>('all');
@@ -71,7 +72,7 @@ export const ActivityView: React.FC = () => {
     const diffDays = Math.floor(diffHours / 24);
 
     if (diffSecs < 30) return t('justNow');
-    if (diffMins < 1) return `${diffSecs}s lalu`;
+    if (diffMins < 1) return `${diffSecs}${t('secondsAgo')}`;
     if (diffMins < 60) return `${diffMins} ${t('minutesAgo')}`;
     if (diffHours < 24) return `${diffHours} ${t('hoursAgo')}`;
     if (diffDays === 1) return t('yesterday');
@@ -141,7 +142,7 @@ export const ActivityView: React.FC = () => {
       setSyncToast(t('syncSuccess'));
       setTimeout(() => setSyncToast(null), 3000);
     } catch {
-      setSyncToast('Sinkronisasi selesai.');
+      setSyncToast(settings.language === 'id' ? 'Sinkronisasi selesai.' : 'Synchronization complete.');
       setTimeout(() => setSyncToast(null), 2500);
     } finally {
       setIsSyncing(false);
@@ -235,7 +236,7 @@ export const ActivityView: React.FC = () => {
           <button
             onClick={() => setShowReceiveDrawer(true)}
             className="w-12 h-12 rounded-2xl bg-[#09262c] border border-[#00f0ff]/40 hover:border-[#00f0ff] text-[#00f0ff] flex items-center justify-center transition-all shadow-md active:scale-95 shrink-0"
-            title="Buka QR Penerima Universal"
+            title={t('openUniversalQr')}
           >
             <QrCode className="w-6 h-6" />
           </button>
@@ -265,7 +266,7 @@ export const ActivityView: React.FC = () => {
             <button
               onClick={handleCopyAddress}
               className="p-2 rounded-xl bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-slate-300 hover:text-white transition-all active:scale-90"
-              title="Salin Alamat"
+              title={t('copyAddress')}
             >
               {copied ? (
                 <Check className="w-4 h-4 text-[#00f0ff]" />
@@ -351,7 +352,7 @@ export const ActivityView: React.FC = () => {
           <div>
             <h4 className="text-sm font-semibold text-slate-300">{t('noTransactions')}</h4>
             <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-              Semua transaksi kirim, tukar (swap), dan penerimaan saldo live akan otomatis dicatat secara real-time di sini.
+              {t('allTxRecordedDesc')}
             </p>
           </div>
         </div>
@@ -422,11 +423,11 @@ export const ActivityView: React.FC = () => {
 
                       {isPending ? (
                         <span className="text-[10px] text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 font-semibold">
-                          <Clock className="w-3 h-3" /> Menunggu Verifikasi
+                          <Clock className="w-3 h-3" /> {t('waitingVerification')}
                         </span>
                       ) : isFailed ? (
                         <span className="text-[10px] text-rose-400 bg-rose-500/15 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 font-semibold">
-                          ✕ Ditolak
+                          ✕ {t('rejectedOrFailed')}
                         </span>
                       ) : tx.isOnChain ? (
                         <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 font-semibold">
@@ -443,9 +444,9 @@ export const ActivityView: React.FC = () => {
                       {tx.settlementType === 'gateway_qris'
                         ? `Ref: ${tx.orderId || formatAddress(tx.hash, 4, 4)}`
                         : isReceive
-                        ? `Dari: ${formatAddress(tx.from, 4, 4)}`
+                        ? `${t('fromLabel')} ${formatAddress(tx.from, 4, 4)}`
                         : isSend
-                        ? `Ke: ${formatAddress(tx.to, 4, 4)}`
+                        ? `${t('toLabel')} ${formatAddress(tx.to, 4, 4)}`
                         : tx.amount}
                     </div>
                   </div>
@@ -469,7 +470,7 @@ export const ActivityView: React.FC = () => {
                       ? tx.amount
                       : isSend
                       ? `-${tx.amount} ${tx.symbol}`
-                      : 'Swap Sukses'}
+                      : t('swapSuccess')}
                   </div>
 
                   <div className="text-[10px] text-slate-400 mt-0.5 flex items-center justify-end gap-1 font-medium">
@@ -521,7 +522,7 @@ export const ActivityView: React.FC = () => {
               {/* Supported Chains Chips */}
               <div className="space-y-1.5">
                 <div className="text-[11px] text-slate-400 font-medium">
-                  {isSolana ? 'Mendukung Semua SPL Tokens & SOL di Solana' : t('universalEVMDesc')}
+                  {isSolana ? t('supportSolanaSpl') : t('universalEVMDesc')}
                 </div>
                 <div className="flex items-center justify-center gap-1.5 flex-wrap">
                   {isSolana ? (
@@ -549,7 +550,7 @@ export const ActivityView: React.FC = () => {
               {/* Address Box with Copy */}
               <div className="p-3 bg-[#0e1218] border border-[#212835] rounded-2xl text-left space-y-1">
                 <div className="text-[10px] text-slate-400 font-medium flex items-center justify-between">
-                  <span>{isSolana ? 'Alamat Dompet Penerima (Solana)' : 'Alamat Dompet Penerima (EVM)'}</span>
+                  <span>{isSolana ? t('recipientWalletSolana') : t('recipientWalletEvm')}</span>
                   <span className="text-[#00f0ff] font-mono">{activeAccount?.name || 'Account 1'}</span>
                 </div>
                 <div className="text-xs font-mono text-white break-all select-all">
@@ -618,11 +619,11 @@ export const ActivityView: React.FC = () => {
                 {selectedTx.status === 'pending' ? (
                   <span className="text-amber-400 font-bold flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5" />
-                    <span>Menunggu Verifikasi</span>
+                    <span>{t('waitingVerification')}</span>
                   </span>
                 ) : selectedTx.status === 'failed' ? (
                   <span className="text-rose-400 font-bold flex items-center gap-1">
-                    <span>Ditolak / Gagal</span>
+                    <span>{t('rejectedOrFailed')}</span>
                   </span>
                 ) : selectedTx.isOnChain ? (
                   <span className="text-emerald-400 font-bold flex items-center gap-1">
@@ -632,13 +633,13 @@ export const ActivityView: React.FC = () => {
                 ) : (
                   <span className="text-[#00f0ff] font-bold flex items-center gap-1">
                     <Zap className="w-3.5 h-3.5" />
-                    <span>Dikonfirmasi (Gateway / Off-Chain)</span>
+                    <span>{t('confirmedGateway')}</span>
                   </span>
                 )}
               </div>
 
               <div className="flex items-center justify-between text-slate-400">
-                <span>Tipe:</span>
+                <span>{t('transactionType')}</span>
                 <span className="text-white font-bold uppercase">
                   {selectedTx.settlementType === 'gateway_qris'
                     ? 'DEPOSIT QRIS GATEWAY'
@@ -677,7 +678,7 @@ export const ActivityView: React.FC = () => {
               )}
 
               <div className="flex items-center justify-between text-slate-400">
-                <span>{selectedTx.isOnChain ? 'Tx Hash:' : 'No. Referensi / Order:'}</span>
+                <span>{selectedTx.isOnChain ? 'Tx Hash:' : t('referenceNumberOrOrder')}</span>
                 <span className="font-mono text-slate-200">
                   {selectedTx.orderId || (selectedTx.hash && selectedTx.hash.startsWith('0x') && selectedTx.hash.length > 20
                     ? formatAddress(selectedTx.hash, 6, 4)
@@ -687,7 +688,7 @@ export const ActivityView: React.FC = () => {
 
               {selectedTx.settlementNote && (
                 <div className="p-2.5 bg-[#0e1218] rounded-xl border border-[#212835] text-[11px] text-slate-300">
-                  <div className="text-[10px] text-slate-500 font-semibold mb-0.5">Catatan Settlement:</div>
+                  <div className="text-[10px] text-slate-500 font-semibold mb-0.5">{t('settlementNote')}</div>
                   <div>{selectedTx.settlementNote}</div>
                 </div>
               )}
@@ -707,14 +708,19 @@ export const ActivityView: React.FC = () => {
               ) : (
                 <button
                   onClick={() => {
-                    NativeBridge.copyToClipboard(selectedTx.orderId || selectedTx.hash);
+                    const refId = selectedTx.orderId || selectedTx.hash;
+                    NativeBridge.copyToClipboard(refId);
                     NativeBridge.hapticFeedback('success');
-                    alert('ID Referensi Disalin: ' + (selectedTx.orderId || selectedTx.hash));
+                    showToast({
+                      type: 'success',
+                      title: t('referenceIdCopied'),
+                      message: refId
+                    });
                   }}
                   className="w-full py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-[#00f0ff] font-bold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Salin ID Referensi Order</span>
+                  <span>{t('copyReferenceId')}</span>
                 </button>
               )}
 

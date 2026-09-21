@@ -182,7 +182,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               </div>
               <div className="text-[10px] text-slate-400 font-mono truncate">
                 {web3Connection.isConnected
-                  ? `${formatAddress(web3Connection.address || '', 6, 4)} • Connected`
+                  ? `${formatAddress(web3Connection.address || '', 6, 4)} • ${t('connected')}`
                   : 'MetaMask, Phantom, OKX, WalletConnect'}
               </div>
             </div>
@@ -306,13 +306,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               </div>
               <div>
                 <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <span>Bot Trading Memecoin Multi-Chain</span>
+                  <span>{isId ? 'Bot Trading Memecoin Multi-Chain' : 'Multi-Chain Memecoin Trading Bot'}</span>
                   <span className="px-1.5 py-0.2 text-[9px] font-bold bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
                     AI Auto Trade
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-400">
-                  Solana, Base, BSC, Ethereum — Eksekusi Sniper, Grid DCA & Trend Momentum
+                  {isId ? 'Solana, Base, BSC, Ethereum — Eksekusi Sniper, Grid DCA & Trend Momentum' : 'Solana, Base, BSC, Ethereum — Sniper Execution, Grid DCA & Trend Momentum'}
                 </p>
               </div>
             </div>
@@ -328,10 +328,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           >
             <div className="flex items-center gap-2">
               <Zap className="w-3.5 h-3.5 text-purple-400 group-hover:scale-110 transition-transform" />
-              <span>Buka Console Bot Memecoin</span>
+              <span>{isId ? 'Buka Konsol Bot Memecoin' : 'Open Memecoin Bot Console'}</span>
             </div>
             <span className="text-[10px] text-purple-300 flex items-center gap-1 font-semibold">
-              Mulai Auto Trade <ChevronRight className="w-3.5 h-3.5" />
+              {isId ? 'Mulai Auto Trade' : 'Start Auto Trade'} <ChevronRight className="w-3.5 h-3.5" />
             </span>
           </button>
         </div>

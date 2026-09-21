@@ -126,7 +126,7 @@ const POPULAR_RECEIVE_TOKENS: MultiChainOption[] = [
 ];
 
 export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
-  const { activeAccount, activeNetworkId, switchNetwork, tokens: userTokens, livePrices, formatCurrency } = useWallet();
+  const { activeAccount, activeNetworkId, switchNetwork, tokens: userTokens, livePrices, formatCurrency, t, language } = useWallet();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedToken, setSelectedToken] = useState<MultiChainOption | null>(null);
@@ -226,7 +226,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
             {/* Header */}
             <div className="flex items-center justify-between pt-1 shrink-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-xl font-bold text-white tracking-tight">Receive Assets</h2>
+                <h2 className="text-xl font-bold text-white tracking-tight">{t('receiveAssets')}</h2>
               </div>
               <button
                 onClick={() => {
@@ -246,7 +246,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search token or network"
+                placeholder={t('searchTokenOrNetwork')}
                 className="w-full bg-[#1c2430] border border-[#2b3749] rounded-2xl py-3 pl-10 pr-4 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] transition-all"
               />
             </div>
@@ -265,9 +265,9 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                 </div>
                 <div>
                   <span className="text-xs font-bold text-white group-hover:text-[#00f0ff] transition-colors">
-                    Current Network: {currentNetwork.name}
+                    {t('currentNetworkLabel')} {currentNetwork.name}
                   </span>
-                  <div className="text-[11px] text-slate-400">Tap any token below to view address</div>
+                  <div className="text-[11px] text-slate-400">{t('tapTokenToViewAddress')}</div>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
@@ -324,12 +324,12 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                 className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white"
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>All Tokens</span>
+                <span>{t('allTokens')}</span>
               </button>
 
               <div className="text-sm font-bold text-white flex items-center gap-2">
                 <CryptoIcon symbol={selectedToken.symbol} logoUrl={selectedToken.logoUrl} size={24} />
-                <span>Receive {selectedToken.symbol}</span>
+                <span>{t('receive')} {selectedToken.symbol}</span>
               </div>
 
               <button
@@ -343,7 +343,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
             {/* Network Switcher Row inside Receive modal */}
             <div className="flex items-center justify-between bg-[#1c2430] border border-[#2b3749] rounded-2xl p-3 text-left">
               <div>
-                <div className="text-[11px] text-slate-400 font-medium">Receiving Network</div>
+                <div className="text-[11px] text-slate-400 font-medium">{t('receivingNetwork')}</div>
                 <div className="text-xs font-extrabold text-white">{currentNetwork.name}</div>
               </div>
 
@@ -391,7 +391,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                 className="text-[#00f0ff] font-bold flex items-center gap-1 shrink-0 ml-2"
               >
                 {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
+                <span>{copied ? t('copied') : t('copyAddress')}</span>
               </button>
             </div>
 
@@ -402,7 +402,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                 className="text-xs font-bold text-[#00f0ff] hover:underline flex items-center gap-1"
               >
                 <DollarSign className="w-3.5 h-3.5" />
-                <span>{showAmountInput ? 'Hide custom amount' : 'Set custom deposit amount (optional)'}</span>
+                <span>{showAmountInput ? t('hideCustomAmount') : t('customDepositAmount')}</span>
               </button>
 
               {showAmountInput && (
@@ -412,7 +412,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                     step="any"
                     value={receiveAmount}
                     onChange={e => setReceiveAmount(e.target.value)}
-                    placeholder={`Amount in ${selectedToken.symbol}`}
+                    placeholder={`${t('amountIn')} ${selectedToken.symbol}`}
                     className="w-full bg-[#1c2430] border border-[#2b3749] rounded-2xl py-2.5 px-4 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] font-mono"
                   />
                 </div>
@@ -423,7 +423,11 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
             <div className="flex items-start gap-2 p-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-left">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <p className="text-[11px] text-amber-200/90 leading-relaxed">
-                Only send <span className="font-bold text-white">{selectedToken.symbol}</span> on <span className="font-bold text-white">{currentNetwork.name}</span> to this address. Sending via unsupported networks or other tokens will lead to loss.
+                {language === 'id' ? (
+                  <>Hanya kirim <span className="font-bold text-white">{selectedToken.symbol}</span> di jaringan <span className="font-bold text-white">{currentNetwork.name}</span> ke alamat ini. Mengirim aset atau jaringan lain dapat menyebabkan dana hilang permanen.</>
+                ) : (
+                  <>Only send <span className="font-bold text-white">{selectedToken.symbol}</span> on <span className="font-bold text-white">{currentNetwork.name}</span> to this address. Sending via unsupported networks or other tokens will lead to loss.</>
+                )}
               </p>
             </div>
 
@@ -434,7 +438,7 @@ export const ReceiveModal: React.FC<ReceiveModalProps> = ({ onClose }) => {
                 className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-95 text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all flex items-center justify-center gap-2"
               >
                 <Copy className="w-4 h-4" />
-                <span>{copied ? 'Address Copied!' : 'Copy Address'}</span>
+                <span>{copied ? t('addressCopied') : t('copyAddress')}</span>
               </button>
             </div>
           </div>

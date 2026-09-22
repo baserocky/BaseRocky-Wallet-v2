@@ -360,19 +360,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 3.5. GameFi Slot Engine & Arcade Showcase Card: Gates of Rocky */}
+      {/* 3.5. GameFi Slot Engine & Arcade Showcase Card: Gates of Paw Patrol */}
       <div
         onClick={() => {
           NativeBridge.hapticFeedback('medium');
           onOpenSlot?.();
         }}
-        className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#171328] via-[#1a1738] to-[#0e1726] border border-amber-500/50 p-4 sm:p-5 flex items-center justify-between shadow-xl cursor-pointer hover:border-amber-400 group transition-all"
+        className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0d1424] via-[#101b38] to-[#070b14] border border-blue-500/50 p-4 sm:p-5 flex items-center justify-between shadow-xl cursor-pointer hover:border-amber-400 group transition-all"
       >
         <div className="space-y-1.5 z-10 flex-1 pr-3">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
-              <span>⚡</span>
-              <span>PRAGMATIC 6x5 TUMBLE</span>
+            <span className="px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-500/40 text-blue-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+              <span>🚨</span>
+              <span>PAW PATROL 6x5 TUMBLE</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black font-mono border border-emerald-400/30">
+              MIN BET $0.01
             </span>
             <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-black font-mono border border-amber-400/30">
               10.000x MAXWIN
@@ -380,24 +383,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           <h3 className="text-base sm:text-lg font-black text-white leading-tight group-hover:text-amber-300 transition-colors flex items-center gap-1.5">
-            <span>Gates of Rocky</span>
-            <span className="text-xs text-amber-400 font-bold">Olympus Edition</span>
+            <span>Gates of Paw Patrol</span>
+            <span className="text-xs text-amber-400 font-bold">Rocky Adventure</span>
           </h3>
           <p className="text-xs text-slate-300 line-clamp-1">
             {isId
-              ? 'Tumble 6x5 Pay Anywhere, petir perkalian Rocky, 15 Free Spins, dan Maxwin 10.000x seperti Pragmatic Play!'
-              : '6x5 Tumble Pay Anywhere, Rocky multiplier lightning bombs, 15 Free Spins, and 10,000x Maxwin!'}
+              ? 'Tumble 6x5 Pay Anywhere, ikon Chase, Marshall, Skye & Rocky, loading video game realistis, min bet $0.01 & Maxwin 10.000x!'
+              : '6x5 Tumble Pay Anywhere, Paw Patrol icons (Chase, Marshall, Skye, Rocky), video game loading, min bet $0.01 & 10,000x Maxwin!'}
           </p>
 
           <div className="pt-1 flex items-center gap-1 text-xs font-extrabold text-amber-400 group-hover:translate-x-1 transition-transform">
-            <span>{isId ? 'Mainkan Gates of Rocky Sekarang' : 'Play Gates of Rocky Now'}</span>
+            <span>{isId ? 'Mainkan Gates of Paw Patrol ($0.01)' : 'Play Gates of Paw Patrol ($0.01)'}</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </div>
         </div>
 
         <div className="relative shrink-0 flex items-center justify-center">
-          <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-amber-500/40 via-yellow-500/20 to-emerald-500/30 border border-amber-400/60 flex flex-col items-center justify-center text-3xl shadow-lg shadow-amber-500/25 group-hover:scale-105 transition-transform">
-            <span>👑</span>
+          <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-blue-500/40 via-yellow-500/20 to-emerald-500/30 border border-blue-400/60 flex flex-col items-center justify-center text-3xl shadow-lg shadow-blue-500/25 group-hover:scale-105 transition-transform">
+            <span>🚨</span>
             <span className="text-[9px] font-black text-amber-300 mt-0.5 font-mono">10,000x</span>
           </div>
         </div>

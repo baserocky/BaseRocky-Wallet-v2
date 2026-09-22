@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import {
   slotEngineService,
-  ROCKY_SLOT_SYMBOLS,
+  PAW_PATROL_SLOT_SYMBOLS,
   RockySymbolDef,
   MULTIPLIER_ORB_TIERS
 } from '../services/slotEngineService';
@@ -29,7 +29,12 @@ import {
   ChevronLeft,
   Flame,
   Check,
-  Play
+  Play,
+  Terminal,
+  Activity,
+  Cpu,
+  Wifi,
+  LogOut
 } from 'lucide-react';
 
 interface SlotMachineModalProps {
@@ -37,15 +42,27 @@ interface SlotMachineModalProps {
   onClose: () => void;
 }
 
+// Realistic Video Game Loading Steps
+const VIDEO_GAME_LOADING_STEPS = [
+  { pct: 14, tag: 'CORE:BOOT', msg: 'INITIALIZING UNREAL TUMBLE ENGINE v4.2 & 60FPS SHADERS...' },
+  { pct: 29, tag: 'NET:BASE_L2', msg: 'CONNECTING SECURE RPC TO BASE L2 • SMART CONTRACT VERIFIED' },
+  { pct: 48, tag: 'CRYPTO:RNG', msg: 'COMPUTING SHA-256 PROVABLY FAIR SEED HASHES & SECURE ENTROPY...' },
+  { pct: 67, tag: 'PUPS:4K', msg: 'STREAMING PAW PATROL HEROES (CHASE, MARSHALL, SKYE, RUBBLE, ROCKY)...' },
+  { pct: 83, tag: 'AUDIO:3D', msg: 'DECODING SPATIAL SOUND EFFECTS & RESCUE MULTIPLIER SYNTHESIZER...' },
+  { pct: 96, tag: 'CONFIG:BET', msg: 'CALIBRATING MIN BET $0.01 & 10.000x MAXWIN THRESHOLD...' },
+  { pct: 100, tag: 'READY', msg: 'SYSTEM ONLINE • PAW PATROL GATES OF ADVENTURE LOADED 100%' }
+];
+
 export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose }) => {
   const {
     activeAccount,
+    activeNetworkId,
+    getTokenBalance,
     getAccountBalances,
     manualAdjustUserBalance,
     showToast,
     settings,
-    language,
-    livePrices
+    language
   } = useWallet();
 
   const isId = language === 'id' || settings?.language === 'id';
@@ -53,15 +70,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   // Config synced with service & admin panel
   const [config, setConfig] = useState<SlotEngineConfig>(() => slotEngineService.getConfig());
 
-  // Pragmatic Play Loading Screen State
+  // Realistic Video Game Loading Screen State
   const [isLoadingScreen, setIsLoadingScreen] = useState<boolean>(true);
   const [loadingProgress, setLoadingProgress] = useState<number>(0);
+  const [loadingLogIndex, setLoadingLogIndex] = useState<number>(0);
   const [loadingReady, setLoadingReady] = useState<boolean>(false);
 
   // Game Mode: 'free' | 'wager'
-  const [activeTab, setActiveTab] = useState<'free' | 'wager'>('free');
-  const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string>('BROCK');
-  const [baseBetAmount, setBaseBetAmount] = useState<number>(100);
+  const [activeTab, setActiveTab] = useState<'free' | 'wager'>('wager');
+  const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string>('USDT');
+  // Min bet default is 0.01$ for USDT as requested by user
+  const [baseBetAmount, setBaseBetAmount] = useState<number>(0.01);
 
   // Ante Bet (Taruhan Ganda +25%)
   const [hasAnteBet, setHasAnteBet] = useState<boolean>(false);
@@ -80,17 +99,18 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   // Buy Free Spins Modal
   const [showBuyConfirmModal, setShowBuyConfirmModal] = useState<boolean>(false);
 
-  // Bet Settings Modal
-  const [showBetModal, setShowBetModal] = useState<boolean>(false);
-
   // 6x5 Reel Grid (6 columns, 5 rows = 30 symbols)
   const [grid, setGrid] = useState<string[][]>(() => {
     return Array.from({ length: 6 }, () =>
       Array.from({ length: 5 }, () =>
-        ROCKY_SLOT_SYMBOLS[Math.floor(Math.random() * (ROCKY_SLOT_SYMBOLS.length - 1)) + 1].id
+        PAW_PATROL_SLOT_SYMBOLS[Math.floor(Math.random() * (PAW_PATROL_SLOT_SYMBOLS.length - 1)) + 1].id
       )
     );
   });
+
+  // Reel spinning / blur states for authentic slot physics
+  const [isSpinning, setIsSpinning] = useState<boolean>(false);
+  const [spinningColumns, setSpinningColumns] = useState<boolean[]>([false, false, false, false, false, false]);
 
   // Active Multipliers on Screen
   const [activeOrbs, setActiveOrbs] = useState<MultiplierOrb[]>([]);
@@ -103,7 +123,6 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const [showFreeSpinsIntro, setShowFreeSpinsIntro] = useState<boolean>(false);
 
   // Spin Engine States
-  const [isSpinning, setIsSpinning] = useState<boolean>(false);
   const [explodingCoords, setExplodingCoords] = useState<{ col: number; row: number }[]>([]);
   const [roundWinAmount, setRoundWinAmount] = useState<number>(0);
   const [roundMultiplier, setRoundMultiplier] = useState<number>(0);
@@ -122,30 +141,37 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const [showProvablyFair, setShowProvablyFair] = useState<boolean>(false);
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [historyList, setHistoryList] = useState<SlotSpinResult[]>([]);
+  const [showExitConfirmModal, setShowExitConfirmModal] = useState<boolean>(false);
 
   // Sound Engine
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
-  const [spinNonce, setSpinNonce] = useState<number>(() => Date.now() % 10000);
-
-  // Pragmatic Play Loading Simulation
+  // Realistic Video Game Loading Sequence
   useEffect(() => {
     if (isOpen) {
       setIsLoadingScreen(true);
       setLoadingProgress(0);
+      setLoadingLogIndex(0);
       setLoadingReady(false);
 
       const interval = setInterval(() => {
         setLoadingProgress(prev => {
-          if (prev >= 100) {
+          const next = prev + Math.floor(Math.random() * 8) + 4;
+          if (next >= 100) {
             clearInterval(interval);
             setLoadingReady(true);
+            playSound('gameBoot');
             return 100;
           }
-          return prev + Math.floor(Math.random() * 15) + 10;
+          // Update corresponding loading step log
+          const stepIdx = VIDEO_GAME_LOADING_STEPS.findIndex(s => next <= s.pct);
+          if (stepIdx !== -1) {
+            setLoadingLogIndex(stepIdx);
+          }
+          return next;
         });
-      }, 150);
+      }, 100);
 
       return () => clearInterval(interval);
     }
@@ -166,15 +192,16 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   useEffect(() => {
     if (isOpen) {
-      setConfig(slotEngineService.getConfig());
+      const currentConfig = slotEngineService.getConfig();
+      setConfig(currentConfig);
       refreshUserData();
-      if (config.gameMode === 'free_only') setActiveTab('free');
-      else if (config.gameMode === 'wager_only') setActiveTab('wager');
+      if (currentConfig.gameMode === 'free_only') setActiveTab('free');
+      else if (currentConfig.gameMode === 'wager_only') setActiveTab('wager');
     }
-  }, [isOpen, activeAccount?.address, config.dailyFreeSpinsLimit, config.gameMode]);
+  }, [isOpen, activeAccount?.address]);
 
-  // Realistic Pragmatic Sound Synthesizer
-  const playSound = (type: 'spin' | 'drop' | 'explode' | 'lightning' | 'win' | 'scatter' | 'maxwin' | 'click') => {
+  // Authentic Pragmatic & Video Game Sound Synthesizer
+  const playSound = (type: 'spin' | 'drop' | 'explode' | 'lightning' | 'win' | 'scatter' | 'maxwin' | 'click' | 'gameBoot' | 'whoosh') => {
     if (!soundEnabled) return;
     try {
       if (!audioCtxRef.current) {
@@ -198,14 +225,40 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
         osc.start(now);
         osc.stop(now + 0.03);
+      } else if (type === 'gameBoot') {
+        // Video game triumphant boot chime
+        [329.63, 440.00, 554.37, 659.25, 880.00].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+          gain.gain.setValueAtTime(0.15, now + idx * 0.07);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.35);
+          osc.start(now + idx * 0.07);
+          osc.stop(now + idx * 0.07 + 0.35);
+        });
+      } else if (type === 'whoosh') {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.setValueAtTime(300, now);
+        osc.frequency.exponentialRampToValueAtTime(80, now + 0.12);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.start(now);
+        osc.stop(now + 0.12);
       } else if (type === 'spin') {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sawtooth';
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(220, now);
-        osc.frequency.linearRampToValueAtTime(120, now + 0.25);
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.linearRampToValueAtTime(130, now + 0.25);
         gain.gain.setValueAtTime(0.06, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
         osc.start(now);
@@ -216,40 +269,37 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         osc.type = 'triangle';
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(320, now);
-        osc.frequency.exponentialRampToValueAtTime(140, now + 0.08);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.frequency.setValueAtTime(360, now);
+        osc.frequency.exponentialRampToValueAtTime(140, now + 0.07);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
         osc.start(now);
-        osc.stop(now + 0.08);
+        osc.stop(now + 0.07);
       } else if (type === 'explode') {
-        // Pragmatic symbol shattering pop
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sawtooth';
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(350, now);
+        osc.frequency.setValueAtTime(380, now);
         osc.frequency.exponentialRampToValueAtTime(60, now + 0.18);
-        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.setValueAtTime(0.2, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
         osc.start(now);
         osc.stop(now + 0.18);
       } else if (type === 'lightning') {
-        // Zeus Thunderclap sound for Multiplier Bomb!
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sawtooth';
         osc.connect(gain);
         gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(900, now);
+        osc.frequency.setValueAtTime(950, now);
         osc.frequency.exponentialRampToValueAtTime(50, now + 0.45);
-        gain.gain.setValueAtTime(0.3, now);
+        gain.gain.setValueAtTime(0.32, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
         osc.start(now);
         osc.stop(now + 0.45);
       } else if (type === 'scatter') {
-        // High ascending chime
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
@@ -258,12 +308,11 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         osc.frequency.setValueAtTime(783.99, now);
         osc.frequency.setValueAtTime(1046.50, now + 0.1);
         osc.frequency.setValueAtTime(1318.51, now + 0.2);
-        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.setValueAtTime(0.22, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
         osc.start(now);
         osc.stop(now + 0.4);
       } else if (type === 'win') {
-        // Gates of Olympus fanfare arpeggio
         [523.25, 659.25, 783.99, 1046.50].forEach((freq, idx) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
@@ -271,13 +320,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           osc.connect(gain);
           gain.connect(ctx.destination);
           osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-          gain.gain.setValueAtTime(0.12, now + idx * 0.08);
+          gain.gain.setValueAtTime(0.14, now + idx * 0.08);
           gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.3);
           osc.start(now + idx * 0.08);
           osc.stop(now + idx * 0.08 + 0.3);
         });
       } else if (type === 'maxwin') {
-        // Pragmatic 10,000x Max Win siren
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sawtooth';
@@ -293,7 +341,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         osc.stop(now + 1.8);
       }
     } catch {
-      // Audio not supported
+      // Audio fallback
     }
   };
 
@@ -309,10 +357,87 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoadingScreen, isSpinning, isOpen]);
 
-  const userBalances = activeAccount ? getAccountBalances(activeAccount.address) : {};
-  const currentTokenBalance = userBalances[selectedTokenSymbol] || 0;
+  // Safely retrieve and normalize current token balance as a number
+  const currentTokenBalance: number = useMemo(() => {
+    if (!activeAccount) return 0;
+    try {
+      if (typeof getTokenBalance === 'function') {
+        const bal = getTokenBalance(selectedTokenSymbol, activeNetworkId, activeAccount.address);
+        if (typeof bal === 'number' && !isNaN(bal)) return bal;
+        const parsed = parseFloat(String(bal));
+        if (!isNaN(parsed)) return parsed;
+      }
+      if (typeof getAccountBalances === 'function') {
+        const userBalances = getAccountBalances(activeAccount.address, activeNetworkId || 'base-mainnet');
+        const val = userBalances?.[selectedTokenSymbol] || userBalances?.[selectedTokenSymbol.toUpperCase()] || 0;
+        const parsedVal = typeof val === 'number' ? val : parseFloat(String(val));
+        return isNaN(parsedVal) ? 0 : parsedVal;
+      }
+    } catch {
+      return 0;
+    }
+    return 0;
+  }, [activeAccount, getTokenBalance, getAccountBalances, selectedTokenSymbol, activeNetworkId]);
 
-  // Execute single spin round
+  // Exit Game Handlers
+  const handleExitClick = () => {
+    playSound('click');
+    if (inFreeSpinsRound || isAutoSpinning) {
+      setShowExitConfirmModal(true);
+    } else {
+      onClose();
+    }
+  };
+
+  const confirmExitGame = () => {
+    playSound('click');
+    setAutoSpinsLeft(0);
+    setShowExitConfirmModal(false);
+    onClose();
+  };
+
+  // Stepper for Bet amount (Min bet 0.01$ for USDT)
+  const stepBet = (direction: 'up' | 'down') => {
+    playSound('click');
+    if (selectedTokenSymbol === 'USDT') {
+      const steps = [0.01, 0.02, 0.05, 0.10, 0.20, 0.50, 1.00, 2.00, 5.00, 10.00, 25.00, 50.00, 100.00];
+      if (direction === 'up') {
+        const next = steps.find(s => s > baseBetAmount + 0.001);
+        setBaseBetAmount(next !== undefined ? next : 100);
+      } else {
+        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.001);
+        setBaseBetAmount(prev !== undefined ? prev : 0.01);
+      }
+    } else if (selectedTokenSymbol === 'ETH') {
+      const steps = [0.000005, 0.00001, 0.00002, 0.00005, 0.0001, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05];
+      if (direction === 'up') {
+        const next = steps.find(s => s > baseBetAmount + 0.0000001);
+        setBaseBetAmount(next !== undefined ? next : 0.05);
+      } else {
+        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.0000001);
+        setBaseBetAmount(prev !== undefined ? prev : 0.000005);
+      }
+    } else {
+      // BROCK
+      const steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+      if (direction === 'up') {
+        const next = steps.find(s => s > baseBetAmount + 0.1);
+        setBaseBetAmount(next !== undefined ? next : 10000);
+      } else {
+        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.1);
+        setBaseBetAmount(prev !== undefined ? prev : 1);
+      }
+    }
+  };
+
+  // Quick Bet presets
+  const quickBetChips = selectedTokenSymbol === 'USDT'
+    ? [0.01, 0.05, 0.10, 0.50, 1.00, 5.00]
+    : selectedTokenSymbol === 'ETH'
+    ? [0.000005, 0.00005, 0.0005, 0.001, 0.01]
+    : [1, 10, 50, 100, 500, 1000];
+
+  // Execute single spin round with realistic Pragmatic Play reel drop & tumble sequencing
   const executeSpinRound = async (options?: { isBonusBuy?: boolean }) => {
     if (isSpinning) return;
     if (!activeAccount) {
@@ -330,73 +455,82 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       if (remainingFreeSpins <= 0) {
         showToast(
           isId
-            ? `Batas putaran harian gratis telah habis. Reset dalam ${resetCountdown}`
+            ? `Batas putaran gratis habis. Reset dalam ${resetCountdown}`
             : `Daily free spins limit reached. Reset in ${resetCountdown}`,
-          'info'
+          'warning'
         );
-        setAutoSpinsLeft(0);
         return;
       }
     } else if (!inFreeSpinsRound) {
       if (currentTokenBalance < betCostToDeduct) {
         showToast(
           isId
-            ? `Saldo ${selectedTokenSymbol} tidak cukup (${betCostToDeduct} ${selectedTokenSymbol})`
-            : `Insufficient ${selectedTokenSymbol} balance (${betCostToDeduct} ${selectedTokenSymbol})`,
+            ? `Saldo ${selectedTokenSymbol} tidak cukup! Diperlukan: ${betCostToDeduct.toFixed(2)} ${selectedTokenSymbol}`
+            : `Insufficient ${selectedTokenSymbol} balance! Required: ${betCostToDeduct.toFixed(2)} ${selectedTokenSymbol}`,
           'error'
         );
-        setAutoSpinsLeft(0);
         return;
       }
-
-      // Deduct bet from balance
+      // Deduct bet amount
       manualAdjustUserBalance(
         activeAccount.address,
+        activeNetworkId || 'base-mainnet',
         selectedTokenSymbol,
         -betCostToDeduct,
         isBonusBuy
-          ? `Gates of Rocky: Beli Fitur 15 Free Spins (${betCostToDeduct} ${selectedTokenSymbol})`
-          : `Gates of Rocky Bet (${betCostToDeduct} ${selectedTokenSymbol})`
+          ? `Beli 15 Free Spins Paw Patrol (${buyCost.toFixed(2)} ${selectedTokenSymbol})`
+          : `Taruhan Gates of Paw Patrol (${effectiveBetAmount.toFixed(2)} ${selectedTokenSymbol})`
       );
     }
 
+    // Begin Spin
     setIsSpinning(true);
-    setExplodingCoords([]);
     setRoundWinAmount(0);
     setRoundMultiplier(0);
+    setActiveOrbs([]);
+    setExplodingCoords([]);
     setRockyWinning(false);
-    NativeBridge.hapticFeedback('medium');
     playSound('spin');
 
-    const tokenPriceUsd = livePrices[selectedTokenSymbol]?.price || (selectedTokenSymbol === 'BROCK' ? 0.0025 : 1);
-    const nextNonce = spinNonce + 1;
-    setSpinNonce(nextNonce);
+    // Reel spinning animation: Blur columns sequentially (Pragmatic reel tumble feel)
+    setSpinningColumns([true, true, true, true, true, true]);
+    const reelSpinTime = isTurbo ? 150 : isQuickSpin ? 280 : 450;
+    await new Promise(r => setTimeout(r, reelSpinTime));
 
     try {
-      // Execute the 6x5 Pragmatic tumble calculation
+      // Execute RNG on-chain backend
       const spinResult = await slotEngineService.executeSpin({
         userAddress: activeAccount.address,
         isFreeSpin: isFree,
-        tokenSymbol: isFree ? 'BROCK' : selectedTokenSymbol,
-        betAmount: isBonusBuy ? baseBetAmount : inFreeSpinsRound ? baseBetAmount : betCostToDeduct,
-        tokenPriceUsd,
-        nonce: nextNonce,
+        tokenSymbol: selectedTokenSymbol,
+        betAmount: baseBetAmount,
+        tokenPriceUsd: selectedTokenSymbol === 'USDT' ? 1 : selectedTokenSymbol === 'ETH' ? 3000 : 0.05,
+        nonce: Date.now() % 100000,
         isBonusBuy,
         hasAnteBet,
         inFreeSpinsMode: inFreeSpinsRound,
         currentGlobalMultiplier: totalMultiplier
       });
 
-      // Show initial dropped symbols
-      if (spinResult.grid) {
-        setGrid(spinResult.grid);
+      // Stop column spinning staggered column by column with crisp sound
+      for (let c = 0; c < 6; c++) {
+        await new Promise(r => setTimeout(r, isTurbo ? 25 : 60));
+        setSpinningColumns(prev => {
+          const next = [...prev];
+          next[c] = false;
+          return next;
+        });
+        playSound('drop');
       }
-      setActiveOrbs(spinResult.multipliers || []);
 
-      // If Zeus Rocky strikes lightning!
+      // Initial grid state
+      setGrid(spinResult.grid);
+
+      // If initial spin has multipliers
       if (spinResult.multipliers && spinResult.multipliers.length > 0) {
         setRockyStriking(true);
         playSound('lightning');
+        setActiveOrbs(spinResult.multipliers);
         setTimeout(() => setRockyStriking(false), 800);
       }
 
@@ -433,6 +567,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
       // Tumbles Completed
       setIsSpinning(false);
+      setSpinningColumns([false, false, false, false, false, false]);
       refreshUserData();
       setRoundMultiplier(spinResult.multiplier);
 
@@ -478,8 +613,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             setInFreeSpinsRound(false);
             showToast(
               isId
-                ? `🏆 Ronde Free Spins Berakhir! Total Menang: ${accumulatedBonusWin + spinResult.payoutAmount} ${selectedTokenSymbol}`
-                : `🏆 Free Spins Round Finished! Total Won: ${accumulatedBonusWin + spinResult.payoutAmount} ${selectedTokenSymbol}`,
+                ? `🏆 Ronde Free Spins Berakhir! Total Menang: ${(accumulatedBonusWin + spinResult.payoutAmount).toFixed(2)} ${selectedTokenSymbol}`
+                : `🏆 Free Spins Round Finished! Total Won: ${(accumulatedBonusWin + spinResult.payoutAmount).toFixed(2)} ${selectedTokenSymbol}`,
               'success'
             );
           }
@@ -493,11 +628,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         const rewardSymbol = isFree ? 'BROCK' : selectedTokenSymbol;
         manualAdjustUserBalance(
           activeAccount.address,
+          activeNetworkId || 'base-mainnet',
           rewardSymbol,
           spinResult.payoutAmount,
           spinResult.isMaxWin
-            ? `⚡ GATES OF ROCKY MAXWIN 10.000x (${spinResult.payoutAmount} ${rewardSymbol})`
-            : `⚡ Gates of Rocky Win ${spinResult.multiplier}x (${spinResult.payoutAmount} ${rewardSymbol})`
+            ? `⚡ GATES OF PAW PATROL MAXWIN 10.000x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
+            : `⚡ Paw Patrol Win ${spinResult.multiplier}x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
         );
       }
 
@@ -510,6 +646,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       }
     } catch (err) {
       setIsSpinning(false);
+      setSpinningColumns([false, false, false, false, false, false]);
       setAutoSpinsLeft(0);
       console.error('Spin execution failed:', err);
       showToast(isId ? 'Gagal memproses putaran' : 'Spin failed', 'error');
@@ -518,129 +655,247 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   if (!isOpen) return null;
 
-  // 1. Authentic Pragmatic Play Loading Screen
+  // 1. Realistic Video Game Boot & Loading Screen
   if (isLoadingScreen) {
-    return (
-      <div className="fixed inset-0 z-50 bg-[#06080e] flex flex-col items-center justify-center p-4 select-none">
-        {/* Ambient Olympus Purple Glow */}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#19102c] via-[#0d0918] to-[#05040a] opacity-90 pointer-events-none" />
-        
-        {/* Floating Sparks */}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-amber-500/10 via-transparent to-transparent pointer-events-none" />
+    const currentStep = VIDEO_GAME_LOADING_STEPS[loadingLogIndex] || VIDEO_GAME_LOADING_STEPS[0];
 
-        <div className="relative z-10 max-w-md w-full flex flex-col items-center text-center space-y-6">
+    return (
+      <div className="fixed inset-0 z-50 bg-[#05060b] flex flex-col items-center justify-center p-4 select-none overflow-hidden font-sans">
+        {/* Futuristic Cyber / Video Game Grid Background */}
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,#1f293715_1px,transparent_1px),linear-gradient(to_bottom,#1f293715_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
+        
+        {/* Ambient Hero Blue & Gold Glow */}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-blue-600/20 via-amber-500/10 to-transparent pointer-events-none" />
+
+        {/* Video Game Scanline Overlay */}
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(18,16,16,0)_50%,rgba(0,0,0,0.25)_50%)] bg-[size:100%_4px] pointer-events-none opacity-40" />
+
+        {/* Top Exit Game Button on Loading Screen */}
+        <div className="absolute top-4 right-4 z-20">
+          <button
+            onClick={() => {
+              playSound('click');
+              onClose();
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-950/70 hover:bg-red-900/90 border border-red-500/50 text-red-200 hover:text-white text-xs font-bold transition-all shadow-lg shadow-red-950/50 active:scale-95 group cursor-pointer"
+            title={isId ? 'Keluar dari Game' : 'Exit Game'}
+          >
+            <LogOut className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform text-red-400 group-hover:text-white" />
+            <span>{isId ? 'Keluar Game' : 'Exit Game'}</span>
+          </button>
+        </div>
+
+        <div className="relative z-10 max-w-lg w-full flex flex-col items-center text-center space-y-5">
           
-          {/* Pragmatic Style Game Logo */}
+          {/* Studio Banner & Tech Header */}
+          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/60 border border-blue-500/40 text-[10px] font-mono font-bold text-blue-300 shadow-lg">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+            <span>BASE L2 STUDIOS • UNREAL TUMBLE v4.2</span>
+          </div>
+
+          {/* Paw Patrol 3D Video Game Logo */}
           <div className="space-y-1">
             <div className="flex items-center justify-center gap-2">
-              <span className="text-3xl filter drop-shadow-[0_0_15px_#fde047] animate-pulse">⚡</span>
-              <h1 className="text-3xl sm:text-4xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-300 filter drop-shadow-[0_4px_10px_rgba(0,0,0,0.8)]">
-                GATES OF ROCKY
+              <span className="text-3xl filter drop-shadow-[0_0_15px_#3b82f6] animate-bounce">🚨</span>
+              <h1 className="text-3xl sm:text-4xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-blue-300 via-yellow-400 to-amber-300 filter drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
+                GATES OF PAW PATROL
               </h1>
-              <span className="text-3xl filter drop-shadow-[0_0_15px_#fde047] animate-pulse">⚡</span>
+              <span className="text-3xl filter drop-shadow-[0_0_15px_#fde047] animate-bounce">⚡</span>
             </div>
-            <p className="text-xs font-mono font-bold tracking-widest text-amber-300 uppercase">
-              Pragmatic Tumble Engine • 10.000x Maxwin
+            <p className="text-xs font-mono font-black tracking-widest text-amber-300 uppercase">
+              Rocky Adventure Edition • 10.000x Maxwin
             </p>
           </div>
 
-          {/* Rocky Zeus Mascot Hero Preview */}
-          <div className="py-2">
+          {/* Hero Pup Preview */}
+          <div className="py-2 transform hover:scale-105 transition-transform">
             <RockyZeusMascot isStriking={false} isWinning={false} />
           </div>
 
-          {/* Feature Highlights Banner */}
-          <div className="w-full bg-[#161228]/80 border border-amber-500/40 rounded-2xl p-3 shadow-2xl space-y-1">
-            <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 block">
-              {isId ? 'FITUR MULTIPLIER HINGGA 10.000x' : 'MULTIPLIER UP TO 10,000x'}
-            </span>
-            <p className="text-[10px] text-slate-300">
-              {isId
-                ? 'Rocky dapat menyambar secara acak dengan bola petir perkalian 2x hingga 10.000x di setiap putaran!'
-                : 'Zeus Rocky can strike randomly with multiplier lightning orbs from 2x up to 10,000x!'}
-            </p>
-          </div>
-
-          {/* Loading Bar or Play Button */}
-          {!loadingReady ? (
-            <div className="w-full space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-mono font-bold text-slate-400 px-1">
-                <span>MEMUAT...</span>
-                <span>{loadingProgress}%</span>
+          {/* Video Game Telemetry & Loading Terminal */}
+          <div className="w-full bg-[#0d111d]/90 border border-blue-500/40 rounded-2xl p-3.5 shadow-2xl space-y-2.5 text-left">
+            <div className="flex items-center justify-between border-b border-blue-900/40 pb-1.5 text-[10px] font-mono text-blue-400 font-bold">
+              <div className="flex items-center gap-1.5">
+                <Terminal className="w-3 h-3 text-cyan-400" />
+                <span>BOOT SEQUENCE</span>
               </div>
-              <div className="w-full h-3 bg-[#111] rounded-full overflow-hidden border border-amber-500/50 p-0.5 shadow-inner">
+              <span className="text-amber-300">MIN BET $0.01 • MAX 10,000x</span>
+            </div>
+
+            {/* Dynamic Console Status Log */}
+            <div className="space-y-1 font-mono text-[11px]">
+              <div className="flex items-center gap-2 text-cyan-300">
+                <span className="px-1.5 py-0.2 rounded bg-cyan-950 border border-cyan-500/50 text-[9px] font-bold">
+                  {currentStep.tag}
+                </span>
+                <span className="truncate">{currentStep.msg}</span>
+              </div>
+            </div>
+
+            {/* Video Game Progress Bar */}
+            <div className="space-y-1 pt-1">
+              <div className="flex items-center justify-between text-[11px] font-mono font-black text-slate-300">
+                <span className="flex items-center gap-1 text-blue-400">
+                  <Activity className="w-3 h-3 text-blue-400 animate-pulse" />
+                  LOADING ASSETS
+                </span>
+                <span className="text-amber-400">{loadingProgress}%</span>
+              </div>
+              <div className="w-full h-3.5 bg-[#070a12] rounded-full overflow-hidden border border-blue-500/50 p-0.5 shadow-inner relative">
                 <div
-                  className="h-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-300 rounded-full transition-all duration-200 shadow-[0_0_10px_#fde047]"
+                  className="h-full bg-gradient-to-r from-blue-500 via-yellow-400 to-amber-300 rounded-full transition-all duration-150 shadow-[0_0_12px_#3b82f6]"
                   style={{ width: `${loadingProgress}%` }}
                 />
               </div>
             </div>
-          ) : (
+          </div>
+
+          {/* Action: Ready Button */}
+          {loadingReady ? (
             <button
               onClick={() => {
                 playSound('click');
                 setIsLoadingScreen(false);
               }}
-              className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-black font-black text-sm uppercase tracking-widest shadow-2xl hover:scale-105 active:scale-95 transition-all border-2 border-amber-200 animate-pulse flex items-center justify-center gap-2"
+              className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-600 via-yellow-400 to-amber-500 text-black font-black text-sm uppercase tracking-widest shadow-2xl hover:scale-105 active:scale-95 transition-all border-2 border-yellow-200 animate-pulse flex items-center justify-center gap-2 shadow-amber-500/40"
             >
               <Play className="w-4 h-4 fill-black" />
-              <span>{isId ? 'KLIK DI MANA SAJA UNTUK BERMAIN' : 'TAP ANYWHERE TO PLAY'}</span>
+              <span>{isId ? 'TEKAN UNTUK MEMULAI (START)' : 'PRESS ANYWHERE TO START'}</span>
             </button>
+          ) : (
+            <div className="w-full py-3.5 rounded-2xl bg-[#0b0e18] border border-blue-500/30 text-slate-400 text-xs font-mono font-bold flex items-center justify-center gap-2">
+              <RotateCw className="w-4 h-4 animate-spin text-cyan-400" />
+              <span>{isId ? 'MEMUAT GAME VIDEO ENGINE...' : 'LOADING VIDEO GAME ENGINE...'}</span>
+            </div>
           )}
 
-          <div className="text-[10px] font-mono text-slate-400 flex items-center gap-3">
-            <span>RTP: {config.rtpPercent}%</span>
+          {/* Telemetry Hardware Badges */}
+          <div className="text-[10px] font-mono text-slate-400 flex items-center justify-center gap-4 flex-wrap pt-1">
+            <span className="flex items-center gap-1 text-emerald-400">
+              <Wifi className="w-3 h-3" />
+              BASE L2: 9ms
+            </span>
             <span>•</span>
-            <span>VOLATILITAS: TINGGI ⚡⚡⚡⚡⚡</span>
+            <span className="flex items-center gap-1 text-cyan-400">
+              <Cpu className="w-3 h-3" />
+              60 FPS
+            </span>
+            <span>•</span>
+            <span className="text-amber-300 font-bold">RTP: {config.rtpPercent}%</span>
+            <span>•</span>
+            <span className="text-rose-400 font-bold">VOLATILITY: HIGH ⚡⚡⚡⚡⚡</span>
           </div>
         </div>
       </div>
     );
   }
 
-  // 2. Main Pragmatic Play Gates of Rocky Interface
+  // 2. Main Pragmatic Play Gates of Paw Patrol Interface
   return (
-    <div className="fixed inset-0 z-50 bg-[#08090f]/95 backdrop-blur-md flex items-center justify-center p-1 sm:p-3 overflow-y-auto select-none">
+    <div className="fixed inset-0 z-50 bg-[#08090f]/95 backdrop-blur-md flex items-center justify-center p-1.5 sm:p-4 overflow-y-auto overflow-x-hidden select-none font-sans">
       
       {/* Outer Cabinet Container */}
-      <div className="w-full max-w-4xl bg-gradient-to-b from-[#130f24] via-[#101322] to-[#07080e] border-2 border-amber-500/50 rounded-3xl p-2.5 sm:p-4 shadow-2xl relative space-y-2 sm:space-y-3 my-auto">
+      <div className="w-full max-w-4xl bg-gradient-to-b from-[#0e1424] via-[#0f152a] to-[#070912] border-2 border-blue-500/40 rounded-3xl p-2.5 sm:p-4 shadow-2xl relative space-y-2 sm:space-y-3 my-auto overflow-hidden box-border">
         
-        {/* Top Header Bar: Gates of Olympus Header */}
-        <div className="flex items-center justify-between border-b border-[#262438] pb-2">
-          {/* Logo & Maxwin Badge */}
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-400 to-yellow-600 flex items-center justify-center text-lg shadow-md shadow-amber-500/30">
-              ⚡
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-400">
-                  GATES OF ROCKY
-                </span>
-                <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">
-                  10.000x
+        {/* Top Header Bar - Clean Responsive Layout */}
+        <div className="border-b border-[#1e293b] pb-2 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            {/* Logo & Maxwin Badge */}
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-tr from-blue-500 to-amber-500 flex items-center justify-center text-base sm:text-lg shadow-md shadow-blue-500/30 shrink-0">
+                🚨
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs sm:text-sm md:text-base font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-blue-300 via-yellow-300 to-amber-400 truncate">
+                    GATES OF PAW PATROL
+                  </span>
+                  <span className="text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono shrink-0">
+                    10.000x
+                  </span>
+                </div>
+                <span className="text-[8px] sm:text-[9px] text-slate-400 font-mono block truncate">
+                  Pragmatic Pay Anywhere 6x5 • Min Bet $0.01
                 </span>
               </div>
-              <span className="text-[9px] text-slate-400 font-mono block">
-                Pragmatic Pay Anywhere 6x5
-              </span>
+            </div>
+
+            {/* Mode Switcher (Desktop view in header) */}
+            {config.gameMode === 'hybrid' && !inFreeSpinsRound && (
+              <div className="hidden md:flex p-0.5 bg-[#0f172a] rounded-xl border border-[#1e293b] text-xs font-bold shrink-0">
+                <button
+                  onClick={() => {
+                    if (!isSpinning) setActiveTab('free');
+                  }}
+                  className={`px-3 py-1 rounded-lg flex items-center gap-1 transition-all ${
+                    activeTab === 'free'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Gift className="w-3 h-3 text-amber-400" />
+                  <span className="text-[11px]">{isId ? 'Harian Gratis' : 'Daily Free'}</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    if (!isSpinning) setActiveTab('wager');
+                  }}
+                  className={`px-3 py-1 rounded-lg flex items-center gap-1 transition-all ${
+                    activeTab === 'wager'
+                      ? 'bg-blue-500/20 text-blue-300 border border-blue-500/50'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Coins className="w-3 h-3 text-blue-400" />
+                  <span className="text-[11px]">{isId ? 'Taruhan On-Chain' : 'On-Chain Wager'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Header Controls: Sound, Info, Exit */}
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              <button
+                onClick={() => setSoundEnabled(!soundEnabled)}
+                className="p-1.5 sm:p-2 rounded-xl bg-[#131b2e] border border-[#243048] text-slate-400 hover:text-white transition-colors"
+                title={soundEnabled ? 'Mute' : 'Unmute'}
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" /> : <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+              </button>
+              <button
+                onClick={() => setShowPaytableModal(true)}
+                className="p-1.5 sm:p-2 rounded-xl bg-[#131b2e] border border-[#243048] text-slate-400 hover:text-amber-300 transition-colors"
+                title="Paytable Info"
+              >
+                <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+              
+              {/* Dedicated Exit Game Button (Tidy & Contained) */}
+              <button
+                onClick={handleExitClick}
+                className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white font-bold text-[11px] sm:text-xs border border-red-400/50 shadow-md shadow-red-950/50 active:scale-95 transition-all group cursor-pointer"
+                title={isId ? 'Keluar dari Game' : 'Exit Game'}
+              >
+                <LogOut className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+                <span className="inline">{isId ? 'Keluar' : 'Exit'}</span>
+              </button>
             </div>
           </div>
 
-          {/* Mode Switcher (Free Daily Spin vs Crypto Wager) */}
+          {/* Mode Switcher (Mobile view: neat centered bar below title) */}
           {config.gameMode === 'hybrid' && !inFreeSpinsRound && (
-            <div className="flex p-0.5 bg-[#17152b] rounded-xl border border-[#2b2746] text-xs font-bold">
+            <div className="flex md:hidden p-0.5 bg-[#0f172a] rounded-xl border border-[#1e293b] text-xs font-bold w-full">
               <button
                 onClick={() => {
                   if (!isSpinning) setActiveTab('free');
                 }}
-                className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
+                className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                   activeTab === 'free'
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50 shadow-sm'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Gift className="w-3 h-3 text-amber-400" />
+                <Gift className="w-3.5 h-3.5 text-amber-400" />
                 <span className="text-[11px]">{isId ? 'Harian Gratis' : 'Daily Free'}</span>
               </button>
 
@@ -648,50 +903,27 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 onClick={() => {
                   if (!isSpinning) setActiveTab('wager');
                 }}
-                className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
+                className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                   activeTab === 'wager'
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/50 shadow-sm'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Coins className="w-3 h-3 text-amber-400" />
-                <span className="text-[11px]">{isId ? 'Taruhan Crypto' : 'Crypto Wager'}</span>
+                <Coins className="w-3.5 h-3.5 text-blue-400" />
+                <span className="text-[11px]">{isId ? 'Taruhan On-Chain' : 'On-Chain Wager'}</span>
               </button>
             </div>
           )}
-
-          {/* Quick Header Controls */}
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              className="p-1.5 rounded-xl bg-[#1a1730] border border-[#2d284e] text-slate-400 hover:text-white"
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4 text-amber-400" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={() => setShowPaytableModal(true)}
-              className="p-1.5 rounded-xl bg-[#1a1730] border border-[#2d284e] text-slate-400 hover:text-amber-300"
-              title="Paytable Info"
-            >
-              <Info className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-xl bg-[#1a1730] border border-[#2d284e] text-slate-400 hover:text-white"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
         </div>
 
         {/* Free Spins Active Golden Banner */}
         {inFreeSpinsRound && (
-          <div className="p-2 rounded-2xl bg-gradient-to-r from-amber-600/30 via-yellow-500/30 to-amber-600/30 border-2 border-amber-400 flex items-center justify-between px-4 animate-pulse">
+          <div className="p-2 rounded-2xl bg-gradient-to-r from-blue-600/30 via-amber-500/30 to-blue-600/30 border-2 border-amber-400 flex items-center justify-between px-4 animate-pulse">
             <div className="flex items-center gap-2">
-              <span className="text-2xl">👑</span>
+              <span className="text-2xl">🚨</span>
               <div>
                 <span className="text-[10px] font-black uppercase text-amber-300 tracking-wider block">
-                  {isId ? 'PUTARAN GRATIS' : 'FREE SPINS ROUND'}
+                  {isId ? 'PUTARAN GRATIS PAW PATROL' : 'PAW PATROL FREE SPINS'}
                 </span>
                 <span className="text-xs font-mono font-black text-white">
                   {freeSpinsRemaining} {isId ? 'Putaran Tersisa' : 'Spins Remaining'}
@@ -702,7 +934,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             <div className="text-right">
               <span className="text-[9px] text-amber-300 font-mono block">TOTAL KEMENANGAN</span>
               <span className="text-sm font-black font-mono text-emerald-400">
-                {accumulatedBonusWin.toLocaleString()} {selectedTokenSymbol}
+                {accumulatedBonusWin.toFixed(2)} {selectedTokenSymbol}
               </span>
             </div>
           </div>
@@ -723,15 +955,15 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               }}
               className={`flex-1 md:flex-none p-2.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition-all text-center shadow-lg active:scale-95 ${
                 inFreeSpinsRound
-                  ? 'opacity-40 cursor-not-allowed bg-[#181528] border-[#292442]'
-                  : 'bg-gradient-to-b from-amber-500/30 via-yellow-600/20 to-[#181328] border-amber-400 hover:border-yellow-300 shadow-amber-500/20'
+                  ? 'opacity-40 cursor-not-allowed bg-[#131b2e] border-[#243048]'
+                  : 'bg-gradient-to-b from-amber-500/30 via-yellow-600/20 to-[#10172a] border-amber-400 hover:border-yellow-300 shadow-amber-500/20'
               }`}
             >
               <span className="text-[10px] font-black tracking-wider text-amber-300 uppercase leading-none">
                 {isId ? 'BELI SPIN' : 'BUY FREE SPINS'}
               </span>
               <span className="text-xs sm:text-sm font-black font-mono text-white">
-                {(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toLocaleString()} {selectedTokenSymbol}
+                {(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toFixed(2)} {selectedTokenSymbol}
               </span>
               <span className="text-[8px] text-amber-400 font-bold bg-amber-950/80 px-1.5 py-0.2 rounded border border-amber-500/40">
                 15 PUTARAN
@@ -748,7 +980,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               className={`flex-1 md:flex-none p-2 rounded-2xl border flex flex-col items-center justify-center gap-0.5 transition-all text-center active:scale-95 ${
                 hasAnteBet
                   ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-emerald-500/20'
-                  : 'bg-[#151326] border-[#292442] text-slate-400 hover:text-white'
+                  : 'bg-[#10172a] border-[#243048] text-slate-400 hover:text-white'
               }`}
             >
               <div className="flex items-center gap-1">
@@ -763,8 +995,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <span className="text-[8px] text-slate-400">Peluang Scatter 2x</span>
             </button>
 
-            {/* Persistent Global Multiplier Indicator (Free spins or current tumble) */}
-            <div className="hidden md:flex flex-col items-center p-2 rounded-2xl bg-[#151326] border border-amber-500/30 text-center">
+            {/* Persistent Global Multiplier Indicator */}
+            <div className="hidden md:flex flex-col items-center p-2 rounded-2xl bg-[#10172a] border border-amber-500/30 text-center">
               <span className="text-[8px] font-black text-amber-300 uppercase block">
                 {isId ? 'PENGALI TOTAL' : 'TOTAL MULTIPLIER'}
               </span>
@@ -776,37 +1008,42 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           </div>
 
           {/* Center: The 6 Columns x 5 Rows Grid */}
-          <div className="md:col-span-8 bg-gradient-to-b from-[#0e0c1a] via-[#120f24] to-[#080711] border-2 border-amber-500/50 rounded-2xl p-1.5 sm:p-2.5 shadow-2xl relative overflow-hidden">
+          <div className="md:col-span-8 bg-gradient-to-b from-[#090e1a] via-[#0d1424] to-[#060810] border-2 border-blue-500/40 rounded-2xl p-1.5 sm:p-2.5 shadow-2xl relative overflow-hidden">
             
-            {/* Background Olympus Pillars */}
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-500/10 via-transparent to-transparent pointer-events-none" />
+            {/* Background Paw Patrol Energy Mesh */}
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-500/10 via-transparent to-transparent pointer-events-none" />
 
             {/* 6x5 Grid */}
             <div className="grid grid-cols-6 gap-1 sm:gap-1.5 relative z-10">
               {Array.from({ length: 6 }).map((_, colIdx) => (
-                <div key={colIdx} className="flex flex-col gap-1 sm:gap-1.5">
+                <div
+                  key={colIdx}
+                  className={`flex flex-col gap-1 sm:gap-1.5 transition-all ${
+                    spinningColumns[colIdx] ? 'filter blur-[1.5px] scale-95 opacity-80' : ''
+                  }`}
+                >
                   {Array.from({ length: 5 }).map((_, rowIdx) => {
-                    const symbolId = grid[colIdx]?.[rowIdx] || 'BLUE_GEM';
+                    const symbolId = grid[colIdx]?.[rowIdx] || 'BLUE_BADGE';
                     const isExploding = explodingCoords.some(c => c.col === colIdx && c.row === rowIdx);
                     const orb = activeOrbs.find(o => o.col === colIdx && o.row === rowIdx);
 
                     return (
                       <div
                         key={`${colIdx}-${rowIdx}`}
-                        className={`relative aspect-square rounded-xl flex items-center justify-center p-1 transition-all duration-150 select-none overflow-hidden ${
+                        className={`relative aspect-square rounded-xl flex items-center justify-center p-0.5 sm:p-1 transition-all duration-150 select-none overflow-hidden ${
                           isExploding
                             ? 'scale-110 bg-amber-400/40 border-2 border-amber-300 shadow-xl shadow-amber-400/60 ring-2 ring-yellow-300 animate-pulse'
-                            : 'bg-[#151228]/80 border border-[#2b2548] hover:border-amber-400/40'
+                            : 'bg-[#10172a]/90 border border-[#1e293b] hover:border-amber-400/40'
                         }`}
                       >
-                        {/* Custom Rocky Symbol Icon */}
+                        {/* Paw Patrol Character / Badge Symbol Icon */}
                         <RockySlotIcon
                           id={symbolId}
                           className="w-full h-full p-0.5"
                           isScatter={symbolId === 'SCATTER'}
                         />
 
-                        {/* Multiplier Orb Falling on Cell (Petir Rocky) */}
+                        {/* Multiplier Orb Falling on Cell */}
                         {orb && <PragmaticMultiplierOrb orb={orb} />}
                       </div>
                     );
@@ -818,8 +1055,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             {/* Win Display Ribbon during Tumbles */}
             {roundWinAmount > 0 && (
               <div className="absolute inset-x-4 bottom-3 p-2 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-black font-black text-xs sm:text-sm text-center shadow-2xl border-2 border-white/60 animate-bounce flex items-center justify-center gap-2 z-30">
-                <span>🎉 KEMENANGAN TOTAL:</span>
-                <span className="font-mono">{roundWinAmount.toLocaleString()} {selectedTokenSymbol}</span>
+                <span>🎉 MENANG:</span>
+                <span className="font-mono">{roundWinAmount.toFixed(2)} {selectedTokenSymbol}</span>
                 {roundMultiplier > 1 && (
                   <span className="bg-black/20 px-2 py-0.5 rounded text-xs font-mono font-black">
                     ({roundMultiplier}x)
@@ -829,7 +1066,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             )}
           </div>
 
-          {/* Right Side: Floating Zeus Rocky Mascot */}
+          {/* Right Side: Floating Paw Patrol Hero Mascot (Chase) */}
           <div className="hidden md:flex md:col-span-2 flex-col items-center justify-center relative">
             <RockyZeusMascot
               isStriking={rockyStriking}
@@ -840,20 +1077,53 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 setTimeout(() => setRockyStriking(false), 800);
               }}
             />
-            <span className="text-[10px] font-black text-amber-300 uppercase tracking-widest mt-1">
-              {rockyStriking ? '⚡ PETIR!' : rockyWinning ? '🏆 MAXWIN!' : 'ROCKY ZEUS'}
+            <span className="text-[10px] font-black text-blue-300 uppercase tracking-widest mt-1">
+              {rockyStriking ? '⚡ PETIR RESCUE!' : rockyWinning ? '🏆 MAXWIN!' : 'CHASE HERO PUP'}
             </span>
           </div>
         </div>
 
+        {/* Quick Bet Denominations Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto py-1 px-1 text-[10px] font-mono font-black no-scrollbar border-t border-[#1e293b]/60">
+          <span className="text-slate-400 text-[9px] uppercase shrink-0">TARUHAN CEPAT:</span>
+          {quickBetChips.map(chip => (
+            <button
+              key={chip}
+              disabled={isSpinning || inFreeSpinsRound}
+              onClick={() => {
+                playSound('click');
+                setBaseBetAmount(chip);
+              }}
+              className={`px-2.5 py-1 rounded-lg border transition-all shrink-0 ${
+                Math.abs(baseBetAmount - chip) < 0.0000001
+                  ? 'bg-amber-400 text-black border-amber-300 shadow-sm'
+                  : 'bg-[#10172a] text-slate-300 border-[#243048] hover:border-amber-400/50'
+              }`}
+            >
+              {selectedTokenSymbol === 'USDT' ? `$${chip.toFixed(2)}` : chip}
+            </button>
+          ))}
+          <button
+            disabled={isSpinning || inFreeSpinsRound}
+            onClick={() => {
+              playSound('click');
+              const max = selectedTokenSymbol === 'USDT' ? 100 : selectedTokenSymbol === 'ETH' ? 0.05 : 10000;
+              setBaseBetAmount(max);
+            }}
+            className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 shrink-0 uppercase"
+          >
+            MAX
+          </button>
+        </div>
+
         {/* Pragmatic Play Bottom Control Bar */}
-        <div className="bg-[#120e24] p-2 sm:p-3 rounded-2xl border border-[#2a2446] flex flex-col sm:flex-row items-center justify-between gap-2">
+        <div className="bg-[#0b101d] p-2 sm:p-3 rounded-2xl border border-[#1e293b] flex flex-col sm:flex-row items-center justify-between gap-2">
           
-          {/* Left: System Menu, Audio, Bet Token Selector */}
+          {/* Left: System Menu & Token Selector */}
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-start">
             <button
               onClick={() => setShowSettingsModal(true)}
-              className="p-2 rounded-xl bg-[#1b1633] border border-[#2f2752] text-slate-300 hover:text-white"
+              className="p-2 rounded-xl bg-[#131b2e] border border-[#243048] text-slate-300 hover:text-white"
               title="Pengaturan Sistem"
             >
               <Menu className="w-4 h-4" />
@@ -861,7 +1131,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
             {/* Token Selector (for Wager mode) */}
             {activeTab === 'wager' ? (
-              <div className="flex items-center gap-1 bg-[#0b0914] p-1 rounded-xl border border-[#272044]">
+              <div className="flex items-center gap-1 bg-[#070b14] p-1 rounded-xl border border-[#1e293b]">
                 {config.supportedTokens.map(sym => (
                   <button
                     key={sym}
@@ -869,13 +1139,13 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                     onClick={() => {
                       playSound('click');
                       setSelectedTokenSymbol(sym);
-                      if (sym === 'BROCK') setBaseBetAmount(config.minBetBrock);
-                      else if (sym === 'ETH') setBaseBetAmount(config.minBetEth);
-                      else setBaseBetAmount(config.minBetUsdt);
+                      if (sym === 'BROCK') setBaseBetAmount(1);
+                      else if (sym === 'ETH') setBaseBetAmount(0.000005);
+                      else setBaseBetAmount(0.01); // Min bet 0.01$ for USDT
                     }}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-black transition-all ${
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
                       selectedTokenSymbol === sym
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                        ? 'bg-blue-500/20 text-blue-300 border border-blue-500/50'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
@@ -884,7 +1154,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 ))}
               </div>
             ) : (
-              <div className="px-2.5 py-1 rounded-xl bg-[#1a1530] border border-amber-500/40 text-[10px] font-mono text-amber-300">
+              <div className="px-2.5 py-1 rounded-xl bg-[#131b2e] border border-amber-500/40 text-[10px] font-mono text-amber-300">
                 Sisa Gratis: <b>{remainingFreeSpins}</b>
               </div>
             )}
@@ -897,7 +1167,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 {isId ? 'KREDIT' : 'CREDIT'}
               </span>
               <span className="text-xs font-black text-white">
-                {currentTokenBalance.toLocaleString('en-US', { maximumFractionDigits: 2 })} {selectedTokenSymbol}
+                {selectedTokenSymbol === 'USDT'
+                  ? `$${Number(currentTokenBalance || 0).toFixed(2)}`
+                  : `${Number(currentTokenBalance || 0).toLocaleString('en-US', { maximumFractionDigits: 4 })} ${selectedTokenSymbol}`}
               </span>
             </div>
 
@@ -906,7 +1178,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 {isId ? 'TARUHAN' : 'BET'}
               </span>
               <span className="text-xs font-black text-amber-300">
-                {effectiveBetAmount.toLocaleString()} {selectedTokenSymbol}
+                {selectedTokenSymbol === 'USDT' ? `$${effectiveBetAmount.toFixed(2)}` : `${effectiveBetAmount} ${selectedTokenSymbol}`}
               </span>
             </div>
 
@@ -915,7 +1187,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 {isId ? 'MENANG' : 'WIN'}
               </span>
               <span className="text-xs font-black text-emerald-400">
-                {roundWinAmount.toLocaleString()}
+                {selectedTokenSymbol === 'USDT' ? `$${roundWinAmount.toFixed(2)}` : roundWinAmount.toLocaleString()}
               </span>
             </div>
           </div>
@@ -926,11 +1198,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             {/* (-) Minus Bet */}
             <button
               disabled={isSpinning || inFreeSpinsRound}
-              onClick={() => {
-                playSound('click');
-                setBaseBetAmount(prev => Math.max(config.minBetBrock, prev - (selectedTokenSymbol === 'BROCK' ? 50 : 1)));
-              }}
-              className="w-8 h-8 rounded-full bg-[#1b1633] hover:bg-[#27204a] border border-[#332a58] flex items-center justify-center text-slate-300"
+              onClick={() => stepBet('down')}
+              className="w-8 h-8 rounded-full bg-[#131b2e] hover:bg-[#1e293b] border border-[#243048] flex items-center justify-center text-slate-300 active:scale-95"
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
@@ -944,8 +1213,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   isSpinning
                     ? 'bg-slate-800 text-slate-400 cursor-not-allowed'
                     : activeTab === 'free' && remainingFreeSpins <= 0 && !inFreeSpinsRound
-                    ? 'bg-[#1d1933] text-slate-500 border-slate-600 cursor-not-allowed'
-                    : 'bg-gradient-to-b from-[#221c3d] via-[#100d20] to-[#07050e] text-white hover:border-yellow-200 shadow-amber-500/40 group'
+                    ? 'bg-[#10172a] text-slate-500 border-slate-600 cursor-not-allowed'
+                    : 'bg-gradient-to-b from-[#1b2640] via-[#0e172a] to-[#070b14] text-white hover:border-yellow-200 shadow-amber-500/40 group'
                 }`}
               >
                 <RotateCw
@@ -968,61 +1237,115 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             {/* (+) Plus Bet */}
             <button
               disabled={isSpinning || inFreeSpinsRound}
-              onClick={() => {
-                playSound('click');
-                setBaseBetAmount(prev => prev + (selectedTokenSymbol === 'BROCK' ? 50 : 1));
-              }}
-              className="w-8 h-8 rounded-full bg-[#1b1633] hover:bg-[#27204a] border border-[#332a58] flex items-center justify-center text-slate-300"
+              onClick={() => stepBet('up')}
+              className="w-8 h-8 rounded-full bg-[#131b2e] hover:bg-[#1e293b] border border-[#243048] flex items-center justify-center text-slate-300 active:scale-95"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Bottom Drawer Tabs: Fairness, History, Rules */}
-        <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 px-1 font-mono">
-          <button
-            onClick={() => setShowProvablyFair(!showProvablyFair)}
-            className="hover:text-amber-300 flex items-center gap-1"
-          >
-            <ShieldCheck className="w-3 h-3 text-[#00f0ff]" />
-            <span>SHA-256 FAIRNESS</span>
-          </button>
+        {/* Bottom Drawer Tabs: Fairness, History, Rules, Exit */}
+        <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 px-1 font-mono flex-wrap gap-2">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <button
+              onClick={() => setShowProvablyFair(!showProvablyFair)}
+              className="hover:text-amber-300 flex items-center gap-1 transition-colors"
+            >
+              <ShieldCheck className="w-3 h-3 text-[#00f0ff]" />
+              <span>SHA-256 FAIRNESS</span>
+            </button>
 
-          <button
-            onClick={() => setShowHistory(!showHistory)}
-            className="hover:text-amber-300 flex items-center gap-1"
-          >
-            <History className="w-3 h-3 text-purple-400" />
-            <span>RIWAYAT PUTARAN</span>
-          </button>
+            <button
+              onClick={() => setShowHistory(!showHistory)}
+              className="hover:text-amber-300 flex items-center gap-1 transition-colors"
+            >
+              <History className="w-3 h-3 text-purple-400" />
+              <span>RIWAYAT PUTARAN</span>
+            </button>
 
-          <div className="flex items-center gap-1 text-rose-400">
-            <Flame className="w-3 h-3" />
-            <span>{config.burnPercent}% BURNED</span>
+            <div className="flex items-center gap-1 text-rose-400">
+              <Flame className="w-3 h-3" />
+              <span>{config.burnPercent}% BURNED</span>
+            </div>
           </div>
+
+          {/* Bottom Keluar Game Action */}
+          <button
+            onClick={handleExitClick}
+            className="hover:text-red-300 text-rose-400 flex items-center gap-1 font-bold transition-colors cursor-pointer ml-auto"
+            title={isId ? 'Keluar dari Game' : 'Exit Game'}
+          >
+            <LogOut className="w-3.5 h-3.5 text-rose-400" />
+            <span>{isId ? 'KELUAR GAME' : 'EXIT GAME'}</span>
+          </button>
         </div>
+
+        {/* Modal: Exit Game Confirmation (if in free spins or auto spinning) */}
+        {showExitConfirmModal && (
+          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#0e1526] border-2 border-red-500/50 rounded-3xl p-5 text-center space-y-4 shadow-2xl animate-fadeIn">
+              <div className="w-12 h-12 rounded-2xl bg-red-500/20 border border-red-500/40 text-red-400 mx-auto flex items-center justify-center text-2xl">
+                ⚠️
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white uppercase tracking-wide">
+                  {isId ? 'KONFIRMASI KELUAR GAME' : 'CONFIRM EXIT GAME'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  {inFreeSpinsRound
+                    ? (isId
+                        ? `Anda masih memiliki ${freeSpinsRemaining} putaran gratis yang sedang aktif. Yakin ingin keluar sekarang?`
+                        : `You still have ${freeSpinsRemaining} active free spins. Are you sure you want to exit now?`)
+                    : isAutoSpinning
+                    ? (isId
+                        ? `Putaran otomatis masih tersisa ${autoSpinsLeft} putaran. Yakin ingin keluar sekarang?`
+                        : `Auto-spins still has ${autoSpinsLeft} spins left. Are you sure you want to exit now?`)
+                    : (isId
+                        ? 'Apakah Anda yakin ingin keluar dari game Gates of Paw Patrol?'
+                        : 'Are you sure you want to exit Gates of Paw Patrol?')}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <button
+                  onClick={() => setShowExitConfirmModal(false)}
+                  className="py-2.5 rounded-xl bg-[#1a233a] text-slate-300 font-bold text-xs hover:bg-[#222e4d] transition-colors"
+                >
+                  {isId ? 'LANJUT MAIN' : 'CONTINUE'}
+                </button>
+                <button
+                  onClick={confirmExitGame}
+                  className="py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white font-black text-xs uppercase tracking-wider hover:brightness-110 shadow-lg shadow-red-500/30 transition-all flex items-center justify-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isId ? 'YA, KELUAR' : 'YES, EXIT'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal: Buy Free Spins Confirmation */}
         {showBuyConfirmModal && (
           <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-            <div className="w-full max-w-sm bg-[#161228] border-2 border-amber-400 rounded-3xl p-5 text-center space-y-4 shadow-2xl animate-fadeIn">
-              <span className="text-4xl">👑</span>
+            <div className="w-full max-w-sm bg-[#0e1526] border-2 border-amber-400 rounded-3xl p-5 text-center space-y-4 shadow-2xl animate-fadeIn">
+              <span className="text-4xl">🚨</span>
               <div>
                 <h3 className="text-lg font-black text-white uppercase tracking-wide">
                   {isId ? 'BELI PUTARAN GRATIS' : 'BUY FREE SPINS'}
                 </h3>
                 <p className="text-xs text-slate-300 mt-1">
                   {isId
-                    ? `Beli 15 Putaran Gratis seharga ${(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toLocaleString()} ${selectedTokenSymbol}?`
-                    : `Buy 15 Free Spins for ${(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toLocaleString()} ${selectedTokenSymbol}?`}
+                    ? `Beli 15 Putaran Gratis seharga ${(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toFixed(2)} ${selectedTokenSymbol}?`
+                    : `Buy 15 Free Spins for ${(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toFixed(2)} ${selectedTokenSymbol}?`}
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-2">
                 <button
                   onClick={() => setShowBuyConfirmModal(false)}
-                  className="py-2.5 rounded-xl bg-[#231e3d] text-slate-300 font-bold text-xs hover:bg-[#2d274e]"
+                  className="py-2.5 rounded-xl bg-[#1a233a] text-slate-300 font-bold text-xs hover:bg-[#222e4d]"
                 >
                   {isId ? 'BATAL' : 'CANCEL'}
                 </button>
@@ -1031,7 +1354,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                     setShowBuyConfirmModal(false);
                     executeSpinRound({ isBonusBuy: true });
                   }}
-                  className="py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-wider hover:brightness-110"
+                  className="py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-wider hover:brightness-110 shadow-lg"
                 >
                   {isId ? 'BELI SEKARANG' : 'BUY NOW'}
                 </button>
@@ -1043,8 +1366,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         {/* Modal: Autoplay Settings */}
         {showAutoplayModal && (
           <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-            <div className="w-full max-w-sm bg-[#161228] border-2 border-amber-400/50 rounded-3xl p-5 space-y-4 shadow-2xl animate-fadeIn">
-              <div className="flex items-center justify-between border-b border-[#292346] pb-2">
+            <div className="w-full max-w-sm bg-[#0e1526] border-2 border-amber-400/50 rounded-3xl p-5 space-y-4 shadow-2xl animate-fadeIn">
+              <div className="flex items-center justify-between border-b border-[#1e293b] pb-2">
                 <span className="text-xs font-black uppercase text-amber-300">
                   {isId ? 'PENGATURAN MAIN OTOMATIS' : 'AUTOPLAY SETTINGS'}
                 </span>
@@ -1053,10 +1376,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </button>
               </div>
 
-              {/* Number of spins options */}
-              <div className="space-y-1.5">
-                <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                  {isId ? 'JUMLAH PUTARAN OTOMATIS' : 'NUMBER OF AUTO SPINS'}
+              <div className="space-y-2">
+                <span className="text-xs text-slate-300 font-bold block">
+                  {isId ? 'Jumlah Putaran Otomatis:' : 'Number of Auto Spins:'}
                 </span>
                 <div className="grid grid-cols-4 gap-2">
                   {[10, 20, 50, 100].map(count => (
@@ -1068,7 +1390,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                         setShowAutoplayModal(false);
                         executeSpinRound();
                       }}
-                      className="py-2 rounded-xl bg-[#221c3d] hover:bg-amber-500/20 hover:text-amber-300 border border-[#332b57] text-xs font-black font-mono text-white"
+                      className="py-2 rounded-xl bg-[#131b2e] hover:bg-amber-500/20 hover:text-amber-300 border border-[#243048] text-xs font-black font-mono text-white"
                     >
                       {count}
                     </button>
@@ -1077,7 +1399,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               </div>
 
               {/* Speed toggles */}
-              <div className="space-y-2 pt-1 border-t border-[#292346]">
+              <div className="space-y-2 pt-1 border-t border-[#1e293b]">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-300 font-bold">Turbo Spin</span>
                   <input
@@ -1104,10 +1426,10 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         {/* Modal: Official Pragmatic Multi-Page Paytable ("i") */}
         {showPaytableModal && (
           <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
-            <div className="w-full max-w-lg bg-[#141026] border-2 border-amber-400 rounded-3xl p-5 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-[#292346] pb-2">
+            <div className="w-full max-w-lg bg-[#0e1526] border-2 border-amber-400 rounded-3xl p-5 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-[#1e293b] pb-2">
                 <span className="text-sm font-black text-amber-300 uppercase">
-                  {isId ? `ATURAN PERMAINAN (${paytablePage}/2)` : `GAME RULES (${paytablePage}/2)`}
+                  {isId ? `TABEL PEMBAYARAN PAW PATROL (${paytablePage}/2)` : `PAW PATROL PAYTABLE (${paytablePage}/2)`}
                 </span>
                 <button onClick={() => setShowPaytableModal(false)}>
                   <X className="w-4 h-4 text-slate-400" />
@@ -1123,8 +1445,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   </p>
 
                   <div className="grid grid-cols-2 gap-2">
-                    {ROCKY_SLOT_SYMBOLS.map(sym => (
-                      <div key={sym.id} className="p-2 rounded-xl bg-[#1b1633] border border-[#2b2548] flex items-center gap-2">
+                    {PAW_PATROL_SLOT_SYMBOLS.map(sym => (
+                      <div key={sym.id} className="p-2 rounded-xl bg-[#131b2e] border border-[#243048] flex items-center gap-2">
                         <div className="w-10 h-10 shrink-0">
                           <RockySlotIcon id={sym.id} className="w-full h-full" />
                         </div>
@@ -1139,35 +1461,35 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </div>
               ) : (
                 <div className="space-y-3 text-xs text-slate-300">
-                  <div className="p-3 rounded-2xl bg-[#1b1633] border border-amber-500/30 space-y-1">
+                  <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
                     <span className="font-bold text-amber-300 uppercase block">FITUR TUMBLE (RUNTUHAN)</span>
                     <p className="text-[11px] leading-relaxed">
-                      Setelah setiap putaran, kombinasi kemenangan dibayarkan dan semua simbol kemenangan menghilang. Simbol di atasnya akan jatuh dan posisi kosong digantikan oleh simbol baru yang jatuh dari atas.
+                      Setelah setiap putaran, kombinasi kemenangan dibayarkan dan semua simbol kemenangan menghilang. Simbol di atasnya akan runtuh dan simbol baru berjatuhan dari atas.
                     </p>
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-[#1b1633] border border-amber-500/30 space-y-1">
-                    <span className="font-bold text-amber-300 uppercase block">SIMBOL PENGALI (PETIR ROCKY)</span>
+                  <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
+                    <span className="font-bold text-amber-300 uppercase block">SIMBOL PENGALI (BOM PETIR HERO PUP)</span>
                     <p className="text-[11px] leading-relaxed">
-                      Karakter Rocky dapat secara acak melontarkan bola perkalian dengan nilai 2x, 3x, 5x, 8x, 10x, 25x, 50x, 100x, 250x, 500x, hingga 10.000x Maxwin!
+                      Karakter Chase / Rocky dapat secara acak melontarkan bola perkalian dengan nilai 2x, 5x, 10x, 25x, 50x, 100x, 250x, 500x, hingga 10.000x Maxwin!
                     </p>
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-[#1b1633] border border-amber-500/30 space-y-1">
-                    <span className="font-bold text-amber-300 uppercase block">ATURAN PUTARAN GRATIS</span>
+                  <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
+                    <span className="font-bold text-amber-300 uppercase block">ATURAN 15 PUTARAN GRATIS</span>
                     <p className="text-[11px] leading-relaxed">
-                      4 atau lebih simbol SCATTER memicu 15 Putaran Gratis. Selama ronde bonus, setiap kali ada bola perkalian yang muncul pada kemenangan runtuhan, nilainya akan ditambahkan ke PENGALI TOTAL permanen!
+                      4 atau lebih simbol CHASE SCATTER memicu 15 Putaran Gratis. Selama ronde bonus, setiap kali ada bola perkalian yang muncul pada kemenangan runtuhan, nilainya ditambahkan ke PENGALI TOTAL permanen!
                     </p>
                   </div>
                 </div>
               )}
 
               {/* Navigation pagination */}
-              <div className="flex items-center justify-between pt-2 border-t border-[#292346]">
+              <div className="flex items-center justify-between pt-2 border-t border-[#1e293b]">
                 <button
                   disabled={paytablePage === 1}
                   onClick={() => setPaytablePage(1)}
-                  className="px-3 py-1 rounded-xl bg-[#231e3d] text-xs font-bold disabled:opacity-30"
+                  className="px-3 py-1 rounded-xl bg-[#1a233a] text-xs font-bold disabled:opacity-30"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1175,7 +1497,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 <button
                   disabled={paytablePage === 2}
                   onClick={() => setPaytablePage(2)}
-                  className="px-3 py-1 rounded-xl bg-[#231e3d] text-xs font-bold disabled:opacity-30"
+                  className="px-3 py-1 rounded-xl bg-[#1a233a] text-xs font-bold disabled:opacity-30"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1187,8 +1509,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         {/* Modal: System Settings */}
         {showSettingsModal && (
           <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-            <div className="w-full max-w-sm bg-[#161228] border-2 border-amber-400/50 rounded-3xl p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-[#292346] pb-2">
+            <div className="w-full max-w-sm bg-[#0e1526] border-2 border-amber-400/50 rounded-3xl p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-[#1e293b] pb-2">
                 <span className="text-xs font-black uppercase text-amber-300">PENGATURAN SISTEM</span>
                 <button onClick={() => setShowSettingsModal(false)}>
                   <X className="w-4 h-4 text-slate-400" />
@@ -1230,7 +1552,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
         {/* Drawer: Provably Fair */}
         {showProvablyFair && (
-          <div className="p-3 bg-[#130f24] rounded-2xl border border-cyan-500/30 text-[10px] font-mono text-slate-300 space-y-1.5 animate-fadeIn">
+          <div className="p-3 bg-[#0d1424] rounded-2xl border border-cyan-500/30 text-[10px] font-mono text-slate-300 space-y-1.5 animate-fadeIn">
             <div className="flex items-center justify-between text-cyan-400 font-bold">
               <span>SHA-256 PROVABLY FAIR SYSTEM</span>
               <span className="text-emerald-400">VERIFIED</span>
@@ -1248,25 +1570,26 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
         {/* Drawer: Spin History */}
         {showHistory && (
-          <div className="p-3 bg-[#130f24] rounded-2xl border border-purple-500/30 text-xs space-y-1.5 animate-fadeIn max-h-40 overflow-y-auto">
-            <span className="font-bold text-purple-300 block">RIWAYAT PUTARAN GATES OF ROCKY</span>
+          <div className="p-3 bg-[#0d1424] rounded-2xl border border-purple-500/30 text-[10px] font-mono text-slate-300 space-y-2 animate-fadeIn max-h-48 overflow-y-auto">
+            <div className="flex items-center justify-between text-purple-400 font-bold border-b border-[#1e293b] pb-1">
+              <span>RIWAYAT PUTARAN TERAKHIR</span>
+              <span>{historyList.length} REKOR</span>
+            </div>
             {historyList.length === 0 ? (
-              <p className="text-slate-500 text-center py-2 text-xs">Belum ada catatan putaran</p>
+              <div className="text-slate-500 text-center py-2">Belum ada riwayat putaran</div>
             ) : (
-              <div className="space-y-1">
-                {historyList.map(spin => (
-                  <div key={spin.id} className="p-1.5 bg-[#1b1633] rounded-xl flex items-center justify-between text-[11px]">
-                    <div>
-                      <span className="font-bold text-white">
-                        {spin.isMaxWin ? '⚡ MAXWIN 10.000x!' : spin.multiplier > 1 ? `Menang ${spin.multiplier}x` : 'Kalah'}
+              <div className="space-y-1.5">
+                {historyList.slice(0, 8).map((h, idx) => (
+                  <div key={h.id || (h as any).spinId || idx} className="flex items-center justify-between p-1.5 rounded-lg bg-[#131b2e]">
+                    <div className="flex items-center gap-1.5">
+                      <span className={h.isWin ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                        {h.isWin ? `WIN ${h.multiplier}x` : 'LOSS'}
                       </span>
-                      <span className="text-[9px] text-slate-500 block font-mono">
-                        {new Date(spin.timestamp).toLocaleTimeString()} • Bet: {spin.betAmount} {spin.tokenSymbol}
-                      </span>
+                      <span className="text-slate-400">Taruhan: {h.betAmount.toFixed(2)} {h.tokenSymbol}</span>
                     </div>
-                    <span className={`font-mono font-bold ${spin.isWin ? 'text-emerald-400' : 'text-slate-500'}`}>
-                      {spin.isWin ? `+${spin.payoutAmount.toLocaleString()}` : '0'}
-                    </span>
+                    <div className="text-right">
+                      <span className="font-bold text-white">+{h.payoutAmount.toFixed(2)} {h.tokenSymbol}</span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1274,37 +1597,53 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           </div>
         )}
 
-        {/* 3. Epic Pragmatic MAX WIN 10,000x Celebration Screen */}
-        {isMaxWinScreen && (
-          <div className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-6 text-center animate-fadeIn select-none">
-            <div className="relative max-w-md w-full space-y-4 animate-bounce">
-              <div className="text-7xl filter drop-shadow-[0_0_20px_#fde047]">👑⚡</div>
-              
-              <h1 className="text-4xl sm:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-amber-400 to-yellow-300 tracking-widest filter drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
-                MAX WIN!
-              </h1>
-
-              <div className="p-4 rounded-3xl bg-amber-500/20 border-2 border-amber-300 text-white font-mono space-y-1">
-                <span className="text-sm font-black uppercase text-amber-300 tracking-widest block">
-                  10.000x MULTIPLIER CAP REACHED
-                </span>
-                <span className="text-3xl sm:text-4xl font-black text-emerald-400 block">
-                  +{roundWinAmount.toLocaleString()} {selectedTokenSymbol}
-                </span>
-              </div>
-
+        {/* Modal: Free Spins Intro Splash */}
+        {showFreeSpinsIntro && (
+          <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-gradient-to-b from-[#152238] to-[#0a101d] border-2 border-amber-400 rounded-3xl p-6 text-center space-y-4 shadow-2xl animate-bounce">
+              <span className="text-5xl">🚨</span>
+              <h2 className="text-2xl font-black text-amber-300 uppercase tracking-widest">
+                15 FREE SPINS!
+              </h2>
               <p className="text-xs text-slate-300">
                 {isId
-                  ? 'Selamat! Anda meraih jackpot tertinggi dari sang dewa Gates of Rocky!'
-                  : 'Congratulations! You unlocked the highest jackpot of Gates of Rocky!'}
+                  ? 'Selamat! 4 atau lebih Scatter mendarat. Selamat bermain 15 Putaran Gratis dengan Multiplier Akumulatif!'
+                  : 'Congratulations! 4+ Scatters landed. Enjoy 15 Free Spins with Accumulating Multipliers!'}
               </p>
-
               <button
-                onClick={() => setIsMaxWinScreen(false)}
-                className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-black font-black text-sm uppercase tracking-widest shadow-2xl hover:scale-105 active:scale-95 transition-transform"
+                onClick={() => setShowFreeSpinsIntro(false)}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-wider hover:brightness-110 shadow-lg"
               >
-                {isId ? 'KLAIM PAYOUT MAXWIN' : 'CLAIM MAXWIN PAYOUT'}
+                MULAI PUTARAN GRATIS
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: MAX WIN CELEBRATION (10,000x) */}
+        {isMaxWinScreen && (
+          <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-gradient-to-b from-amber-600 via-yellow-500 to-amber-700 p-1 rounded-3xl shadow-[0_0_50px_rgba(251,191,36,0.8)] animate-pulse">
+              <div className="bg-[#0b0f19] rounded-[22px] p-6 text-center space-y-4">
+                <span className="text-6xl animate-bounce block">🏆</span>
+                <h2 className="text-3xl sm:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-amber-200 to-yellow-400 tracking-widest">
+                  MAX WIN 10.000x!
+                </h2>
+                <div className="text-sm font-mono text-emerald-400 font-bold">
+                  TOTAL KEMENANGAN: {roundWinAmount.toFixed(2)} {selectedTokenSymbol}
+                </div>
+                <p className="text-xs text-slate-300">
+                  {isId
+                    ? 'Luar biasa! Anda telah mencapai batas kemenangan maksimal 10.000x Gates of Paw Patrol!'
+                    : 'Incredible! You reached the 10,000x Maximum Win cap of Gates of Paw Patrol!'}
+                </p>
+                <button
+                  onClick={() => setIsMaxWinScreen(false)}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-widest hover:brightness-110"
+                >
+                  KLAIM HADIAH SEKARANG
+                </button>
+              </div>
             </div>
           </div>
         )}

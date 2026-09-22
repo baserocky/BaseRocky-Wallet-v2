@@ -13,118 +13,132 @@ export interface RockySymbolDef {
   pay12: number;
 }
 
-export const ROCKY_SLOT_SYMBOLS: RockySymbolDef[] = [
+export const PAW_PATROL_SLOT_SYMBOLS: RockySymbolDef[] = [
   {
     id: 'SCATTER',
-    name: 'Rocky Zeus Scatter',
-    emoji: '👑',
+    name: 'Chase Police Scatter',
+    emoji: '👮‍♂️',
     category: 'scatter',
-    color: '#fbbf24',
-    bgGradient: 'from-amber-400 to-yellow-600',
-    pay8: 3, // 4 scatters = 3x, 5 = 5x, 6 = 100x
+    color: '#3b82f6',
+    bgGradient: 'from-blue-600 to-indigo-800',
+    pay8: 3, // 4 scatters = 3x, 5 = 5x, 6 = 100x + 15 Free Spins
     pay10: 5,
     pay12: 100
   },
   {
-    id: 'ROCKY_CROWN',
-    name: 'Crown of Rocky',
-    emoji: '🤴',
+    id: 'MARSHALL',
+    name: 'Marshall Fire Pup',
+    emoji: '🚒',
     category: 'high',
-    color: '#eab308',
-    bgGradient: 'from-yellow-400 to-amber-600',
+    color: '#ef4444',
+    bgGradient: 'from-red-500 to-rose-700',
     pay8: 10,
     pay10: 25,
     pay12: 50
   },
   {
-    id: 'HOURGLASS',
-    name: 'Rocky Hourglass',
-    emoji: '⏳',
+    id: 'SKYE',
+    name: 'Skye Aviator Pup',
+    emoji: '🚁',
     category: 'high',
-    color: '#38bdf8',
-    bgGradient: 'from-cyan-400 to-blue-600',
+    color: '#ec4899',
+    bgGradient: 'from-pink-500 to-fuchsia-700',
     pay8: 2.5,
     pay10: 10,
     pay12: 25
   },
   {
-    id: 'RING',
-    name: 'Rocky Power Ring',
-    emoji: '💍',
+    id: 'RUBBLE',
+    name: 'Rubble Construction Pup',
+    emoji: '🚜',
     category: 'high',
-    color: '#ec4899',
-    bgGradient: 'from-pink-400 to-rose-600',
+    color: '#eab308',
+    bgGradient: 'from-amber-400 to-yellow-600',
     pay8: 2,
     pay10: 5,
     pay12: 15
   },
   {
-    id: 'CHALICE',
-    name: 'Golden Chalice',
-    emoji: '🏆',
+    id: 'ROCKY_PUP',
+    name: 'Rocky Eco Pup',
+    emoji: '♻️',
     category: 'high',
-    color: '#f59e0b',
-    bgGradient: 'from-amber-400 to-orange-600',
+    color: '#10b981',
+    bgGradient: 'from-emerald-500 to-teal-700',
     pay8: 1.5,
     pay10: 2,
     pay12: 12
   },
   {
-    id: 'RED_GEM',
-    name: 'Ruby Olympus',
-    emoji: '🔻',
-    category: 'gem',
-    color: '#ef4444',
-    bgGradient: 'from-red-500 to-rose-700',
-    pay8: 1,
-    pay10: 1.5,
+    id: 'ZUMA',
+    name: 'Zuma Water Pup',
+    emoji: '🚤',
+    category: 'high',
+    color: '#f97316',
+    bgGradient: 'from-orange-500 to-amber-700',
+    pay8: 1.2,
+    pay10: 1.8,
     pay12: 10
   },
   {
-    id: 'PURPLE_GEM',
-    name: 'Amethyst Gem',
-    emoji: '🔷',
+    id: 'RED_BADGE',
+    name: 'Marshall Fire Badge',
+    emoji: '🔥',
     category: 'gem',
-    color: '#a855f7',
-    bgGradient: 'from-purple-500 to-indigo-700',
-    pay8: 0.8,
-    pay10: 1.2,
+    color: '#dc2626',
+    bgGradient: 'from-red-600 to-rose-800',
+    pay8: 1,
+    pay10: 1.5,
     pay12: 8
   },
   {
-    id: 'YELLOW_GEM',
-    name: 'Topaz Gem',
-    emoji: '🔶',
+    id: 'PINK_BADGE',
+    name: 'Skye Wings Badge',
+    emoji: '🪽',
     category: 'gem',
-    color: '#eab308',
-    bgGradient: 'from-yellow-400 to-amber-600',
-    pay8: 0.5,
-    pay10: 1,
+    color: '#db2777',
+    bgGradient: 'from-pink-600 to-rose-700',
+    pay8: 0.8,
+    pay10: 1.2,
     pay12: 5
   },
   {
-    id: 'GREEN_GEM',
-    name: 'Emerald Gem',
-    emoji: '🟩',
+    id: 'YELLOW_BADGE',
+    name: 'Rubble Wrench Badge',
+    emoji: '🔧',
     category: 'gem',
-    color: '#10b981',
-    bgGradient: 'from-emerald-400 to-teal-700',
-    pay8: 0.4,
-    pay10: 0.9,
+    color: '#d97706',
+    bgGradient: 'from-amber-500 to-yellow-700',
+    pay8: 0.5,
+    pay10: 1,
     pay12: 4
   },
   {
-    id: 'BLUE_GEM',
-    name: 'Sapphire Gem',
-    emoji: '💠',
+    id: 'GREEN_BADGE',
+    name: 'Rocky Recycle Badge',
+    emoji: '🌱',
     category: 'gem',
-    color: '#3b82f6',
-    bgGradient: 'from-blue-400 to-cyan-700',
+    color: '#059669',
+    bgGradient: 'from-emerald-600 to-green-800',
+    pay8: 0.4,
+    pay10: 0.8,
+    pay12: 3
+  },
+  {
+    id: 'BLUE_BADGE',
+    name: 'Chase Police Star Badge',
+    emoji: '⭐',
+    category: 'gem',
+    color: '#2563eb',
+    bgGradient: 'from-blue-600 to-indigo-800',
     pay8: 0.25,
-    pay10: 0.75,
+    pay10: 0.5,
     pay12: 2
   }
 ];
+
+// Alias for backward compatibility
+export const ROCKY_SLOT_SYMBOLS = PAW_PATROL_SLOT_SYMBOLS;
 
 export const MULTIPLIER_ORB_TIERS = [
   { min: 2, max: 8, color: '#10b981', weight: 45 }, // Green
@@ -149,12 +163,12 @@ export const DEFAULT_SLOT_CONFIG: SlotEngineConfig = {
   dailyFreeSpinsLimit: 3,
   freeSpinRewardBrock: 100,
   supportedTokens: ['BROCK', 'ETH', 'USDT'],
-  minBetBrock: 50,
-  maxBetBrock: 5000,
-  minBetEth: 0.0005,
+  minBetBrock: 1,
+  maxBetBrock: 10000,
+  minBetEth: 0.000005,
   maxBetEth: 0.05,
-  minBetUsdt: 1,
-  maxBetUsdt: 50,
+  minBetUsdt: 0.01, // User requested 0.01$ minimum bet
+  maxBetUsdt: 100,
   burnPercent: 2.0, // 2% burned to dead address
   devFeePercent: 1.0, // 1% developer fee
   serverSeed: DEFAULT_SERVER_SEED,
@@ -191,7 +205,12 @@ export const slotEngineService = {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        return { ...DEFAULT_SLOT_CONFIG, ...parsed };
+        return {
+          ...DEFAULT_SLOT_CONFIG,
+          ...parsed,
+          minBetUsdt: parsed.minBetUsdt ? Math.min(parsed.minBetUsdt, 0.01) : 0.01,
+          minBetBrock: parsed.minBetBrock ? Math.min(parsed.minBetBrock, 1) : 1
+        };
       }
     } catch {
       // ignore

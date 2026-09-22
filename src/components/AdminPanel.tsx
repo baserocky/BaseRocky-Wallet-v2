@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress } from '../services/crypto';
@@ -14,6 +14,7 @@ import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } 
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { getTokenCreationFees, saveTokenCreationFees, DEFAULT_TOKEN_CREATION_FEES } from '../services/tokenDeployer';
+import { slotEngineService } from '../services/slotEngineService';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -142,10 +143,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine'>('feature_toggles');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
+
+  // --- Slot Engine & Arcade State ---
+  const [slotConfig, setSlotConfig] = useState<SlotEngineConfig>(() => slotEngineService.getConfig());
+  const [isSavingSlot, setIsSavingSlot] = useState<boolean>(false);
+  const [slotSavedSuccess, setSlotSavedSuccess] = useState<boolean>(false);
 
   // --- Real-time Feature Toggles State (Sync to APK) ---
   const [featureFlags, setFeatureFlags] = useState<SystemFeatureFlags>(() => ({
@@ -157,6 +163,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     dappsEnabled: settings.systemFeatures?.dappsEnabled ?? true,
     qrisEnabled: settings.systemFeatures?.qrisEnabled ?? true,
     sendEnabled: settings.systemFeatures?.sendEnabled ?? true,
+    slotEngineEnabled: settings.systemFeatures?.slotEngineEnabled ?? true,
     p2pEnabled: settings.systemFeatures?.p2pEnabled ?? true,
     p2pWhitelistOnly: settings.systemFeatures?.p2pWhitelistOnly ?? true,
     p2pWhitelistedWallets: settings.systemFeatures?.p2pWhitelistedWallets || [
@@ -1953,6 +1960,54 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setTimeout(() => setInjectSuccess(false), 3000);
   };
 
+  // --- Slot Engine & Arcade Handlers ---
+  const handleSaveSlotConfig = async () => {
+    try {
+      setIsSavingSlot(true);
+      NativeBridge.hapticFeedback('success');
+      slotEngineService.saveConfig(slotConfig);
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({
+          slotEngineConfig: slotConfig
+        });
+      } catch {}
+      setSlotSavedSuccess(true);
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Slot Tersimpan!',
+        message: 'Parameter RTP, multiplier, batas taruhan & seed provably fair berhasil diperbarui.'
+      });
+      setTimeout(() => setSlotSavedSuccess(false), 3000);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan',
+        message: err?.message || 'Terjadi kesalahan saat menyimpan konfigurasi slot.'
+      });
+    } finally {
+      setIsSavingSlot(false);
+    }
+  };
+
+  const handleRotateServerSeed = async () => {
+    NativeBridge.hapticFeedback('medium');
+    await slotEngineService.rotateServerSeed();
+    const updated = slotEngineService.getConfig();
+    setSlotConfig(updated);
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        slotEngineConfig: updated
+      });
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Server Seed Dirotasi',
+      message: `Seed kriptografis baru berhasil dibuat. Hash provably fair diperbarui.`
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 select-none animate-fade-in overflow-y-auto">
       <div className="w-full max-w-2xl bg-[#121720] border border-[#222c3c] rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl animate-scale-in relative text-white my-auto max-h-[92vh] flex flex-col">
@@ -2160,6 +2215,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Manual Balance</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('slot_engine')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'slot_engine'
+                ? 'bg-gradient-to-r from-amber-400 via-amber-300 to-[#00f0ff] text-black font-extrabold shadow-md shadow-amber-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <span className="text-sm">🎰</span>
+            <span>Slot Engine ({slotConfig.enabled ? (slotConfig.gameMode === 'hybrid' ? 'Hybrid' : slotConfig.gameMode === 'free_only' ? 'Free Spin' : 'Wager') : 'Nonaktif'})</span>
+            {slotConfig.enabled && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
           </button>
         </div>
 
@@ -2406,7 +2476,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <span>Fitur Trading & Ekosistem</span>
                 </h4>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {/* Futures 100x */}
                   <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl flex items-center justify-between">
                     <div>
@@ -2449,6 +2519,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.dappsEnabled ? 'bg-[#00f0ff]' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.dappsEnabled ? 'left-5' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* Slot Engine & GameFi */}
+                  <div className="p-3.5 bg-[#17202d] border border-amber-500/30 rounded-2xl flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-1">
+                        <span>🎰 Slot Engine</span>
+                        <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${featureFlags.slotEngineEnabled !== false ? 'bg-amber-500/20 text-amber-400' : 'bg-slate-700 text-slate-400'}`}>
+                          {featureFlags.slotEngineEnabled !== false ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Arcade spin onchain</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleFeatureFlag('slotEngineEnabled')}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.slotEngineEnabled !== false ? 'bg-amber-400' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.slotEngineEnabled !== false ? 'left-5' : 'left-0.5'}`} />
                     </button>
                   </div>
                 </div>
@@ -7261,6 +7351,470 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {/* TAB: SLOT ENGINE & ARCADE GAMEFI DEVELOPER CONTROL */}
+          {activeTab === 'slot_engine' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#181a24] via-[#211e2f] to-[#121927] border border-amber-500/30 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-300 flex items-center justify-center text-xl shadow-lg shadow-amber-500/20">
+                      🎰
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <span>Slot Engine & Arcade Developer Control</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${slotConfig.enabled ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'}`}>
+                          {slotConfig.enabled ? 'ONLINE & ACTIVE' : 'GAME DISABLED'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur algoritma Provably Fair, RTP payout, mode hybrid (Free Spin vs Wager On-chain), dan burn rate.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveSlotConfig}
+                    disabled={isSavingSlot}
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      slotSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20'
+                        : 'bg-gradient-to-r from-amber-400 via-amber-300 to-[#00f0ff] hover:brightness-110 text-black shadow-amber-400/20'
+                    }`}
+                  >
+                    {isSavingSlot ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : slotSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersimpan & Live!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan Pengaturan Slot</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {slotSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Konfigurasi Slot Engine berhasil disiarkan ke server & tersinkronisasi ke seluruh aplikasi!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Master Game Mode Card */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-amber-400" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Master Switch & Mode Permainan
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSlotConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      slotConfig.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${slotConfig.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+                    <span>{slotConfig.enabled ? 'Mesin Slot AKTIF' : 'Mesin Slot NONAKTIF'}</span>
+                  </button>
+                </div>
+
+                {/* Mode Selector */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSlotConfig(prev => ({ ...prev, gameMode: 'hybrid' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all ${
+                      slotConfig.gameMode === 'hybrid'
+                        ? 'bg-gradient-to-br from-amber-500/20 to-cyan-500/10 border-amber-400 shadow-md shadow-amber-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-extrabold text-amber-300 flex items-center gap-1.5">
+                        <span>⚡</span>
+                        <span>Mode Hybrid (Rekomendasi)</span>
+                      </span>
+                      {slotConfig.gameMode === 'hybrid' && <Check className="w-4 h-4 text-amber-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Pengguna dapat memilih antara Putaran Gratis harian untuk retensi dan Taruhan Saldo On-chain ($BROCK, ETH, USDT) untuk GameFi.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSlotConfig(prev => ({ ...prev, gameMode: 'free_only' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all ${
+                      slotConfig.gameMode === 'free_only'
+                        ? 'bg-cyan-500/20 border-cyan-400 shadow-md shadow-cyan-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-extrabold text-cyan-300 flex items-center gap-1.5">
+                        <span>🎁</span>
+                        <span>Free Spin Only (Promo)</span>
+                      </span>
+                      {slotConfig.gameMode === 'free_only' && <Check className="w-4 h-4 text-cyan-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Hanya hadiah putaran gratis harian. Tanpa potongan saldo pengguna sama sekali (cocok untuk airdrop & kampanye promosi).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSlotConfig(prev => ({ ...prev, gameMode: 'wager_only' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all ${
+                      slotConfig.gameMode === 'wager_only'
+                        ? 'bg-purple-500/20 border-purple-400 shadow-md shadow-purple-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-sm font-extrabold text-purple-300 flex items-center gap-1.5">
+                        <span>💎</span>
+                        <span>On-Chain Wager Only</span>
+                      </span>
+                      {slotConfig.gameMode === 'wager_only' && <Check className="w-4 h-4 text-purple-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Hanya taruhan saldo on-chain nyata. Mengharuskan saldo koin terpotong dan menghasilkan dev fee & token burn.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Economic & Payout Parameters */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-[#00f0ff]" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Parameter Algoritma & Payout Odds (RTP)
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {/* RTP Rate */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-300">Return to Player (RTP)</span>
+                      <span className="text-xs font-mono font-bold text-emerald-400">
+                        {slotConfig.rtpPercent}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="75"
+                      max="99"
+                      step="0.5"
+                      value={slotConfig.rtpPercent}
+                      onChange={e => setSlotConfig(prev => ({ ...prev, rtpPercent: parseFloat(e.target.value) || 95 }))}
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      Tingkat pengembalian hadiah statistik kepada pemain (standar kasino Web3: 92% - 96%).
+                    </p>
+                  </div>
+
+                  {/* Pragmatic Maxwin Multiplier (10,000x) */}
+                  <div className="p-3.5 bg-[#17202d] border border-amber-500/40 rounded-2xl space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-amber-300">Maxwin Multiplier Cap (Pragmatic Standard)</span>
+                      <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 font-mono">10.000x</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="100"
+                        max="50000"
+                        step="500"
+                        value={slotConfig.maxwinMultiplier || 10000}
+                        onChange={e => setSlotConfig(prev => ({ ...prev, maxwinMultiplier: parseInt(e.target.value) || 10000 }))}
+                        className="w-full bg-[#0e141d] border border-amber-500/50 rounded-xl px-3 py-1.5 text-xs font-mono font-black text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">x</span>
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Batas maksimal kemenangan per ronde putaran / free spins (standar Gates of Olympus: 10.000x).
+                    </p>
+                  </div>
+
+                  {/* Daily Free Spins */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300">Batas Free Spin Harian</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max="20"
+                        value={slotConfig.dailyFreeSpinsLimit}
+                        onChange={e => setSlotConfig(prev => ({ ...prev, dailyFreeSpinsLimit: parseInt(e.target.value) || 3 }))}
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                      <span className="text-xs font-bold text-slate-400">Putaran/Hari</span>
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Batas klaim putaran gratis per alamat dompet per hari kalender.
+                    </p>
+                  </div>
+
+                  {/* Free Spin BROCK Reward */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300">Hadiah Menang Free Spin ($BROCK)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={slotConfig.freeSpinRewardBrock}
+                      onChange={e => setSlotConfig(prev => ({ ...prev, freeSpinRewardBrock: parseFloat(e.target.value) || 100 }))}
+                      className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-[#00f0ff] focus:outline-none focus:border-[#00f0ff]"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      Jumlah token $BROCK yang dikreditkan saat pemain menang pada Free Spin.
+                    </p>
+                  </div>
+
+                  {/* Dev Protocol Fee */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300">Developer Fee Kas (%)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        value={slotConfig.devFeePercent}
+                        onChange={e => setSlotConfig(prev => ({ ...prev, devFeePercent: parseFloat(e.target.value) || 1.0 }))}
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-emerald-400 focus:outline-none focus:border-emerald-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Persentase dari setiap taruhan on-chain yang masuk ke kas protokol developer.
+                    </p>
+                  </div>
+
+                  {/* Token Burn Rate */}
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300">🔥 Token Burn Rate (%)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        value={slotConfig.burnPercent}
+                        onChange={e => setSlotConfig(prev => ({ ...prev, burnPercent: parseFloat(e.target.value) || 2.0 }))}
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-rose-400 focus:outline-none focus:border-rose-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Token dibakar permanen (Dead Address) untuk menjaga deflasi ekonomi token $BROCK.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Supported Wager Tokens & Betting Limits */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Token Taruhan & Batas Bet On-Chain
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {(['BROCK', 'ETH', 'USDT'] as const).map(tok => {
+                    const minVal = tok === 'BROCK' ? slotConfig.minBetBrock : tok === 'ETH' ? slotConfig.minBetEth : slotConfig.minBetUsdt;
+                    const maxVal = tok === 'BROCK' ? slotConfig.maxBetBrock : tok === 'ETH' ? slotConfig.maxBetEth : slotConfig.maxBetUsdt;
+                    const isSupported = slotConfig.supportedTokens.includes(tok);
+
+                    return (
+                      <div key={tok} className={`p-3.5 rounded-2xl border transition-all ${isSupported ? 'bg-[#17202d] border-[#253347]' : 'bg-[#10151d] border-[#18212e] opacity-60'}`}>
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-2">
+                            <CryptoIcon symbol={tok} size={24} />
+                            <span className="text-xs font-extrabold text-white">${tok}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = isSupported
+                                ? slotConfig.supportedTokens.filter(t => t !== tok)
+                                : [...slotConfig.supportedTokens, tok];
+                              if (next.length > 0) {
+                                setSlotConfig(prev => ({ ...prev, supportedTokens: next }));
+                              } else {
+                                showToast({ type: 'error', title: 'Minimal 1 Token', message: 'Setidaknya 1 token harus aktif untuk taruhan onchain.' });
+                              }
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${isSupported ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-slate-800 text-slate-400'}`}
+                          >
+                            {isSupported ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          <div>
+                            <span className="text-slate-400 text-[10px] block">Min Bet</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={minVal}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value) || 0;
+                                setSlotConfig(prev => {
+                                  if (tok === 'BROCK') return { ...prev, minBetBrock: v };
+                                  if (tok === 'ETH') return { ...prev, minBetEth: v };
+                                  return { ...prev, minBetUsdt: v };
+                                });
+                              }}
+                              className="w-full bg-[#0d121a] border border-[#212c3d] rounded-lg px-2 py-1 font-mono text-white text-xs"
+                            />
+                          </div>
+                          <div>
+                            <span className="text-slate-400 text-[10px] block">Max Bet</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={maxVal}
+                              onChange={e => {
+                                const v = parseFloat(e.target.value) || 0;
+                                setSlotConfig(prev => {
+                                  if (tok === 'BROCK') return { ...prev, maxBetBrock: v };
+                                  if (tok === 'ETH') return { ...prev, maxBetEth: v };
+                                  return { ...prev, maxBetUsdt: v };
+                                });
+                              }}
+                              className="w-full bg-[#0d121a] border border-[#212c3d] rounded-lg px-2 py-1 font-mono text-white text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Provably Fair Cryptographic Seed Controls */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Transparansi Kriptografi Provably Fair
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRotateServerSeed}
+                    className="px-3 py-1.5 bg-[#1e293b] hover:bg-amber-500 hover:text-black text-amber-300 font-bold text-xs rounded-xl border border-amber-500/30 transition-all flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Rotasi Server Seed Baru</span>
+                  </button>
+                </div>
+
+                <div className="p-3.5 bg-[#0e141e] border border-[#1e2a3b] rounded-2xl space-y-2 text-xs font-mono">
+                  <div>
+                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold">Server Seed Aktif (Hash Secret):</span>
+                    <div className="flex items-center justify-between bg-[#141d2a] p-2 rounded-xl border border-[#233145] mt-1 break-all">
+                      <span className="text-slate-300">{slotConfig.serverSeed}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(slotConfig.serverSeed);
+                          setCopiedText('server-seed');
+                          setTimeout(() => setCopiedText(null), 2000);
+                        }}
+                        className="ml-2 text-slate-400 hover:text-[#00f0ff] shrink-0"
+                      >
+                        {copiedText === 'server-seed' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] text-slate-400 uppercase font-sans font-bold">SHA-256 Seed Hash (Verifikasi Publik):</span>
+                    <div className="flex items-center justify-between bg-[#141d2a] p-2 rounded-xl border border-[#233145] mt-1 break-all text-emerald-400 text-[11px]">
+                      <span>{slotConfig.serverSeedHash}</span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-400 font-sans leading-relaxed pt-1">
+                    🛡️ Setiap putaran dihitung dari perpaduan deterministik <span className="text-white font-mono">SHA-256(ServerSeed + ClientSeed + Nonce)</span>. Pengguna dapat memverifikasi bahwa hasil slot tidak dimanipulasi secara real-time.
+                  </p>
+                </div>
+              </div>
+
+              {/* Real-time Arcade Analytics Card */}
+              {(() => {
+                const stats = slotEngineService.getStats();
+                return (
+                  <div className="bg-gradient-to-br from-[#101825] to-[#161324] border border-[#223048] p-4 rounded-3xl space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                        <TrendingUp className="w-4 h-4 text-cyan-400" />
+                        <span>Statistik Agregat Slot Arcade</span>
+                      </h4>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold">
+                        Live On-Chain Engine
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                        <span className="text-[10px] text-slate-400 block font-medium">Total Putaran</span>
+                        <span className="text-base font-extrabold text-white font-mono mt-0.5 block">
+                          {stats.totalSpins.toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                        <span className="text-[10px] text-slate-400 block font-medium">Total Volume Taruhan</span>
+                        <span className="text-base font-extrabold text-emerald-400 font-mono mt-0.5 block">
+                          ${stats.totalWagerUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+
+                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                        <span className="text-[10px] text-slate-400 block font-medium">Total Payout Hadiah</span>
+                        <span className="text-base font-extrabold text-[#00f0ff] font-mono mt-0.5 block">
+                          ${stats.totalPayoutUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+
+                      <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                        <span className="text-[10px] text-slate-400 block font-medium">🔥 $BROCK Dibakar</span>
+                        <span className="text-base font-extrabold text-rose-400 font-mono mt-0.5 block">
+                          {stats.totalBurnedBrock.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

@@ -1,6 +1,6 @@
 {
   "name": "BaseRocky Wallet",
-  "description": "The ultimate non-custodial Web3 trading wallet on Base L2. Sub-second DEX swaps, 100x perpetual futures, autonomous on-chain memecoin auto-sniper with dev rugpull tracking, Google Drive Cloud Vault, and instant fiat gateways.",
+  "description": "The ultimate non-custodial Web3 trading wallet on Base L2. Sub-second DEX swaps, 100x perpetual futures, provably fair on-chain GameFi slot engine & arcade, autonomous memecoin sniper, Google Drive Cloud Vault, and instant fiat gateways.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

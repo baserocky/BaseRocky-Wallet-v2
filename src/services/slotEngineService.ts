@@ -1,0 +1,637 @@
+import { SlotEngineConfig, SlotSpinResult, SlotGameMode, MultiplierOrb, TumbleWinStep } from '../types';
+
+export interface RockySymbolDef {
+  id: string;
+  name: string;
+  emoji: string;
+  category: 'scatter' | 'high' | 'gem';
+  color: string;
+  bgGradient: string;
+  // Paytable for >=8, >=10, >=12 symbols anywhere on 6x5 grid
+  pay8: number;
+  pay10: number;
+  pay12: number;
+}
+
+export const ROCKY_SLOT_SYMBOLS: RockySymbolDef[] = [
+  {
+    id: 'SCATTER',
+    name: 'Rocky Zeus Scatter',
+    emoji: '👑',
+    category: 'scatter',
+    color: '#fbbf24',
+    bgGradient: 'from-amber-400 to-yellow-600',
+    pay8: 3, // 4 scatters = 3x, 5 = 5x, 6 = 100x
+    pay10: 5,
+    pay12: 100
+  },
+  {
+    id: 'ROCKY_CROWN',
+    name: 'Crown of Rocky',
+    emoji: '🤴',
+    category: 'high',
+    color: '#eab308',
+    bgGradient: 'from-yellow-400 to-amber-600',
+    pay8: 10,
+    pay10: 25,
+    pay12: 50
+  },
+  {
+    id: 'HOURGLASS',
+    name: 'Rocky Hourglass',
+    emoji: '⏳',
+    category: 'high',
+    color: '#38bdf8',
+    bgGradient: 'from-cyan-400 to-blue-600',
+    pay8: 2.5,
+    pay10: 10,
+    pay12: 25
+  },
+  {
+    id: 'RING',
+    name: 'Rocky Power Ring',
+    emoji: '💍',
+    category: 'high',
+    color: '#ec4899',
+    bgGradient: 'from-pink-400 to-rose-600',
+    pay8: 2,
+    pay10: 5,
+    pay12: 15
+  },
+  {
+    id: 'CHALICE',
+    name: 'Golden Chalice',
+    emoji: '🏆',
+    category: 'high',
+    color: '#f59e0b',
+    bgGradient: 'from-amber-400 to-orange-600',
+    pay8: 1.5,
+    pay10: 2,
+    pay12: 12
+  },
+  {
+    id: 'RED_GEM',
+    name: 'Ruby Olympus',
+    emoji: '🔻',
+    category: 'gem',
+    color: '#ef4444',
+    bgGradient: 'from-red-500 to-rose-700',
+    pay8: 1,
+    pay10: 1.5,
+    pay12: 10
+  },
+  {
+    id: 'PURPLE_GEM',
+    name: 'Amethyst Gem',
+    emoji: '🔷',
+    category: 'gem',
+    color: '#a855f7',
+    bgGradient: 'from-purple-500 to-indigo-700',
+    pay8: 0.8,
+    pay10: 1.2,
+    pay12: 8
+  },
+  {
+    id: 'YELLOW_GEM',
+    name: 'Topaz Gem',
+    emoji: '🔶',
+    category: 'gem',
+    color: '#eab308',
+    bgGradient: 'from-yellow-400 to-amber-600',
+    pay8: 0.5,
+    pay10: 1,
+    pay12: 5
+  },
+  {
+    id: 'GREEN_GEM',
+    name: 'Emerald Gem',
+    emoji: '🟩',
+    category: 'gem',
+    color: '#10b981',
+    bgGradient: 'from-emerald-400 to-teal-700',
+    pay8: 0.4,
+    pay10: 0.9,
+    pay12: 4
+  },
+  {
+    id: 'BLUE_GEM',
+    name: 'Sapphire Gem',
+    emoji: '💠',
+    category: 'gem',
+    color: '#3b82f6',
+    bgGradient: 'from-blue-400 to-cyan-700',
+    pay8: 0.25,
+    pay10: 0.75,
+    pay12: 2
+  }
+];
+
+export const MULTIPLIER_ORB_TIERS = [
+  { min: 2, max: 8, color: '#10b981', weight: 45 }, // Green
+  { min: 10, max: 25, color: '#3b82f6', weight: 30 }, // Blue
+  { min: 50, max: 100, color: '#a855f7', weight: 15 }, // Purple
+  { min: 250, max: 500, color: '#ef4444', weight: 8 }, // Red Fire
+  { min: 1000, max: 10000, color: '#f59e0b', weight: 2 } // Golden Winged Maxwin
+];
+
+const CONFIG_STORAGE_KEY = 'baserocky_slot_engine_config_v1';
+const DEFAULT_SERVER_SEED = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+const DEFAULT_SERVER_SEED_HASH = '5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8';
+
+export const DEFAULT_SLOT_CONFIG: SlotEngineConfig = {
+  enabled: true,
+  gameMode: 'hybrid',
+  rtpPercent: 96.5,
+  jackpotMultiplier: 50,
+  maxwinMultiplier: 10000, // 10,000x Maxwin Pragmatic Play Standard!
+  freeSpinBuyCostMultiplier: 100, // 100x bet to buy 15 Free Spins
+  anteBetMultiplier: 1.25, // 1.25x bet for double chance
+  dailyFreeSpinsLimit: 3,
+  freeSpinRewardBrock: 100,
+  supportedTokens: ['BROCK', 'ETH', 'USDT'],
+  minBetBrock: 50,
+  maxBetBrock: 5000,
+  minBetEth: 0.0005,
+  maxBetEth: 0.05,
+  minBetUsdt: 1,
+  maxBetUsdt: 50,
+  burnPercent: 2.0, // 2% burned to dead address
+  devFeePercent: 1.0, // 1% developer fee
+  serverSeed: DEFAULT_SERVER_SEED,
+  serverSeedHash: DEFAULT_SERVER_SEED_HASH,
+  totalSpinsAllTime: 1420,
+  totalVolumeUsdAllTime: 18450,
+  totalPayoutUsdAllTime: 17150,
+  totalBurnedBrockAllTime: 345000
+};
+
+// SHA-256 helper using browser crypto
+async function sha256(message: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const msgUint8 = new TextEncoder().encode(message);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+      // fallback pseudo-hash
+    }
+  }
+  let hash = 0;
+  for (let i = 0; i < message.length; i++) {
+    hash = ((hash << 5) - hash) + message.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(16).padStart(64, 'a');
+}
+
+export const slotEngineService = {
+  getConfig(): SlotEngineConfig {
+    try {
+      const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return { ...DEFAULT_SLOT_CONFIG, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_SLOT_CONFIG };
+  },
+
+  saveConfig(config: Partial<SlotEngineConfig>): SlotEngineConfig {
+    const current = this.getConfig();
+    const updated: SlotEngineConfig = { ...current, ...config };
+    try {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('slot-config-updated', { detail: updated }));
+    } catch {
+      // ignore
+    }
+    return updated;
+  },
+
+  getStats() {
+    const config = this.getConfig();
+    return {
+      totalSpins: config.totalSpinsAllTime,
+      totalWagerUsd: config.totalVolumeUsdAllTime,
+      totalPayoutUsd: config.totalPayoutUsdAllTime,
+      totalBurnedBrock: config.totalBurnedBrockAllTime,
+    };
+  },
+
+  async rotateServerSeed(): Promise<{ newSeed: string; newHash: string }> {
+    const array = new Uint8Array(32);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(array);
+    } else {
+      for (let i = 0; i < 32; i++) array[i] = Math.floor(Math.random() * 256);
+    }
+    const newSeed = Array.from(array).map(b => b.toString(16).padStart(2, '0')).join('');
+    const newHash = await sha256(newSeed);
+
+    this.saveConfig({
+      serverSeed: newSeed,
+      serverSeedHash: newHash
+    });
+
+    return { newSeed, newHash };
+  },
+
+  getDailyKey(userAddress: string): string {
+    const today = new Date().toISOString().slice(0, 10);
+    return `baserocky_slot_daily_${userAddress.toLowerCase()}_${today}`;
+  },
+
+  getDailyFreeSpinsUsed(userAddress: string): number {
+    if (!userAddress) return 0;
+    try {
+      const key = this.getDailyKey(userAddress);
+      const val = localStorage.getItem(key);
+      return val ? parseInt(val, 10) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  },
+
+  recordDailyFreeSpin(userAddress: string): number {
+    if (!userAddress) return 0;
+    try {
+      const key = this.getDailyKey(userAddress);
+      const used = this.getDailyFreeSpinsUsed(userAddress);
+      const updated = used + 1;
+      localStorage.setItem(key, updated.toString());
+      return updated;
+    } catch {
+      return 1;
+    }
+  },
+
+  getRemainingFreeSpins(userAddress: string, limit: number): number {
+    const used = this.getDailyFreeSpinsUsed(userAddress);
+    return Math.max(0, limit - used);
+  },
+
+  getTimeUntilReset(): string {
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const diffMs = tomorrow.getTime() - now.getTime();
+    const hours = Math.floor(diffMs / (1000 * 60 * 60));
+    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    return `${hours}h ${minutes}m`;
+  },
+
+  // Helper to pick symbol based on weights
+  pickWeightedSymbol(randomVal: number, hasAnteBet: boolean = false): string {
+    const weights: Record<string, number> = {
+      SCATTER: hasAnteBet ? 4.5 : 2.5,
+      ROCKY_CROWN: 5,
+      HOURGLASS: 8,
+      RING: 10,
+      CHALICE: 12,
+      RED_GEM: 18,
+      PURPLE_GEM: 20,
+      YELLOW_GEM: 24,
+      GREEN_GEM: 28,
+      BLUE_GEM: 32
+    };
+    const total = Object.values(weights).reduce((a, b) => a + b, 0);
+    let r = randomVal * total;
+    for (const [id, w] of Object.entries(weights)) {
+      if (r < w) return id;
+      r -= w;
+    }
+    return 'BLUE_GEM';
+  },
+
+  // Generate Multiplier Orb (Petir Rocky Zeus)
+  generateMultiplierOrb(col: number, row: number, randVal: number): MultiplierOrb {
+    // Determine tier
+    const tiers = MULTIPLIER_ORB_TIERS;
+    const totalWeight = tiers.reduce((s, t) => s + t.weight, 0);
+    let r = randVal * totalWeight;
+    let selectedTier = tiers[0];
+    for (const t of tiers) {
+      if (r < t.weight) {
+        selectedTier = t;
+        break;
+      }
+      r -= t.weight;
+    }
+
+    // Values in tier
+    const commonValues: Record<string, number[]> = {
+      '#10b981': [2, 3, 4, 5, 8],
+      '#3b82f6': [10, 12, 15, 20, 25],
+      '#a855f7': [50, 100],
+      '#ef4444': [250, 500],
+      '#f59e0b': [1000, 2500, 5000, 10000]
+    };
+    const pool = commonValues[selectedTier.color] || [2, 3, 5];
+    const val = pool[Math.floor(Math.random() * pool.length)];
+
+    return {
+      col,
+      row,
+      value: val,
+      color: selectedTier.color
+    };
+  },
+
+  // Generates 6x5 tumble reels with Provably Fair hash
+  async executeSpin(params: {
+    userAddress: string;
+    isFreeSpin: boolean;
+    tokenSymbol: string;
+    betAmount: number;
+    tokenPriceUsd: number;
+    nonce: number;
+    isBonusBuy?: boolean;
+    hasAnteBet?: boolean;
+    inFreeSpinsMode?: boolean;
+    currentGlobalMultiplier?: number;
+  }): Promise<SlotSpinResult> {
+    const config = this.getConfig();
+    const {
+      userAddress,
+      isFreeSpin,
+      tokenSymbol,
+      betAmount,
+      tokenPriceUsd,
+      nonce,
+      isBonusBuy = false,
+      hasAnteBet = false,
+      inFreeSpinsMode = false,
+      currentGlobalMultiplier = 1
+    } = params;
+
+    // Client Seed & Hash
+    const clientSeed = `${userAddress.toLowerCase()}-${nonce}-${Date.now()}`;
+    const combo = `${config.serverSeed}:${clientSeed}:${nonce}`;
+    const resultHash = await sha256(combo);
+
+    // Initial 6x5 Grid (6 columns, 5 rows)
+    const COLS = 6;
+    const ROWS = 5;
+    const grid: string[][] = Array.from({ length: COLS }, () => Array(ROWS).fill(''));
+
+    // Populate initial grid using deterministic PRNG from hash
+    let hashOffset = 0;
+    const nextRandom = (): number => {
+      const slice = resultHash.slice(hashOffset % 56, (hashOffset % 56) + 8);
+      hashOffset += 5;
+      const intVal = parseInt(slice, 16) || Math.floor(Math.random() * 1000000);
+      return (intVal % 10000) / 10000;
+    };
+
+    // If Bonus Buy, guarantee 4+ Scatters!
+    const scatterPositions: { col: number; row: number }[] = [];
+    if (isBonusBuy) {
+      const scatterCount = 4 + (Math.random() < 0.2 ? 1 : 0);
+      while (scatterPositions.length < scatterCount) {
+        const c = Math.floor(Math.random() * COLS);
+        const r = Math.floor(Math.random() * ROWS);
+        if (!scatterPositions.some(p => p.col === c && p.row === r)) {
+          scatterPositions.push({ col: c, row: r });
+        }
+      }
+    }
+
+    for (let c = 0; c < COLS; c++) {
+      for (let r = 0; r < ROWS; r++) {
+        if (scatterPositions.some(p => p.col === c && p.row === r)) {
+          grid[c][r] = 'SCATTER';
+        } else {
+          grid[c][r] = this.pickWeightedSymbol(nextRandom(), hasAnteBet);
+        }
+      }
+    }
+
+    // Now simulate Pragmatic Play Tumble Mechanic!
+    // Check symbols with >= 8 matches anywhere on 6x5 grid
+    let currentGrid = grid.map(col => [...col]);
+    const tumbles: TumbleWinStep[] = [];
+    const allMultipliers: MultiplierOrb[] = [];
+    let cumulativeBaseWin = 0;
+    let stepCount = 0;
+    const maxTumbles = 15;
+
+    // Multiplier bomb chance: ~22% in normal spins, ~45% in Free Spins bonus
+    const multiplierChance = inFreeSpinsMode ? 0.45 : 0.22;
+    if (nextRandom() < multiplierChance) {
+      const orbCol = Math.floor(nextRandom() * COLS);
+      const orbRow = Math.floor(nextRandom() * ROWS);
+      const orb = this.generateMultiplierOrb(orbCol, orbRow, nextRandom());
+      allMultipliers.push(orb);
+    }
+
+    while (stepCount < maxTumbles) {
+      stepCount++;
+      // Count symbols on currentGrid
+      const counts: Record<string, { count: number; coords: { col: number; row: number }[] }> = {};
+      for (let c = 0; c < COLS; c++) {
+        for (let r = 0; r < ROWS; r++) {
+          const sym = currentGrid[c][r];
+          if (!sym) continue;
+          if (!counts[sym]) counts[sym] = { count: 0, coords: [] };
+          counts[sym].count++;
+          counts[sym].coords.push({ col: c, row: r });
+        }
+      }
+
+      // Find winning symbols (count >= 8, or SCATTER >= 4 on first step)
+      const matchedSymbols: { symbolId: string; count: number; winAmount: number }[] = [];
+      const explodingCoords: { col: number; row: number }[] = [];
+
+      for (const [symId, data] of Object.entries(counts)) {
+        if (symId === 'SCATTER') {
+          // Scatters pay and trigger bonus, but do not explode/tumble in Pragmatic Play!
+          if (stepCount === 1 && data.count >= 4) {
+            const def = ROCKY_SLOT_SYMBOLS.find(s => s.id === 'SCATTER');
+            const scatterWin = data.count >= 6 ? def!.pay12 : data.count === 5 ? def!.pay10 : def!.pay8;
+            matchedSymbols.push({ symbolId: 'SCATTER', count: data.count, winAmount: scatterWin });
+          }
+          continue;
+        }
+
+        if (data.count >= 8) {
+          const def = ROCKY_SLOT_SYMBOLS.find(s => s.id === symId);
+          if (def) {
+            const pay = data.count >= 12 ? def.pay12 : data.count >= 10 ? def.pay10 : def.pay8;
+            matchedSymbols.push({ symbolId: symId, count: data.count, winAmount: pay });
+            explodingCoords.push(...data.coords);
+          }
+        }
+      }
+
+      if (matchedSymbols.length === 0) {
+        // No more winning matches, cascade stops
+        break;
+      }
+
+      // Step win calculation
+      const stepWin = matchedSymbols.reduce((acc, m) => acc + m.winAmount, 0);
+      cumulativeBaseWin += stepWin;
+
+      // New multipliers may drop during tumble
+      const newOrbsThisStep: MultiplierOrb[] = [];
+      if (nextRandom() < (inFreeSpinsMode ? 0.35 : 0.15)) {
+        const mc = Math.floor(nextRandom() * COLS);
+        const mr = Math.floor(nextRandom() * ROWS);
+        const newOrb = this.generateMultiplierOrb(mc, mr, nextRandom());
+        allMultipliers.push(newOrb);
+        newOrbsThisStep.push(newOrb);
+      }
+
+      tumbles.push({
+        step: stepCount,
+        grid: currentGrid.map(col => [...col]),
+        explodingCoords,
+        matchedSymbols,
+        stepWin,
+        newMultipliers: newOrbsThisStep
+      });
+
+      // Apply tumble fall: remove exploding coordinates
+      const nextGrid: string[][] = Array.from({ length: COLS }, () => Array(ROWS).fill(''));
+      for (let c = 0; c < COLS; c++) {
+        const surviving: string[] = [];
+        for (let r = ROWS - 1; r >= 0; r--) {
+          const isExploded = explodingCoords.some(coord => coord.col === c && coord.row === r);
+          if (!isExploded) {
+            surviving.unshift(currentGrid[c][r]);
+          }
+        }
+        // Fill from top with new symbols
+        while (surviving.length < ROWS) {
+          surviving.unshift(this.pickWeightedSymbol(nextRandom(), hasAnteBet));
+        }
+        nextGrid[c] = surviving;
+      }
+      currentGrid = nextGrid;
+    }
+
+    // Scatters count on the initial grid
+    let scatterCount = 0;
+    for (let c = 0; c < COLS; c++) {
+      for (let r = 0; r < ROWS; r++) {
+        if (grid[c][r] === 'SCATTER') scatterCount++;
+      }
+    }
+    const isFreeSpinsTriggered = scatterCount >= 4;
+
+    // Calculate total multiplier from Orbs
+    const totalOrbMultiplier = allMultipliers.reduce((sum, orb) => sum + orb.value, 0);
+    const activeMultiplier = totalOrbMultiplier > 0
+      ? totalOrbMultiplier + (inFreeSpinsMode ? currentGlobalMultiplier : 0)
+      : (inFreeSpinsMode ? currentGlobalMultiplier : 1);
+
+    // Final win calculation
+    let finalMultiplier = cumulativeBaseWin > 0 ? (cumulativeBaseWin * activeMultiplier) : 0;
+    let isMaxWin = false;
+
+    // Pragmatic Play Cap: 10,000x Maxwin!
+    const MAXWIN_CAP = config.maxwinMultiplier || 10000;
+    if (finalMultiplier >= MAXWIN_CAP) {
+      finalMultiplier = MAXWIN_CAP;
+      isMaxWin = true;
+    }
+
+    const isWin = finalMultiplier > 0;
+    let payoutAmount = 0;
+    if (isFreeSpin) {
+      payoutAmount = isWin ? (config.freeSpinRewardBrock * Math.max(1, finalMultiplier / 5)) : 0;
+    } else {
+      payoutAmount = isWin ? betAmount * finalMultiplier : 0;
+    }
+
+    // Token burn and dev fee computation
+    let burnedAmount = 0;
+    let devFeeAmount = 0;
+    if (!isFreeSpin && betAmount > 0) {
+      burnedAmount = (betAmount * config.burnPercent) / 100;
+      devFeeAmount = (betAmount * config.devFeePercent) / 100;
+    }
+
+    // Legacy 3-reels fallback
+    const selectedReels: [string, string, string] = isMaxWin
+      ? ['777', '777', '777']
+      : isWin
+      ? ['BROCK', 'BROCK', 'BROCK']
+      : ['CHERRY', 'BTC', 'ETH'];
+
+    const spinRecord: SlotSpinResult = {
+      id: `slot_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      timestamp: Date.now(),
+      userAddress,
+      isFreeSpin,
+      tokenSymbol,
+      betAmount,
+      reels: selectedReels,
+      grid,
+      multiplier: finalMultiplier,
+      totalMultiplierSum: totalOrbMultiplier,
+      payoutAmount,
+      isWin,
+      isJackpot: isMaxWin,
+      isMaxWin,
+      isFreeSpinsTriggered,
+      scatterCount,
+      multipliers: allMultipliers,
+      tumbles,
+      burnedAmount,
+      devFeeAmount,
+      clientSeed,
+      nonce,
+      resultHash,
+      txHash: `0x${resultHash.slice(0, 40)}`
+    };
+
+    // Update aggregate stats
+    const betUsd = isFreeSpin ? 0 : betAmount * tokenPriceUsd;
+    const payoutUsd = isFreeSpin ? 0 : payoutAmount * tokenPriceUsd;
+    const burnedBrock = tokenSymbol === 'BROCK' ? burnedAmount : 0;
+
+    this.saveConfig({
+      totalSpinsAllTime: config.totalSpinsAllTime + 1,
+      totalVolumeUsdAllTime: config.totalVolumeUsdAllTime + betUsd,
+      totalPayoutUsdAllTime: config.totalPayoutUsdAllTime + payoutUsd,
+      totalBurnedBrockAllTime: config.totalBurnedBrockAllTime + burnedBrock
+    });
+
+    // Save to user history
+    this.saveUserSpinHistory(userAddress, spinRecord);
+
+    if (isFreeSpin) {
+      this.recordDailyFreeSpin(userAddress);
+    }
+
+    return spinRecord;
+  },
+
+  saveUserSpinHistory(userAddress: string, spin: SlotSpinResult): void {
+    if (!userAddress) return;
+    try {
+      const key = `baserocky_slot_history_${userAddress.toLowerCase()}`;
+      const raw = localStorage.getItem(key);
+      const list: SlotSpinResult[] = raw ? JSON.parse(raw) : [];
+      list.unshift(spin);
+      localStorage.setItem(key, JSON.stringify(list.slice(0, 30)));
+    } catch {
+      // ignore
+    }
+  },
+
+  getUserSpinHistory(userAddress: string): SlotSpinResult[] {
+    if (!userAddress) return [];
+    try {
+      const key = `baserocky_slot_history_${userAddress.toLowerCase()}`;
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+};
+

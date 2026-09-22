@@ -12,7 +12,8 @@ import {
   BotDevFeeConfig,
   FuturesMarketPair,
   BuyOrderRecord,
-  WithdrawalOrderRecord
+  WithdrawalOrderRecord,
+  SlotEngineConfig
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 
@@ -42,6 +43,7 @@ export interface GlobalDeveloperControlPayload {
   withdrawalOrders?: WithdrawalOrderRecord[];
   accountBalances?: Record<string, any>;
   tokenCreationFees?: Record<string, any>;
+  slotEngineConfig?: SlotEngineConfig;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }

@@ -654,6 +654,8 @@ export interface SystemFeatureFlags {
   p2pWhitelistOnly?: boolean;
   p2pWhitelistedWallets?: string[];
   p2pVerifiedMerchants?: P2PVerifiedMerchant[];
+  slotEngineEnabled?: boolean;
+  slotEngineConfig?: SlotEngineConfig;
   [key: string]: any;
 }
 
@@ -672,6 +674,7 @@ export interface WalletSettings {
   qrisConfig?: QRISMerchantConfig;
   notifications?: NotificationSettings;
   systemFeatures?: SystemFeatureFlags;
+  slotEngineConfig?: SlotEngineConfig;
 }
 
 export interface PresaleCampaign {
@@ -987,5 +990,78 @@ export interface P2POrder {
   paymentProofImageUrl?: string;
   messages: P2PChatMessage[];
 }
+
+export type SlotGameMode = 'hybrid' | 'free_only' | 'wager_only';
+
+export interface SlotEngineConfig {
+  enabled: boolean;
+  gameMode: SlotGameMode;
+  rtpPercent: number; // e.g. 96.5%
+  jackpotMultiplier: number; // e.g. 50 (legacy)
+  maxwinMultiplier: number; // 10,000x MAXWIN Pragmatic Play standard!
+  freeSpinBuyCostMultiplier: number; // 100x bet to buy 15 Free Spins
+  anteBetMultiplier: number; // 1.25x bet for double chance of free spins
+  dailyFreeSpinsLimit: number; // e.g. 3 spins per day per wallet
+  freeSpinRewardBrock: number; // e.g. 100 BROCK
+  supportedTokens: string[]; // ['BROCK', 'ETH', 'USDT']
+  minBetBrock: number; // e.g. 50
+  maxBetBrock: number; // e.g. 5000
+  minBetEth: number; // e.g. 0.0005
+  maxBetEth: number; // e.g. 0.05
+  minBetUsdt: number; // e.g. 1
+  maxBetUsdt: number; // e.g. 50
+  burnPercent: number; // e.g. 2% of wagers burned
+  devFeePercent: number; // e.g. 1% to developer treasury
+  serverSeed: string; // Provably fair secret seed
+  serverSeedHash: string; // SHA-256 hash
+  totalSpinsAllTime: number;
+  totalVolumeUsdAllTime: number;
+  totalPayoutUsdAllTime: number;
+  totalBurnedBrockAllTime: number;
+}
+
+export interface MultiplierOrb {
+  col: number;
+  row: number;
+  value: number; // e.g. 2, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 10000
+  color: string;
+}
+
+export interface TumbleWinStep {
+  step: number;
+  grid: string[][]; // 6 columns x 5 rows
+  explodingCoords: { col: number; row: number }[];
+  matchedSymbols: { symbolId: string; count: number; winAmount: number }[];
+  stepWin: number;
+  newMultipliers: MultiplierOrb[];
+}
+
+export interface SlotSpinResult {
+  id: string;
+  timestamp: number;
+  userAddress: string;
+  isFreeSpin: boolean;
+  tokenSymbol: string;
+  betAmount: number;
+  reels: [string, string, string];
+  grid?: string[][]; // 6x5 grid (6 cols, 5 rows)
+  multiplier: number;
+  totalMultiplierSum?: number;
+  payoutAmount: number;
+  isWin: boolean;
+  isJackpot: boolean;
+  isMaxWin?: boolean;
+  isFreeSpinsTriggered?: boolean;
+  scatterCount?: number;
+  multipliers?: MultiplierOrb[];
+  tumbles?: TumbleWinStep[];
+  burnedAmount: number;
+  devFeeAmount: number;
+  clientSeed: string;
+  nonce: number;
+  resultHash: string;
+  txHash?: string;
+}
+
 
 

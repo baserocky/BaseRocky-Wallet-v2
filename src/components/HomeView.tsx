@@ -14,7 +14,10 @@ import {
   Flame,
   Sparkles,
   Star,
-  ArrowUpDown
+  ArrowUpDown,
+  Copy,
+  Check,
+  Share2
 } from 'lucide-react';
 
 interface HomeViewProps {
@@ -44,10 +47,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenP2P,
   onOpenSlot
 }) => {
-  const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign, settings, language } = useWallet();
+  const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign, settings, language, referralProfile, showToast } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
   const [showPromo, setShowPromo] = useState(true);
   const [showRockyPromo, setShowRockyPromo] = useState(true);
+  const [copiedRef, setCopiedRef] = useState(false);
 
   const displayBalance = formatCurrency(totalPortfolioUsd || 0);
   const currentPresale = activeCampaign;
@@ -316,6 +320,47 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   />
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Referral Reward & Treasury Fund Routing Transparency */}
+          <div className="relative z-10 pt-3 mt-3 border-t border-[#1a2d3d]/70 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg">
+                <Gift className="w-3.5 h-3.5 text-amber-400" />
+                <span>Bonus Referral: 5% (ETH/BNB/Token)</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const myCode = referralProfile?.referralCode || 'BROCK8888';
+                  const shareUrl = `${window.location.origin}?ref=${myCode}&presale=${currentPresale.tokenSymbol.toLowerCase()}`;
+                  NativeBridge.copyToClipboard(shareUrl);
+                  NativeBridge.hapticFeedback('success');
+                  setCopiedRef(true);
+                  showToast({
+                    type: 'success',
+                    title: isId ? 'Link Referral Disalin!' : 'Referral Link Copied!',
+                    message: isId ? `Bagikan link untuk dapatkan 5% bonus saat teman membeli ${currentPresale.tokenSymbol}.` : `Share this link to earn 5% bonus on friend presale purchases.`
+                  });
+                  setTimeout(() => setCopiedRef(false), 2500);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#00f0ff]/20 hover:bg-[#00f0ff]/30 border border-[#00f0ff]/40 text-[#00f0ff] text-[11px] font-bold active:scale-95 transition-all shadow-sm"
+              >
+                {copiedRef ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedRef ? (isId ? 'Tersalin!' : 'Copied!') : (isId ? 'Salin Link Referral' : 'Copy Ref Link')}</span>
+              </button>
+            </div>
+
+            {/* Fund Destination / Treasury Transparency */}
+            <div className="bg-[#08121d]/85 rounded-xl px-2.5 py-1.5 border border-[#182738] flex items-center justify-between text-[10px] text-slate-300 font-mono">
+              <span className="text-slate-400 flex items-center gap-1">
+                <span>🏛️ {isId ? 'Aliran Dana:' : 'Fund Routing:'}</span>
+                <b className="text-emerald-400">95% Contract/Treasury</b>
+              </span>
+              <span className="text-amber-400 font-bold">5% Komisi Referrer</span>
             </div>
           </div>
         </div>

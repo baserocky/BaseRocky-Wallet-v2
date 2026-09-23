@@ -42,7 +42,7 @@ import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
 import { ChartTimeframe } from '../services/chartData';
 import { PriceChart } from './PriceChart';
 import { CryptoIcon } from './CryptoIcon';
-import { getAllFuturesPairs } from '../services/tradingBotService';
+import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
 import { AddFuturesPairModal } from './AddFuturesPairModal';
 import { TradingBotModal } from './TradingBotModal';
 import { FuturesMarketPair, Language } from '../types';
@@ -232,8 +232,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [isBotModalOpen, setIsBotModalOpen] = useState<boolean>(false);
   const [botModalTab, setBotModalTab] = useState<'signals' | 'onchain_sniper' | 'memecoin'>('signals');
 
-  // Listen to custom pairs additions/removals
+  // Listen to custom pairs additions/removals and sync with server
   useEffect(() => {
+    syncFuturesPairsWithServer().then(() => {
+      setFuturesPairsList(getAllFuturesPairs());
+    });
     const handleUpdate = () => {
       setFuturesPairsList(getAllFuturesPairs());
     };

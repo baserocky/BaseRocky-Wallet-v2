@@ -434,6 +434,11 @@ export const subscribeToDeveloperControl = (
               localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(data.customTokens));
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
             }
+            if (Array.isArray(data.customFuturesPairs)) {
+              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(data.customFuturesPairs));
+              localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(data.customFuturesPairs));
+              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+            }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
               let currentParsed: any = {};
@@ -451,6 +456,7 @@ export const subscribeToDeveloperControl = (
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
               customDApps: data.customDApps,
               customTokens: data.customTokens,
+              customFuturesPairs: data.customFuturesPairs,
               accountBalances: data.accountBalances,
               masterDeveloperPin: data.masterDeveloperPin,
               hideDeveloperMode: data.hideDeveloperMode,
@@ -703,7 +709,7 @@ export const broadcastDeveloperControlGlobally = async (
       );
 
       // Express Server REST endpoints
-      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns) {
+      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens) {
         postRequests.push(
           fetch('/api/admin/config', {
             method: 'POST',
@@ -714,10 +720,34 @@ export const broadcastDeveloperControlGlobally = async (
               protocolFee: payload.protocolFee,
               futuresConfig: payload.futuresConfig,
               masterDeveloperPin: payload.masterDeveloperPin,
-              presaleCampaigns: payload.presaleCampaigns
+              presaleCampaigns: payload.presaleCampaigns,
+              customFuturesPairs: payload.customFuturesPairs,
+              customTokens: payload.customTokens
             })
           }).catch(() => {})
         );
+      }
+
+      if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
+        postRequests.push(
+          fetch('/api/admin/futures-pairs/bulk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pairs: payload.customFuturesPairs })
+          }).catch(() => {})
+        );
+      }
+
+      if (payload.systemFeatures?.p2pVerifiedMerchants && Array.isArray(payload.systemFeatures.p2pVerifiedMerchants)) {
+        for (const m of payload.systemFeatures.p2pVerifiedMerchants) {
+          postRequests.push(
+            fetch('/api/p2p/merchants', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(m)
+            }).catch(() => {})
+          );
+        }
       }
 
       if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {

@@ -145,6 +145,25 @@ class P2PService {
         this.orders = Array.from(orderMap.values());
         this.saveOrdersToStorage();
 
+        // 5. Process verified merchants across all devices (Hp A <-> Hp B)
+        if (Array.isArray(data.merchants) && data.merchants.length > 0) {
+          try {
+            const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
+            let features: any = {};
+            if (rawFeatures) features = JSON.parse(rawFeatures);
+            const currentMerchants: any[] = features.p2pVerifiedMerchants || [];
+            const merchantMap = new Map<string, any>();
+            currentMerchants.forEach(m => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
+            data.merchants.forEach((m: any) => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
+            features.p2pVerifiedMerchants = Array.from(merchantMap.values());
+            localStorage.setItem('baserocky_system_features_v1', JSON.stringify(features));
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
+              window.dispatchEvent(new CustomEvent('p2p-merchants-updated', { detail: features.p2pVerifiedMerchants }));
+            }
+          } catch {}
+        }
+
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
           window.dispatchEvent(new CustomEvent('p2p-orders-updated'));
@@ -226,6 +245,23 @@ class P2PService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(offer)
     }).catch(() => {});
+
+    // If marked as merchant or has verification badge, also ensure merchant profile is registered globally
+    if (offer.isMerchant && offer.creatorAddress) {
+      fetch('/api/p2p/merchants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          walletAddress: offer.creatorAddress,
+          name: offer.creatorName || 'Merchant Mandiri',
+          badge: offer.verificationBadge || 'blue',
+          depositBondUsd: 1000,
+          completionRate: offer.creatorCompletionRate || 100.0,
+          ordersCompleted: offer.creatorOrdersCompleted || 1,
+          isActive: true
+        })
+      }).catch(() => {});
+    }
 
     return offer;
   }

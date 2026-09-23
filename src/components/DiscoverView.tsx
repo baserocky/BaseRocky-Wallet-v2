@@ -4,7 +4,7 @@ import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
 import { FUTURES_PAIRS_CATALOG } from '../services/liveMarket';
 import { formatAddress } from '../services/crypto';
-import { getAllFuturesPairs } from '../services/tradingBotService';
+import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
 import {
   Search,
   Scan,
@@ -58,6 +58,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [futuresMarketsList, setFuturesMarketsList] = useState(() => getAllFuturesPairs());
 
   useEffect(() => {
+    syncFuturesPairsWithServer().then(() => {
+      setFuturesMarketsList(getAllFuturesPairs());
+    });
     const handleUpdate = () => {
       setFuturesMarketsList(getAllFuturesPairs());
     };

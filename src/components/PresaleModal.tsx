@@ -26,7 +26,9 @@ import {
   Play,
   Pause,
   ArrowUpRight,
-  Radio
+  Radio,
+  Gift,
+  Users
 } from 'lucide-react';
 
 export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
@@ -57,6 +59,8 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     refreshActiveCampaignOnChainData,
     applyMonitoredContractToPresale,
     checkUserOnChainBalance,
+    referralProfile,
+    showToast,
     settings,
     updateSettings
   } = useWallet();
@@ -131,6 +135,15 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
   const [pinError, setPinError] = useState<string>('');
   const [addedToWallet, setAddedToWallet] = useState<boolean>(false);
   const [isSyncingOnChain, setIsSyncingOnChain] = useState<boolean>(false);
+  const [referralInput, setReferralInput] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const refParam = params.get('ref');
+      if (refParam) return refParam.trim().toUpperCase();
+    }
+    return referralProfile?.boundReferrerCode || '';
+  });
+  const [copiedPresaleRef, setCopiedPresaleRef] = useState<boolean>(false);
 
   // Developer Presale Fee Onboarding State (On-chain payment & wallet deduction)
   const [selectedContractForDevFee, setSelectedContractForDevFee] = useState<MonitoredContract | null>(null);
@@ -189,8 +202,12 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     : (1 / campaign.presalePriceUsd);
 
   const estimatedTokens = parsedPayAmount * ratePerUnit;
+  const hasValidReferral = Boolean(referralInput.trim()) && referralInput.trim().toUpperCase() !== (referralProfile?.referralCode || '').toUpperCase();
+  const bonusBuyerTokens = hasValidReferral ? (estimatedTokens * 0.02) : 0;
+  const totalReceivedTokens = estimatedTokens + bonusBuyerTokens;
   const listingPriceUsd = campaign.listingPriceUsd || (campaign.presalePriceUsd * 2.8);
-  const potentialListingValueUsd = estimatedTokens * listingPriceUsd;
+  const potentialListingValueUsd = totalReceivedTokens * listingPriceUsd;
+  const targetTreasury = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
   // Find user's balance of selected payCurrency
   const matchedToken = tokens.find(t => (t.symbol || '').toUpperCase() === (payCurrency || '').toUpperCase());
@@ -286,9 +303,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     NativeBridge.hapticFeedback('medium');
 
     try {
-      const txRecord = await executePresaleBuy(campaign, payAmount, payCurrency, pinInput);
+      const txRecord = await executePresaleBuy(campaign, payAmount, payCurrency, pinInput, referralInput.trim());
       setTxHash(txRecord.hash);
-      setPurchasedAmount(estimatedTokens.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+      setPurchasedAmount(totalReceivedTokens.toLocaleString('en-US', { maximumFractionDigits: 2 }));
       setIsBuying(false);
       setShowSuccess(true);
     } catch (err: any) {
@@ -721,23 +738,64 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   </div>
                 </div>
 
+                {/* Referral Code Input & Extra Bonus */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="flex items-center gap-1 font-semibold text-slate-300">
+                      <Gift className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{isId ? 'Kode Referral Pembelian (Opsional)' : 'Referral Code (Optional)'}</span>
+                    </span>
+                    {hasValidReferral && (
+                      <span className="text-emerald-400 font-bold text-[10px] bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/25">
+                        ✨ +2% Bonus Token Aktif
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-2.5 flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={referralInput}
+                      onChange={e => setReferralInput(e.target.value.toUpperCase())}
+                      placeholder={isId ? 'Masukkan kode referral (cth: BROCK8888)' : 'Enter referral code (e.g. BROCK8888)'}
+                      className="bg-transparent text-xs font-bold font-mono text-white focus:outline-none w-full uppercase placeholder:normal-case placeholder:text-slate-600"
+                    />
+                    {referralProfile?.boundReferrerCode && referralInput !== referralProfile.boundReferrerCode && (
+                      <button
+                        type="button"
+                        onClick={() => setReferralInput(referralProfile.boundReferrerCode || '')}
+                        className="text-[10px] font-bold text-[#00f0ff] hover:underline shrink-0 bg-[#00f0ff]/10 px-2 py-1 rounded"
+                      >
+                        {isId ? 'Pakai Terikat' : 'Use Bound'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Output Calculation Preview */}
-                <div className="bg-[#0c1b26] border border-[#00f0ff]/20 rounded-2xl p-3 space-y-1.5">
+                <div className="bg-[#0c1b26] border border-[#00f0ff]/20 rounded-2xl p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs text-slate-300">
-                    <span>{isId ? 'Anda Mendapatkan:' : 'You Receive:'}</span>
+                    <span>{isId ? 'Total Token Diterima:' : 'Total Tokens Received:'}</span>
                     <span className="text-[11px] text-emerald-400 font-medium">On-Chain Smart Distribution</span>
                   </div>
 
                   <div className="flex items-center justify-between">
-                    <div className="text-lg font-extrabold text-[#00f0ff] font-mono">
-                      {estimatedTokens > 0 ? estimatedTokens.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '0'} ${campaign.tokenSymbol}
+                    <div>
+                      <div className="text-lg font-extrabold text-[#00f0ff] font-mono">
+                        {totalReceivedTokens > 0 ? totalReceivedTokens.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '0'} ${campaign.tokenSymbol}
+                      </div>
+                      {hasValidReferral && (
+                        <div className="text-[10px] text-emerald-400 font-mono mt-0.5">
+                          Termasuk +{bonusBuyerTokens.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${campaign.tokenSymbol} (+2% Bonus Referral Pembeli)
+                        </div>
+                      )}
                     </div>
-                    <div className="w-7 h-7 rounded-full overflow-hidden border border-[#00f0ff]/40 shrink-0 bg-[#09262c] flex items-center justify-center">
-                      <CryptoIcon symbol={campaign.tokenSymbol} logoUrl={campaign.logoUrl} size={22} />
+                    <div className="w-8 h-8 rounded-full overflow-hidden border border-[#00f0ff]/40 shrink-0 bg-[#09262c] flex items-center justify-center">
+                      <CryptoIcon symbol={campaign.tokenSymbol} logoUrl={campaign.logoUrl} size={24} />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono pt-1 border-t border-[#1a2d3d]">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono pt-1.5 border-t border-[#1a2d3d]">
                     <span>{isId ? 'Nilai Estimasi Listing:' : 'Est. Listing Value:'}</span>
                     <span className="text-emerald-400 font-bold">
                       ≈ {formatCurrency(potentialListingValueUsd)}
@@ -751,6 +809,49 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     <span className="text-amber-300 font-bold">
                       {(parsedPayAmount * ((settings.protocolFee?.feePercent || 0.35) / 100)).toFixed(5)} {payCurrency} {isId ? '(Dipotong On-Chain)' : '(Deducted On-Chain)'}
                     </span>
+                  </div>
+                </div>
+
+                {/* Transparent Fund Destination & Treasury Routing Breakdown */}
+                <div className="bg-[#09131d] border border-[#1b2b3d] rounded-2xl p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between font-bold text-slate-300">
+                    <span className="flex items-center gap-1.5 text-[#00f0ff]">
+                      <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
+                      <span>{isId ? 'Kemana Larinya Dana Pembelian?' : 'Where Does Your Payment Go?'}</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                      Verified Smart Contract & Treasury
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 text-[11px] font-mono">
+                    <div className="flex items-center justify-between bg-[#0e1a26] p-2 rounded-xl border border-[#162738]">
+                      <div className="flex items-center gap-1.5 text-slate-300">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                        <span>{isId ? 'Smart Contract Presale / Dompet Fee Treasury:' : 'Presale Contract / Treasury Wallet:'}</span>
+                      </div>
+                      <span className="text-emerald-400 font-bold">
+                        {hasValidReferral ? '95%' : '100%'} ({(parsedPayAmount * (hasValidReferral ? 0.95 : 1.0)).toFixed(4)} {payCurrency})
+                      </span>
+                    </div>
+
+                    {hasValidReferral && (
+                      <div className="flex items-center justify-between bg-[#0e1a26] p-2 rounded-xl border border-[#162738]">
+                        <div className="flex items-center gap-1.5 text-slate-300">
+                          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                          <span>{isId ? 'Reward Dompet Referrer:' : 'Referrer Reward Wallet:'}</span>
+                        </div>
+                        <span className="text-amber-400 font-bold">
+                          5% ({(parsedPayAmount * 0.05).toFixed(4)} {payCurrency})
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="text-[10px] text-slate-500 pt-1 leading-relaxed">
+                      {isId
+                        ? `*Dana pembayaran disalurkan langsung ke Smart Contract Presale & Dompet Kas Treasury (${targetTreasury.slice(0, 8)}...${targetTreasury.slice(-6)}) yang digunakan secara transparan untuk penguncian likuiditas DEX & pengembangan protokol.`
+                        : `*Payments flow directly to the Presale Smart Contract & Developer Treasury Wallet (${targetTreasury.slice(0, 8)}...${targetTreasury.slice(-6)}) used transparently for automated DEX liquidity lock & protocol development.`}
+                    </div>
                   </div>
                 </div>
 
@@ -790,6 +891,52 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     )}
                   </button>
                 )}
+              </div>
+
+              {/* Share Referral Link & Earn 5% Commission Card */}
+              <div className="bg-gradient-to-r from-[#0d1f2d] via-[#102538] to-[#141d2f] border border-[#00f0ff]/30 rounded-2xl p-3.5 space-y-2.5 shadow-md">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <span>{isId ? 'Dapatkan 5% Komisi Setiap Teman Membeli Presale' : 'Earn 5% Commission on Friend Presale Purchases'}</span>
+                        <span className="text-[10px] bg-amber-500/20 text-amber-300 font-bold px-1.5 py-0.2 rounded font-mono">5%</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {isId ? 'Bonus masuk instan ke dompet Anda (ETH, BNB, atau Token presale).' : 'Rewards credited to your wallet in ETH, BNB, or Presale tokens.'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 bg-[#08121c] border border-[#1b2b3d] rounded-xl p-2">
+                  <div className="flex-1 min-w-0 font-mono text-xs text-[#00f0ff] font-bold truncate px-1">
+                    {referralProfile?.referralCode || 'BROCK8888'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const myCode = referralProfile?.referralCode || 'BROCK8888';
+                      const shareUrl = `${window.location.origin}?ref=${myCode}&presale=${campaign.tokenSymbol.toLowerCase()}`;
+                      NativeBridge.copyToClipboard(shareUrl);
+                      NativeBridge.hapticFeedback('success');
+                      setCopiedPresaleRef(true);
+                      showToast({
+                        type: 'success',
+                        title: isId ? 'Link Referral Presale Disalin!' : 'Presale Referral Link Copied!',
+                        message: isId ? `Bagikan link ke teman untuk mendapatkan komisi 5% instan.` : `Share this link with friends to earn instant 5% commission.`
+                      });
+                      setTimeout(() => setCopiedPresaleRef(false), 2500);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00f0ff] hover:bg-[#00d8e6] text-black text-xs font-bold shrink-0 active:scale-95 transition-all shadow-md shadow-[#00f0ff]/20"
+                  >
+                    {copiedPresaleRef ? <Check className="w-3.5 h-3.5 text-emerald-900" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedPresaleRef ? (isId ? 'Tersalin' : 'Copied') : (isId ? 'Salin Link' : 'Copy Link')}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Verified Token Metrics Card */}

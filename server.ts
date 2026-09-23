@@ -287,6 +287,10 @@ let serverConfig = {
     futuresEnabled: true,
     presaleEnabled: true,
     maintenanceMode: false,
+    p2pEnabled: true,
+    p2pWhitelistOnly: false,
+    p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
+    p2pVerifiedMerchants: [] as any[],
     maintenanceNotice: 'Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.',
     announcementNotice: '',
     depositBankName: 'QRIS / BCA / Mandiri',
@@ -554,6 +558,32 @@ const DEFAULT_DAPPS: ServerDApp[] = [
 let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverAccountBalances: Record<string, any> = {};
+let serverPresaleReferrals: any[] = [];
+
+const INITIAL_VERIFIED_MERCHANTS = [
+  {
+    walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    name: 'StakeStore Official',
+    badge: 'gold',
+    depositBondUsd: 5000,
+    completionRate: 100.0,
+    ordersCompleted: 1250,
+    isActive: true,
+    joinedAt: 1704067200000
+  },
+  {
+    walletAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    name: 'ALINA CELL Merchant',
+    badge: 'gold',
+    depositBondUsd: 10000,
+    completionRate: 99.8,
+    ordersCompleted: 3420,
+    isActive: true,
+    joinedAt: 1704067200000
+  }
+];
+
+let serverVerifiedMerchants: any[] = [...INITIAL_VERIFIED_MERCHANTS];
 
 const INITIAL_SEED_OFFERS = [
   {
@@ -685,7 +715,19 @@ function loadDatabase() {
         if (Array.isArray(parsed.p2pOrders)) {
           serverP2POrders = parsed.p2pOrders;
         }
-        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverP2POffers.length} P2P offers from disk.`);
+        if (Array.isArray(parsed.presaleReferrals)) {
+          serverPresaleReferrals = parsed.presaleReferrals;
+        }
+        if (Array.isArray(parsed.verifiedMerchants) && parsed.verifiedMerchants.length > 0) {
+          serverVerifiedMerchants = parsed.verifiedMerchants;
+        } else if (parsed.config?.systemFeatures?.p2pVerifiedMerchants && Array.isArray(parsed.config.systemFeatures.p2pVerifiedMerchants)) {
+          serverVerifiedMerchants = parsed.config.systemFeatures.p2pVerifiedMerchants;
+        }
+        if (serverVerifiedMerchants.length === 0) {
+          serverVerifiedMerchants = [...INITIAL_VERIFIED_MERCHANTS];
+        }
+        serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
+        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverP2POffers.length} P2P offers, ${serverVerifiedMerchants.length} verified merchants, ${serverPresaleReferrals.length} presale referrals from disk.`);
         return;
       }
     }
@@ -693,11 +735,13 @@ function loadDatabase() {
     console.error('[Database] Failed to read database from disk, using defaults:', err);
   }
   // If not existing, create initial file
+  serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
   saveDatabase();
 }
 
 function saveDatabase() {
   try {
+    serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     const data = {
       campaigns: serverCampaigns,
       activeCampaignId: serverActiveCampaignId,
@@ -719,6 +763,8 @@ function saveDatabase() {
       accountBalances: serverAccountBalances,
       p2pOffers: serverP2POffers,
       p2pOrders: serverP2POrders,
+      verifiedMerchants: serverVerifiedMerchants,
+      presaleReferrals: serverPresaleReferrals,
       savedAt: Date.now()
     };
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
@@ -1459,6 +1505,7 @@ async function startServer() {
   // 5. Server Configuration & QRIS API (Supports /api/config, /api/config.php, /api/config.json)
   const handleGetConfig = (_req: express.Request, res: express.Response) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     res.json({
       success: true,
       systemFeatures: serverConfig.systemFeatures,
@@ -1473,6 +1520,8 @@ async function startServer() {
       depositOrders: serverDepositOrders,
       withdrawalOrders: serverWithdrawalOrders,
       accountBalances: serverAccountBalances,
+      verifiedMerchants: serverVerifiedMerchants,
+      p2pVerifiedMerchants: serverVerifiedMerchants,
       updatedAt: serverConfig.updatedAt || Date.now()
     });
   };
@@ -1520,10 +1569,19 @@ async function startServer() {
       customTokens,
       customFuturesPairs,
       depositOrders,
-      withdrawalOrders
+      withdrawalOrders,
+      verifiedMerchants,
+      p2pVerifiedMerchants
     } = req.body;
 
-    if (systemFeatures) serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
+    if (systemFeatures) {
+      serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
+    }
+    const incomingMerchants = verifiedMerchants || p2pVerifiedMerchants || systemFeatures?.p2pVerifiedMerchants;
+    if (Array.isArray(incomingMerchants) && incomingMerchants.length > 0) {
+      serverVerifiedMerchants = incomingMerchants;
+      serverConfig.systemFeatures.p2pVerifiedMerchants = incomingMerchants;
+    }
     if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
     if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
     if (typeof hideDeveloperMode === 'boolean') serverConfig.hideDeveloperMode = hideDeveloperMode;
@@ -1563,6 +1621,8 @@ async function startServer() {
       success: true,
       config: serverConfig,
       campaigns: serverCampaigns,
+      verifiedMerchants: serverVerifiedMerchants,
+      customFuturesPairs: serverCustomFuturesPairs,
       accountBalances: serverAccountBalances,
       updatedAt: serverConfig.updatedAt
     });
@@ -1574,13 +1634,23 @@ async function startServer() {
   app.post('/api/config.json', handlePostConfig);
 
   app.post('/api/admin/features', (req, res) => {
-    const { systemFeatures } = req.body;
+    const { systemFeatures, verifiedMerchants, p2pVerifiedMerchants } = req.body;
     if (systemFeatures) {
       serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
-      serverConfig.updatedAt = Date.now();
-      saveDatabase();
     }
-    res.json({ success: true, systemFeatures: serverConfig.systemFeatures, updatedAt: serverConfig.updatedAt });
+    const incoming = verifiedMerchants || p2pVerifiedMerchants || systemFeatures?.p2pVerifiedMerchants;
+    if (Array.isArray(incoming) && incoming.length > 0) {
+      serverVerifiedMerchants = incoming;
+      serverConfig.systemFeatures.p2pVerifiedMerchants = incoming;
+    }
+    serverConfig.updatedAt = Date.now();
+    saveDatabase();
+    res.json({
+      success: true,
+      systemFeatures: serverConfig.systemFeatures,
+      verifiedMerchants: serverVerifiedMerchants,
+      updatedAt: serverConfig.updatedAt
+    });
   });
 
   // 6. Token Factory & Deployer API
@@ -1826,6 +1896,50 @@ async function startServer() {
       saveDatabase();
     }
     res.json({ success: true, balances: serverAccountBalances });
+  });
+
+  // Presale Referral Rewards System (Cross-device, Global)
+  app.get('/api/presale/referrals', (_req, res) => {
+    res.json({ success: true, referrals: serverPresaleReferrals });
+  });
+
+  app.post('/api/presale/referral-reward', (req, res) => {
+    const { referral } = req.body;
+    if (referral && (referral.referrerCode || referral.referrerAddress)) {
+      const newRef = {
+        id: referral.id || `pref_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        referrerCode: String(referral.referrerCode || '').toUpperCase().trim(),
+        referrerAddress: String(referral.referrerAddress || '').toLowerCase().trim(),
+        buyerAddress: String(referral.buyerAddress || '').toLowerCase().trim(),
+        campaignId: referral.campaignId,
+        tokenSymbol: referral.tokenSymbol,
+        payAmount: referral.payAmount,
+        payCurrency: referral.payCurrency,
+        bonusTokenAmount: referral.bonusTokenAmount,
+        bonusCurrencyAmount: referral.bonusCurrencyAmount,
+        bonusUsd: referral.bonusUsd || 0,
+        bonusType: referral.bonusType || '5%_commission',
+        status: 'credited',
+        timestamp: referral.timestamp || Date.now()
+      };
+      serverPresaleReferrals.unshift(newRef);
+      if (serverPresaleReferrals.length > 2000) {
+        serverPresaleReferrals = serverPresaleReferrals.slice(0, 2000);
+      }
+      saveDatabase();
+      res.json({ success: true, referral: newRef });
+    } else {
+      res.status(400).json({ success: false, error: 'Invalid referral data' });
+    }
+  });
+
+  app.get('/api/presale/referrals/:code', (req, res) => {
+    const code = (req.params.code || '').toUpperCase().trim();
+    const matched = serverPresaleReferrals.filter(r => 
+      (r.referrerCode && r.referrerCode.toUpperCase().trim() === code) ||
+      (r.referrerAddress && r.referrerAddress.toLowerCase().trim() === code.toLowerCase())
+    );
+    res.json({ success: true, code, referrals: matched });
   });
 
   // 7. Server-side Smart Contract Inspector (Multi-RPC resilient fallback, DexScreener, GeckoTerminal, zero CORS error)
@@ -2695,13 +2809,61 @@ async function startServer() {
   // P2P (PEER-TO-PEER) TRADING API ENDPOINTS
   // =========================================================
 
-  // 1. Sync P2P state
+  // 1. Sync P2P state (Offers, Orders, & Verified Merchants across all devices)
   app.get('/api/p2p/sync', (_req, res) => {
     res.json({
       success: true,
       offers: serverP2POffers,
-      orders: serverP2POrders
+      orders: serverP2POrders,
+      merchants: serverVerifiedMerchants
     });
+  });
+
+  // 1b. Verified Merchants API
+  app.get('/api/p2p/merchants', (_req, res) => {
+    res.json({
+      success: true,
+      merchants: serverVerifiedMerchants
+    });
+  });
+
+  app.post('/api/p2p/merchants', (req, res) => {
+    const merchant = req.body;
+    if (!merchant || !merchant.walletAddress) {
+      return res.status(400).json({ success: false, error: 'Alamat wallet merchant wajib diisi' });
+    }
+    const cleanAddr = merchant.walletAddress.toLowerCase().trim();
+    const existingIdx = serverVerifiedMerchants.findIndex(
+      m => (m.walletAddress || '').toLowerCase().trim() === cleanAddr
+    );
+    const merchantRecord = {
+      walletAddress: merchant.walletAddress,
+      name: merchant.name || 'Merchant Mandiri',
+      badge: merchant.badge || 'blue',
+      depositBondUsd: merchant.depositBondUsd || 500,
+      completionRate: merchant.completionRate ?? 100.0,
+      ordersCompleted: merchant.ordersCompleted ?? 1,
+      isActive: merchant.isActive !== false,
+      joinedAt: merchant.joinedAt || Date.now()
+    };
+    if (existingIdx !== -1) {
+      serverVerifiedMerchants[existingIdx] = { ...serverVerifiedMerchants[existingIdx], ...merchantRecord };
+    } else {
+      serverVerifiedMerchants.unshift(merchantRecord);
+    }
+    serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
+    saveDatabase();
+    res.json({ success: true, merchant: merchantRecord, merchants: serverVerifiedMerchants });
+  });
+
+  app.delete('/api/p2p/merchants/:address', (req, res) => {
+    const cleanAddr = req.params.address.toLowerCase().trim();
+    serverVerifiedMerchants = serverVerifiedMerchants.filter(
+      m => (m.walletAddress || '').toLowerCase().trim() !== cleanAddr
+    );
+    serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
+    saveDatabase();
+    res.json({ success: true, message: 'Merchant berhasil dihapus', merchants: serverVerifiedMerchants });
   });
 
   // 2. Get active offers
@@ -2718,6 +2880,18 @@ async function startServer() {
     if (!offer || !offer.cryptoAsset || !offer.pricePerUnit) {
       return res.status(400).json({ success: false, error: 'Data offer tidak lengkap' });
     }
+    // Auto-detect & link merchant badge from serverVerifiedMerchants
+    const creatorAddr = String(offer.creatorAddress || '').toLowerCase().trim();
+    const verifiedMatch = serverVerifiedMerchants.find(
+      m => m.isActive && (m.walletAddress || '').toLowerCase().trim() === creatorAddr
+    );
+    if (verifiedMatch) {
+      offer.isMerchant = true;
+      offer.verificationBadge = verifiedMatch.badge || 'gold';
+    } else if (offer.isMerchant && (!offer.verificationBadge || offer.verificationBadge === 'none')) {
+      offer.verificationBadge = 'blue';
+    }
+
     const existingIdx = serverP2POffers.findIndex(o => o.id === offer.id);
     if (existingIdx !== -1) {
       serverP2POffers[existingIdx] = offer;

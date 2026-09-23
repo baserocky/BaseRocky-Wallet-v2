@@ -287,7 +287,8 @@ interface WalletContextType {
   toggleAutoContractScanner: (enabled: boolean) => void;
   refreshActiveCampaignOnChainData: () => Promise<void>;
   applyMonitoredContractToPresale: (contract: MonitoredContract, customFeeEth?: number) => Promise<TransactionRecord>;
-  executePresaleBuy: (campaign: PresaleCampaign, payAmount: string, payCurrency: string, pin?: string) => Promise<TransactionRecord>;
+  executePresaleBuy: (campaign: PresaleCampaign, payAmount: string, payCurrency: string, pin?: string, referralCode?: string) => Promise<TransactionRecord>;
+  fetchServerPresaleReferrals: () => Promise<void>;
   deployTokenOnChain: (params: {
     name: string;
     symbol: string;
@@ -697,8 +698,30 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       swapEnabled: true,
       maintenanceMode: false,
       p2pEnabled: true,
-      p2pWhitelistOnly: true,
-      p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435'],
+      p2pWhitelistOnly: false,
+      p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
+      p2pVerifiedMerchants: [
+        {
+          walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+          name: 'StakeStore Official',
+          badge: 'gold',
+          depositBondUsd: 5000,
+          completionRate: 100.0,
+          ordersCompleted: 1250,
+          isActive: true,
+          joinedAt: 1704067200000
+        },
+        {
+          walletAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+          name: 'ALINA CELL Merchant',
+          badge: 'gold',
+          depositBondUsd: 10000,
+          completionRate: 99.8,
+          ordersCompleted: 3420,
+          isActive: true,
+          joinedAt: 1704067200000
+        }
+      ],
       futuresEnabled: true,
       presaleEnabled: true,
       dexSwapEnabled: true,
@@ -1185,6 +1208,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
           } catch {}
         }
+        if (latest.customFuturesPairs && Array.isArray(latest.customFuturesPairs) && latest.customFuturesPairs.length > 0) {
+          try {
+            localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(latest.customFuturesPairs));
+            localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(latest.customFuturesPairs));
+            window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: latest.customFuturesPairs }));
+          } catch {}
+        }
       });
 
       // Sync server Global Gateway settings, systemFeatures & protocol fee (multi-endpoint with APK support)
@@ -1256,6 +1286,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   setPresaleCampaigns(incomingPresale);
                   try {
                     localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
+                  } catch {}
+                }
+                if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs) && data.customFuturesPairs.length > 0) {
+                  try {
+                    localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(data.customFuturesPairs));
+                    localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(data.customFuturesPairs));
+                    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                  } catch {}
+                }
+                const incomingMerchants = data.verifiedMerchants || data.p2pVerifiedMerchants || data.systemFeatures?.p2pVerifiedMerchants;
+                if (Array.isArray(incomingMerchants) && incomingMerchants.length > 0) {
+                  try {
+                    const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
+                    let currentFeat: any = {};
+                    if (rawFeatures) currentFeat = JSON.parse(rawFeatures);
+                    currentFeat.p2pVerifiedMerchants = incomingMerchants;
+                    localStorage.setItem('baserocky_system_features_v1', JSON.stringify(currentFeat));
+                    setSettings(prev => ({
+                      ...prev,
+                      systemFeatures: { ...prev.systemFeatures, p2pVerifiedMerchants: incomingMerchants }
+                    }));
+                    window.dispatchEvent(new CustomEvent('system-features-updated', { detail: currentFeat }));
                   } catch {}
                 }
                 break;
@@ -4161,6 +4213,47 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  const fetchServerPresaleReferrals = async () => {
+    try {
+      const code = referralProfile.referralCode;
+      if (!code) return;
+      const res = await fetch(`/api/presale/referrals/${encodeURIComponent(code)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.referrals) && data.referrals.length > 0) {
+          setReferralRewards(prev => {
+            const existingIds = new Set(prev.map(r => r.id));
+            const newRecords: ReferralRewardRecord[] = [];
+            data.referrals.forEach((r: any) => {
+              if (!existingIds.has(r.id)) {
+                newRecords.push({
+                  id: r.id,
+                  type: 'presale_bonus',
+                  title: `Presale Referral Bonus (5% ${r.payCurrency || 'Commission'})`,
+                  amountUsd: r.bonusUsd || 0,
+                  tokenAmount: `${r.bonusCurrencyAmount || '0'} ${r.payCurrency || ''}`,
+                  tokenSymbol: r.payCurrency || 'ETH',
+                  timestamp: r.timestamp || Date.now(),
+                  fromUser: r.buyerAddress || 'Anonymous',
+                  status: 'credited',
+                  campaignId: r.campaignId
+                });
+              }
+            });
+            if (newRecords.length > 0) {
+              const merged = [...newRecords, ...prev];
+              localStorage.setItem(STORAGE_REFERRAL_REWARDS_KEY, JSON.stringify(merged));
+              return merged;
+            }
+            return prev;
+          });
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to fetch server presale referrals:', e);
+    }
+  };
+
   // --- CONTRACT MONITOR & LIVE ON-CHAIN SYNCHRONIZATION ---
   const scanBlockchainForContracts = async (networkId?: NetworkId, blockRange?: number): Promise<MonitoredContract[]> => {
     const net = networkId || activeNetworkId;
@@ -4491,7 +4584,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     campaign: PresaleCampaign,
     payAmount: string,
     payCurrency: string,
-    pin?: string
+    pin?: string,
+    referralCode?: string
   ): Promise<TransactionRecord> => {
     if (campaign.status === 'pending_approval' || campaign.approvalStatus === 'pending') {
       throw new Error('Presale koin ini sedang menunggu konfirmasi/persetujuan dari Admin Developer.');
@@ -4599,7 +4693,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         saveAccountTokenBalance(userAddress, network.id, payCurrency, newPayBal);
       }
 
-      // Calculate presale token distribution
+      // Check referral bonus
+      const cleanRef = (referralCode || referralProfile.boundReferrerCode || '').trim();
+      const hasReferral = Boolean(cleanRef) && cleanRef.toUpperCase() !== (referralProfile.referralCode || '').toUpperCase();
+
+      // Calculate presale token distribution (+2% extra bonus tokens for buyer if purchasing with referral)
       const ethPriceUsd = 2680;
       const bnbPriceUsd = 580;
       const ratePerUnit = payCurrency === 'ETH'
@@ -4608,8 +4706,68 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? (bnbPriceUsd / campaign.presalePriceUsd)
         : (1 / campaign.presalePriceUsd);
 
-      const tokensReceivedNum = numPay * ratePerUnit;
+      const baseTokensNum = numPay * ratePerUnit;
+      const bonusTokensNum = hasReferral ? (baseTokensNum * 0.02) : 0;
+      const tokensReceivedNum = baseTokensNum + bonusTokensNum;
       const tokensReceived = tokensReceivedNum.toFixed(2);
+
+      // Process 5% Referral Bonus for Referrer (Cross-device Server broadcast + Local reward credit)
+      if (hasReferral) {
+        const refBonusCurrency = (numPay * 0.05).toFixed(4);
+        const refBonusUsd = (numPay * 0.05) * (payCurrency === 'ETH' ? 2680 : payCurrency === 'BNB' ? 580 : 1);
+        const refBonusTokens = (baseTokensNum * 0.05).toFixed(2);
+
+        // Broadcast to global server so the referrer receives the reward on their device
+        fetch('/api/presale/referral-reward', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            referral: {
+              referrerCode: cleanRef,
+              referrerAddress: cleanRef.startsWith('0x') ? cleanRef : '',
+              buyerAddress: currentAcc.address,
+              campaignId: campaign.id,
+              tokenSymbol: campaign.tokenSymbol,
+              payAmount: numPay,
+              payCurrency,
+              bonusTokenAmount: refBonusTokens,
+              bonusCurrencyAmount: refBonusCurrency,
+              bonusUsd: refBonusUsd,
+              bonusType: '5%_presale_commission',
+              timestamp: Date.now()
+            }
+          })
+        }).catch(() => {});
+
+        // If referrer code matches local profile or active account
+        if (cleanRef.toUpperCase() === (referralProfile.referralCode || '').toUpperCase() || cleanRef.toLowerCase() === currentAcc.address.toLowerCase()) {
+          const newReward: ReferralRewardRecord = {
+            id: `pref_${Date.now()}`,
+            type: 'presale_bonus',
+            title: `Presale Referral Bonus (5% ${payCurrency})`,
+            amountUsd: refBonusUsd,
+            tokenAmount: `${refBonusCurrency} ${payCurrency}`,
+            tokenSymbol: payCurrency,
+            timestamp: Date.now(),
+            fromUser: currentAcc.address,
+            status: 'credited',
+            campaignId: campaign.id,
+            networkId: network.id
+          };
+          const updatedRewardsList = [newReward, ...referralRewards];
+          const updatedProfile: ReferralProfile = {
+            ...referralProfile,
+            totalRewardsEarnedUsd: (referralProfile.totalRewardsEarnedUsd || 0) + refBonusUsd,
+            totalPresaleRewardsEth: (referralProfile.totalPresaleRewardsEth || 0) + (payCurrency === 'ETH' ? parseFloat(refBonusCurrency) : 0),
+            totalPresaleRewardsBnb: (referralProfile.totalPresaleRewardsBnb || 0) + (payCurrency === 'BNB' ? parseFloat(refBonusCurrency) : 0),
+            totalPresaleRewardsTokens: (referralProfile.totalPresaleRewardsTokens || 0) + parseFloat(refBonusTokens)
+          };
+          setReferralProfile(updatedProfile);
+          setReferralRewards(updatedRewardsList);
+          localStorage.setItem(STORAGE_REFERRAL_PROFILE_KEY, JSON.stringify(updatedProfile));
+          localStorage.setItem(STORAGE_REFERRAL_REWARDS_KEY, JSON.stringify(updatedRewardsList));
+        }
+      }
 
       // Credit purchased tokens strictly to active account
       const curPresaleBal = parseFloat(existingAccountBalances[campaign.tokenSymbol.toUpperCase()] || '0');
@@ -4659,7 +4817,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         hash: txHash,
         from: currentAcc.address,
         to: targetRecipient,
-        amount: `${payAmount} ${payCurrency} → ${tokensReceived} ${campaign.tokenSymbol}`,
+        amount: `${payAmount} ${payCurrency} → ${tokensReceived} ${campaign.tokenSymbol}${hasReferral ? ' (+2% Ref Bonus)' : ''}`,
         symbol: campaign.tokenSymbol,
         type: 'send',
         status: 'confirmed',
@@ -5984,6 +6142,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         executePresaleBuy,
         deployTokenOnChain,
         fetchServerPresaleCampaigns,
+        fetchServerPresaleReferrals,
         fetchServerDepositOrders,
         futuresPositions,
         futuresConfig,

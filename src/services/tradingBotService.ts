@@ -86,13 +86,105 @@ export function saveCustomFuturesPairs(pairs: FuturesMarketPair[]) {
     localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(pairs));
     localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(pairs));
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: pairs }));
-    // Broadcast globally to Firestore and server REST API
+    
+    // Broadcast directly to Express server API
+    fetch('/api/admin/futures-pairs/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairs })
+    }).catch(() => {});
+
+    // Broadcast also to /api/admin/config
+    fetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customFuturesPairs: pairs })
+    }).catch(() => {});
+
+    // Broadcast globally to Firestore and other channels
     broadcastDeveloperControlGlobally({ customFuturesPairs: pairs }).catch((err) => {
       console.warn('[Trading Bot Service] Broadcast futures pairs error:', err);
     });
   } catch (e) {
     console.error('Failed to save custom futures pairs:', e);
   }
+}
+
+export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]> {
+  try {
+    let serverPairs: FuturesMarketPair[] | null = null;
+    
+    // 1. Try dedicated endpoint
+    try {
+      const res = await fetch('/api/futures-pairs', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && Array.isArray(data.pairs)) {
+          serverPairs = data.pairs;
+        }
+      }
+    } catch {}
+
+    // 2. Try global config endpoint if not loaded
+    if (!serverPairs) {
+      try {
+        const resConfig = await fetch('/api/config', { cache: 'no-store' });
+        if (resConfig.ok) {
+          const cfg = await resConfig.json();
+          if (cfg && Array.isArray(cfg.customFuturesPairs)) {
+            serverPairs = cfg.customFuturesPairs;
+          }
+        }
+      } catch {}
+    }
+
+    if (serverPairs && Array.isArray(serverPairs)) {
+      const local = getCustomFuturesPairs();
+      const pairMap = new Map<string, FuturesMarketPair>();
+      serverPairs.forEach(p => pairMap.set(p.symbol, p));
+
+      let needsPush = false;
+      local.forEach(p => {
+        if (!pairMap.has(p.symbol)) {
+          pairMap.set(p.symbol, p);
+          needsPush = true;
+        }
+      });
+
+      const merged = Array.from(pairMap.values());
+      localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(merged));
+      localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
+
+      if (needsPush) {
+        fetch('/api/admin/futures-pairs/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pairs: merged })
+        }).catch(() => {});
+        fetch('/api/admin/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customFuturesPairs: merged })
+        }).catch(() => {});
+      }
+      return merged;
+    }
+  } catch (e) {
+    console.warn('[Futures] Failed to sync futures pairs with server:', e);
+  }
+  return getCustomFuturesPairs();
+}
+
+// Initial automatic sync on load & periodic background sync every 5 seconds for cross-device visibility
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    syncFuturesPairsWithServer().catch(() => {});
+  }, 100);
+
+  setInterval(() => {
+    syncFuturesPairsWithServer().catch(() => {});
+  }, 5000);
 }
 
 export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMarketPair {

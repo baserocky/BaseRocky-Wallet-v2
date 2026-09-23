@@ -80,6 +80,7 @@ import {
   addCustomFuturesPair,
   removeCustomFuturesPair,
   getAllFuturesPairs,
+  syncFuturesPairsWithServer,
   getChartBots,
   saveChartBot,
   deleteChartBot,
@@ -443,6 +444,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
     } catch {}
 
+    // Broadcast directly to Express server merchants endpoint for immediate global visibility across devices
+    fetch('/api/p2p/merchants', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        walletAddress: cleanAddr,
+        name: merchantName,
+        badge: newMerchantBadge,
+        depositBondUsd: 1000,
+        completionRate: 100.0,
+        ordersCompleted: 50,
+        isActive: newMerchantBadge !== 'none'
+      })
+    }).catch(() => {});
+
     // Update any live offers created by this merchant
     try {
       const allOffers = p2pService.getOffers();
@@ -513,6 +529,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
     } catch {}
+
+    // Broadcast badge update to server
+    fetch('/api/p2p/merchants', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        walletAddress: cleanAddr,
+        name: currentName || `Merchant ${formatAddress(cleanAddr)}`,
+        badge,
+        isActive: badge !== 'none'
+      })
+    }).catch(() => {});
 
     // Update active offers in memory & storage
     try {
@@ -588,6 +616,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       await globalDeveloperSyncService.broadcastUpdate({ systemFeatures: updated });
     } catch {}
+
+    // Broadcast deletion to server
+    fetch(`/api/p2p/merchants/${encodeURIComponent(cleanAddr)}`, {
+      method: 'DELETE'
+    }).catch(() => {});
 
     // Reset badge on any active offers by this creator
     try {
@@ -783,6 +816,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     window.addEventListener('futures-pairs-updated', handlePairs);
     window.addEventListener('chart-bots-updated', handleBots);
     window.addEventListener('bot-dev-fee-updated', handleFee);
+
+    // Initial server sync
+    syncFuturesPairsWithServer().then(() => setListedPairs(getAllFuturesPairs())).catch(() => {});
+    p2pService.syncWithServer().then(() => refreshActiveP2POffers()).catch(() => {});
 
     return () => {
       window.removeEventListener('futures-pairs-updated', handlePairs);

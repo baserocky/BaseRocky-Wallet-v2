@@ -546,7 +546,7 @@ export interface TradeRevenueRecord {
 
 export interface ReferralRewardRecord {
   id: string;
-  type: 'invite_bonus' | 'trade_rebate' | 'bind_bonus' | 'card_cashback';
+  type: 'invite_bonus' | 'trade_rebate' | 'bind_bonus' | 'card_cashback' | 'presale_bonus';
   title: string;
   amountUsd: number;
   tokenAmount: string;
@@ -554,6 +554,8 @@ export interface ReferralRewardRecord {
   timestamp: number;
   fromUser: string;
   status: 'credited' | 'pending';
+  campaignId?: string;
+  networkId?: string;
 }
 
 export interface ReferralProfile {
@@ -564,6 +566,11 @@ export interface ReferralProfile {
   rebatesUnlocked: boolean;
   swapRebateRate: number; // e.g. 60%
   perpsRebateRate: number; // e.g. 20%
+  presaleReferralRate?: number; // e.g. 5%
+  presaleBuyerBonusRate?: number; // e.g. 2%
+  totalPresaleRewardsEth?: number;
+  totalPresaleRewardsBnb?: number;
+  totalPresaleRewardsTokens?: number;
 }
 
 export interface QRISMerchantConfig {
@@ -941,7 +948,9 @@ export interface P2PVerifiedMerchant {
   ordersCompleted: number;
   completionRate: number;
   isActive: boolean;
-  createdAt: number;
+  createdAt?: number;
+  depositBondUsd?: number;
+  joinedAt?: number;
 }
 
 export type P2POrderStatus =

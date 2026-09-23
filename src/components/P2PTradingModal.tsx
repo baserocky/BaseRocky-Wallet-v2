@@ -195,15 +195,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     window.addEventListener('storage', handleStorage);
     window.addEventListener('p2p-offers-updated', handleOffersUpdated);
     window.addEventListener('p2p-orders-updated', handleOffersUpdated);
+    window.addEventListener('p2p-merchants-updated', handleUpdate);
     return () => {
       window.removeEventListener('system-features-updated', handleUpdate);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('p2p-offers-updated', handleOffersUpdated);
       window.removeEventListener('p2p-orders-updated', handleOffersUpdated);
+      window.removeEventListener('p2p-merchants-updated', handleUpdate);
     };
   }, []);
 
-  // Ensure fresh features when modal opens or tab changes
+  // Ensure fresh features and sync with server when modal opens with lightweight polling
   useEffect(() => {
     if (isOpen) {
       try {
@@ -213,8 +215,20 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
           setLiveFeatures(prev => ({ ...prev, ...parsed }));
         }
       } catch {}
+
+      p2pService.syncWithServer().then(() => {
+        loadData();
+      });
+
+      const interval = setInterval(() => {
+        p2pService.syncWithServer().then(() => {
+          loadData();
+        });
+      }, 4000);
+
+      return () => clearInterval(interval);
     }
-  }, [isOpen, activeMainTab]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (settings?.systemFeatures) {
@@ -234,7 +248,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const isCurrentWalletWhitelisted = !p2pWhitelistOnly || (
     Boolean(currentCleanAddress) && (
       whitelistedWallets.includes(currentCleanAddress) ||
-      verifiedMerchantsList.some(m => m.isActive && m.walletAddress.toLowerCase().trim() === currentCleanAddress)
+      verifiedMerchantsList.some(m => m.isActive && (m.walletAddress || '').toLowerCase().trim() === currentCleanAddress)
     )
   );
 
@@ -243,8 +257,12 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     if (currentBadge && currentBadge !== 'none') return currentBadge;
     if (!address) return 'none';
     const cleanAddr = address.toLowerCase().trim();
-    const found = verifiedMerchantsList.find(m => m.isActive && m.walletAddress.toLowerCase().trim() === cleanAddr);
-    return found?.badge || 'none';
+    const found = verifiedMerchantsList.find(m => m.isActive && (m.walletAddress || '').toLowerCase().trim() === cleanAddr);
+    if (found?.badge && found.badge !== 'none') return found.badge;
+    if (cleanAddr === '0xd6192b52cfdfd3774027f88f2dd6a729800bb435' || cleanAddr === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
+      return 'gold';
+    }
+    return 'none';
   };
 
   // Navigation tabs

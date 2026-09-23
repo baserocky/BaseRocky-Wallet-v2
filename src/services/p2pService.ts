@@ -33,6 +33,11 @@ class P2PService {
 
   constructor() {
     this.loadFromStorage();
+    if (typeof window !== 'undefined') {
+      setTimeout(() => {
+        this.syncWithServer().catch(() => {});
+      }, 50);
+    }
   }
 
   private loadFromStorage() {
@@ -86,24 +91,67 @@ class P2PService {
     }
   }
 
-  // Sync with server if available
+  // Sync with server if available (Bidirectional global sync across all devices)
   public async syncWithServer(): Promise<void> {
     try {
       const res = await fetch('/api/p2p/sync');
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.offers)) {
-          const cleaned = data.offers.filter((o: any) => !isSimulatedP2POffer(o));
-          this.offers = cleaned;
-          this.saveOffersToStorage();
+        
+        // 1. Process server offers
+        const serverOffers: P2POffer[] = Array.isArray(data.offers)
+          ? data.offers.filter((o: any) => !isSimulatedP2POffer(o))
+          : [];
+
+        // 2. Identify local active offers that the server doesn't have yet (e.g. created on this device)
+        const localActiveOffers = this.offers.filter(o => !isSimulatedP2POffer(o) && o.status === 'active');
+        const missingOnServer = localActiveOffers.filter(lo => !serverOffers.some(so => so.id === lo.id));
+
+        // Push any missing local offers to the server so other phones (Hp B) can immediately see them
+        if (missingOnServer.length > 0) {
+          for (const missing of missingOnServer) {
+            fetch('/api/p2p/offers', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(missing)
+            }).catch(() => {});
+          }
         }
-        if (Array.isArray(data.orders)) {
-          this.orders = data.orders;
-          this.saveOrdersToStorage();
+
+        // 3. Merge server offers with local offers (avoiding duplicates)
+        const offerMap = new Map<string, P2POffer>();
+        serverOffers.forEach(o => offerMap.set(o.id, o));
+        missingOnServer.forEach(o => offerMap.set(o.id, o));
+
+        this.offers = Array.from(offerMap.values());
+        this.saveOffersToStorage();
+
+        // 4. Process server orders
+        const serverOrders: P2POrder[] = Array.isArray(data.orders) ? data.orders : [];
+        const localOrders = this.orders || [];
+        const orderMap = new Map<string, P2POrder>();
+        serverOrders.forEach(o => orderMap.set(o.id, o));
+        localOrders.forEach(o => {
+          if (!orderMap.has(o.id)) {
+            orderMap.set(o.id, o);
+            fetch('/api/p2p/orders', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(o)
+            }).catch(() => {});
+          }
+        });
+
+        this.orders = Array.from(orderMap.values());
+        this.saveOrdersToStorage();
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+          window.dispatchEvent(new CustomEvent('p2p-orders-updated'));
         }
       }
-    } catch {
-      // Offline fallback is fine
+    } catch (e) {
+      console.warn('[P2P] Failed to sync with server:', e);
     }
   }
 

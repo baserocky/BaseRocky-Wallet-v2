@@ -194,10 +194,12 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     window.addEventListener('system-features-updated', handleUpdate);
     window.addEventListener('storage', handleStorage);
     window.addEventListener('p2p-offers-updated', handleOffersUpdated);
+    window.addEventListener('p2p-orders-updated', handleOffersUpdated);
     return () => {
       window.removeEventListener('system-features-updated', handleUpdate);
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('p2p-offers-updated', handleOffersUpdated);
+      window.removeEventListener('p2p-orders-updated', handleOffersUpdated);
     };
   }, []);
 
@@ -211,7 +213,6 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
           setLiveFeatures(prev => ({ ...prev, ...parsed }));
         }
       } catch {}
-      loadData();
     }
   }, [isOpen, activeMainTab]);
 
@@ -467,6 +468,26 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       if (updated) setSelectedOrder(updated);
     }
   };
+
+  // Auto-sync market data & orders with server periodically when modal is open so merchants on Hp A <-> Hp B are globally visible
+  useEffect(() => {
+    if (!isOpen) return;
+    loadData();
+
+    // Trigger server sync immediately to fetch merchants created on other devices (Hp A <-> Hp B)
+    p2pService.syncWithServer().then(() => {
+      loadData();
+    });
+
+    // Periodic auto-sync every 4 seconds while modal is open so newly posted merchant ads appear in real time
+    const pollTimer = setInterval(() => {
+      p2pService.syncWithServer().then(() => {
+        loadData();
+      });
+    }, 4000);
+
+    return () => clearInterval(pollTimer);
+  }, [isOpen, activeMainTab, tradeType, selectedAsset, selectedMethodFilter, searchAmountIdr]);
 
   // Copy helper
   const handleCopy = (text: string, label: string) => {
@@ -843,6 +864,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       });
 
       setActiveMainTab('market');
+      p2pService.syncWithServer().then(() => loadData());
       loadData();
     } catch (err: any) {
       showToast({
@@ -899,9 +921,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             </div>
 
             <button
-              onClick={loadData}
-              title={isId ? "Segarkan Pasar" : "Refresh Market"}
-              className="p-2 text-slate-400 hover:text-white hover:bg-[#192230] rounded-xl transition-all"
+              onClick={async () => {
+                setIsLoading(true);
+                await p2pService.syncWithServer();
+                loadData();
+              }}
+              title={isId ? "Segarkan Pasar & Sinkronisasi Server" : "Refresh Market & Sync Server"}
+              className="p-2 text-slate-400 hover:text-white hover:bg-[#192230] rounded-xl transition-all cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#00f0ff]' : ''}`} />
             </button>

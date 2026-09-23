@@ -554,7 +554,42 @@ const DEFAULT_DAPPS: ServerDApp[] = [
 let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverAccountBalances: Record<string, any> = {};
-let serverP2POffers: any[] = [];
+
+const INITIAL_SEED_OFFERS = [
+  {
+    id: 'offer-stakestore-usdt-1',
+    creatorAddress: '0xd6192b52cfdfd3774027f88f2dd6a729800bb435',
+    creatorName: 'StakeStore',
+    creatorOrdersCompleted: 1250,
+    creatorCompletionRate: 100.0,
+    type: 'sell',
+    cryptoAsset: 'USDT',
+    cryptoSymbol: 'USDT',
+    networkId: 'base-mainnet',
+    fiatCurrency: 'IDR',
+    pricePerUnit: 17850,
+    availableAmount: 1000,
+    minLimitFiat: 10000,
+    maxLimitFiat: 4000000,
+    paymentMethods: [
+      {
+        id: 'pm-dana-stakestore',
+        type: 'e_wallet',
+        name: 'DANA',
+        accountNumber: '0812-9988-7766',
+        accountHolder: 'StakeStore Official'
+      }
+    ],
+    terms: 'Transaksi aman & cepat. Harap transfer dengan rekening atas nama sendiri.',
+    paymentTimeLimitMinutes: 15,
+    createdAt: 1774300000000,
+    status: 'active',
+    isMerchant: true,
+    verificationBadge: 'gold'
+  }
+];
+
+let serverP2POffers: any[] = [...INITIAL_SEED_OFFERS];
 let serverP2POrders: any[] = [];
 
 // Database loading & persistence logic
@@ -643,6 +678,9 @@ function loadDatabase() {
               name.includes('buyback desk')
             );
           });
+        }
+        if (!serverP2POffers.some(o => (o.creatorName || '').toLowerCase() === 'stakestore')) {
+          serverP2POffers.unshift(...INITIAL_SEED_OFFERS);
         }
         if (Array.isArray(parsed.p2pOrders)) {
           serverP2POrders = parsed.p2pOrders;
@@ -2696,6 +2734,19 @@ async function startServer() {
     serverP2POffers = serverP2POffers.filter(o => o.id !== id);
     saveDatabase();
     res.json({ success: true, message: 'Iklan P2P berhasil dihapus' });
+  });
+
+  // 4a. Update offer
+  app.put('/api/p2p/offers/:id', (req, res) => {
+    const { id } = req.params;
+    const updates = req.body;
+    const idx = serverP2POffers.findIndex(o => o.id === id);
+    if (idx !== -1) {
+      serverP2POffers[idx] = { ...serverP2POffers[idx], ...updates };
+      saveDatabase();
+      return res.json({ success: true, offer: serverP2POffers[idx] });
+    }
+    res.status(404).json({ success: false, error: 'Offer tidak ditemukan' });
   });
 
   // 4b. Purge all simulation/mock offers

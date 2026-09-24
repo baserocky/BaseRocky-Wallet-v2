@@ -3984,7 +3984,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ address: trimmed, networkId: network.id }),
-          signal: AbortSignal.timeout(2500)
+          signal: AbortSignal.timeout(5000)
         });
         if (serverRes.ok) {
           const serverData = await serverRes.json();
@@ -4004,11 +4004,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Fallback to client-side detection
       }
 
-      // 2. Try Universal Token Metadata Auto-Detector (DexScreener, GeckoTerminal, Multi-Chain RPC) with 2500ms timeout
+      // 2. Try Universal Token Metadata Auto-Detector (DexScreener, GeckoTerminal, Multi-Chain RPC) with 3500ms timeout
       try {
         const meta = await Promise.race([
           fetchTokenMetadata(trimmed, network.id),
-          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
+          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500))
         ]).catch(() => null);
 
         if (meta && meta.symbol && meta.symbol !== 'TOKEN') {
@@ -4026,7 +4026,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Continue to direct RPC inspection
       }
 
-      // 3. Try Direct Bytecode & On-Chain RPC Check with bytes32 & string decoders (2500ms timeout)
+      // 3. Try Direct Bytecode & On-Chain RPC Check with bytes32 & string decoders (3000ms timeout)
       if (ethers.isAddress(trimmed)) {
         const checksumAddress = ethers.getAddress(trimmed);
 
@@ -4037,7 +4037,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const prov = getProviderForNetwork(netId);
             const code = await Promise.race([
               prov.getCode(checksumAddress),
-              new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
+              new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
             ]).catch(() => '0x');
 
             if (code && code !== '0x' && code !== '0x0' && code.length > 10) {
@@ -4052,7 +4052,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               function readWithTimeout<T>(p: Promise<T>): Promise<T | null> {
                 return Promise.race([
                   p,
-                  new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+                  new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
                 ]).catch(() => null);
               }
 
@@ -4115,7 +4115,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (targetRes) return targetRes;
 
         // 3b. Fallback: Check top other networks in parallel (in case token is on another EVM network)
-        const otherNets: NetworkId[] = (['bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon'] as NetworkId[])
+        const otherNets: NetworkId[] = (['robinhood-chain', 'bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'morph', 'avalanche'] as NetworkId[])
           .filter(n => n !== network.id);
         const fallbackResults = await Promise.allSettled(otherNets.map(n => checkBytecodeOnNetwork(n)));
         for (const fItem of fallbackResults) {
@@ -4131,7 +4131,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         decimals: 18,
         totalSupply: '0',
         isValid: false,
-        error: `Smart contract belum terdeteksi aktif di blockchain ${network.name}. Pastikan alamat contract benar dan sudah dideploy di jaringan tersebut.`
+        error: `Smart contract belum terdeteksi aktif di blockchain ${network.name}. Pastikan alamat contract benar dan pilih jaringan yang sesuai (misal: Robinhood Chain, BSC, Ethereum, atau Base).`
       };
     } catch (err: any) {
       return {

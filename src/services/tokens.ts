@@ -469,6 +469,8 @@ function mapDexScreenerChainToNetwork(chainId?: string): NetworkId | null {
   if (c === 'arbitrum') return 'arbitrum';
   if (c === 'optimism') return 'optimism';
   if (c === 'avalanche' || c === 'avax') return 'avalanche';
+  if (c === 'robinhood' || c === 'robinhood-chain') return 'robinhood-chain';
+  if (c === 'morph' || c === 'morph-mainnet') return 'morph';
   return null;
 }
 
@@ -768,7 +770,7 @@ export async function fetchTokenMetadata(
 
   // 2. Fallback to top other chains in parallel if not found on targetNetId
   if (!targetFound) {
-    const fallbackNets: NetworkId[] = ['bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon']
+    const fallbackNets: NetworkId[] = ['robinhood-chain', 'bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'morph', 'avalanche']
       .filter(n => n !== targetNetId) as NetworkId[];
     const checks = fallbackNets.map(net => inspectOnChainNet(net));
     await Promise.allSettled(checks);

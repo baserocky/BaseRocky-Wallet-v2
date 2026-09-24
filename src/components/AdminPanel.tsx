@@ -1311,6 +1311,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           ? result.detectedNetworkId
           : networkId;
         const netObj = allNetworks[detectedNet] || SUPPORTED_NETWORKS['base-mainnet'];
+        const previousNetObj = allNetworks[networkId] || SUPPORTED_NETWORKS['base-mainnet'];
 
         // Use logo from result if available, or fallback to existing
         const logo = result.logoUrl || campaignForm.logoUrl;
@@ -1335,10 +1336,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         setSaveErrorMessage(null);
 
         NativeBridge.hapticFeedback('success');
+        const networkSwitchNote = detectedNet !== networkId
+          ? ` (Jaringan otomatis dialihkan dari ${previousNetObj.name} ke ${netObj.name})`
+          : '';
         showToast({
           type: 'success',
           title: 'Smart Contract Terbaca!',
-          message: `Berhasil memverifikasi ${result.name} ($${result.symbol}) di ${netObj.name}. Supply: ${result.totalSupply}`
+          message: `Berhasil memverifikasi ${result.name} ($${result.symbol}) di ${netObj.name}${networkSwitchNote}. Supply: ${result.totalSupply}`
         });
       } else {
         NativeBridge.hapticFeedback('error');
@@ -3968,26 +3972,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         {contractInspectionResult.isValid ? (
                           <div className="space-y-1">
                             <div className="font-bold flex items-center gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                               <span>Smart Contract Terverifikasi On-Chain!</span>
-                            </div>
-                            <div className="text-[11px] font-mono text-slate-300">
-                              Nama: <b>{contractInspectionResult.name}</b> | Simbol: <b>{contractInspectionResult.symbol}</b> | Decimals: <b>{contractInspectionResult.decimals}</b> | Supply: <b>{contractInspectionResult.totalSupply}</b>
                               {contractInspectionResult.detectedNetworkId && (
-                                <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-400 text-[10px] font-sans font-semibold">
+                                <span className="ml-auto px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 text-[10px] font-mono font-semibold border border-cyan-500/30">
                                   {allNetworks[contractInspectionResult.detectedNetworkId]?.name || contractInspectionResult.detectedNetworkId.toUpperCase()}
                                 </span>
                               )}
                             </div>
+                            <div className="text-[11px] font-mono text-slate-300 leading-relaxed">
+                              Nama: <b className="text-white">{contractInspectionResult.name}</b> | Simbol: <b className="text-white">{contractInspectionResult.symbol}</b> | Decimals: <b className="text-white">{contractInspectionResult.decimals}</b> | Supply: <b className="text-white">{contractInspectionResult.totalSupply}</b>
+                            </div>
                           </div>
                         ) : (
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
                             <div className="flex items-center gap-1.5 font-bold">
                               <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
                               <span>{contractInspectionResult.error || 'Smart contract tidak ditemukan'}</span>
                             </div>
+                            <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] text-slate-400 font-medium">Uji di jaringan lain:</span>
+                              {(['robinhood-chain', 'bsc', 'ethereum', 'base-mainnet', 'arbitrum', 'polygon'] as NetworkId[])
+                                .filter(nId => nId !== campaignForm.networkId)
+                                .map(nId => {
+                                  const nObj = allNetworks[nId];
+                                  if (!nObj) return null;
+                                  return (
+                                    <button
+                                      key={nId}
+                                      type="button"
+                                      onClick={() => {
+                                        setCampaignForm(prev => ({ ...prev, networkId: nId }));
+                                        handleInspectContract(campaignForm.tokenContractAddress, nId);
+                                      }}
+                                      className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[10px] flex items-center gap-1 transition-colors active:scale-95"
+                                    >
+                                      <span>{nObj.logo}</span>
+                                      <span>{nObj.shortName || nObj.name}</span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
                             <p className="text-[11px] text-slate-300 font-normal leading-relaxed">
-                              💡 <b>Panduan:</b> Jika smart contract belum dideploy ke on-chain (atau masih di testnet), Anda tetap dapat mengetik <b>Nama Token</b>, <b>Simbol Token</b>, dan melengkapi data presale secara manual di formulir bawah ini untuk melanjutkan pendaftaran.
+                              💡 <b>Panduan:</b> Jika smart contract baru saja dideploy atau berbeda jaringan, Anda dapat mengklik tombol jaringan di atas atau langsung mengetik <b>Nama Token</b> & <b>Simbol Token</b> secara manual di formulir bawah untuk melanjutkan presale.
                             </p>
                           </div>
                         )}

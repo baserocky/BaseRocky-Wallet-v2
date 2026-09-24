@@ -761,7 +761,9 @@ const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
   'polygon': ['https://polygon-rpc.com', 'https://polygon.llamarpc.com', 'https://polygon-bor-rpc.publicnode.com'],
   'optimism': ['https://mainnet.optimism.io', 'https://optimism.llamarpc.com', 'https://optimism-rpc.publicnode.com'],
   'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io'],
-  'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org']
+  'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org'],
+  'robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org'],
+  'avalanche': ['https://api.avax.network/ext/bc/C/rpc', 'https://avalanche.public-rpc.com', 'https://1rpc.io/avax/c']
 };
 
 interface ServerLiquidityPool {
@@ -2059,7 +2061,12 @@ async function startServer() {
               'polygon': 'polygon',
               'optimism': 'optimism',
               'avalanche': 'avalanche',
-              'solana': 'solana'
+              'avax': 'avalanche',
+              'solana': 'solana',
+              'robinhood': 'robinhood-chain',
+              'robinhood-chain': 'robinhood-chain',
+              'morph': 'morph',
+              'base-sepolia': 'base-sepolia'
             };
             const detectedNet = chainMap[pair.chainId?.toLowerCase()] || targetNet;
             const sym = String(baseTok.symbol).toUpperCase();
@@ -2237,7 +2244,7 @@ async function startServer() {
     } catch {}
 
     // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 2.5s total)
-    const otherNetworks = ['bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon', 'optimism']
+    const otherNetworks = ['robinhood-chain', 'bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'morph', 'avalanche']
       .filter(n => n !== targetNet);
 
     try {

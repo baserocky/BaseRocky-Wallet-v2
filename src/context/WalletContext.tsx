@@ -476,7 +476,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [buyOrders, setBuyOrders] = useState<BuyOrderRecord[]>(DEFAULT_BUY_ORDERS);
   const [withdrawalOrders, setWithdrawalOrders] = useState<WithdrawalOrderRecord[]>([]);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
-  const [presaleCampaigns, setPresaleCampaigns] = useState<PresaleCampaign[]>(DEFAULT_PRESALE_CAMPAIGNS);
+  const [presaleCampaigns, setPresaleCampaigns] = useState<PresaleCampaign[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return DEFAULT_PRESALE_CAMPAIGNS;
+  });
   const [activeCampaignId, setActiveCampaignIdState] = useState<string>(() => {
     try {
       return localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) || DEFAULT_PRESALE_CAMPAIGNS[0]?.id || '';
@@ -1340,17 +1351,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       initialFetchConfig();
 
-      // Sync server presale campaigns in background
+      // Sync server presale campaigns in background (with protective merge so server defaults never wipe user edits)
       fetch('/api/presale/campaigns', { cache: 'no-store' })
         .then(res => res.ok ? res.json() : null)
         .then(data => {
           if (!data) return;
-          const list = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
-          if (Array.isArray(list) && list.length > 0) {
+          const list: PresaleCampaign[] = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
+          if (!Array.isArray(list) || list.length === 0) return;
+
+          let localList: PresaleCampaign[] = [];
+          try {
+            const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+            if (raw) localList = JSON.parse(raw);
+          } catch {}
+
+          const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
+          const isIncomingDefaultOnly = list.length === 3 && list.every(c => defaultIds.includes(c.id));
+          const hasLocalCustomizations = localList.length > 0 && (
+            localList.length !== 3 ||
+            localList.some(c => !defaultIds.includes(c.id)) ||
+            localStorage.getItem('baserocky_presale_customized_v1') === 'true'
+          );
+
+          if (isIncomingDefaultOnly && hasLocalCustomizations) {
+            // Restore user's customized campaigns back to the restarted server
+            const activeId = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) || localList[0]?.id;
+            fetch('/api/admin/presale/bulk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ campaigns: localList, activeCampaignId: activeId })
+            }).catch(() => {});
+            setPresaleCampaigns(localList);
+          } else {
             setPresaleCampaigns(list);
-            try {
-              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(list));
-            } catch {}
+            safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, list);
           }
         })
         .catch(() => {});
@@ -1463,20 +1497,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
 
-        // 2. Sync presale campaigns
+        // 2. Sync presale campaigns (with user customization protection)
         let campData: any = null;
         try {
           const campRes = await fetch('/api/presale/campaigns', { cache: 'no-store' });
           if (campRes.ok) {
             campData = await campRes.json();
-            const list = Array.isArray(campData) ? campData : (campData.campaigns || campData.presaleCampaigns);
+            const list: PresaleCampaign[] = Array.isArray(campData) ? campData : (campData.campaigns || campData.presaleCampaigns);
             if (Array.isArray(list) && list.length > 0) {
-              const campMap = new Map<string, PresaleCampaign>();
-              DEFAULT_PRESALE_CAMPAIGNS.forEach(c => campMap.set(c.id, c));
-              list.forEach((c: PresaleCampaign) => campMap.set(c.id, c));
-              const merged = Array.from(campMap.values());
-              setPresaleCampaigns(merged);
-              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(merged));
+              let localList: PresaleCampaign[] = [];
+              try {
+                const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+                if (raw) localList = JSON.parse(raw);
+              } catch {}
+
+              const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
+              const isServerSeedOnly = list.length === 3 && list.every(c => defaultIds.includes(c.id));
+              const isUserCustomized = localList.length > 0 && (
+                localList.length !== 3 ||
+                localList.some(c => !defaultIds.includes(c.id)) ||
+                localStorage.getItem('baserocky_presale_customized_v1') === 'true'
+              );
+
+              if (isServerSeedOnly && isUserCustomized) {
+                // Restore local user campaigns to restarted server
+                fetch('/api/admin/presale/bulk', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ campaigns: localList, activeCampaignId: activeCampaignId || localList[0]?.id })
+                }).catch(() => {});
+                setPresaleCampaigns(localList);
+              } else {
+                setPresaleCampaigns(list);
+                safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, list);
+              }
             }
             if (campData && campData.activeCampaignId && typeof campData.activeCampaignId === 'string') {
               setActiveCampaignIdState(campData.activeCampaignId);
@@ -1714,8 +1768,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             });
           }
           if (Array.isArray(syncData.campaigns) && syncData.campaigns.length > 0) {
-            setPresaleCampaigns(syncData.campaigns);
-            localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(syncData.campaigns));
+            let localList: PresaleCampaign[] = [];
+            try {
+              const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+              if (raw) localList = JSON.parse(raw);
+            } catch {}
+
+            const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
+            const isServerSeedOnly = syncData.campaigns.length === 3 && syncData.campaigns.every((c: any) => defaultIds.includes(c.id));
+            const isUserCustomized = localList.length > 0 && (
+              localList.length !== 3 ||
+              localList.some(c => !defaultIds.includes(c.id)) ||
+              localStorage.getItem('baserocky_presale_customized_v1') === 'true'
+            );
+
+            if (isServerSeedOnly && isUserCustomized) {
+              fetch('/api/admin/presale/bulk', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ campaigns: localList, activeCampaignId: activeCampaignId || localList[0]?.id })
+              }).catch(() => {});
+              setPresaleCampaigns(localList);
+            } else {
+              setPresaleCampaigns(syncData.campaigns);
+              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, syncData.campaigns);
+            }
           }
           if (syncData.activeCampaignId && typeof syncData.activeCampaignId === 'string') {
             setActiveCampaignIdState(syncData.activeCampaignId);
@@ -3949,79 +4026,101 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Continue to direct RPC inspection
       }
 
-      // 3. Try Direct Bytecode & On-Chain RPC Check with bytes32 & string decoders (2000ms max timeout)
+      // 3. Try Direct Bytecode & On-Chain RPC Check with bytes32 & string decoders (2500ms timeout)
       if (ethers.isAddress(trimmed)) {
         const checksumAddress = ethers.getAddress(trimmed);
-        const provider = getProviderForNetwork(network.id);
-        const code = await Promise.race([
-          provider.getCode(checksumAddress),
-          new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
-        ]).catch(() => '0x');
 
-        if (code && code !== '0x' && code !== '0x0' && code.length > 10) {
-          const erc20Abi = [
-            'function name() view returns (string)',
-            'function symbol() view returns (string)',
-            'function decimals() view returns (uint8)',
-            'function totalSupply() view returns (uint256)'
-          ];
-          const contract = new ethers.Contract(checksumAddress, erc20Abi, provider);
+        const checkBytecodeOnNetwork = async (netId: NetworkId): Promise<any | null> => {
+          try {
+            const netObj = SUPPORTED_NETWORKS[netId];
+            if (!netObj) return null;
+            const prov = getProviderForNetwork(netId);
+            const code = await Promise.race([
+              prov.getCode(checksumAddress),
+              new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
+            ]).catch(() => '0x');
 
-          function readWithTimeout<T>(p: Promise<T>): Promise<T | null> {
-            return Promise.race([
-              p,
-              new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 1800))
-            ]).catch(() => null);
-          }
-
-          const [nVal, sVal, dVal, tsVal] = await Promise.all([
-            readWithTimeout(contract.name()),
-            readWithTimeout(contract.symbol()),
-            readWithTimeout(contract.decimals()),
-            readWithTimeout(contract.totalSupply())
-          ]);
-
-          let name = nVal ? String(nVal).trim() : '';
-          let symbol = sVal ? String(sVal).trim().toUpperCase() : '';
-          let decimals = (dVal !== null && dVal !== undefined && !isNaN(Number(dVal))) ? Number(dVal) : 18;
-          let totalSupplyRaw = tsVal;
-
-          // Bytes32 fallback
-          if (!name || !symbol) {
-            try {
-              const bytes32Abi = [
-                'function name() view returns (bytes32)',
-                'function symbol() view returns (bytes32)'
+            if (code && code !== '0x' && code !== '0x0' && code.length > 10) {
+              const erc20Abi = [
+                'function name() view returns (string)',
+                'function symbol() view returns (string)',
+                'function decimals() view returns (uint8)',
+                'function totalSupply() view returns (uint256)'
               ];
-              const b32Contract = new ethers.Contract(checksumAddress, bytes32Abi, provider);
-              if (!name) {
-                const bN = await readWithTimeout(b32Contract.name());
-                if (bN) name = ethers.decodeBytes32String(bN).trim();
-              }
-              if (!symbol) {
-                const bS = await readWithTimeout(b32Contract.symbol());
-                if (bS) symbol = ethers.decodeBytes32String(bS).trim().toUpperCase();
-              }
-            } catch {}
-          }
+              const contract = new ethers.Contract(checksumAddress, erc20Abi, prov);
 
-          if (symbol || name || totalSupplyRaw) {
-            const finalSym = (symbol || 'TOKEN').toUpperCase();
-            const finalName = name || `${finalSym} Token`;
-            let supplyFormatted = `1,000,000,000 ${finalSym}`;
-            if (totalSupplyRaw !== null && totalSupplyRaw !== undefined) {
-              const formatted = ethers.formatUnits(totalSupplyRaw, decimals);
-              supplyFormatted = `${Number(formatted).toLocaleString('en-US', { maximumFractionDigits: decimals > 0 ? 2 : 0 })} ${finalSym}`;
+              function readWithTimeout<T>(p: Promise<T>): Promise<T | null> {
+                return Promise.race([
+                  p,
+                  new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+                ]).catch(() => null);
+              }
+
+              const [nVal, sVal, dVal, tsVal] = await Promise.all([
+                readWithTimeout(contract.name()),
+                readWithTimeout(contract.symbol()),
+                readWithTimeout(contract.decimals()),
+                readWithTimeout(contract.totalSupply())
+              ]);
+
+              let name = nVal ? String(nVal).trim() : '';
+              let symbol = sVal ? String(sVal).trim().toUpperCase() : '';
+              let decimals = (dVal !== null && dVal !== undefined && !isNaN(Number(dVal))) ? Number(dVal) : 18;
+              let totalSupplyRaw = tsVal;
+
+              // Bytes32 fallback
+              if (!name || !symbol) {
+                try {
+                  const bytes32Abi = [
+                    'function name() view returns (bytes32)',
+                    'function symbol() view returns (bytes32)'
+                  ];
+                  const b32Contract = new ethers.Contract(checksumAddress, bytes32Abi, prov);
+                  if (!name) {
+                    const bN = await readWithTimeout(b32Contract.name());
+                    if (bN) name = ethers.decodeBytes32String(bN).trim();
+                  }
+                  if (!symbol) {
+                    const bS = await readWithTimeout(b32Contract.symbol());
+                    if (bS) symbol = ethers.decodeBytes32String(bS).trim().toUpperCase();
+                  }
+                } catch {}
+              }
+
+              if (symbol || name || totalSupplyRaw) {
+                const finalSym = (symbol || 'TOKEN').toUpperCase();
+                const finalName = name || `${finalSym} Token`;
+                let supplyFormatted = `1,000,000,000 ${finalSym}`;
+                if (totalSupplyRaw !== null && totalSupplyRaw !== undefined) {
+                  const formatted = ethers.formatUnits(totalSupplyRaw, decimals);
+                  supplyFormatted = `${Number(formatted).toLocaleString('en-US', { maximumFractionDigits: decimals > 0 ? 2 : 0 })} ${finalSym}`;
+                }
+
+                return {
+                  name: finalName,
+                  symbol: finalSym,
+                  decimals,
+                  totalSupply: supplyFormatted,
+                  detectedNetworkId: netId,
+                  isValid: true
+                };
+              }
             }
+          } catch {}
+          return null;
+        };
 
-            return {
-              name: finalName,
-              symbol: finalSym,
-              decimals,
-              totalSupply: supplyFormatted,
-              detectedNetworkId: network.id,
-              isValid: true
-            };
+        // 3a. Check target network first
+        const targetRes = await checkBytecodeOnNetwork(network.id);
+        if (targetRes) return targetRes;
+
+        // 3b. Fallback: Check top other networks in parallel (in case token is on another EVM network)
+        const otherNets: NetworkId[] = (['bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon'] as NetworkId[])
+          .filter(n => n !== network.id);
+        const fallbackResults = await Promise.allSettled(otherNets.map(n => checkBytecodeOnNetwork(n)));
+        for (const fItem of fallbackResults) {
+          if (fItem.status === 'fulfilled' && fItem.value && fItem.value.isValid) {
+            return fItem.value;
           }
         }
       }
@@ -4050,12 +4149,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updated = [...presaleCampaigns];
     const idx = updated.findIndex(c => c.id === campaign.id);
     if (idx >= 0) {
-      updated[idx] = campaign;
+      updated[idx] = { ...campaign, updatedAt: Date.now() };
     } else {
-      updated.unshift(campaign);
+      updated.unshift({ ...campaign, updatedAt: Date.now() });
     }
     setPresaleCampaigns(updated);
     safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
+    try {
+      localStorage.setItem('baserocky_presale_customized_v1', 'true');
+    } catch {}
 
     const targetActiveId = makeActive ? campaign.id : (activeCampaignId || 'campaign_baserocky_stage1');
     if (makeActive) {
@@ -4065,13 +4167,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    // 1. Sync to server backend
+    // 1. Sync to server backend (both single and bulk endpoints)
     try {
-      await fetch('/api/admin/presale/campaigns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive })
-      });
+      await Promise.allSettled([
+        fetch('/api/admin/presale/campaigns', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive })
+        }),
+        fetch('/api/admin/presale/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ campaigns: updated, activeCampaignId: targetActiveId })
+        })
+      ]);
     } catch (e) {
       console.warn('Server presale sync warning:', e);
     }
@@ -4091,14 +4200,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updated = presaleCampaigns.filter(c => c.id !== id);
     setPresaleCampaigns(updated);
     safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
+    try {
+      localStorage.setItem('baserocky_presale_customized_v1', 'true');
+    } catch {}
+
     const nextActiveId = activeCampaignId === id ? (updated[0]?.id || '') : activeCampaignId;
     if (activeCampaignId === id && updated.length > 0) {
       setActiveCampaignId(updated[0].id);
     }
 
-    // 1. Delete on server
+    // 1. Delete on server and update bulk list
     try {
-      await fetch(`/api/admin/presale/campaigns/${id}`, { method: 'DELETE' });
+      await Promise.allSettled([
+        fetch(`/api/admin/presale/campaigns/${id}`, { method: 'DELETE' }),
+        fetch('/api/admin/presale/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ campaigns: updated, activeCampaignId: nextActiveId })
+        })
+      ]);
     } catch (e) {
       console.warn('Server presale delete warning:', e);
     }

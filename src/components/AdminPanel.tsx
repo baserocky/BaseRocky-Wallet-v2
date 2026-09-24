@@ -3981,9 +3981,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-center gap-1.5">
-                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>{contractInspectionResult.error || 'Smart contract tidak ditemukan'}</span>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-1.5 font-bold">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                              <span>{contractInspectionResult.error || 'Smart contract tidak ditemukan'}</span>
+                            </div>
+                            <p className="text-[11px] text-slate-300 font-normal leading-relaxed">
+                              💡 <b>Panduan:</b> Jika smart contract belum dideploy ke on-chain (atau masih di testnet), Anda tetap dapat mengetik <b>Nama Token</b>, <b>Simbol Token</b>, dan melengkapi data presale secara manual di formulir bawah ini untuk melanjutkan pendaftaran.
+                            </p>
                           </div>
                         )}
                       </div>

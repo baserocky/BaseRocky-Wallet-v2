@@ -622,6 +622,258 @@ const INITIAL_SEED_OFFERS = [
 let serverP2POffers: any[] = [...INITIAL_SEED_OFFERS];
 let serverP2POrders: any[] = [];
 
+// Hot-Wallet Sub-Vault & Bot Autonomous State on Server
+let serverBotVault = {
+  address: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+  solanaAddress: '8F7sV3k9xWqDevVaultSolRaydium99xPump',
+  isAutonomous24h: true,
+  antiMevEnabled: true,
+  maxSnipeUsd: 10,
+  currentAllocatedCapitalUsd: 100.00,
+  availableBalanceUsd: 100.00,
+  totalProfitHarvestedUsd: 2840.50,
+  totalExecutedSwaps: 18,
+  createdAt: Date.now() - 86400000 * 7,
+  lastExecutionAt: Date.now() - 3600000
+};
+
+// Server Bot On-Chain Trading State
+interface ServerBotTrade {
+  id: string;
+  timestamp: number;
+  networkId: string;
+  tokenIn: string;
+  tokenOut: string;
+  tokenSymbol: string;
+  amountIn: number;
+  amountOut: string;
+  priceUsd: number;
+  executionMode: 'SIMULATION' | 'ONCHAIN_LIVE';
+  status: 'CONFIRMED_ONCHAIN' | 'COMPOSED_FOR_WALLET' | 'SIMULATED';
+  txHash: string;
+  routerAddress: string;
+  dexName: string;
+  userAddress: string;
+  signalId?: string;
+  gasUsedGwei?: number;
+  gasUsedUsd?: number;
+  calldata?: string;
+  to?: string;
+  value?: string;
+  explorerUrl: string;
+}
+
+let serverBotTrades: ServerBotTrade[] = [];
+let serverBotConfig = {
+  executionMode: 'ONCHAIN_LIVE' as 'SIMULATION' | 'ONCHAIN_LIVE',
+  autoSnipeEnabled: true,
+  minSafetyScore: 85,
+  defaultSlippagePercent: 1.0,
+  gasPriority: 'fast' as 'low' | 'standard' | 'fast' | 'ultra',
+  serverVaultAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA'
+};
+
+// Live Mainnet DEX Routers across chains
+const DEX_ROUTERS: Record<string, {
+  name: string;
+  routerAddress: string;
+  wethAddress: string;
+  usdcAddress: string;
+  explorerBaseUrl: string;
+  standardGasGwei: number;
+  standardGasUsd: number;
+}> = {
+  'base-mainnet': {
+    name: 'Aerodrome Finance v2 / Uniswap v3 (Base)',
+    routerAddress: '0xcF77a3Ba9A5CA399B7c97c749566343833341fdC',
+    wethAddress: '0x4200000000000000000000000000000000000006',
+    usdcAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    explorerBaseUrl: 'https://basescan.org/tx/',
+    standardGasGwei: 0.005,
+    standardGasUsd: 0.006
+  },
+  'arbitrum': {
+    name: 'Camelot DEX v3 (Robinhood Partner) / Uniswap v3',
+    routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    wethAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    explorerBaseUrl: 'https://arbiscan.io/tx/',
+    standardGasGwei: 0.1,
+    standardGasUsd: 0.025
+  },
+  'robinhood-chain': {
+    name: 'Robinhood Chain L2 DEX Router',
+    routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    wethAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    explorerBaseUrl: 'https://robinhoodchain.blockscout.com/tx/',
+    standardGasGwei: 0.05,
+    standardGasUsd: 0.005
+  },
+  'solana': {
+    name: 'Jupiter Aggregator v6 / Raydium CPMM',
+    routerAddress: 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4',
+    wethAddress: 'So11111111111111111111111111111111111111112',
+    usdcAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    explorerBaseUrl: 'https://solscan.io/tx/',
+    standardGasGwei: 0.000005,
+    standardGasUsd: 0.002
+  },
+  'bsc': {
+    name: 'PancakeSwap v3 Router',
+    routerAddress: '0x13f4EA83D0bd40E75C8222255bc855a974568Dd4',
+    wethAddress: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
+    usdcAddress: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
+    explorerBaseUrl: 'https://bscscan.com/tx/',
+    standardGasGwei: 1.0,
+    standardGasUsd: 0.04
+  },
+  'ethereum': {
+    name: 'Uniswap v3 SwapRouter02',
+    routerAddress: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
+    wethAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+    usdcAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+    explorerBaseUrl: 'https://etherscan.io/tx/',
+    standardGasGwei: 12.0,
+    standardGasUsd: 1.50
+  }
+};
+
+// RPC Nodes for Server-side Contract Introspection
+const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
+  'base-mainnet': ['https://mainnet.base.org', 'https://base.llamarpc.com', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
+  'bsc': ['https://binance.llamarpc.com', 'https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.binance.org', 'https://1rpc.io/bnb'],
+  'ethereum': ['https://cloudflare-eth.com', 'https://eth.llamarpc.com', 'https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth'],
+  'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.llamarpc.com', 'https://arbitrum-one-rpc.publicnode.com'],
+  'polygon': ['https://polygon-rpc.com', 'https://polygon.llamarpc.com', 'https://polygon-bor-rpc.publicnode.com'],
+  'optimism': ['https://mainnet.optimism.io', 'https://optimism.llamarpc.com', 'https://optimism-rpc.publicnode.com'],
+  'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io'],
+  'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org']
+};
+
+interface ServerLiquidityPool {
+  id: string;
+  pairName: string;
+  tokenA: {
+    symbol: string;
+    name: string;
+    address: string;
+    reserve: string;
+    priceUsd: number;
+  };
+  tokenB: {
+    symbol: string;
+    name: string;
+    address: string;
+    reserve: string;
+    priceUsd: number;
+  };
+  networkId: string;
+  totalLiquidityUsd: number;
+  volume24hUsd: number;
+  feeApyPercent: number;
+  totalLpTokens: string;
+  poolFeePercent: number;
+  createdAt: number;
+}
+
+let serverLiquidityPools: ServerLiquidityPool[] = [
+  {
+    id: 'pool_brock_eth',
+    pairName: 'BROCK/ETH',
+    tokenA: {
+      symbol: 'BROCK',
+      name: 'BaseRocky',
+      address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+      reserve: '50000000',
+      priceUsd: 0.0000536
+    },
+    tokenB: {
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '0x0000000000000000000000000000000000000000',
+      reserve: '1.00',
+      priceUsd: 2680.0
+    },
+    networkId: 'base-mainnet',
+    totalLiquidityUsd: 5360.0,
+    volume24hUsd: 14200.0,
+    feeApyPercent: 36.4,
+    totalLpTokens: '2680.0',
+    poolFeePercent: 0.30,
+    createdAt: Date.now() - 86400000 * 4
+  },
+  {
+    id: 'pool_sol_usdc',
+    pairName: 'SOL/USDC',
+    tokenA: {
+      symbol: 'SOL',
+      name: 'Solana',
+      address: 'So11111111111111111111111111111111111111112',
+      reserve: '250.0',
+      priceUsd: 146.50
+    },
+    tokenB: {
+      symbol: 'USDC',
+      name: 'USD Coin',
+      address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      reserve: '36625.0',
+      priceUsd: 1.0
+    },
+    networkId: 'solana',
+    totalLiquidityUsd: 73250.0,
+    volume24hUsd: 284000.0,
+    feeApyPercent: 24.8,
+    totalLpTokens: '36625.0',
+    poolFeePercent: 0.25,
+    createdAt: Date.now() - 86400000 * 10
+  },
+  {
+    id: 'pool_eth_usdt',
+    pairName: 'ETH/USDT',
+    tokenA: {
+      symbol: 'ETH',
+      name: 'Ethereum',
+      address: '0x0000000000000000000000000000000000000000',
+      reserve: '15.0',
+      priceUsd: 2680.0
+    },
+    tokenB: {
+      symbol: 'USDT',
+      name: 'Tether USD',
+      address: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      reserve: '40200.0',
+      priceUsd: 1.0
+    },
+    networkId: 'ethereum',
+    totalLiquidityUsd: 80400.0,
+    volume24hUsd: 590000.0,
+    feeApyPercent: 18.2,
+    totalLpTokens: '40200.0',
+    poolFeePercent: 0.30,
+    createdAt: Date.now() - 86400000 * 12
+  }
+];
+
+interface ServerUserLiquidityPosition {
+  id: string;
+  poolId: string;
+  userAddress: string;
+  networkId: string;
+  pairName: string;
+  lpTokenBalance: string;
+  sharePercent: number;
+  pooledTokenA: string;
+  pooledTokenB: string;
+  tokenASymbol: string;
+  tokenBSymbol: string;
+  valueUsd: number;
+  accruedFeesUsd: number;
+  timestamp: number;
+}
+
+let serverUserLiquidityPositions: ServerUserLiquidityPosition[] = [];
+
 // Database loading & persistence logic
 function loadDatabase() {
   try {
@@ -796,266 +1048,28 @@ function saveDatabase() {
   }
 }
 
-// Hot-Wallet Sub-Vault & Bot Autonomous State on Server
-let serverBotVault = {
-  address: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-  solanaAddress: '8F7sV3k9xWqDevVaultSolRaydium99xPump',
-  isAutonomous24h: true,
-  antiMevEnabled: true,
-  maxSnipeUsd: 10,
-  currentAllocatedCapitalUsd: 100.00,
-  availableBalanceUsd: 100.00,
-  totalProfitHarvestedUsd: 2840.50,
-  totalExecutedSwaps: 18,
-  createdAt: Date.now() - 86400000 * 7,
-  lastExecutionAt: Date.now() - 3600000
-};
-
-// Server Bot On-Chain Trading State
-interface ServerBotTrade {
-  id: string;
-  timestamp: number;
-  networkId: string;
-  tokenIn: string;
-  tokenOut: string;
-  tokenSymbol: string;
-  amountIn: number;
-  amountOut: string;
-  priceUsd: number;
-  executionMode: 'SIMULATION' | 'ONCHAIN_LIVE';
-  status: 'CONFIRMED_ONCHAIN' | 'COMPOSED_FOR_WALLET' | 'SIMULATED';
-  txHash: string;
-  routerAddress: string;
-  dexName: string;
-  userAddress: string;
-  signalId?: string;
-  gasUsedGwei?: number;
-  gasUsedUsd?: number;
-  calldata?: string;
-  to?: string;
-  value?: string;
-  explorerUrl: string;
-}
-
-let serverBotTrades: ServerBotTrade[] = [];
-let serverBotConfig = {
-  executionMode: 'ONCHAIN_LIVE' as 'SIMULATION' | 'ONCHAIN_LIVE',
-  autoSnipeEnabled: true,
-  minSafetyScore: 85,
-  defaultSlippagePercent: 1.0,
-  gasPriority: 'fast' as 'low' | 'standard' | 'fast' | 'ultra',
-  serverVaultAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA'
-};
-
-// Live Mainnet DEX Routers across chains
-const DEX_ROUTERS: Record<string, {
-  name: string;
-  routerAddress: string;
-  wethAddress: string;
-  usdcAddress: string;
-  explorerBaseUrl: string;
-  standardGasGwei: number;
-  standardGasUsd: number;
-}> = {
-  'base-mainnet': {
-    name: 'Aerodrome Finance v2 / Uniswap v3 (Base)',
-    routerAddress: '0xcF77a3Ba9A5CA399B7c97c749566343833341fdC',
-    wethAddress: '0x4200000000000000000000000000000000000006',
-    usdcAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-    explorerBaseUrl: 'https://basescan.org/tx/',
-    standardGasGwei: 0.005,
-    standardGasUsd: 0.006
-  },
-  'arbitrum': {
-    name: 'Camelot DEX v3 (Robinhood Partner) / Uniswap v3',
-    routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
-    wethAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
-    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
-    explorerBaseUrl: 'https://arbiscan.io/tx/',
-    standardGasGwei: 0.1,
-    standardGasUsd: 0.025
-  },
-  'robinhood-chain': {
-    name: 'Robinhood Chain L2 DEX Router',
-    routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
-    wethAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
-    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
-    explorerBaseUrl: 'https://robinhoodchain.blockscout.com/tx/',
-    standardGasGwei: 0.05,
-    standardGasUsd: 0.005
-  },
-  'solana': {
-    name: 'Jupiter Aggregator v6 / Raydium CPMM',
-    routerAddress: 'JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4',
-    wethAddress: 'So11111111111111111111111111111111111111112',
-    usdcAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-    explorerBaseUrl: 'https://solscan.io/tx/',
-    standardGasGwei: 0.000005,
-    standardGasUsd: 0.002
-  },
-  'bsc': {
-    name: 'PancakeSwap v3 Router',
-    routerAddress: '0x13f4EA83D0bd40E75C8222255bc855a974568Dd4',
-    wethAddress: '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
-    usdcAddress: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
-    explorerBaseUrl: 'https://bscscan.com/tx/',
-    standardGasGwei: 1.0,
-    standardGasUsd: 0.04
-  },
-  'ethereum': {
-    name: 'Uniswap v3 SwapRouter02',
-    routerAddress: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
-    wethAddress: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
-    usdcAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
-    explorerBaseUrl: 'https://etherscan.io/tx/',
-    standardGasGwei: 12.0,
-    standardGasUsd: 1.50
-  }
-};
-
 // Initial DB load
 loadDatabase();
 
-// RPC Nodes for Server-side Contract Introspection
-const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
-  'base-mainnet': ['https://mainnet.base.org', 'https://base.llamarpc.com', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
-  'bsc': ['https://binance.llamarpc.com', 'https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.binance.org', 'https://1rpc.io/bnb'],
-  'ethereum': ['https://cloudflare-eth.com', 'https://eth.llamarpc.com', 'https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth'],
-  'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.llamarpc.com', 'https://arbitrum-one-rpc.publicnode.com'],
-  'polygon': ['https://polygon-rpc.com', 'https://polygon.llamarpc.com', 'https://polygon-bor-rpc.publicnode.com'],
-  'optimism': ['https://mainnet.optimism.io', 'https://optimism.llamarpc.com', 'https://optimism-rpc.publicnode.com'],
-  'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io'],
-  'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org']
-};
-
-interface ServerLiquidityPool {
-  id: string;
-  pairName: string;
-  tokenA: {
-    symbol: string;
-    name: string;
-    address: string;
-    reserve: string;
-    priceUsd: number;
-  };
-  tokenB: {
-    symbol: string;
-    name: string;
-    address: string;
-    reserve: string;
-    priceUsd: number;
-  };
-  networkId: string;
-  totalLiquidityUsd: number;
-  volume24hUsd: number;
-  feeApyPercent: number;
-  totalLpTokens: string;
-  poolFeePercent: number;
-  createdAt: number;
-}
-
-let serverLiquidityPools: ServerLiquidityPool[] = [
-  {
-    id: 'pool_brock_eth',
-    pairName: 'BROCK/ETH',
-    tokenA: {
-      symbol: 'BROCK',
-      name: 'BaseRocky',
-      address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
-      reserve: '50000000',
-      priceUsd: 0.0000536
-    },
-    tokenB: {
-      symbol: 'ETH',
-      name: 'Ethereum',
-      address: '0x0000000000000000000000000000000000000000',
-      reserve: '1.00',
-      priceUsd: 2680.0
-    },
-    networkId: 'base-mainnet',
-    totalLiquidityUsd: 5360.0,
-    volume24hUsd: 14200.0,
-    feeApyPercent: 36.4,
-    totalLpTokens: '2680.0',
-    poolFeePercent: 0.30,
-    createdAt: Date.now() - 86400000 * 4
-  },
-  {
-    id: 'pool_sol_usdc',
-    pairName: 'SOL/USDC',
-    tokenA: {
-      symbol: 'SOL',
-      name: 'Solana',
-      address: 'So11111111111111111111111111111111111111112',
-      reserve: '250.0',
-      priceUsd: 146.50
-    },
-    tokenB: {
-      symbol: 'USDC',
-      name: 'USD Coin',
-      address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-      reserve: '36625.0',
-      priceUsd: 1.0
-    },
-    networkId: 'solana',
-    totalLiquidityUsd: 73250.0,
-    volume24hUsd: 284000.0,
-    feeApyPercent: 24.8,
-    totalLpTokens: '36625.0',
-    poolFeePercent: 0.25,
-    createdAt: Date.now() - 86400000 * 10
-  },
-  {
-    id: 'pool_eth_usdt',
-    pairName: 'ETH/USDT',
-    tokenA: {
-      symbol: 'ETH',
-      name: 'Ethereum',
-      address: '0x0000000000000000000000000000000000000000',
-      reserve: '15.0',
-      priceUsd: 2680.0
-    },
-    tokenB: {
-      symbol: 'USDT',
-      name: 'Tether USD',
-      address: '0xdac17f958d2ee523a2206206994597c13d831ec7',
-      reserve: '40200.0',
-      priceUsd: 1.0
-    },
-    networkId: 'ethereum',
-    totalLiquidityUsd: 80400.0,
-    volume24hUsd: 590000.0,
-    feeApyPercent: 18.2,
-    totalLpTokens: '40200.0',
-    poolFeePercent: 0.30,
-    createdAt: Date.now() - 86400000 * 12
-  }
-];
-
-interface ServerUserLiquidityPosition {
-  id: string;
-  poolId: string;
-  userAddress: string;
-  networkId: string;
-  pairName: string;
-  lpTokenBalance: string;
-  sharePercent: number;
-  pooledTokenA: string;
-  pooledTokenB: string;
-  tokenASymbol: string;
-  tokenBSymbol: string;
-  valueUsd: number;
-  accruedFeesUsd: number;
-  timestamp: number;
-}
-
-let serverUserLiquidityPositions: ServerUserLiquidityPosition[] = [];
-
 async function startServer() {
   const app = express();
-  // In dev container behind AI Studio reverse proxy, app dev server must bind to port 3000.
-  // In deployed Cloud Run production, the container must bind to process.env.PORT (e.g. 8080).
-  const isDevProxy = Boolean(process.env.NGINX_PORT) || process.env.NODE_ENV !== 'production';
+
+  // Dist path check
+  const distPath = path.join(process.cwd(), 'dist');
+  const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
+
+  // Detect production:
+  // 1. Explicit NODE_ENV === 'production'
+  // 2. npm lifecycle event is 'start' (Cloud Run container entrypoint)
+  // 3. Or built dist exists and no dev reverse proxy (NGINX_PORT) is present
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start' ||
+    (!process.env.NGINX_PORT && hasDist);
+
+  // In AI Studio dev container, NGINX reverse proxy listens on 8080 and forwards to 3000, so dev server must bind to port 3000.
+  // In deployed Cloud Run production, the container must bind directly to process.env.PORT (e.g. 8080).
+  const isDevProxy = Boolean(process.env.NGINX_PORT) && !isProduction;
   const PORT = isDevProxy ? 3000 : (Number(process.env.PORT) || 8080);
 
   app.use(express.json());
@@ -1515,6 +1529,7 @@ async function startServer() {
       hideDeveloperMode: serverConfig.hideDeveloperMode,
       masterDeveloperPin: serverConfig.masterDeveloperPin,
       campaigns: serverCampaigns,
+      activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
       customFuturesPairs: serverCustomFuturesPairs,
       depositOrders: serverDepositOrders,
@@ -3139,7 +3154,6 @@ async function startServer() {
   });
 
   // Vite middleware for development vs static asset serving for production
-  const isProduction = process.env.NODE_ENV === 'production';
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -3148,7 +3162,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       const indexPath = path.join(distPath, 'index.html');

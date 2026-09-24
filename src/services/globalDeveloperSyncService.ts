@@ -426,6 +426,10 @@ export const subscribeToDeveloperControl = (
             if (Array.isArray(campaigns) && campaigns.length > 0) {
               safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
             }
+            if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
+              localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+              window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
+            }
             if (Array.isArray(data.customDApps) && data.customDApps.length > 0) {
               localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
               window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
@@ -454,6 +458,7 @@ export const subscribeToDeveloperControl = (
               futuresConfig: data.futuresConfig,
               priceOverrides: data.priceOverrides,
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
+              activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
               customDApps: data.customDApps,
               customTokens: data.customTokens,
               customFuturesPairs: data.customFuturesPairs,
@@ -508,7 +513,15 @@ export const subscribeToDeveloperControl = (
           const pData = presaleSnap.data();
           if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
             safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
-            onUpdate({ presaleCampaigns: pData.campaigns, updatedAt: pData.updatedAt });
+            if (pData.activeCampaignId && typeof pData.activeCampaignId === 'string') {
+              localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, pData.activeCampaignId);
+              window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: pData.activeCampaignId }));
+            }
+            onUpdate({
+              presaleCampaigns: pData.campaigns,
+              activeCampaignId: pData.activeCampaignId || undefined,
+              updatedAt: pData.updatedAt
+            });
           }
         }
         if (dappsSnap.exists()) {

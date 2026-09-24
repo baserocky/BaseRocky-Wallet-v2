@@ -28,7 +28,8 @@ import {
   ArrowUpRight,
   Radio,
   Gift,
-  Users
+  Users,
+  Star
 } from 'lucide-react';
 
 export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
@@ -65,7 +66,17 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     updateSettings
   } = useWallet();
 
-  const campaign = activeCampaign || presaleCampaigns[0] || {
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string>(() => {
+    return activeCampaign?.id || presaleCampaigns[0]?.id || 'campaign_baserocky_stage1';
+  });
+
+  useEffect(() => {
+    if (activeCampaign?.id && !selectedCampaignId) {
+      setSelectedCampaignId(activeCampaign.id);
+    }
+  }, [activeCampaign?.id, selectedCampaignId]);
+
+  const campaign = presaleCampaigns.find(c => c.id === selectedCampaignId) || activeCampaign || presaleCampaigns[0] || {
     id: 'default',
     tokenName: 'BaseRocky Token',
     tokenSymbol: 'BROCK',
@@ -562,7 +573,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                         key={c.id}
                         onClick={() => {
                           NativeBridge.hapticFeedback('light');
-                          setActiveCampaignId(c.id);
+                          setSelectedCampaignId(c.id);
                         }}
                         className={`px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold shrink-0 transition-all flex items-center gap-1.5 ${
                           c.id === campaign.id
@@ -586,6 +597,25 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                       </button>
                     );
                   })}
+
+                  {/* Optional: Set this coin as main banner if approved and not yet banner */}
+                  {campaign && campaign.id !== activeCampaign?.id && (campaign.approvalStatus === 'approved' || campaign.status === 'active') && (
+                    <button
+                      onClick={() => {
+                        setActiveCampaignId(campaign.id);
+                        showToast({
+                          type: 'success',
+                          title: isId ? 'Banner Diperbarui' : 'Banner Updated',
+                          message: `${campaign.tokenSymbol} ${isId ? 'sekarang menjadi banner presale utama.' : 'is now the main presale banner.'}`
+                        });
+                      }}
+                      className="px-2 py-1 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-bold flex items-center gap-1 shrink-0 ml-auto transition-all"
+                      title={isId ? 'Jadikan koin ini sebagai banner utama di Home' : 'Set this coin as the main Home banner'}
+                    >
+                      <Star className="w-3 h-3 text-amber-400" />
+                      <span>{isId ? 'Set Jadi Banner' : 'Set as Banner'}</span>
+                    </button>
+                  )}
                 </div>
               )}
 

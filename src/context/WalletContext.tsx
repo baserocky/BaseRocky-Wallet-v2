@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { ethers } from 'ethers';
 import {
   Contact,
@@ -544,7 +544,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => unsubscribe();
   }, []);
 
-  const activeCampaign = presaleCampaigns.find(c => c.id === activeCampaignId) || presaleCampaigns[0] || null;
+  const activeCampaign = useMemo(() => {
+    if (activeCampaignId) {
+      const match = presaleCampaigns.find(c => c.id === activeCampaignId);
+      if (match && match.approvalStatus !== 'rejected' && match.status !== 'rejected') {
+        return match;
+      }
+    }
+    const defaultApproved = presaleCampaigns.find(c => c.id === 'campaign_baserocky_stage1' && (c.approvalStatus === 'approved' || c.status === 'active')) ||
+                            presaleCampaigns.find(c => c.approvalStatus === 'approved' || c.status === 'active') ||
+                            presaleCampaigns[0] ||
+                            null;
+    return defaultApproved;
+  }, [presaleCampaigns, activeCampaignId]);
 
   // Toast auto-dismiss timer registry
   const toastTimersRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
@@ -1037,7 +1049,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const loadedCampaigns = JSON.parse(savedCampaignsStr);
           if (Array.isArray(loadedCampaigns) && loadedCampaigns.length > 0) {
             setPresaleCampaigns(loadedCampaigns);
-            setActiveCampaignId(loadedCampaigns[0]?.id || 'campaign_baserocky_stage1');
+            const savedActiveId = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY);
+            if (savedActiveId && loadedCampaigns.some(c => c.id === savedActiveId)) {
+              setActiveCampaignIdState(savedActiveId);
+            } else {
+              const defaultActive = loadedCampaigns.find(c => c.id === 'campaign_baserocky_stage1' && (c.approvalStatus === 'approved' || c.status === 'active')) ||
+                                    loadedCampaigns.find(c => c.approvalStatus === 'approved' || c.status === 'active') ||
+                                    loadedCampaigns[0];
+              if (defaultActive?.id) {
+                setActiveCampaignIdState(defaultActive.id);
+              }
+            }
           }
         } catch {
           // ignore
@@ -4035,7 +4057,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPresaleCampaigns(updated);
     safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
 
-    const targetActiveId = makeActive ? campaign.id : (activeCampaignId || campaign.id);
+    const targetActiveId = makeActive ? campaign.id : (activeCampaignId || 'campaign_baserocky_stage1');
     if (makeActive) {
       setActiveCampaignIdState(campaign.id);
       try {
@@ -4469,7 +4491,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
 
       await savePresaleCampaign(newCampaign);
-      setActiveCampaignId(newCampaign.id);
 
       updateToast(toastId, {
         type: 'success',

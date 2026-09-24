@@ -41,6 +41,32 @@ export function saveTokenCreationFees(fees: Record<string, { feeAmount: number; 
   } catch (e) {
     console.warn('[TokenDeployer] Failed to save token creation fees:', e);
   }
+
+  // Also push to server directly so changes immediately reach the server database and other devices
+  try {
+    fetch('/api/admin/token-creation-fees', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tokenCreationFees: fees })
+    }).catch(() => {});
+  } catch {}
+}
+
+export async function syncTokenCreationFeesFromServer(): Promise<Record<string, { feeAmount: number; currencySymbol: string; isEnabled?: boolean }>> {
+  try {
+    const res = await fetch('/api/token-creation-fees');
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
+        localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(data.tokenCreationFees));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
+        }
+        return data.tokenCreationFees;
+      }
+    }
+  } catch {}
+  return getTokenCreationFees();
 }
 
 export function updateSingleTokenCreationFee(networkId: string, feeAmount: number, isEnabled?: boolean): void {

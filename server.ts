@@ -343,6 +343,19 @@ let serverConfig = {
     autoCreditEnabled: true,
     enabled: true
   },
+  tokenCreationFees: {
+    'ethereum': { feeAmount: 0.008, currencySymbol: 'ETH', isEnabled: true },
+    'base-mainnet': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+    'solana': { feeAmount: 0.05, currencySymbol: 'SOL', isEnabled: true },
+    'bsc': { feeAmount: 0.02, currencySymbol: 'BNB', isEnabled: true },
+    'arbitrum': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+    'polygon': { feeAmount: 5.0, currencySymbol: 'POL', isEnabled: true },
+    'optimism': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+    'avalanche': { feeAmount: 0.1, currencySymbol: 'AVAX', isEnabled: true },
+    'morph': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+    'robinhood-chain': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
+    'base-sepolia': { feeAmount: 0.0001, currencySymbol: 'ETH', isEnabled: true }
+  },
   hideDeveloperMode: false,
   updatedAt: Date.now()
 };
@@ -927,6 +940,11 @@ function loadDatabase() {
         if (parsed.config && typeof parsed.config === 'object') {
           serverConfig = { ...serverConfig, ...parsed.config };
         }
+        if (parsed.tokenCreationFees && typeof parsed.tokenCreationFees === 'object') {
+          serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...parsed.tokenCreationFees };
+        } else if (parsed.config?.tokenCreationFees && typeof parsed.config.tokenCreationFees === 'object') {
+          serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...parsed.config.tokenCreationFees };
+        }
         if (Array.isArray(parsed.liquidityPools) && parsed.liquidityPools.length > 0) {
           serverLiquidityPools = parsed.liquidityPools;
         }
@@ -1017,6 +1035,7 @@ function saveDatabase() {
       p2pOrders: serverP2POrders,
       verifiedMerchants: serverVerifiedMerchants,
       presaleReferrals: serverPresaleReferrals,
+      tokenCreationFees: serverConfig.tokenCreationFees,
       savedAt: Date.now()
     };
     fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
@@ -1039,6 +1058,7 @@ function saveDatabase() {
         depositOrders: serverDepositOrders,
         withdrawalOrders: serverWithdrawalOrders,
         accountBalances: serverAccountBalances,
+        tokenCreationFees: serverConfig.tokenCreationFees,
         updatedAt: serverConfig.updatedAt || Date.now()
       };
       fs.writeFileSync(publicConfigPath, JSON.stringify(publicData, null, 2), 'utf-8');
@@ -1537,6 +1557,7 @@ async function startServer() {
       accountBalances: serverAccountBalances,
       verifiedMerchants: serverVerifiedMerchants,
       p2pVerifiedMerchants: serverVerifiedMerchants,
+      tokenCreationFees: serverConfig.tokenCreationFees,
       updatedAt: serverConfig.updatedAt || Date.now()
     });
   };
@@ -1544,6 +1565,32 @@ async function startServer() {
   app.get('/api/config', handleGetConfig);
   app.get('/api/config.php', handleGetConfig);
   app.get('/api/config.json', handleGetConfig);
+
+  app.get('/api/token-creation-fees', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.json({
+      success: true,
+      tokenCreationFees: serverConfig.tokenCreationFees,
+      updatedAt: serverConfig.updatedAt || Date.now()
+    });
+  });
+
+  app.post('/api/admin/token-creation-fees', (req, res) => {
+    const { tokenCreationFees } = req.body;
+    if (tokenCreationFees && typeof tokenCreationFees === 'object') {
+      serverConfig.tokenCreationFees = {
+        ...serverConfig.tokenCreationFees,
+        ...tokenCreationFees
+      };
+      serverConfig.updatedAt = Date.now();
+      saveDatabase();
+    }
+    res.json({
+      success: true,
+      tokenCreationFees: serverConfig.tokenCreationFees,
+      updatedAt: serverConfig.updatedAt
+    });
+  });
 
   app.get('/api/qris/config', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
@@ -1576,6 +1623,7 @@ async function startServer() {
       protocolFee,
       futuresConfig,
       qrisConfig,
+      tokenCreationFees,
       masterDeveloperPin,
       hideDeveloperMode,
       presaleCampaigns,
@@ -1599,6 +1647,9 @@ async function startServer() {
     }
     if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
     if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+    if (tokenCreationFees && typeof tokenCreationFees === 'object') {
+      serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
+    }
     if (typeof hideDeveloperMode === 'boolean') serverConfig.hideDeveloperMode = hideDeveloperMode;
     if (qrisConfig) {
       const payload = qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || serverConfig.qrisConfig.qrisRawPayload || '';

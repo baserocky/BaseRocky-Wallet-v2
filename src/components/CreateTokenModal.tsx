@@ -4,6 +4,7 @@ import { NetworkId, DeployedTokenRecord } from '../types';
 import { SUPPORTED_NETWORKS, getProviderForNetwork } from '../services/networks';
 import {
   getTokenCreationFees,
+  syncTokenCreationFeesFromServer,
   TOKEN_CREATION_FEES_UPDATED_EVENT,
   generateContractAddress,
   syncDeployedTokenToServer
@@ -70,6 +71,14 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
   const [error, setError] = useState<string>('');
 
   const [dynamicFees, setDynamicFees] = useState(() => getTokenCreationFees());
+
+  // Immediately pull latest global fees from server on modal mount
+  useEffect(() => {
+    setDynamicFees(getTokenCreationFees());
+    syncTokenCreationFeesFromServer().then(remoteFees => {
+      if (remoteFees) setDynamicFees(remoteFees);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const handleFeeUpdate = (e: Event) => {

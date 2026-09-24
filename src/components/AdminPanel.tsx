@@ -13,7 +13,13 @@ import { fetchTokenMetadata } from '../services/tokens';
 import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } from '../services/liveMarket';
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
-import { getTokenCreationFees, saveTokenCreationFees, DEFAULT_TOKEN_CREATION_FEES } from '../services/tokenDeployer';
+import {
+  getTokenCreationFees,
+  saveTokenCreationFees,
+  syncTokenCreationFeesFromServer,
+  TOKEN_CREATION_FEES_UPDATED_EVENT,
+  DEFAULT_TOKEN_CREATION_FEES
+} from '../services/tokenDeployer';
 import { slotEngineService } from '../services/slotEngineService';
 import confetti from 'canvas-confetti';
 import {
@@ -1018,6 +1024,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [tokenCreationFees, setTokenCreationFees] = useState(() => getTokenCreationFees());
 
+  // Sync token creation fees from server and cross-device events
+  useEffect(() => {
+    if (isOpen) {
+      setTokenCreationFees(getTokenCreationFees());
+      syncTokenCreationFeesFromServer().then(remoteFees => {
+        if (remoteFees) setTokenCreationFees(remoteFees);
+      }).catch(() => {});
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const handleFeeUpdate = (e: Event) => {
+      const updated = (e as CustomEvent).detail;
+      if (updated && typeof updated === 'object') {
+        setTokenCreationFees(prev => ({ ...prev, ...updated }));
+      } else {
+        setTokenCreationFees(getTokenCreationFees());
+      }
+    };
+    window.addEventListener(TOKEN_CREATION_FEES_UPDATED_EVENT, handleFeeUpdate);
+    return () => window.removeEventListener(TOKEN_CREATION_FEES_UPDATED_EVENT, handleFeeUpdate);
+  }, []);
+
   // --- QRIS state ---
   const [merchantName, setMerchantName] = useState<string>(qrisConfig.merchantName || 'ALINA CELL');
   const [bankName, setBankName] = useState<string>(qrisConfig.bankName || 'QRIS All Payment');
@@ -1885,6 +1914,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     });
     try {
       globalDeveloperSyncService.broadcastUpdate({
+        protocolFee: updatedFee,
+        hideDeveloperMode,
         tokenCreationFees
       });
     } catch {}

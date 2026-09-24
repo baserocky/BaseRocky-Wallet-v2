@@ -62,6 +62,8 @@ const STORAGE_CUSTOM_FUTURES_PAIRS_KEY = 'baserocky_custom_futures_pairs_v1';
 const STORAGE_BUY_ORDERS_KEY = 'baserocky_buy_orders';
 const STORAGE_WITHDRAW_ORDERS_KEY = 'baserocky_withdraw_orders';
 const STORAGE_BALANCES_KEY = 'baserocky_account_balances_v2';
+export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
+export const TOKEN_CREATION_FEES_UPDATED_EVENT = 'token_creation_fees_updated';
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -112,6 +114,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribeBalances = () => {};
   let unsubscribeQris = () => {};
   let unsubscribeSystemFeatures = () => {};
+  let unsubscribeTokenFees = () => {};
 
   // 1. Firebase Firestore Real-Time Listeners across all devices & domains (baserocky.com, APK, web)
   if (db) {
@@ -170,6 +173,10 @@ export const subscribeToDeveloperControl = (
               if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders)) {
                 localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(data.withdrawalOrders));
                 window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: data.withdrawalOrders }));
+              }
+              if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
+                localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(data.tokenCreationFees));
+                window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
               }
               onUpdate(data);
             }
@@ -359,6 +366,24 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] System Features snapshot error:', err)
       );
+
+      // Dedicated listener for Token Creation Fees
+      const feesDocRef = doc(db, 'system_config', 'token_creation_fees');
+      unsubscribeTokenFees = onSnapshot(
+        feesDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const fData = snapshot.data();
+            const fees = fData?.fees || fData?.tokenCreationFees;
+            if (fees && typeof fees === 'object') {
+              localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
+              window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
+              onUpdate({ tokenCreationFees: fees, updatedAt: fData.updatedAt || Date.now() });
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Token fees snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -451,6 +476,10 @@ export const subscribeToDeveloperControl = (
               localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
               window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
             }
+            if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
+              localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(data.tokenCreationFees));
+              window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
@@ -463,6 +492,7 @@ export const subscribeToDeveloperControl = (
               customTokens: data.customTokens,
               customFuturesPairs: data.customFuturesPairs,
               accountBalances: data.accountBalances,
+              tokenCreationFees: data.tokenCreationFees,
               masterDeveloperPin: data.masterDeveloperPin,
               hideDeveloperMode: data.hideDeveloperMode,
               updatedAt: data.updatedAt
@@ -489,7 +519,8 @@ export const subscribeToDeveloperControl = (
           wdSnap,
           balSnap,
           qrisSnap,
-          featSnap
+          featSnap,
+          tokenFeesSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -501,7 +532,8 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'withdrawal_orders')),
           getDoc(doc(db, 'system_config', 'account_balances')),
           getDoc(doc(db, 'system_config', 'qris')),
-          getDoc(doc(db, 'system_config', 'system_features'))
+          getDoc(doc(db, 'system_config', 'system_features')),
+          getDoc(doc(db, 'system_config', 'token_creation_fees'))
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
@@ -599,6 +631,15 @@ export const subscribeToDeveloperControl = (
             onUpdate({ systemFeatures: feat, updatedAt: fData.updatedAt || Date.now() });
           }
         }
+        if (tokenFeesSnap.exists()) {
+          const tfData = tokenFeesSnap.data();
+          const fees = tfData?.fees || tfData?.tokenCreationFees;
+          if (fees && typeof fees === 'object') {
+            localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
+            window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
+            onUpdate({ tokenCreationFees: fees, updatedAt: tfData.updatedAt || Date.now() });
+          }
+        }
       } catch (err) {
         // quiet fallback
       }
@@ -620,6 +661,7 @@ export const subscribeToDeveloperControl = (
     unsubscribeBalances();
     unsubscribeQris();
     unsubscribeSystemFeatures();
+    unsubscribeTokenFees();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -681,6 +723,10 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(payload.withdrawalOrders));
       window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: payload.withdrawalOrders }));
     }
+    if (payload.tokenCreationFees && typeof payload.tokenCreationFees === 'object') {
+      localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(payload.tokenCreationFees));
+      window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: payload.tokenCreationFees }));
+    }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
 
@@ -722,7 +768,7 @@ export const broadcastDeveloperControlGlobally = async (
       );
 
       // Express Server REST endpoints
-      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens) {
+      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens || payload.tokenCreationFees) {
         postRequests.push(
           fetch('/api/admin/config', {
             method: 'POST',
@@ -735,8 +781,19 @@ export const broadcastDeveloperControlGlobally = async (
               masterDeveloperPin: payload.masterDeveloperPin,
               presaleCampaigns: payload.presaleCampaigns,
               customFuturesPairs: payload.customFuturesPairs,
-              customTokens: payload.customTokens
+              customTokens: payload.customTokens,
+              tokenCreationFees: payload.tokenCreationFees
             })
+          }).catch(() => {})
+        );
+      }
+
+      if (payload.tokenCreationFees && typeof payload.tokenCreationFees === 'object') {
+        postRequests.push(
+          fetch('/api/admin/token-creation-fees', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tokenCreationFees: payload.tokenCreationFees })
           }).catch(() => {})
         );
       }
@@ -966,6 +1023,15 @@ export const broadcastDeveloperControlGlobally = async (
           const balRef = doc(db, 'system_config', 'account_balances');
           secondaryPromises.push(setDoc(balRef, {
             balances: payload.accountBalances,
+            updatedAt: Date.now()
+          }, { merge: true }));
+        }
+
+        if (payload.tokenCreationFees && typeof payload.tokenCreationFees === 'object') {
+          const feesRef = doc(db, 'system_config', 'token_creation_fees');
+          secondaryPromises.push(setDoc(feesRef, {
+            fees: payload.tokenCreationFees,
+            tokenCreationFees: payload.tokenCreationFees,
             updatedAt: Date.now()
           }, { merge: true }));
         }

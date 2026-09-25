@@ -34,10 +34,10 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Ether',
     decimals: 18,
     rpcUrls: [
-      'https://eth.llamarpc.com',
       'https://ethereum-rpc.publicnode.com',
-      'https://cloudflare-eth.com',
-      'https://rpc.ankr.com/eth'
+      'https://1rpc.io/eth',
+      'https://rpc.ankr.com/eth',
+      'https://cloudflare-eth.com'
     ],
     blockExplorerUrl: 'https://etherscan.io',
     logo: '♦️',
@@ -54,10 +54,8 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     rpcUrls: [
       'https://bsc-dataseed.binance.org',
       'https://bsc-dataseed1.binance.org',
-      'https://bsc-dataseed2.binance.org',
-      'https://bsc-rpc.publicnode.com',
-      'https://bscrpc.com',
       'https://1rpc.io/bnb',
+      'https://bsc-rpc.publicnode.com',
       'https://binance.nodereal.io',
       'https://bsc.meowrpc.com',
       'https://bsc-dataseed1.defibit.io'
@@ -76,8 +74,8 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://mainnet.base.org',
-      'https://base.llamarpc.com',
       'https://base-rpc.publicnode.com',
+      'https://1rpc.io/base',
       'https://developer-access-mainnet.base.org',
       'https://base.drpc.org'
     ],
@@ -95,8 +93,8 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://arb1.arbitrum.io/rpc',
-      'https://arbitrum.llamarpc.com',
       'https://arbitrum-one-rpc.publicnode.com',
+      'https://1rpc.io/arb',
       'https://arbitrum.drpc.org'
     ],
     blockExplorerUrl: 'https://arbiscan.io',
@@ -112,9 +110,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Polygon POL',
     decimals: 18,
     rpcUrls: [
-      'https://polygon-rpc.com',
-      'https://polygon.llamarpc.com',
       'https://polygon-bor-rpc.publicnode.com',
+      'https://1rpc.io/matic',
+      'https://rpc.ankr.com/polygon',
       'https://polygon.drpc.org'
     ],
     blockExplorerUrl: 'https://polygonscan.com',
@@ -131,8 +129,8 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://mainnet.optimism.io',
-      'https://optimism.llamarpc.com',
       'https://optimism-rpc.publicnode.com',
+      'https://1rpc.io/op',
       'https://optimism.drpc.org'
     ],
     blockExplorerUrl: 'https://optimistic.etherscan.io',

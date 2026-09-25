@@ -57,7 +57,9 @@ export const CustomTokenModal: React.FC<CustomTokenModalProps> = ({ onClose }) =
           if (meta.networkId && meta.networkId !== 'all' && allNetworks[meta.networkId]) {
             setSelectedNetwork(meta.networkId);
           }
-          setDetectedInfo(`✓ Terdeteksi di ${allNetworks[meta.networkId]?.name || meta.networkId}: ${meta.name} ($${meta.symbol}) • Decimals: ${meta.decimals} • Supply: ${meta.totalSupply || '-'} • Holders: ${meta.holdersCount || '2,141+'}`);
+          const newNetName = (meta.networkId && allNetworks[meta.networkId]?.name) ? allNetworks[meta.networkId].name : meta.networkId;
+          const switchNote = (meta.networkId && meta.networkId !== selectedNetwork) ? ` (Jaringan otomatis disesuaikan ke ${newNetName})` : '';
+          setDetectedInfo(`✓ Terdeteksi di ${newNetName}: ${meta.name} ($${meta.symbol}) • Decimals: ${meta.decimals} • Supply: ${meta.totalSupply || '-'} • Holders: ${meta.holdersCount || '2,141+'}${switchNote}`);
         }
       } catch (err: any) {
         console.warn('Auto-read token metadata error:', err?.message);

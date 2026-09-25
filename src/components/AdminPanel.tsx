@@ -1728,26 +1728,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setIsScanningTokenContract(true);
     setTokenScanResult(null);
     try {
+      const prevNet = tokenFormNetwork;
       const inspected = await contractMonitorService.inspectContract(tokenFormAddress.trim(), tokenFormNetwork);
       if (inspected && inspected.symbol) {
         setTokenFormName(inspected.name);
         setTokenFormSymbol(inspected.symbol);
         setTokenFormDecimals(typeof inspected.decimals === 'number' ? inspected.decimals : 18);
-        if (inspected.networkId && inspected.networkId !== 'all') {
-          setTokenFormNetwork(inspected.networkId as NetworkId);
-        }
-        // Try fetching logo if not set
-        if (!tokenFormLogoUrl) {
-          const meta = await fetchTokenMetadata(tokenFormAddress.trim(), inspected.networkId).catch(() => null);
+        const effectiveNet = (inspected.networkId && inspected.networkId !== 'all') ? (inspected.networkId as NetworkId) : tokenFormNetwork;
+        setTokenFormNetwork(effectiveNet);
+
+        if (inspected.logoUrl) {
+          setTokenFormLogoUrl(inspected.logoUrl);
+        } else if (!tokenFormLogoUrl) {
+          const meta = await fetchTokenMetadata(tokenFormAddress.trim(), effectiveNet).catch(() => null);
           if (meta?.logoUrl) {
             setTokenFormLogoUrl(meta.logoUrl);
           }
         }
-        setTokenScanResult(`✓ Terdeteksi di ${inspected.networkId.toUpperCase()}: ${inspected.name} (${inspected.symbol}), Decimals: ${inspected.decimals}, Supply: ${inspected.totalSupply}, Holders: ${inspected.holdersCount || '2,141+'}`);
+        const netName = allNetworks[effectiveNet]?.name || effectiveNet.toUpperCase();
+        const prevNetName = allNetworks[prevNet]?.name || prevNet.toUpperCase();
+        const switchNote = effectiveNet !== prevNet ? ` (Jaringan target otomatis dialihkan dari ${prevNetName} ke ${netName})` : '';
+
+        setTokenScanResult(`✓ Terdeteksi di ${netName}: ${inspected.name} (${inspected.symbol}), Decimals: ${inspected.decimals}, Supply: ${inspected.totalSupply}, Holders: ${inspected.holdersCount || '2,141+'}${switchNote}`);
         showToast({
           type: 'success',
           title: 'Smart Contract Terverifikasi!',
-          message: `Berhasil membaca token $${inspected.symbol} (${inspected.name}) dari jaringan ${inspected.networkId}. Supply: ${inspected.totalSupply}`
+          message: `Berhasil membaca token $${inspected.symbol} (${inspected.name}) dari jaringan ${netName}${switchNote}. Supply: ${inspected.totalSupply}`
         });
       }
     } catch (err: any) {

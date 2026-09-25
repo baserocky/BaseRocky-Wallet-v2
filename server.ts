@@ -755,12 +755,12 @@ const DEX_ROUTERS: Record<string, {
 
 // RPC Nodes for Server-side Contract Introspection
 const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
-  'base-mainnet': ['https://mainnet.base.org', 'https://base.llamarpc.com', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
-  'bsc': ['https://binance.llamarpc.com', 'https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.binance.org', 'https://1rpc.io/bnb'],
-  'ethereum': ['https://cloudflare-eth.com', 'https://eth.llamarpc.com', 'https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth'],
-  'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.llamarpc.com', 'https://arbitrum-one-rpc.publicnode.com'],
-  'polygon': ['https://polygon-rpc.com', 'https://polygon.llamarpc.com', 'https://polygon-bor-rpc.publicnode.com'],
-  'optimism': ['https://mainnet.optimism.io', 'https://optimism.llamarpc.com', 'https://optimism-rpc.publicnode.com'],
+  'base-mainnet': ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
+  'bsc': ['https://bsc-dataseed.binance.org', 'https://bsc-dataseed1.binance.org', 'https://1rpc.io/bnb', 'https://bsc-rpc.publicnode.com'],
+  'ethereum': ['https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth', 'https://rpc.ankr.com/eth', 'https://cloudflare-eth.com'],
+  'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com', 'https://1rpc.io/arb'],
+  'polygon': ['https://polygon-bor-rpc.publicnode.com', 'https://1rpc.io/matic', 'https://rpc.ankr.com/polygon'],
+  'optimism': ['https://mainnet.optimism.io', 'https://optimism-rpc.publicnode.com', 'https://1rpc.io/op'],
   'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io'],
   'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org'],
   'robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org'],
@@ -2202,12 +2202,12 @@ async function startServer() {
 
     // Fast RPC checker on a specific network with parallel node racing
     const inspectOnNetwork = async (net: string): Promise<any | null> => {
-      const endpoints = (SERVER_RPC_ENDPOINTS[net] || []).slice(0, 2);
+      const endpoints = (SERVER_RPC_ENDPOINTS[net] || []).slice(0, 4);
       if (endpoints.length === 0) return null;
 
       for (const rpcUrl of endpoints) {
         try {
-          // 1. Check eth_getCode with strict 2000ms timeout
+          // 1. Check eth_getCode with 2500ms timeout
           const codeRes = await fetch(rpcUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2217,7 +2217,7 @@ async function startServer() {
               method: 'eth_getCode',
               params: [cleanAddr, 'latest']
             }),
-            signal: AbortSignal.timeout(2000)
+            signal: AbortSignal.timeout(2500)
           });
 
           if (!codeRes.ok) continue;
@@ -2225,7 +2225,7 @@ async function startServer() {
           const bytecode = codeJson?.result;
 
           if (bytecode && bytecode !== '0x' && bytecode !== '0x0' && bytecode.length > 10) {
-            // Bytecode found! Query ERC20 standard fields in parallel with 2000ms timeout
+            // Bytecode found! Query ERC20 standard fields in parallel with 2500ms timeout
             const readField = async (sig: string) => {
               try {
                 const r = await fetch(rpcUrl, {
@@ -2237,7 +2237,7 @@ async function startServer() {
                     method: 'eth_call',
                     params: [{ to: cleanAddr, data: sig }, 'latest']
                   }),
-                  signal: AbortSignal.timeout(2000)
+                  signal: AbortSignal.timeout(2500)
                 });
                 const j: any = await r.json();
                 return j?.result;
@@ -2261,6 +2261,8 @@ async function startServer() {
               const finalSym = (sym || 'TOKEN').toUpperCase();
               const finalName = nm || `${finalSym} Token`;
               const supply = decodeSupply(totalSupplyRaw, dec, finalSym);
+              const chainFolder = net === 'bsc' ? 'smartchain' : net === 'polygon' ? 'polygon' : net === 'arbitrum' ? 'arbitrum' : net === 'base-mainnet' ? 'base' : 'ethereum';
+              const logo = `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${chainFolder}/assets/${cleanAddr}/logo.png`;
 
               return {
                 isValid: true,
@@ -2271,6 +2273,7 @@ async function startServer() {
                 totalSupply: supply,
                 detectedNetworkId: net,
                 isERC20: true,
+                logoUrl: logo,
                 bytecodeSize: (bytecode.length - 2) / 2
               };
             }
@@ -2290,8 +2293,8 @@ async function startServer() {
       }
     } catch {}
 
-    // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 2.5s total)
-    const otherNetworks = ['robinhood-chain', 'bsc', 'base-mainnet', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'morph', 'avalanche']
+    // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 3s total)
+    const otherNetworks = ['base-mainnet', 'bsc', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'robinhood-chain', 'morph', 'avalanche']
       .filter(n => n !== targetNet);
 
     try {
@@ -2299,7 +2302,11 @@ async function startServer() {
       const results = await Promise.allSettled(parallelChecks);
       for (const resItem of results) {
         if (resItem.status === 'fulfilled' && resItem.value && resItem.value.isValid) {
-          return res.json(resItem.value);
+          const match = resItem.value;
+          match.isCrossNetworkMatch = true;
+          match.requestedNetworkId = targetNet;
+          match.networkNote = `Smart contract ditemukan di ${match.detectedNetworkId.toUpperCase()} (bukan ${targetNet.toUpperCase()}).`;
+          return res.json(match);
         }
       }
     } catch {}

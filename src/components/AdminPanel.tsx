@@ -1024,13 +1024,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [tokenCreationFees, setTokenCreationFees] = useState(() => getTokenCreationFees());
 
-  // Sync token creation fees from server and cross-device events
+  // Live sync when global protocolFee changes from server, Firestore, or another device
+  useEffect(() => {
+    if (settings.protocolFee) {
+      setFeePercent(settings.protocolFee.feePercent ?? 0.35);
+      setPresaleListingFeeEth(settings.protocolFee.presaleListingFeeEth ?? 0.002);
+      if (settings.protocolFee.feeRecipientAddress) {
+        setRecipientAddress(settings.protocolFee.feeRecipientAddress);
+      }
+      setIsFeeEnabled(settings.protocolFee.enabled ?? true);
+      if (settings.protocolFee.ownerMasterPin) {
+        setNewMasterPin(settings.protocolFee.ownerMasterPin);
+      }
+    }
+    if (typeof settings.hideDeveloperMode === 'boolean') {
+      setHideDeveloperMode(settings.hideDeveloperMode);
+    }
+  }, [settings.protocolFee, settings.hideDeveloperMode]);
+
+  // Sync token creation fees and live server settings on modal open
   useEffect(() => {
     if (isOpen) {
       setTokenCreationFees(getTokenCreationFees());
       syncTokenCreationFeesFromServer().then(remoteFees => {
         if (remoteFees) setTokenCreationFees(remoteFees);
       }).catch(() => {});
+
+      // Pull latest protocol fee and token fees directly from server for instant parity
+      fetch('/api/config')
+        .then(r => r.json())
+        .then(data => {
+          if (data.protocolFee) {
+            setFeePercent(data.protocolFee.feePercent ?? 0.35);
+            setPresaleListingFeeEth(data.protocolFee.presaleListingFeeEth ?? 0.002);
+            if (data.protocolFee.feeRecipientAddress) {
+              setRecipientAddress(data.protocolFee.feeRecipientAddress);
+            }
+            if (data.protocolFee.enabled !== undefined) {
+              setIsFeeEnabled(data.protocolFee.enabled);
+            }
+            if (data.protocolFee.ownerMasterPin) {
+              setNewMasterPin(data.protocolFee.ownerMasterPin);
+            }
+          }
+          if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
+            setTokenCreationFees(prev => ({ ...prev, ...data.tokenCreationFees }));
+          }
+          if (typeof data.hideDeveloperMode === 'boolean') {
+            setHideDeveloperMode(data.hideDeveloperMode);
+          }
+        })
+        .catch(() => {});
     }
   }, [isOpen]);
 

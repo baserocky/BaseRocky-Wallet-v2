@@ -130,6 +130,7 @@ interface ServerPresaleCampaign {
   minBuyEth?: number;
   maxBuyEth?: number;
   isVerifiedOnChain?: boolean;
+  updatedAt?: number;
 }
 
 const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
@@ -1278,7 +1279,13 @@ async function startServer() {
 
   // 2. Presale Campaigns API
   app.get('/api/presale/campaigns', (_req, res) => {
-    res.json({ success: true, campaigns: serverCampaigns, activeCampaignId: serverActiveCampaignId });
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.json({
+      success: true,
+      campaigns: serverCampaigns,
+      activeCampaignId: serverActiveCampaignId,
+      updatedAt: serverConfig.updatedAt || Date.now()
+    });
   });
 
   app.post('/api/admin/presale/campaigns', (req, res) => {
@@ -1288,15 +1295,22 @@ async function startServer() {
     }
     const idx = serverCampaigns.findIndex(c => c.id === campaign.id);
     if (idx >= 0) {
-      serverCampaigns[idx] = { ...serverCampaigns[idx], ...campaign };
+      serverCampaigns[idx] = { ...serverCampaigns[idx], ...campaign, updatedAt: Date.now() };
     } else {
-      serverCampaigns.unshift(campaign);
+      serverCampaigns.unshift({ ...campaign, updatedAt: Date.now() });
     }
     if (req.body.setAsActive || req.body.activeCampaignId === campaign.id) {
       serverActiveCampaignId = campaign.id;
     }
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, campaign, allCampaigns: serverCampaigns, activeCampaignId: serverActiveCampaignId });
+    res.json({
+      success: true,
+      campaign,
+      allCampaigns: serverCampaigns,
+      activeCampaignId: serverActiveCampaignId,
+      updatedAt: serverConfig.updatedAt
+    });
   });
 
   app.post('/api/admin/presale/bulk', (req, res) => {
@@ -1307,16 +1321,27 @@ async function startServer() {
     if (activeCampaignId && typeof activeCampaignId === 'string') {
       serverActiveCampaignId = activeCampaignId;
     }
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, campaigns: serverCampaigns, activeCampaignId: serverActiveCampaignId });
+    res.json({
+      success: true,
+      campaigns: serverCampaigns,
+      activeCampaignId: serverActiveCampaignId,
+      updatedAt: serverConfig.updatedAt
+    });
   });
 
   app.post('/api/admin/presale/active', (req, res) => {
     const { campaignId } = req.body;
     if (campaignId && typeof campaignId === 'string') {
       serverActiveCampaignId = campaignId;
+      serverConfig.updatedAt = Date.now();
       saveDatabase();
-      return res.json({ success: true, activeCampaignId: serverActiveCampaignId });
+      return res.json({
+        success: true,
+        activeCampaignId: serverActiveCampaignId,
+        updatedAt: serverConfig.updatedAt
+      });
     }
     return res.status(400).json({ success: false, message: 'Missing campaignId' });
   });
@@ -1324,8 +1349,13 @@ async function startServer() {
   app.delete('/api/admin/presale/campaigns/:id', (req, res) => {
     const { id } = req.params;
     serverCampaigns = serverCampaigns.filter(c => c.id !== id);
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, allCampaigns: serverCampaigns });
+    res.json({
+      success: true,
+      allCampaigns: serverCampaigns,
+      updatedAt: serverConfig.updatedAt
+    });
   });
 
   app.post('/api/admin/presale/campaigns/:id/approve', (req, res) => {
@@ -1335,10 +1365,17 @@ async function startServer() {
       serverCampaigns[idx] = {
         ...serverCampaigns[idx],
         status: 'active',
-        approvalStatus: 'approved'
+        approvalStatus: 'approved',
+        updatedAt: Date.now()
       };
+      serverConfig.updatedAt = Date.now();
       saveDatabase();
-      return res.json({ success: true, campaign: serverCampaigns[idx], allCampaigns: serverCampaigns });
+      return res.json({
+        success: true,
+        campaign: serverCampaigns[idx],
+        allCampaigns: serverCampaigns,
+        updatedAt: serverConfig.updatedAt
+      });
     }
     return res.status(404).json({ success: false, message: 'Campaign not found' });
   });
@@ -1352,10 +1389,17 @@ async function startServer() {
         ...serverCampaigns[idx],
         status: 'rejected',
         approvalStatus: 'rejected',
-        rejectionReason: reason || 'Pengajuan listing koin ditolak oleh Tim Developer.'
+        rejectionReason: reason || 'Pengajuan listing koin ditolak oleh Tim Developer.',
+        updatedAt: Date.now()
       };
+      serverConfig.updatedAt = Date.now();
       saveDatabase();
-      return res.json({ success: true, campaign: serverCampaigns[idx], allCampaigns: serverCampaigns });
+      return res.json({
+        success: true,
+        campaign: serverCampaigns[idx],
+        allCampaigns: serverCampaigns,
+        updatedAt: serverConfig.updatedAt
+      });
     }
     return res.status(404).json({ success: false, message: 'Campaign not found' });
   });
@@ -1577,12 +1621,12 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/token-creation-fees', (req, res) => {
-    const { tokenCreationFees } = req.body;
-    if (tokenCreationFees && typeof tokenCreationFees === 'object') {
+  const handlePostTokenCreationFees = (req: express.Request, res: express.Response) => {
+    const fees = req.body.tokenCreationFees || req.body.fees;
+    if (fees && typeof fees === 'object') {
       serverConfig.tokenCreationFees = {
         ...serverConfig.tokenCreationFees,
-        ...tokenCreationFees
+        ...fees
       };
       serverConfig.updatedAt = Date.now();
       saveDatabase();
@@ -1592,7 +1636,10 @@ async function startServer() {
       tokenCreationFees: serverConfig.tokenCreationFees,
       updatedAt: serverConfig.updatedAt
     });
-  });
+  };
+
+  app.post('/api/admin/token-creation-fees', handlePostTokenCreationFees);
+  app.post('/api/token-creation-fees', handlePostTokenCreationFees);
 
   app.get('/api/qris/config', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');

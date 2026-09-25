@@ -1,9 +1,9 @@
 {
   "success": true,
   "protocolFee": {
-    "feePercent": 0.35,
+    "feePercent": 0.4,
     "feeRecipientAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-    "presaleListingFeeEth": 0.002,
+    "presaleListingFeeEth": 0.005,
     "enabled": true
   },
   "hideDeveloperMode": false,
@@ -231,7 +231,7 @@
       "isEnabled": true
     },
     "base-mainnet": {
-      "feeAmount": 0.0035,
+      "feeAmount": 0.0025,
       "currencySymbol": "ETH",
       "isEnabled": true
     },
@@ -281,5 +281,5 @@
       "isEnabled": true
     }
   },
-  "updatedAt": 1790240805205
+  "updatedAt": 1790327283163
 }

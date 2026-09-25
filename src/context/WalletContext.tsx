@@ -65,7 +65,7 @@ import {
   fetchAllSolanaSplTokens
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
-import { executeOnChainTokenDeployment, getLocalDeployedTokens } from '../services/tokenDeployer';
+import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
 import { DEFAULT_TOKENS, fetchTokenMetadata } from '../services/tokens';
@@ -102,7 +102,14 @@ import {
   CURRENCY_SYMBOLS,
   FormatCurrencyOptions
 } from '../services/currency';
-import { subscribeToDeveloperControl, broadcastDeveloperControlGlobally, robustJsonParse, STORAGE_ACTIVE_PRESALE_ID_KEY } from '../services/globalDeveloperSyncService';
+import {
+  subscribeToDeveloperControl,
+  broadcastDeveloperControlGlobally,
+  robustJsonParse,
+  STORAGE_ACTIVE_PRESALE_ID_KEY,
+  STORAGE_TOKEN_CREATION_FEES_KEY,
+  TOKEN_CREATION_FEES_UPDATED_EVENT
+} from '../services/globalDeveloperSyncService';
 import { safeSavePresaleCampaignsToStorage } from '../services/imageCompressor';
 import confetti from 'canvas-confetti';
 
@@ -573,6 +580,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toastTimersRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
   // Tracks the latest developer control & QRIS timestamp from Firestore to prevent stale server polling overwrites
   const lastDeveloperControlTimestampRef = useRef<number>(0);
+  const lastLocalUserModificationTimestampRef = useRef<number>(0);
 
   const removeToast = useCallback((id: string) => {
     if (toastTimersRef.current.has(id)) {
@@ -1156,22 +1164,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         if (latest.systemFeatures) {
-          // If the user modified settings locally within the last 15 seconds, ignore incoming stale feature snapshots
-          const isRecentlyModifiedLocally = (Date.now() - (lastDeveloperControlTimestampRef.current || 0)) < 15000;
-          if (isRecentlyModifiedLocally && (!updateTs || updateTs <= lastDeveloperControlTimestampRef.current)) {
-            return;
+          // If the user modified settings locally on this device within the last 5 seconds, don't revert immediately unless server timestamp is strictly newer
+          const isRecentlyModifiedLocally = (Date.now() - (lastLocalUserModificationTimestampRef.current || 0)) < 5000;
+          if (!isRecentlyModifiedLocally || (updateTs > (lastLocalUserModificationTimestampRef.current || 0))) {
+            setSettings(prev => {
+              const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
+              try {
+                localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
+              } catch {}
+              return {
+                ...prev,
+                systemFeatures: merged
+              };
+            });
           }
-
-          setSettings(prev => {
-            const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
-            try {
-              localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
-            } catch {}
-            return {
-              ...prev,
-              systemFeatures: merged
-            };
-          });
         }
         if (latest.qrisConfig) {
           setQrisConfig(prev => {
@@ -1187,11 +1193,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         if (latest.protocolFee || typeof latest.hideDeveloperMode === 'boolean') {
-          setSettings(prev => ({
-            ...prev,
-            protocolFee: latest.protocolFee ? { ...prev.protocolFee, ...latest.protocolFee } : prev.protocolFee,
-            hideDeveloperMode: typeof latest.hideDeveloperMode === 'boolean' ? latest.hideDeveloperMode : prev.hideDeveloperMode
-          }));
+          setSettings(prev => {
+            const nextProtocolFee = latest.protocolFee ? { ...prev.protocolFee, ...latest.protocolFee } : prev.protocolFee;
+            const nextHideDev = typeof latest.hideDeveloperMode === 'boolean' ? latest.hideDeveloperMode : prev.hideDeveloperMode;
+            const updated = {
+              ...prev,
+              protocolFee: nextProtocolFee,
+              hideDeveloperMode: nextHideDev
+            };
+            try {
+              localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+        }
+        if (latest.tokenCreationFees && typeof latest.tokenCreationFees === 'object') {
+          try {
+            localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(latest.tokenCreationFees));
+            window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: latest.tokenCreationFees }));
+          } catch {}
         }
         if (latest.futuresConfig) {
           setFuturesConfig(prev => ({
@@ -5797,6 +5817,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (newSettings.language) {
       setStoredAppLanguage(newSettings.language);
     }
+    lastLocalUserModificationTimestampRef.current = Date.now();
     if (newSettings.systemFeatures) {
       lastDeveloperControlTimestampRef.current = Date.now();
       try {
@@ -5810,7 +5831,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         protocolFee: updated.protocolFee,
         hideDeveloperMode: updated.hideDeveloperMode,
         masterDeveloperPin: updated.protocolFee?.ownerMasterPin,
-        systemFeatures: updated.systemFeatures
+        systemFeatures: updated.systemFeatures,
+        tokenCreationFees: getTokenCreationFees()
       }).catch(err => {
         console.warn('[Developer Control] Failed to broadcast settings globally:', err);
       });

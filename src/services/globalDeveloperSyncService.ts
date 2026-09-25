@@ -115,6 +115,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribeQris = () => {};
   let unsubscribeSystemFeatures = () => {};
   let unsubscribeTokenFees = () => {};
+  let unsubscribeProtocolFee = () => {};
 
   // 1. Firebase Firestore Real-Time Listeners across all devices & domains (baserocky.com, APK, web)
   if (db) {
@@ -384,6 +385,24 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Token fees snapshot error:', err)
       );
+
+      // Dedicated listener for Protocol Fee & Monetization
+      const feeDocRef = doc(db, 'system_config', 'protocol_fee');
+      unsubscribeProtocolFee = onSnapshot(
+        feeDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const pData = snapshot.data();
+            const fee = pData?.protocolFee || pData?.fee;
+            if (fee && typeof fee === 'object') {
+              localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(fee));
+              window.dispatchEvent(new CustomEvent('protocol-fee-updated', { detail: fee }));
+              onUpdate({ protocolFee: fee, updatedAt: pData?.updatedAt || Date.now() });
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Protocol Fee snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -520,7 +539,9 @@ export const subscribeToDeveloperControl = (
           balSnap,
           qrisSnap,
           featSnap,
-          tokenFeesSnap
+          tokenFeesSnap,
+          protoFeeSnap,
+          futConfigSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -533,7 +554,9 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'account_balances')),
           getDoc(doc(db, 'system_config', 'qris')),
           getDoc(doc(db, 'system_config', 'system_features')),
-          getDoc(doc(db, 'system_config', 'token_creation_fees'))
+          getDoc(doc(db, 'system_config', 'token_creation_fees')),
+          getDoc(doc(db, 'system_config', 'protocol_fee')),
+          getDoc(doc(db, 'system_config', 'futures_config'))
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
@@ -640,6 +663,23 @@ export const subscribeToDeveloperControl = (
             onUpdate({ tokenCreationFees: fees, updatedAt: tfData.updatedAt || Date.now() });
           }
         }
+        if (protoFeeSnap && protoFeeSnap.exists()) {
+          const pfData = protoFeeSnap.data();
+          const fee = pfData?.protocolFee || pfData?.fee;
+          if (fee && typeof fee === 'object') {
+            localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(fee));
+            window.dispatchEvent(new CustomEvent('protocol-fee-updated', { detail: fee }));
+            onUpdate({ protocolFee: fee, updatedAt: pfData.updatedAt || Date.now() });
+          }
+        }
+        if (futConfigSnap && futConfigSnap.exists()) {
+          const futData = futConfigSnap.data();
+          const cfg = futData?.futuresConfig || futData;
+          if (cfg && typeof cfg === 'object') {
+            localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(cfg));
+            onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
+          }
+        }
       } catch (err) {
         // quiet fallback
       }
@@ -662,6 +702,7 @@ export const subscribeToDeveloperControl = (
     unsubscribeQris();
     unsubscribeSystemFeatures();
     unsubscribeTokenFees();
+    unsubscribeProtocolFee();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -768,7 +809,7 @@ export const broadcastDeveloperControlGlobally = async (
       );
 
       // Express Server REST endpoints
-      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens || payload.tokenCreationFees) {
+      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens || payload.tokenCreationFees || typeof payload.hideDeveloperMode === 'boolean') {
         postRequests.push(
           fetch('/api/admin/config', {
             method: 'POST',
@@ -779,6 +820,7 @@ export const broadcastDeveloperControlGlobally = async (
               protocolFee: payload.protocolFee,
               futuresConfig: payload.futuresConfig,
               masterDeveloperPin: payload.masterDeveloperPin,
+              hideDeveloperMode: payload.hideDeveloperMode,
               presaleCampaigns: payload.presaleCampaigns,
               customFuturesPairs: payload.customFuturesPairs,
               customTokens: payload.customTokens,
@@ -945,6 +987,23 @@ export const broadcastDeveloperControlGlobally = async (
         const setDocPromise = setDoc(docRef, fullPayload, { merge: true });
 
         const secondaryPromises: Promise<any>[] = [setDocPromise];
+
+        if (payload.protocolFee) {
+          const feeRef = doc(db, 'system_config', 'protocol_fee');
+          secondaryPromises.push(setDoc(feeRef, {
+            protocolFee: payload.protocolFee,
+            fee: payload.protocolFee,
+            updatedAt: Date.now()
+          }, { merge: true }));
+        }
+
+        if (payload.futuresConfig) {
+          const futRef = doc(db, 'system_config', 'futures_config');
+          secondaryPromises.push(setDoc(futRef, {
+            futuresConfig: payload.futuresConfig,
+            updatedAt: Date.now()
+          }, { merge: true }));
+        }
 
         if (payload.qrisConfig) {
           const qrisRef = doc(db, 'system_config', 'qris');

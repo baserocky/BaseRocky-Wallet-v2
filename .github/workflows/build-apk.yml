@@ -32,9 +32,7 @@ jobs:
         java-version: '21'
 
     - name: Install Dependencies & Capacitor
-      run: |
-        npm install --legacy-peer-deps
-        npm install @capacitor/core@^8.5.2 @capacitor/cli@^8.5.2 @capacitor/android@^8.5.2 @capacitor/local-notifications@^8.3.1 --save --legacy-peer-deps
+      run: npm install --legacy-peer-deps
 
     - name: Build Web Application
       run: npm run build

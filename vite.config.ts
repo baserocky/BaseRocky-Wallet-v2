@@ -13,7 +13,6 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
-        'canvas-confetti': path.resolve(__dirname, './src/services/safeConfetti.ts'),
       },
     },
     server: {

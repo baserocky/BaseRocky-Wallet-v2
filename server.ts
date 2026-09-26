@@ -304,7 +304,7 @@ let serverConfig = {
   },
   protocolFee: {
     feePercent: 0.35,
-    feeRecipientAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+    feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     presaleListingFeeEth: 0.002,
     enabled: true
   },
@@ -2067,14 +2067,19 @@ async function startServer() {
     const cleanAddr = address.trim();
     const targetNet = networkId || 'base-mainnet';
 
-    // 0. Instant Local Database & Deployed Tokens Match (0ms response)
+    // 0. Instant Local Database & Deployed / Custom Tokens Match (0ms response)
     try {
-      const localMatch = serverDeployedTokens.find(t => t.contractAddress?.toLowerCase() === cleanAddr.toLowerCase());
-      if (localMatch) {
+      const allKnown = [
+        ...serverDeployedTokens.map(t => ({ name: t.name, symbol: t.symbol, decimals: t.decimals || 18, totalSupply: t.totalSupply, networkId: t.networkId, logoUrl: t.logoUrl, address: t.contractAddress })),
+        ...serverCustomTokens.map(t => ({ name: t.name, symbol: t.symbol, decimals: t.decimals || 18, totalSupply: t.totalSupply, networkId: t.networkId, logoUrl: t.logoUrl, address: t.address })),
+        ...serverCampaigns.map(c => ({ name: c.tokenName, symbol: c.tokenSymbol, decimals: c.tokenDecimals || 18, totalSupply: c.totalSupply, networkId: c.networkId, logoUrl: c.logoUrl, address: c.tokenContractAddress }))
+      ];
+      const localMatch = allKnown.find(t => t.address && t.address.toLowerCase() === cleanAddr.toLowerCase());
+      if (localMatch && localMatch.symbol && localMatch.symbol !== 'TOKEN') {
         return res.json({
           isValid: true,
           address: cleanAddr,
-          name: localMatch.name,
+          name: localMatch.name || `${localMatch.symbol} Token`,
           symbol: localMatch.symbol,
           decimals: localMatch.decimals || 18,
           totalSupply: localMatch.totalSupply || `1,000,000,000 ${localMatch.symbol}`,
@@ -2086,11 +2091,11 @@ async function startServer() {
       }
     } catch {}
 
-    // 1. Fast DexScreener lookup (Universal multi-chain DEX database) with strict 2.5s timeout
+    // 1. Fast DexScreener lookup (Universal multi-chain DEX database) with strict 2.0s timeout
     try {
       const dexRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cleanAddr}`, {
         headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(2500)
+        signal: AbortSignal.timeout(2000)
       });
       if (dexRes.ok) {
         const dexData = await dexRes.json();
@@ -2164,7 +2169,6 @@ async function startServer() {
             if (s.trim().length > 0) return s.trim();
           }
         }
-
         // Case B: bytes32 or simple ASCII packed string
         let s = '';
         for (let i = 0; i < raw.length; i += 2) {
@@ -2202,12 +2206,12 @@ async function startServer() {
 
     // Fast RPC checker on a specific network with parallel node racing
     const inspectOnNetwork = async (net: string): Promise<any | null> => {
-      const endpoints = (SERVER_RPC_ENDPOINTS[net] || []).slice(0, 4);
+      const endpoints = (SERVER_RPC_ENDPOINTS[net] || []).slice(0, 3);
       if (endpoints.length === 0) return null;
 
       for (const rpcUrl of endpoints) {
         try {
-          // 1. Check eth_getCode with 2500ms timeout
+          // 1. Check eth_getCode with fast 1800ms timeout
           const codeRes = await fetch(rpcUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2217,15 +2221,20 @@ async function startServer() {
               method: 'eth_getCode',
               params: [cleanAddr, 'latest']
             }),
-            signal: AbortSignal.timeout(2500)
+            signal: AbortSignal.timeout(1800)
           });
 
           if (!codeRes.ok) continue;
           const codeJson: any = await codeRes.json();
           const bytecode = codeJson?.result;
 
-          if (bytecode && bytecode !== '0x' && bytecode !== '0x0' && bytecode.length > 10) {
-            // Bytecode found! Query ERC20 standard fields in parallel with 2500ms timeout
+          // If node successfully returned 0x or empty, there is definitely no contract on this chain
+          if (bytecode === '0x' || bytecode === '0x0' || !bytecode) {
+            return null; // Definitive answer, do not waste time testing more endpoints
+          }
+
+          if (bytecode && bytecode.length > 10) {
+            // Bytecode found! Query ERC20 standard fields in parallel with 2000ms timeout
             const readField = async (sig: string) => {
               try {
                 const r = await fetch(rpcUrl, {
@@ -2237,7 +2246,7 @@ async function startServer() {
                     method: 'eth_call',
                     params: [{ to: cleanAddr, data: sig }, 'latest']
                   }),
-                  signal: AbortSignal.timeout(2500)
+                  signal: AbortSignal.timeout(2000)
                 });
                 const j: any = await r.json();
                 return j?.result;
@@ -2285,7 +2294,7 @@ async function startServer() {
       return null;
     };
 
-    // 2. Try target network FIRST (blazing fast, usually < 600ms)
+    // 2. Try target network FIRST (blazing fast, usually < 300ms)
     try {
       const targetResult = await inspectOnNetwork(targetNet);
       if (targetResult && targetResult.isValid) {
@@ -2293,7 +2302,7 @@ async function startServer() {
       }
     } catch {}
 
-    // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 3s total)
+    // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 2s total)
     const otherNetworks = ['base-mainnet', 'bsc', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'robinhood-chain', 'morph', 'avalanche']
       .filter(n => n !== targetNet);
 

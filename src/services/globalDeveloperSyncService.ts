@@ -48,6 +48,7 @@ export interface GlobalDeveloperControlPayload {
   lastUpdatedBy?: string;
 }
 
+const STORAGE_SETTINGS_KEY = 'baserocky_settings_v2';
 const STORAGE_SYSTEM_FEATURES_KEY = 'baserocky_system_features_v1';
 const STORAGE_QRIS_KEY = 'baserocky_qris_config_v2';
 const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v2';
@@ -428,18 +429,22 @@ export const subscribeToDeveloperControl = (
       window.location.protocol === 'file:'
     );
 
+    // Check if the user has locally modified Developer Control settings on this device
+    const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+
     // Endpoints to check for live server configuration across PHP (LiteSpeed), Express, and baserocky.com
     const endpointsToTry: string[] = [];
-    if (isMobileOrigin) {
-      // In native Android APK, relative URLs (/api/...) fail because no server is on localhost.
-      // Prioritize the public HTTPS config first!
-      endpointsToTry.push('https://baserocky.com/api/config.json');
-      endpointsToTry.push('https://baserocky.com/api/config.php');
-    }
     endpointsToTry.push('/api/config');
     endpointsToTry.push('/api/config.json');
     endpointsToTry.push('/api/config.php');
-    if (!isMobileOrigin) {
+
+    // Only fallback to remote static URL if local storage is completely uninitialized
+    const hasExistingLocalConfig = !!(
+      localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY) ||
+      localStorage.getItem(STORAGE_PROTOCOL_FEE_KEY) ||
+      localStorage.getItem(STORAGE_QRIS_KEY)
+    );
+    if (!hasExistingLocalConfig) {
       endpointsToTry.push('https://baserocky.com/api/config.json');
       endpointsToTry.push('https://baserocky.com/api/config.php');
     }
@@ -451,6 +456,12 @@ export const subscribeToDeveloperControl = (
           const text = await res.text();
           const data = safeParseJson(text);
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
+            // Never allow static remote file to overwrite newer local developer modifications
+            const isRemoteStaticFallback = url.includes('baserocky.com');
+            if (isRemoteStaticFallback && (lastLocalDevChange > 0 || hasExistingLocalConfig)) {
+              continue; // Skip static fallback if local device has user configurations
+            }
+
             if (data.systemFeatures) {
               localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
             }
@@ -459,6 +470,12 @@ export const subscribeToDeveloperControl = (
             }
             if (data.protocolFee) {
               localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
+              try {
+                const rawSettings = localStorage.getItem(STORAGE_SETTINGS_KEY);
+                const parsedSettings = rawSettings ? JSON.parse(rawSettings) : {};
+                parsedSettings.protocolFee = { ...parsedSettings.protocolFee, ...data.protocolFee };
+                localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(parsedSettings));
+              } catch {}
             }
             if (data.futuresConfig) {
               localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
@@ -718,14 +735,28 @@ export const broadcastDeveloperControlGlobally = async (
 
   // 1. Instantly persist to localStorage so current device and local UI update with 0ms latency
   try {
+    localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
+
     if (payload.systemFeatures) {
       localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(payload.systemFeatures));
+      try {
+        const rawSettings = localStorage.getItem(STORAGE_SETTINGS_KEY);
+        const parsedSettings = rawSettings ? JSON.parse(rawSettings) : {};
+        parsedSettings.systemFeatures = { ...parsedSettings.systemFeatures, ...payload.systemFeatures };
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(parsedSettings));
+      } catch {}
     }
     if (payload.qrisConfig) {
       localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(payload.qrisConfig));
     }
     if (payload.protocolFee) {
       localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(payload.protocolFee));
+      try {
+        const rawSettings = localStorage.getItem(STORAGE_SETTINGS_KEY);
+        const parsedSettings = rawSettings ? JSON.parse(rawSettings) : {};
+        parsedSettings.protocolFee = { ...parsedSettings.protocolFee, ...payload.protocolFee };
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(parsedSettings));
+      } catch {}
     }
     if (payload.futuresConfig) {
       localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(payload.futuresConfig));

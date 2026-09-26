@@ -56,7 +56,7 @@ import {
   deleteCustomNetwork,
   getAllNetworks
 } from '../services/networks';
-import { NetworkConfig, TokenMetadata } from '../types';
+import { NetworkConfig, TokenMetadata, ProtocolFeeConfig } from '../types';
 import {
   deriveSolanaAddress,
   isValidSolanaAddress,
@@ -760,6 +760,34 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       withdrawFiatEnabled: true
     };
 
+    let initialProtocolFee: ProtocolFeeConfig = {
+      feePercent: 0.35,
+      feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+      enabled: true
+    };
+
+    try {
+      const savedFeeStr = localStorage.getItem('baserocky_protocol_fee_v1');
+      if (savedFeeStr) {
+        const parsedFee = JSON.parse(savedFeeStr);
+        if (parsedFee && typeof parsedFee.feePercent === 'number') {
+          initialProtocolFee = { ...initialProtocolFee, ...parsedFee };
+        }
+      }
+    } catch {}
+
+    let savedSettings: Partial<WalletSettings> = {};
+    try {
+      const rawSettings = localStorage.getItem(STORAGE_SETTINGS_KEY);
+      if (rawSettings) {
+        savedSettings = JSON.parse(rawSettings);
+      }
+    } catch {}
+
+    const mergedProtocolFee = savedSettings.protocolFee
+      ? { ...initialProtocolFee, ...savedSettings.protocolFee }
+      : initialProtocolFee;
+
     return {
       autoLockMinutes: 5,
       language: getStoredAppLanguage(),
@@ -769,12 +797,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       hideDeveloperMode: true,
       testnetsEnabled: false,
       hapticsEnabled: true,
-      systemFeatures: initialFeatures ? { ...defaultFeatures, ...initialFeatures } : defaultFeatures,
-      protocolFee: {
-        feePercent: 0.35,
-        feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-        enabled: true
-      }
+      ...savedSettings,
+      systemFeatures: initialFeatures ? { ...defaultFeatures, ...initialFeatures } : (savedSettings.systemFeatures || defaultFeatures),
+      protocolFee: mergedProtocolFee
     };
   });
 
@@ -847,6 +872,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         try { channel.close(); } catch {}
       }
     };
+  }, []);
+
+  // Listen for real-time protocol fee updates dispatched from Developer Control
+  useEffect(() => {
+    const handleFeeUpdated = (e: Event) => {
+      const updatedFee = (e as CustomEvent).detail;
+      if (updatedFee && typeof updatedFee.feePercent === 'number') {
+        setSettings(prev => ({
+          ...prev,
+          protocolFee: { ...prev.protocolFee, ...updatedFee }
+        }));
+      }
+    };
+    window.addEventListener('baserocky-protocol-fee-updated', handleFeeUpdated);
+    return () => window.removeEventListener('baserocky-protocol-fee-updated', handleFeeUpdated);
   }, []);
 
   // Dedicated global language switcher functions
@@ -963,6 +1003,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (parsedSettings.protocolFee?.feeRecipientAddress?.toLowerCase() === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
             parsedSettings.protocolFee.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
           }
+
+          // Check dedicated protocol fee storage key
+          try {
+            const rawProto = localStorage.getItem('baserocky_protocol_fee_v1');
+            if (rawProto) {
+              const parsedProto = JSON.parse(rawProto);
+              if (parsedProto && typeof parsedProto.feePercent === 'number') {
+                parsedSettings.protocolFee = { ...parsedSettings.protocolFee, ...parsedProto };
+              }
+            }
+          } catch {}
 
           const canonicalLang = getStoredAppLanguage();
           setSettings({
@@ -4054,78 +4105,76 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           try {
             const netObj = SUPPORTED_NETWORKS[netId];
             if (!netObj) return null;
-            const prov = getProviderForNetwork(netId);
-            const code = await Promise.race([
-              prov.getCode(checksumAddress),
-              new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
-            ]).catch(() => '0x');
+            return await executeWithRpcFallback(netId, async (prov) => {
+              const code = await prov.getCode(checksumAddress);
+              if (code && code !== '0x' && code !== '0x0' && code.length > 10) {
+                const erc20Abi = [
+                  'function name() view returns (string)',
+                  'function symbol() view returns (string)',
+                  'function decimals() view returns (uint8)',
+                  'function totalSupply() view returns (uint256)'
+                ];
+                const contract = new ethers.Contract(checksumAddress, erc20Abi, prov);
 
-            if (code && code !== '0x' && code !== '0x0' && code.length > 10) {
-              const erc20Abi = [
-                'function name() view returns (string)',
-                'function symbol() view returns (string)',
-                'function decimals() view returns (uint8)',
-                'function totalSupply() view returns (uint256)'
-              ];
-              const contract = new ethers.Contract(checksumAddress, erc20Abi, prov);
-
-              function readWithTimeout<T>(p: Promise<T>): Promise<T | null> {
-                return Promise.race([
-                  p,
-                  new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2500))
-                ]).catch(() => null);
-              }
-
-              const [nVal, sVal, dVal, tsVal] = await Promise.all([
-                readWithTimeout(contract.name()),
-                readWithTimeout(contract.symbol()),
-                readWithTimeout(contract.decimals()),
-                readWithTimeout(contract.totalSupply())
-              ]);
-
-              let name = nVal ? String(nVal).trim() : '';
-              let symbol = sVal ? String(sVal).trim().toUpperCase() : '';
-              let decimals = (dVal !== null && dVal !== undefined && !isNaN(Number(dVal))) ? Number(dVal) : 18;
-              let totalSupplyRaw = tsVal;
-
-              // Bytes32 fallback
-              if (!name || !symbol) {
-                try {
-                  const bytes32Abi = [
-                    'function name() view returns (bytes32)',
-                    'function symbol() view returns (bytes32)'
-                  ];
-                  const b32Contract = new ethers.Contract(checksumAddress, bytes32Abi, prov);
-                  if (!name) {
-                    const bN = await readWithTimeout(b32Contract.name());
-                    if (bN) name = ethers.decodeBytes32String(bN).trim();
-                  }
-                  if (!symbol) {
-                    const bS = await readWithTimeout(b32Contract.symbol());
-                    if (bS) symbol = ethers.decodeBytes32String(bS).trim().toUpperCase();
-                  }
-                } catch {}
-              }
-
-              if (symbol || name || totalSupplyRaw) {
-                const finalSym = (symbol || 'TOKEN').toUpperCase();
-                const finalName = name || `${finalSym} Token`;
-                let supplyFormatted = `1,000,000,000 ${finalSym}`;
-                if (totalSupplyRaw !== null && totalSupplyRaw !== undefined) {
-                  const formatted = ethers.formatUnits(totalSupplyRaw, decimals);
-                  supplyFormatted = `${Number(formatted).toLocaleString('en-US', { maximumFractionDigits: decimals > 0 ? 2 : 0 })} ${finalSym}`;
+                function readWithTimeout<T>(p: Promise<T>): Promise<T | null> {
+                  return Promise.race([
+                    p,
+                    new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 2000))
+                  ]).catch(() => null);
                 }
 
-                return {
-                  name: finalName,
-                  symbol: finalSym,
-                  decimals,
-                  totalSupply: supplyFormatted,
-                  detectedNetworkId: netId,
-                  isValid: true
-                };
+                const [nVal, sVal, dVal, tsVal] = await Promise.all([
+                  readWithTimeout(contract.name()),
+                  readWithTimeout(contract.symbol()),
+                  readWithTimeout(contract.decimals()),
+                  readWithTimeout(contract.totalSupply())
+                ]);
+
+                let name = nVal ? String(nVal).trim() : '';
+                let symbol = sVal ? String(sVal).trim().toUpperCase() : '';
+                let decimals = (dVal !== null && dVal !== undefined && !isNaN(Number(dVal))) ? Number(dVal) : 18;
+                let totalSupplyRaw = tsVal;
+
+                // Bytes32 fallback
+                if (!name || !symbol) {
+                  try {
+                    const bytes32Abi = [
+                      'function name() view returns (bytes32)',
+                      'function symbol() view returns (bytes32)'
+                    ];
+                    const b32Contract = new ethers.Contract(checksumAddress, bytes32Abi, prov);
+                    if (!name) {
+                      const bN = await readWithTimeout(b32Contract.name());
+                      if (bN) name = ethers.decodeBytes32String(bN).trim();
+                    }
+                    if (!symbol) {
+                      const bS = await readWithTimeout(b32Contract.symbol());
+                      if (bS) symbol = ethers.decodeBytes32String(bS).trim().toUpperCase();
+                    }
+                  } catch {}
+                }
+
+                if (symbol || name || totalSupplyRaw) {
+                  const finalSym = (symbol || 'TOKEN').toUpperCase();
+                  const finalName = name || `${finalSym} Token`;
+                  let supplyFormatted = `1,000,000,000 ${finalSym}`;
+                  if (totalSupplyRaw !== null && totalSupplyRaw !== undefined) {
+                    const formatted = ethers.formatUnits(totalSupplyRaw, decimals);
+                    supplyFormatted = `${Number(formatted).toLocaleString('en-US', { maximumFractionDigits: decimals > 0 ? 2 : 0 })} ${finalSym}`;
+                  }
+
+                  return {
+                    name: finalName,
+                    symbol: finalSym,
+                    decimals,
+                    totalSupply: supplyFormatted,
+                    detectedNetworkId: netId,
+                    isValid: true
+                  };
+                }
               }
-            }
+              return null;
+            }, 2500);
           } catch {}
           return null;
         };

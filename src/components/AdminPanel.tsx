@@ -1007,13 +1007,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [customApproveAmount, setCustomApproveAmount] = useState<string>('');
 
   // --- Monetization state ---
-  const currentFeeConfig: ProtocolFeeConfig = settings.protocolFee || {
-    feePercent: 0.35,
-    feeRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-    presaleListingFeeEth: 0.002,
-    enabled: true,
-    ownerMasterPin: '888888'
-  };
+  const currentFeeConfig: ProtocolFeeConfig = (() => {
+    try {
+      const savedFeeStr = localStorage.getItem('baserocky_protocol_fee_v1');
+      if (savedFeeStr) {
+        const parsed = JSON.parse(savedFeeStr);
+        if (parsed && typeof parsed.feePercent === 'number') {
+          return {
+            feePercent: parsed.feePercent,
+            feeRecipientAddress: parsed.feeRecipientAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+            presaleListingFeeEth: parsed.presaleListingFeeEth ?? 0.002,
+            enabled: parsed.enabled ?? true,
+            ownerMasterPin: parsed.ownerMasterPin || '888888'
+          };
+        }
+      }
+    } catch {}
+    return settings.protocolFee || {
+      feePercent: 0.35,
+      feeRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+      presaleListingFeeEth: 0.002,
+      enabled: true,
+      ownerMasterPin: '888888'
+    };
+  })();
 
   const [feePercent, setFeePercent] = useState<number>(currentFeeConfig.feePercent);
   const [presaleListingFeeEth, setPresaleListingFeeEth] = useState<number>(currentFeeConfig.presaleListingFeeEth ?? 0.002);
@@ -1023,10 +1040,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [hideDeveloperMode, setHideDeveloperMode] = useState<boolean>(settings.hideDeveloperMode || false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [tokenCreationFees, setTokenCreationFees] = useState(() => getTokenCreationFees());
+  const feeEditedByUserRef = useRef<boolean>(false);
 
   // Live sync when global protocolFee changes from server, Firestore, or another device
   useEffect(() => {
-    if (settings.protocolFee) {
+    if (settings.protocolFee && !feeEditedByUserRef.current) {
       setFeePercent(settings.protocolFee.feePercent ?? 0.35);
       setPresaleListingFeeEth(settings.protocolFee.presaleListingFeeEth ?? 0.002);
       if (settings.protocolFee.feeRecipientAddress) {
@@ -1045,6 +1063,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   // Sync token creation fees and live server settings on modal open
   useEffect(() => {
     if (isOpen) {
+      feeEditedByUserRef.current = false;
       setTokenCreationFees(getTokenCreationFees());
       syncTokenCreationFeesFromServer().then(remoteFees => {
         if (remoteFees) setTokenCreationFees(remoteFees);
@@ -1054,7 +1073,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       fetch('/api/config')
         .then(r => r.json())
         .then(data => {
-          if (data.protocolFee) {
+          const hasLocalMod = !!localStorage.getItem('baserocky_dev_control_local_timestamp_v1');
+          if (data.protocolFee && !hasLocalMod) {
             setFeePercent(data.protocolFee.feePercent ?? 0.35);
             setPresaleListingFeeEth(data.protocolFee.presaleListingFeeEth ?? 0.002);
             if (data.protocolFee.feeRecipientAddress) {
@@ -1953,6 +1973,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const handleSaveMonetization = () => {
     NativeBridge.hapticFeedback('success');
+    feeEditedByUserRef.current = false;
     const updatedFee: ProtocolFeeConfig = {
       feePercent: Math.max(0.01, Math.min(5.0, Number(feePercent))),
       presaleListingFeeEth: Math.max(0, Number(presaleListingFeeEth) || 0.002),
@@ -1961,11 +1982,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       ownerMasterPin: newMasterPin.trim() || '888888'
     };
 
+    // 1. Immediately persist to localStorage for instant local reactivity
+    try {
+      localStorage.setItem('baserocky_protocol_fee_v1', JSON.stringify(updatedFee));
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
+      window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: updatedFee }));
+    } catch {}
+
     saveTokenCreationFees(tokenCreationFees);
     updateSettings({
       protocolFee: updatedFee,
       hideDeveloperMode: hideDeveloperMode
     });
+
     try {
       globalDeveloperSyncService.broadcastUpdate({
         protocolFee: updatedFee,
@@ -1973,8 +2002,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         tokenCreationFees
       });
     } catch {}
+
+    // Direct POST to backend server
+    fetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protocolFee: updatedFee,
+        hideDeveloperMode,
+        tokenCreationFees
+      })
+    }).catch(() => {});
+
     setSavedSuccess(true);
-    confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+    showToast({
+      type: 'success',
+      title: 'Fee Protokol Disimpan!',
+      message: `Fee swap diset ke ${updatedFee.feePercent}% dan treasury ke ${formatAddress(updatedFee.feeRecipientAddress)}.`
+    });
+
+    try {
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+    } catch {}
     setTimeout(() => setSavedSuccess(false), 3000);
   };
 
@@ -5992,7 +6041,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       min="0"
                       max="5"
                       value={feePercent}
-                      onChange={e => setFeePercent(parseFloat(e.target.value) || 0)}
+                      onChange={e => {
+                        feeEditedByUserRef.current = true;
+                        setFeePercent(parseFloat(e.target.value) || 0);
+                      }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                   </div>

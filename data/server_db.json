@@ -266,8 +266,8 @@
       ]
     },
     "protocolFee": {
-      "feePercent": 0.4,
-      "feeRecipientAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
+      "feePercent": 0.75,
+      "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
       "presaleListingFeeEth": 0.005,
       "enabled": true
     },
@@ -365,7 +365,7 @@
       }
     },
     "hideDeveloperMode": false,
-    "updatedAt": 1790327283163
+    "updatedAt": 1790411262226
   },
   "liquidityPools": [
     {
@@ -583,5 +583,5 @@
       "isEnabled": true
     }
   },
-  "savedAt": 1790327283163
+  "savedAt": 1790411262226
 }

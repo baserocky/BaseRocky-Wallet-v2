@@ -1376,8 +1376,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
                 if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
                   const hasCustomActive = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY);
-                  const isCustomized = localStorage.getItem('baserocky_presale_customized_v1') === 'true' || Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0) > 0;
-                  if (!isCustomized || !hasCustomActive) {
+                  const isServerNewer = data.updatedAt && data.updatedAt > Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                  const isCustomized = localStorage.getItem('baserocky_presale_customized_v1') === 'true';
+                  if (isServerNewer || !isCustomized || !hasCustomActive) {
                     setActiveCampaignIdState(data.activeCampaignId);
                     try {
                       localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);

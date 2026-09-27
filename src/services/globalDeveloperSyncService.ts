@@ -434,19 +434,16 @@ export const subscribeToDeveloperControl = (
 
     // Endpoints to check for live server configuration across PHP (LiteSpeed), Express, and baserocky.com
     const endpointsToTry: string[] = [];
+    if (isMobileOrigin) {
+      endpointsToTry.push('https://baserocky.com/api/config.php');
+      endpointsToTry.push('https://baserocky.com/api/config.json');
+    }
     endpointsToTry.push('/api/config');
     endpointsToTry.push('/api/config.json');
     endpointsToTry.push('/api/config.php');
-
-    // Only fallback to remote static URL if local storage is completely uninitialized
-    const hasExistingLocalConfig = !!(
-      localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY) ||
-      localStorage.getItem(STORAGE_PROTOCOL_FEE_KEY) ||
-      localStorage.getItem(STORAGE_QRIS_KEY)
-    );
-    if (!hasExistingLocalConfig) {
-      endpointsToTry.push('https://baserocky.com/api/config.json');
+    if (!isMobileOrigin) {
       endpointsToTry.push('https://baserocky.com/api/config.php');
+      endpointsToTry.push('https://baserocky.com/api/config.json');
     }
 
     for (const url of endpointsToTry) {
@@ -456,17 +453,20 @@ export const subscribeToDeveloperControl = (
           const text = await res.text();
           const data = safeParseJson(text);
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
-            // Never allow static remote file to overwrite newer local developer modifications
-            const isRemoteStaticFallback = url.includes('baserocky.com');
-            if (isRemoteStaticFallback && (lastLocalDevChange > 0 || hasExistingLocalConfig)) {
-              continue; // Skip static fallback if local device has user configurations
+            const incomingUpdatedAt = Number(data.updatedAt || 0);
+
+            // Guard: If incoming server data is strictly older than what this device just edited locally, do not overwrite local fresh state
+            if (incomingUpdatedAt > 0 && lastLocalDevChange > 0 && incomingUpdatedAt < lastLocalDevChange) {
+              continue;
             }
 
             if (data.systemFeatures) {
               localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
+              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: data.systemFeatures }));
             }
             if (data.qrisConfig) {
               localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+              window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: data.qrisConfig }));
             }
             if (data.protocolFee) {
               localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
@@ -476,9 +476,11 @@ export const subscribeToDeveloperControl = (
                 parsedSettings.protocolFee = { ...parsedSettings.protocolFee, ...data.protocolFee };
                 localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(parsedSettings));
               } catch {}
+              window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: data.protocolFee }));
             }
             if (data.futuresConfig) {
               localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+              window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
             }
             if (data.priceOverrides) {
               localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
@@ -500,15 +502,14 @@ export const subscribeToDeveloperControl = (
             );
 
             if (Array.isArray(campaigns) && campaigns.length > 0) {
-              if (!hasLocalPresaleCustomizations || !isIncomingDefaultOnly) {
+              if (!hasLocalPresaleCustomizations || !isIncomingDefaultOnly || (incomingUpdatedAt > 0 && incomingUpdatedAt >= lastLocalDevChange)) {
                 safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
+                window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: campaigns }));
               }
             }
             if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
-              if (!hasLocalPresaleCustomizations) {
-                localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
-                window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
-              }
+              localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+              window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
             }
             if (Array.isArray(data.customDApps) && data.customDApps.length > 0) {
               localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
@@ -841,11 +842,14 @@ export const broadcastDeveloperControlGlobally = async (
       const postRequests: Promise<any>[] = [];
 
       // Save to PHP backend on LiteSpeed (baserocky.com)
+      const jsonPayload = JSON.stringify(fullPayload);
+
+      // Save to PHP backend on LiteSpeed (baserocky.com)
       postRequests.push(
         fastFetch('/api/config.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(fullPayload)
+          body: jsonPayload
         })
       );
 
@@ -854,9 +858,33 @@ export const broadcastDeveloperControlGlobally = async (
         fastFetch('https://baserocky.com/api/config.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(fullPayload)
+          body: jsonPayload
         })
       );
+
+      // Form URL-encoded fallback for maximum server compatibility
+      const formBody = new URLSearchParams();
+      formBody.append('data', jsonPayload);
+      postRequests.push(
+        fastFetch('https://baserocky.com/api/config.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: formBody.toString()
+        })
+      );
+
+      if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
+        postRequests.push(
+          fastFetch('https://baserocky.com/api/presale.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              campaigns: payload.presaleCampaigns,
+              activeCampaignId: payload.activeCampaignId
+            })
+          })
+        );
+      }
 
       // Express Server REST endpoints
       if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens || payload.tokenCreationFees || typeof payload.hideDeveloperMode === 'boolean') {

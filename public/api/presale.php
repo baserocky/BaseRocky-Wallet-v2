@@ -71,7 +71,7 @@ function getStoredCampaigns() {
         $content = @file_get_contents($presaleFile);
         $decoded = safeJsonDecode($content);
         if (is_array($decoded)) {
-            return is_array($decoded['campaigns'] ?? null) ? $decoded['campaigns'] : $decoded;
+            return (isset($decoded['campaigns']) && is_array($decoded['campaigns'])) ? $decoded['campaigns'] : $decoded;
         }
     }
     // 2. Check config.json presaleCampaigns key
@@ -134,9 +134,9 @@ function saveCampaigns($campaigns) {
     return true;
 }
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$idParam = $_GET['id'] ?? null;
-$actionParam = $_GET['action'] ?? null;
+$method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper($_SERVER['REQUEST_METHOD']) : 'GET';
+$idParam = isset($_GET['id']) ? $_GET['id'] : null;
+$actionParam = isset($_GET['action']) ? $_GET['action'] : null;
 
 // GET /api/presale/campaigns
 if ($method === 'GET') {

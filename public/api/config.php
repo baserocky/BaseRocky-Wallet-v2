@@ -16,9 +16,10 @@ header('Pragma: no-cache');
 header('Expires: 0');
 
 // Handle preflight OPTIONS
-if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+$reqMethod = isset($_SERVER['REQUEST_METHOD']) ? strtoupper($_SERVER['REQUEST_METHOD']) : 'GET';
+if ($reqMethod === 'OPTIONS') {
     http_response_code(200);
-    echo json_encode(['success' => true]);
+    echo json_encode(array('success' => true));
     exit;
 }
 
@@ -52,7 +53,7 @@ function safeJsonDecode($raw) {
  */
 function atomicFileWrite($filePath, $content) {
     $dir = dirname($filePath);
-    $tempFile = $dir . '/.tmp_cfg_' . uniqid('', true) . '.json';
+    $tempFile = $dir . '/tmp_cfg_' . uniqid('', true) . '.json';
     if (@file_put_contents($tempFile, $content, LOCK_EX) !== false) {
         @chmod($tempFile, 0644);
         if (@rename($tempFile, $filePath)) {
@@ -68,70 +69,80 @@ function atomicFileWrite($filePath, $content) {
 }
 
 // Handle POST request - Save or update configuration from Admin Panel
-if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($reqMethod === 'POST') {
     $raw = file_get_contents('php://input');
-    if (!$raw) {
+    if (empty($raw)) {
         $raw = isset($_POST['data']) ? $_POST['data'] : '';
     }
 
     $input = safeJsonDecode($raw);
     if (!is_array($input)) {
-        echo json_encode([
+        echo json_encode(array(
             'success' => false,
             'error' => 'Invalid JSON input',
             'updatedAt' => round(microtime(true) * 1000)
-        ]);
+        ));
         exit;
     }
 
-    $current = [];
+    $current = array();
     if (file_exists($dataFile)) {
-        $existing = safeJsonDecode(file_get_contents($dataFile));
+        $existing = safeJsonDecode(@file_get_contents($dataFile));
         if (is_array($existing)) {
             $current = $existing;
         }
     }
 
-    // Deep merge configuration properties
+    // Deep merge configuration properties without PHP 7.0+ null coalescing operators for 100% PHP compatibility
     foreach ($input as $key => $val) {
         if ($key === 'qrisConfig' && is_array($val)) {
-            $current['qrisConfig'] = array_merge(is_array($current['qrisConfig'] ?? null) ? $current['qrisConfig'] : [], $val);
+            $base = isset($current['qrisConfig']) && is_array($current['qrisConfig']) ? $current['qrisConfig'] : array();
+            $current['qrisConfig'] = array_merge($base, $val);
         } elseif ($key === 'systemFeatures' && is_array($val)) {
-            $current['systemFeatures'] = array_merge(is_array($current['systemFeatures'] ?? null) ? $current['systemFeatures'] : [], $val);
+            $base = isset($current['systemFeatures']) && is_array($current['systemFeatures']) ? $current['systemFeatures'] : array();
+            $current['systemFeatures'] = array_merge($base, $val);
         } elseif ($key === 'protocolFee' && is_array($val)) {
-            $current['protocolFee'] = array_merge(is_array($current['protocolFee'] ?? null) ? $current['protocolFee'] : [], $val);
+            $base = isset($current['protocolFee']) && is_array($current['protocolFee']) ? $current['protocolFee'] : array();
+            $current['protocolFee'] = array_merge($base, $val);
         } elseif ($key === 'futuresConfig' && is_array($val)) {
-            $current['futuresConfig'] = array_merge(is_array($current['futuresConfig'] ?? null) ? $current['futuresConfig'] : [], $val);
+            $base = isset($current['futuresConfig']) && is_array($current['futuresConfig']) ? $current['futuresConfig'] : array();
+            $current['futuresConfig'] = array_merge($base, $val);
         } elseif ($key === 'priceOverrides' && is_array($val)) {
-            $current['priceOverrides'] = array_merge(is_array($current['priceOverrides'] ?? null) ? $current['priceOverrides'] : [], $val);
+            $base = isset($current['priceOverrides']) && is_array($current['priceOverrides']) ? $current['priceOverrides'] : array();
+            $current['priceOverrides'] = array_merge($base, $val);
         } elseif ($key === 'accountBalances' && is_array($val)) {
-            $current['accountBalances'] = array_merge(is_array($current['accountBalances'] ?? null) ? $current['accountBalances'] : [], $val);
+            $base = isset($current['accountBalances']) && is_array($current['accountBalances']) ? $current['accountBalances'] : array();
+            $current['accountBalances'] = array_merge($base, $val);
         } elseif ($key === 'presaleCampaigns' && is_array($val)) {
+            $current['campaigns'] = $val;
             $current['presaleCampaigns'] = $val;
-            $presalePayload = [
+            $presalePayload = array(
                 'success' => true,
                 'updatedAt' => round(microtime(true) * 1000),
                 'campaigns' => $val
-            ];
+            );
             atomicFileWrite(__DIR__ . '/presale_campaigns.json', json_encode($presalePayload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        } elseif ($key === 'campaigns' && is_array($val)) {
+            $current['campaigns'] = $val;
+            $current['presaleCampaigns'] = $val;
         } else {
             $current[$key] = $val;
         }
     }
 
     $current['success'] = true;
-    $current['updatedAt'] = round(microtime(true) * 1000);
+    $current['updatedAt'] = isset($input['updatedAt']) && is_numeric($input['updatedAt']) ? (float)$input['updatedAt'] : round(microtime(true) * 1000);
 
     $encoded = json_encode($current, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     $writeOk = atomicFileWrite($dataFile, $encoded);
 
-    echo json_encode([
+    echo json_encode(array(
         'success' => true,
         'savedToFile' => $writeOk,
         'message' => 'Configuration saved successfully',
         'updatedAt' => $current['updatedAt'],
         'data' => $current
-    ]);
+    ));
     exit;
 }
 
@@ -150,20 +161,20 @@ if (file_exists($dataFile)) {
 }
 
 // Fallback baseline configuration
-echo json_encode([
+echo json_encode(array(
     'success' => true,
     'fallback' => true,
     'updatedAt' => round(microtime(true) * 1000),
-    'qrisConfig' => [
-        'merchantName' => 'ALINA CEL',
+    'qrisConfig' => array(
+        'merchantName' => 'ALINA CELL',
         'exchangeRateIdrPerUsd' => 17800,
         'bankName' => 'QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO',
-        'accountHolderName' => 'ALINA CEL / BaseRocky Treasury',
+        'accountHolderName' => 'ALINA CELL / BaseRocky Treasury',
         'accountNumber' => 'QRIS-LIVE-888',
         'autoCreditEnabled' => true,
         'enabled' => true
-    ],
-    'systemFeatures' => [
+    ),
+    'systemFeatures' => array(
         'depositEnabled' => true,
         'withdrawEnabled' => true,
         'swapEnabled' => true,
@@ -188,5 +199,5 @@ echo json_encode([
         'enableP2PGateway' => true,
         'enableMultiAccount' => true,
         'enableBiometrics' => true
-    ]
-], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    )
+), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);

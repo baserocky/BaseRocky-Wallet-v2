@@ -889,6 +889,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('baserocky-protocol-fee-updated', handleFeeUpdated);
   }, []);
 
+  // Listen for real-time presale campaigns updates dispatched from Developer Control
+  useEffect(() => {
+    const handlePresaleUpdated = (e: Event) => {
+      const updatedCampaigns = (e as CustomEvent).detail;
+      if (Array.isArray(updatedCampaigns) && updatedCampaigns.length > 0) {
+        setPresaleCampaigns(updatedCampaigns);
+      }
+    };
+    window.addEventListener('baserocky-presale-campaigns-updated', handlePresaleUpdated);
+    return () => window.removeEventListener('baserocky-presale-campaigns-updated', handlePresaleUpdated);
+  }, []);
+
   // Dedicated global language switcher functions
   const setAppLanguage = useCallback((lang: Language) => {
     if (lang !== 'id' && lang !== 'en') return;
@@ -1387,10 +1399,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
                 const incomingPresale = data.presaleCampaigns || data.campaigns;
                 if (Array.isArray(incomingPresale) && incomingPresale.length > 0) {
-                  setPresaleCampaigns(incomingPresale);
+                  let localList: PresaleCampaign[] = [];
                   try {
-                    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
+                    const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+                    if (raw) localList = JSON.parse(raw);
                   } catch {}
+
+                  const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
+                  const isIncomingDefaultOnly = incomingPresale.length === 3 && incomingPresale.every((c: any) => defaultIds.includes(c.id));
+                  const hasLocalCustomizations = localList.length > 0 && (
+                    localList.length !== 3 ||
+                    localList.some(c => !defaultIds.includes(c.id)) ||
+                    localStorage.getItem('baserocky_presale_customized_v1') === 'true' ||
+                    Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0) > 0
+                  );
+
+                  if (hasLocalCustomizations && isIncomingDefaultOnly) {
+                    // Do not overwrite user's edited banner/campaign with seed defaults
+                    setPresaleCampaigns(localList);
+                  } else if (!hasLocalCustomizations || (data.updatedAt && data.updatedAt > Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0))) {
+                    setPresaleCampaigns(incomingPresale);
+                    try {
+                      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
+                    } catch {}
+                  }
+                }
+                if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
+                  const hasCustomActive = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY);
+                  const isCustomized = localStorage.getItem('baserocky_presale_customized_v1') === 'true' || Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0) > 0;
+                  if (!isCustomized || !hasCustomActive) {
+                    setActiveCampaignIdState(data.activeCampaignId);
+                    try {
+                      localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+                    } catch {}
+                  }
                 }
                 if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs) && data.customFuturesPairs.length > 0) {
                   try {
@@ -4225,7 +4267,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPresaleCampaigns(updated);
     safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
     try {
+      const nowTs = Date.now().toString();
       localStorage.setItem('baserocky_presale_customized_v1', 'true');
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs);
+      localStorage.setItem('baserocky_presale_last_saved_timestamp', nowTs);
+      window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: updated }));
     } catch {}
 
     const targetActiveId = makeActive ? campaign.id : (activeCampaignId || 'campaign_baserocky_stage1');
@@ -4270,7 +4316,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setPresaleCampaigns(updated);
     safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, updated);
     try {
+      const nowTs = Date.now().toString();
       localStorage.setItem('baserocky_presale_customized_v1', 'true');
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs);
+      localStorage.setItem('baserocky_presale_last_saved_timestamp', nowTs);
+      window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: updated }));
     } catch {}
 
     const nextActiveId = activeCampaignId === id ? (updated[0]?.id || '') : activeCampaignId;

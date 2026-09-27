@@ -484,12 +484,31 @@ export const subscribeToDeveloperControl = (
               localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
             }
             const campaigns = data.campaigns || data.presaleCampaigns;
+            let localCampaignList: any[] = [];
+            try {
+              const rawLocal = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+              if (rawLocal) localCampaignList = JSON.parse(rawLocal);
+            } catch {}
+
+            const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
+            const isIncomingDefaultOnly = Array.isArray(campaigns) && campaigns.length === 3 && campaigns.every((c: any) => defaultIds.includes(c.id));
+            const hasLocalPresaleCustomizations = localCampaignList.length > 0 && (
+              localCampaignList.length !== 3 ||
+              localCampaignList.some((c: any) => !defaultIds.includes(c.id)) ||
+              localStorage.getItem('baserocky_presale_customized_v1') === 'true' ||
+              lastLocalDevChange > 0
+            );
+
             if (Array.isArray(campaigns) && campaigns.length > 0) {
-              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
+              if (!hasLocalPresaleCustomizations || !isIncomingDefaultOnly) {
+                safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
+              }
             }
             if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
-              localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
-              window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
+              if (!hasLocalPresaleCustomizations) {
+                localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+                window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
+              }
             }
             if (Array.isArray(data.customDApps) && data.customDApps.length > 0) {
               localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
@@ -522,8 +541,8 @@ export const subscribeToDeveloperControl = (
               protocolFee: data.protocolFee,
               futuresConfig: data.futuresConfig,
               priceOverrides: data.priceOverrides,
-              presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
-              activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
+              presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? (hasLocalPresaleCustomizations && isIncomingDefaultOnly ? localCampaignList : campaigns) : undefined,
+              activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string' && !hasLocalPresaleCustomizations) ? data.activeCampaignId : undefined,
               customDApps: data.customDApps,
               customTokens: data.customTokens,
               customFuturesPairs: data.customFuturesPairs,

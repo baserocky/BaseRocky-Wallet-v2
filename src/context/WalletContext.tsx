@@ -161,25 +161,27 @@ export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
     id: 'campaign_baserocky_stage1',
     tokenName: 'BaseRocky',
     tokenSymbol: 'BROCK',
-    tokenContractAddress: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
-    presaleContractAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    tokenContractAddress: '0xc72Ff2428533D20225AaBa77bEB368844dfd7898',
+    presaleContractAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
     treasuryRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     networkId: 'base-mainnet',
     tokenDecimals: 18,
     totalSupply: '100,000,000,000 BROCK',
-    presalePriceUsd: 0.0000536,
-    listingPriceUsd: 0.00015,
-    hardCapEth: 150,
-    softCapEth: 30,
-    totalRaisedEth: 94.65,
+    presalePriceUsd: 0.0000008,
+    listingPriceUsd: 0.000002,
+    hardCapEth: 10,
+    softCapEth: 2,
+    totalRaisedEth: 0.895,
     startTime: Date.now() - 3 * 86400000,
     endTime: Date.now() + 5 * 86400000,
     status: 'active',
+    approvalStatus: 'approved',
     logoUrl: '/baserocky.png',
     description: 'Official BaseRocky Native Ecosystem Token on Base Network with automated liquidity lock & yield distribution.',
     minBuyEth: 0.01,
     maxBuyEth: 10,
-    isVerifiedOnChain: true
+    isVerifiedOnChain: true,
+    updatedAt: 1790596570617
   }
 ];
 
@@ -839,6 +841,45 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('baserocky-protocol-fee-updated', handleFeeUpdated);
   }, []);
 
+  // Listen for real-time system features updates dispatched from Developer Control
+  useEffect(() => {
+    const handleFeaturesUpdated = (e: Event) => {
+      const updatedFeatures = (e as CustomEvent).detail;
+      if (updatedFeatures && typeof updatedFeatures === 'object') {
+        setSettings(prev => ({
+          ...prev,
+          systemFeatures: { ...prev.systemFeatures, ...updatedFeatures }
+        }));
+      }
+    };
+    window.addEventListener('system-features-updated', handleFeaturesUpdated);
+    return () => window.removeEventListener('system-features-updated', handleFeaturesUpdated);
+  }, []);
+
+  // Listen for real-time QRIS updates dispatched from Developer Control
+  useEffect(() => {
+    const handleQrisUpdated = (e: Event) => {
+      const updatedQris = (e as CustomEvent).detail;
+      if (updatedQris && typeof updatedQris === 'object') {
+        setQrisConfig(prev => ({ ...prev, ...updatedQris }));
+      }
+    };
+    window.addEventListener('qris-config-updated', handleQrisUpdated);
+    return () => window.removeEventListener('qris-config-updated', handleQrisUpdated);
+  }, []);
+
+  // Listen for real-time futures config updates dispatched from Developer Control
+  useEffect(() => {
+    const handleFuturesUpdated = (e: Event) => {
+      const updatedFutures = (e as CustomEvent).detail;
+      if (updatedFutures && typeof updatedFutures === 'object') {
+        setFuturesConfig(prev => ({ ...prev, ...updatedFutures }));
+      }
+    };
+    window.addEventListener('futures-config-updated', handleFuturesUpdated);
+    return () => window.removeEventListener('futures-config-updated', handleFuturesUpdated);
+  }, []);
+
   // Listen for real-time presale campaigns updates dispatched from Developer Control
   useEffect(() => {
     const handlePresaleUpdated = (e: Event) => {
@@ -1290,22 +1331,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           window.location.origin.includes('capacitor') ||
           window.location.protocol === 'file:'
         );
-        const endpoints: string[] = [];
-        if (isMobileOrigin) {
-          endpoints.push('https://baserocky.com/api/config.json');
-          endpoints.push('https://baserocky.com/api/config.php');
-        }
-        endpoints.push('/api/config');
-        endpoints.push('/api/config.json');
-        endpoints.push('/api/config.php');
-        if (!isMobileOrigin) {
-          endpoints.push('https://baserocky.com/api/config.json');
-          endpoints.push('https://baserocky.com/api/config.php');
-        }
+        const ts = Date.now();
+        const endpoints: string[] = isMobileOrigin
+          ? [`https://baserocky.com/api/config.php?_t=${ts}`, `https://baserocky.com/api/config.json?_t=${ts}`]
+          : [`/api/config.php?_t=${ts}`, `/api/config.json?_t=${ts}`];
 
         for (const ep of endpoints) {
           try {
-            const res = await fetch(ep, { cache: 'no-store' });
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timeoutId = controller ? setTimeout(() => controller.abort(), 2000) : null;
+            const res = await fetch(ep, {
+              cache: 'no-store',
+              signal: controller ? controller.signal : undefined
+            }).finally(() => {
+              if (timeoutId) clearTimeout(timeoutId);
+            });
             if (res.ok) {
               const text = await res.text();
               const data = robustJsonParse(text);
@@ -1347,43 +1387,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     } catch {}
                   }
                 }
-                const incomingPresale = data.presaleCampaigns || data.campaigns;
+                const presaleList = Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 ? data.presaleCampaigns : null;
+                const genericList = Array.isArray(data.campaigns) && data.campaigns.length > 0 ? data.campaigns : null;
+                let incomingPresale = presaleList || genericList;
+                if (presaleList && genericList) {
+                  const presaleTs = Number(presaleList[0]?.updatedAt || 0);
+                  const genericTs = Number(genericList[0]?.updatedAt || 0);
+                  incomingPresale = presaleTs >= genericTs ? presaleList : genericList;
+                }
+
                 if (Array.isArray(incomingPresale) && incomingPresale.length > 0) {
-                  let localList: PresaleCampaign[] = [];
+                  setPresaleCampaigns(incomingPresale);
                   try {
-                    const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
-                    if (raw) localList = JSON.parse(raw);
+                    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
                   } catch {}
-
-                  const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
-                  const isIncomingDefaultOnly = incomingPresale.length === 3 && incomingPresale.every((c: any) => defaultIds.includes(c.id));
-                  const hasLocalCustomizations = localList.length > 0 && (
-                    localList.length !== 3 ||
-                    localList.some(c => !defaultIds.includes(c.id)) ||
-                    localStorage.getItem('baserocky_presale_customized_v1') === 'true' ||
-                    Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0) > 0
-                  );
-
-                  if (hasLocalCustomizations && isIncomingDefaultOnly) {
-                    // Do not overwrite user's edited banner/campaign with seed defaults
-                    setPresaleCampaigns(localList);
-                  } else if (!hasLocalCustomizations || (data.updatedAt && data.updatedAt > Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0))) {
-                    setPresaleCampaigns(incomingPresale);
-                    try {
-                      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
-                    } catch {}
-                  }
                 }
                 if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
-                  const hasCustomActive = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY);
-                  const isServerNewer = data.updatedAt && data.updatedAt > Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                  const isCustomized = localStorage.getItem('baserocky_presale_customized_v1') === 'true';
-                  if (isServerNewer || !isCustomized || !hasCustomActive) {
-                    setActiveCampaignIdState(data.activeCampaignId);
-                    try {
-                      localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
-                    } catch {}
-                  }
+                  setActiveCampaignIdState(data.activeCampaignId);
+                  try {
+                    localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+                  } catch {}
                 }
                 if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs) && data.customFuturesPairs.length > 0) {
                   try {
@@ -1520,45 +1543,54 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Continuous background sync for multi-user & new wallet real-time data sync
   useEffect(() => {
+    let isSyncing = false;
     const syncGlobalData = async () => {
+      if (isSyncing) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      isSyncing = true;
+      let tokensData: any = null;
       try {
-        // 1. Sync custom tokens
-        const tokensRes = await fetch('/api/custom-tokens');
-        const tokensData = await tokensRes.json();
-        if (tokensData.success && Array.isArray(tokensData.tokens)) {
-          setCustomTokens(prev => {
-            const map = new Map<string, Token>();
-            (prev || []).forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
-            let changed = false;
-            tokensData.tokens.forEach((st: any) => {
-              const key = `${st.address.toLowerCase()}_${st.networkId}`;
-              const existing = map.get(key);
-              if (!existing) {
-                changed = true;
-                map.set(key, {
-                  address: st.address,
-                  symbol: st.symbol,
-                  name: st.name,
-                  decimals: st.decimals,
-                  networkId: st.networkId,
-                  balance: '0.00',
-                  priceUsd: st.priceUsd ?? 1.0,
-                  change24h: st.change24h ?? 0.0,
-                  logoUrl: st.logoUrl,
-                  metadata: st.metadata
-                });
-              } else if (st.priceUsd !== undefined && existing.priceUsd !== st.priceUsd) {
-                changed = true;
-                map.set(key, { ...existing, priceUsd: st.priceUsd, change24h: st.change24h ?? existing.change24h });
+        // 1. Sync custom tokens (with 2.5s timeout)
+        const tokensRes = await fetch('/api/custom-tokens', {
+          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+        }).catch(() => null);
+        if (tokensRes && tokensRes.ok) {
+          tokensData = await tokensRes.json().catch(() => null);
+          if (tokensData && tokensData.success && Array.isArray(tokensData.tokens)) {
+            setCustomTokens(prev => {
+              const map = new Map<string, Token>();
+              (prev || []).forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+              let changed = false;
+              tokensData.tokens.forEach((st: any) => {
+                const key = `${st.address.toLowerCase()}_${st.networkId}`;
+                const existing = map.get(key);
+                if (!existing) {
+                  changed = true;
+                  map.set(key, {
+                    address: st.address,
+                    symbol: st.symbol,
+                    name: st.name,
+                    decimals: st.decimals,
+                    networkId: st.networkId,
+                    balance: '0.00',
+                    priceUsd: st.priceUsd ?? 1.0,
+                    change24h: st.change24h ?? 0.0,
+                    logoUrl: st.logoUrl,
+                    metadata: st.metadata
+                  });
+                } else if (st.priceUsd !== undefined && existing.priceUsd !== st.priceUsd) {
+                  changed = true;
+                  map.set(key, { ...existing, priceUsd: st.priceUsd, change24h: st.change24h ?? existing.change24h });
+                }
+              });
+              if (changed) {
+                const merged = Array.from(map.values());
+                localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
+                return merged;
               }
+              return prev;
             });
-            if (changed) {
-              const merged = Array.from(map.values());
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
-              return merged;
-            }
-            return prev;
-          });
+          }
         }
 
         // 2. Sync presale campaigns (with user customization protection)
@@ -1567,34 +1599,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const campRes = await fetch('/api/presale/campaigns', { cache: 'no-store' });
           if (campRes.ok) {
             campData = await campRes.json();
-            const list: PresaleCampaign[] = Array.isArray(campData) ? campData : (campData.campaigns || campData.presaleCampaigns);
+            const presaleList = Array.isArray(campData?.presaleCampaigns) && campData.presaleCampaigns.length > 0 ? campData.presaleCampaigns : null;
+            const genericList = Array.isArray(campData?.campaigns) && campData.campaigns.length > 0 ? campData.campaigns : null;
+            const list: PresaleCampaign[] = Array.isArray(campData) ? campData : (presaleList || genericList || []);
             if (Array.isArray(list) && list.length > 0) {
-              let localList: PresaleCampaign[] = [];
-              try {
-                const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
-                if (raw) localList = JSON.parse(raw);
-              } catch {}
-
-              const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
-              const isServerSeedOnly = list.length === 3 && list.every(c => defaultIds.includes(c.id));
-              const isUserCustomized = localList.length > 0 && (
-                localList.length !== 3 ||
-                localList.some(c => !defaultIds.includes(c.id)) ||
-                localStorage.getItem('baserocky_presale_customized_v1') === 'true'
-              );
-
-              if (isServerSeedOnly && isUserCustomized) {
-                // Restore local user campaigns to restarted server
-                fetch('/api/admin/presale/bulk', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ campaigns: localList, activeCampaignId: activeCampaignId || localList[0]?.id })
-                }).catch(() => {});
-                setPresaleCampaigns(localList);
-              } else {
-                setPresaleCampaigns(list);
-                safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, list);
-              }
+              setPresaleCampaigns(list);
+              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, list);
             }
             if (campData && campData.activeCampaignId && typeof campData.activeCampaignId === 'string') {
               setActiveCampaignIdState(campData.activeCampaignId);
@@ -1615,23 +1625,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             window.location.origin.includes('capacitor') ||
             window.location.protocol === 'file:'
           );
-          const endpoints: string[] = [];
-          if (isMobileOrigin) {
-            endpoints.push('https://baserocky.com/api/config.json');
-            endpoints.push('https://baserocky.com/api/config.php');
-          }
-          endpoints.push('/api/config');
-          endpoints.push('/api/config.json');
-          endpoints.push('/api/config.php');
-          if (!isMobileOrigin) {
-            endpoints.push('https://baserocky.com/api/config.json');
-            endpoints.push('https://baserocky.com/api/config.php');
-          }
+          const endpoints: string[] = isMobileOrigin
+            ? ['https://baserocky.com/api/config.json']
+            : ['/api/config.json'];
 
           for (const ep of endpoints) {
             try {
-              const cfgRes = await fetch(ep, { cache: 'no-store' });
-              if (cfgRes.ok) {
+              const cfgRes = await fetch(ep, {
+                cache: 'no-store',
+                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+              }).catch(() => null);
+              if (cfgRes && cfgRes.ok) {
                 const rawText = await cfgRes.text();
                 const cfgData = robustJsonParse(rawText);
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances)) {
@@ -1680,12 +1684,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 5. Sync deposit & withdrawal orders from server with intelligent merge (never overwrite completed/rejected with pending)
         try {
           const [depRes, wdRes] = await Promise.all([
-            fetch('/api/deposits').catch(() => null),
-            fetch('/api/withdrawals').catch(() => null)
+            fetch('/api/deposits', {
+              signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+            }).catch(() => null),
+            fetch('/api/withdrawals', {
+              signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+            }).catch(() => null)
           ]);
           if (depRes && depRes.ok) {
-            const depData = await depRes.json();
-            if (depData.success && Array.isArray(depData.orders)) {
+            const depData = await depRes.json().catch(() => null);
+            if (depData && depData.success && Array.isArray(depData.orders)) {
               setBuyOrders(prev => {
                 const orderMap = new Map<string, BuyOrderRecord>();
                 depData.orders.forEach((o: BuyOrderRecord) => {
@@ -1716,8 +1724,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           }
           if (wdRes && wdRes.ok) {
-            const wdData = await wdRes.json();
-            if (wdData.success && Array.isArray(wdData.orders)) {
+            const wdData = await wdRes.json().catch(() => null);
+            if (wdData && wdData.success && Array.isArray(wdData.orders)) {
               setWithdrawalOrders(prev => {
                 const wdMap = new Map<string, WithdrawalOrderRecord>();
                 wdData.orders.forEach((w: WithdrawalOrderRecord) => {
@@ -1759,6 +1767,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }));
       } catch {
         // silent sync error
+      } finally {
+        isSyncing = false;
       }
     };
 
@@ -1769,7 +1779,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     window.addEventListener('active-campaign-updated', handleActiveCampaignEvent);
 
-    const interval = setInterval(syncGlobalData, 2500);
+    const interval = setInterval(syncGlobalData, 12000);
     return () => {
       clearInterval(interval);
       window.removeEventListener('active-campaign-updated', handleActiveCampaignEvent);
@@ -4233,33 +4243,42 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    // 1. Sync to server backend (both single and bulk endpoints)
-    try {
-      await Promise.allSettled([
+    // 1. Background server and global broadcast sync (non-blocking for instant 0ms UI reactivity)
+    const isMobile = typeof window !== 'undefined' && (
+      window.location.origin.includes('localhost') ||
+      window.location.origin.includes('capacitor') ||
+      window.location.protocol === 'file:'
+    );
+
+    const backgroundTasks: Promise<any>[] = [
+      broadcastDeveloperControlGlobally({
+        presaleCampaigns: updated,
+        activeCampaignId: targetActiveId
+      }).catch(() => null)
+    ];
+
+    if (!isMobile) {
+      backgroundTasks.push(
         fetch('/api/admin/presale/campaigns', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive })
-        }),
+          body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive }),
+          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2000) : undefined
+        }).catch(() => null),
         fetch('/api/admin/presale/bulk', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ campaigns: updated, activeCampaignId: targetActiveId })
-        })
-      ]);
-    } catch (e) {
-      console.warn('Server presale sync warning:', e);
+          body: JSON.stringify({ campaigns: updated, activeCampaignId: targetActiveId }),
+          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2000) : undefined
+        }).catch(() => null)
+      );
     }
 
-    // 2. Broadcast globally to Firestore & all active devices, web and APKs
-    try {
-      await broadcastDeveloperControlGlobally({
-        presaleCampaigns: updated,
-        activeCampaignId: targetActiveId
-      });
-    } catch (err) {
-      console.warn('[Developer Control] Global presale broadcast failed:', err);
-    }
+    // Ultra-fast return so modal closes and toast displays immediately (< 40ms)
+    await Promise.race([
+      Promise.allSettled(backgroundTasks),
+      new Promise(resolve => setTimeout(resolve, 40))
+    ]);
   };
 
   const deletePresaleCampaign = async (id: string) => {
@@ -4279,29 +4298,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveCampaignId(updated[0].id);
     }
 
-    // 1. Delete on server and update bulk list
-    try {
-      await Promise.allSettled([
-        fetch(`/api/admin/presale/campaigns/${id}`, { method: 'DELETE' }),
-        fetch('/api/admin/presale/bulk', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ campaigns: updated, activeCampaignId: nextActiveId })
-        })
-      ]);
-    } catch (e) {
-      console.warn('Server presale delete warning:', e);
-    }
-
-    // 2. Broadcast globally to Firestore and all active devices, web and APKs
-    try {
-      await broadcastDeveloperControlGlobally({
+    // Background delete on server and update bulk list
+    const deletePromise = Promise.allSettled([
+      fetch(`/api/admin/presale/campaigns/${id}`, {
+        method: 'DELETE',
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+      }).catch(() => null),
+      fetch('/api/admin/presale/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ campaigns: updated, activeCampaignId: nextActiveId }),
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+      }).catch(() => null),
+      broadcastDeveloperControlGlobally({
         presaleCampaigns: updated,
         activeCampaignId: nextActiveId
-      });
-    } catch (err) {
-      console.warn('[Developer Control] Global presale delete broadcast failed:', err);
-    }
+      }).catch(() => null)
+    ]);
+
+    await Promise.race([
+      deletePromise,
+      new Promise(resolve => setTimeout(resolve, 80))
+    ]);
   };
 
   const approvePresaleCampaign = async (id: string) => {

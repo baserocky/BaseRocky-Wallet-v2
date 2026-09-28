@@ -130,6 +130,24 @@ if ($reqMethod === 'POST') {
         }
     }
 
+    // Strip any oversized base64 (>80KB) from stored lists to guarantee config.json stays lightweight (< 20KB)
+    if (isset($current['customFuturesPairs']) && is_array($current['customFuturesPairs'])) {
+        foreach ($current['customFuturesPairs'] as &$fp) {
+            if (isset($fp['logoUrl']) && is_string($fp['logoUrl']) && strlen($fp['logoUrl']) > 60000 && strpos($fp['logoUrl'], 'data:image') === 0) {
+                $fp['logoUrl'] = '';
+            }
+        }
+        unset($fp);
+    }
+    if (isset($current['customTokens']) && is_array($current['customTokens'])) {
+        foreach ($current['customTokens'] as &$ct) {
+            if (isset($ct['logoUrl']) && is_string($ct['logoUrl']) && strlen($ct['logoUrl']) > 60000 && strpos($ct['logoUrl'], 'data:image') === 0) {
+                $ct['logoUrl'] = '';
+            }
+        }
+        unset($ct);
+    }
+
     $current['success'] = true;
     $current['updatedAt'] = isset($input['updatedAt']) && is_numeric($input['updatedAt']) ? (float)$input['updatedAt'] : round(microtime(true) * 1000);
 

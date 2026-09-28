@@ -176,15 +176,11 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
   return getCustomFuturesPairs();
 }
 
-// Initial automatic sync on load & periodic background sync every 5 seconds for cross-device visibility
+// Initial lightweight sync on load
 if (typeof window !== 'undefined') {
   setTimeout(() => {
     syncFuturesPairsWithServer().catch(() => {});
-  }, 100);
-
-  setInterval(() => {
-    syncFuturesPairsWithServer().catch(() => {});
-  }, 5000);
+  }, 300);
 }
 
 export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMarketPair {

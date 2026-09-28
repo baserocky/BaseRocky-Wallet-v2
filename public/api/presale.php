@@ -127,6 +127,7 @@ function saveCampaigns($campaigns) {
         $cfg = safeJsonDecode(@file_get_contents($dataFile));
         if (is_array($cfg)) {
             $cfg['presaleCampaigns'] = $campaigns;
+            $cfg['campaigns'] = $campaigns;
             $cfg['updatedAt'] = round(microtime(true) * 1000);
             atomicFileWrite($dataFile, json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         }

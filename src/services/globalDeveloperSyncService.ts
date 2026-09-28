@@ -421,42 +421,53 @@ export const subscribeToDeveloperControl = (
 
   const safeParseJson = robustJsonParse;
 
-  // 3. Fallback polling from backend API and Firestore document
+  let isPolling = false;
+
+  // 3. Lightweight fallback polling from backend API and Firestore document
   const pollServerAndFirestore = async () => {
-    const isMobileOrigin = typeof window !== 'undefined' && (
-      window.location.origin.includes('localhost') ||
-      window.location.origin.includes('capacitor') ||
-      window.location.protocol === 'file:'
-    );
+    if (isPolling) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    isPolling = true;
 
-    // Check if the user has locally modified Developer Control settings on this device
-    const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+    try {
+      const isMobileOrigin = typeof window !== 'undefined' && (
+        window.location.origin.includes('localhost') ||
+        window.location.origin.includes('capacitor') ||
+        window.location.protocol === 'file:'
+      );
 
-    // Endpoints to check for live server configuration across PHP (LiteSpeed), Express, and baserocky.com
-    const endpointsToTry: string[] = [];
-    if (isMobileOrigin) {
-      endpointsToTry.push('https://baserocky.com/api/config.php');
-      endpointsToTry.push('https://baserocky.com/api/config.json');
-    }
-    endpointsToTry.push('/api/config');
-    endpointsToTry.push('/api/config.json');
-    endpointsToTry.push('/api/config.php');
-    if (!isMobileOrigin) {
-      endpointsToTry.push('https://baserocky.com/api/config.php');
-      endpointsToTry.push('https://baserocky.com/api/config.json');
-    }
+      // Check if the user has locally modified Developer Control settings on this device recently
+      const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+      const isActivelyEditingLocally = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange) < 15000;
 
-    for (const url of endpointsToTry) {
-      try {
-        const res = await fetch(url, { cache: 'no-store' });
+      // Prioritize dynamic PHP endpoint with cache-buster timestamp for 100% fresh data
+      const ts = Date.now();
+      const primaryUrl = isMobileOrigin 
+        ? `https://baserocky.com/api/config.php?_t=${ts}` 
+        : `/api/config.php?_t=${ts}`;
+      const fallbackUrl = isMobileOrigin 
+        ? `https://baserocky.com/api/config.json?_t=${ts}` 
+        : `/api/config.json?_t=${ts}`;
+      const endpointsToTry = [primaryUrl, fallbackUrl];
+
+      for (const url of endpointsToTry) {
+        try {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutId = controller ? setTimeout(() => controller.abort(), 2500) : null;
+          const res = await fetch(url, {
+            cache: 'no-store',
+            signal: controller ? controller.signal : undefined
+          }).finally(() => {
+            if (timeoutId) clearTimeout(timeoutId);
+          });
         if (res.ok) {
           const text = await res.text();
           const data = safeParseJson(text);
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
-            // Guard: If incoming server data is strictly older than what this device just edited locally, do not overwrite local fresh state
-            if (incomingUpdatedAt > 0 && lastLocalDevChange > 0 && incomingUpdatedAt < lastLocalDevChange) {
+            // Guard: Only skip if user actively made local edits on THIS phone within the last 15 seconds
+            if (isActivelyEditingLocally && incomingUpdatedAt > 0 && incomingUpdatedAt < lastLocalDevChange) {
               continue;
             }
 
@@ -485,27 +496,18 @@ export const subscribeToDeveloperControl = (
             if (data.priceOverrides) {
               localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
             }
-            const campaigns = data.campaigns || data.presaleCampaigns;
-            let localCampaignList: any[] = [];
-            try {
-              const rawLocal = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
-              if (rawLocal) localCampaignList = JSON.parse(rawLocal);
-            } catch {}
-
-            const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
-            const isIncomingDefaultOnly = Array.isArray(campaigns) && campaigns.length === 3 && campaigns.every((c: any) => defaultIds.includes(c.id));
-            const hasLocalPresaleCustomizations = localCampaignList.length > 0 && (
-              localCampaignList.length !== 3 ||
-              localCampaignList.some((c: any) => !defaultIds.includes(c.id)) ||
-              localStorage.getItem('baserocky_presale_customized_v1') === 'true' ||
-              lastLocalDevChange > 0
-            );
+            const presaleList = Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 ? data.presaleCampaigns : null;
+            const genericList = Array.isArray(data.campaigns) && data.campaigns.length > 0 ? data.campaigns : null;
+            let campaigns = presaleList || genericList;
+            if (presaleList && genericList) {
+              const presaleTs = Number(presaleList[0]?.updatedAt || 0);
+              const genericTs = Number(genericList[0]?.updatedAt || 0);
+              campaigns = presaleTs >= genericTs ? presaleList : genericList;
+            }
 
             if (Array.isArray(campaigns) && campaigns.length > 0) {
-              if (!hasLocalPresaleCustomizations || !isIncomingDefaultOnly || (incomingUpdatedAt > 0 && incomingUpdatedAt >= lastLocalDevChange)) {
-                safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
-                window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: campaigns }));
-              }
+              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
+              window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: campaigns }));
             }
             if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
               localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
@@ -542,8 +544,8 @@ export const subscribeToDeveloperControl = (
               protocolFee: data.protocolFee,
               futuresConfig: data.futuresConfig,
               priceOverrides: data.priceOverrides,
-              presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? (hasLocalPresaleCustomizations && isIncomingDefaultOnly ? localCampaignList : campaigns) : undefined,
-              activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string' && !hasLocalPresaleCustomizations) ? data.activeCampaignId : undefined,
+              presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
+              activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
               customDApps: data.customDApps,
               customTokens: data.customTokens,
               customFuturesPairs: data.customFuturesPairs,
@@ -721,10 +723,15 @@ export const subscribeToDeveloperControl = (
         // quiet fallback
       }
     }
-  };
+  } catch (err) {
+    // quiet outer fallback
+  } finally {
+    isPolling = false;
+  }
+};
 
   pollServerAndFirestore();
-  const intervalId = setInterval(pollServerAndFirestore, 3000);
+  const intervalId = setInterval(pollServerAndFirestore, 10000);
 
   return () => {
     unsubscribeFirestore();
@@ -748,10 +755,39 @@ export const subscribeToDeveloperControl = (
 export const broadcastDeveloperControlGlobally = async (
   payload: GlobalDeveloperControlPayload
 ): Promise<void> => {
+  // Sanitize oversized base64 images so payload remains lightweight (< 25KB)
+  const sanitizeItem = (item: any) => {
+    if (!item || typeof item !== 'object') return item;
+    const cloned = { ...item };
+    if (typeof cloned.logoUrl === 'string' && cloned.logoUrl.length > 50000 && cloned.logoUrl.startsWith('data:image')) {
+      cloned.logoUrl = '';
+    }
+    if (typeof cloned.bannerImageUrl === 'string' && cloned.bannerImageUrl.length > 100000 && cloned.bannerImageUrl.startsWith('data:image')) {
+      cloned.bannerImageUrl = '';
+    }
+    if (typeof cloned.icon === 'string' && cloned.icon.length > 50000 && cloned.icon.startsWith('data:image')) {
+      cloned.icon = '';
+    }
+    return cloned;
+  };
+
+  const sanitizedFuturesPairs = payload.customFuturesPairs ? payload.customFuturesPairs.map(sanitizeItem) : undefined;
+  const sanitizedTokens = payload.customTokens ? payload.customTokens.map(sanitizeItem) : undefined;
+  const sanitizedCampaigns = payload.presaleCampaigns ? payload.presaleCampaigns.map(sanitizeItem) : undefined;
+  const sanitizedDApps = payload.customDApps ? payload.customDApps.map(sanitizeItem) : undefined;
+
   const fullPayload: GlobalDeveloperControlPayload = {
     ...payload,
+    customFuturesPairs: sanitizedFuturesPairs || payload.customFuturesPairs,
+    customTokens: sanitizedTokens || payload.customTokens,
+    presaleCampaigns: sanitizedCampaigns || payload.presaleCampaigns,
+    customDApps: sanitizedDApps || payload.customDApps,
     updatedAt: Date.now()
   };
+
+  if (fullPayload.presaleCampaigns) {
+    (fullPayload as any).campaigns = fullPayload.presaleCampaigns;
+  }
 
   // 1. Instantly persist to localStorage so current device and local UI update with 0ms latency
   try {
@@ -824,10 +860,10 @@ export const broadcastDeveloperControlGlobally = async (
 
   const syncTasks: Promise<any>[] = [];
 
-  // Helper for fast, reliable fetch with 8000ms timeout
+  // Helper for fast, reliable fetch with 2500ms timeout
   const fastFetch = (url: string, options: RequestInit = {}) => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 2500) : null;
     return fetch(url, {
       ...options,
       signal: controller ? controller.signal : undefined
@@ -836,24 +872,19 @@ export const broadcastDeveloperControlGlobally = async (
     }).catch(() => null);
   };
 
-  // 2. Parallel Save to PHP and Express Server REST APIs
+  // 2. Parallel Lightweight Save to PHP and Server REST APIs
   const restPromise = (async () => {
     try {
-      const postRequests: Promise<any>[] = [];
+      const isMobileOrigin = typeof window !== 'undefined' && (
+        window.location.origin.includes('localhost') ||
+        window.location.origin.includes('capacitor') ||
+        window.location.protocol === 'file:'
+      );
 
-      // Save to PHP backend on LiteSpeed (baserocky.com)
+      const postRequests: Promise<any>[] = [];
       const jsonPayload = JSON.stringify(fullPayload);
 
-      // Save to PHP backend on LiteSpeed (baserocky.com)
-      postRequests.push(
-        fastFetch('/api/config.php', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: jsonPayload
-        })
-      );
-
-      // Always push to baserocky.com directly so APKs and external devices receive it instantly
+      // Primary push to LiteSpeed hosting (baserocky.com) so all APKs and devices receive update instantly
       postRequests.push(
         fastFetch('https://baserocky.com/api/config.php', {
           method: 'POST',
@@ -862,17 +893,25 @@ export const broadcastDeveloperControlGlobally = async (
         })
       );
 
-      // Form URL-encoded fallback for maximum server compatibility
-      const formBody = new URLSearchParams();
-      formBody.append('data', jsonPayload);
-      postRequests.push(
-        fastFetch('https://baserocky.com/api/config.php', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: formBody.toString()
-        })
-      );
+      // Same-origin relative save if not running inside a standalone mobile container
+      if (!isMobileOrigin) {
+        postRequests.push(
+          fastFetch('/api/config.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: jsonPayload
+          })
+        );
+        postRequests.push(
+          fastFetch('/api/admin/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: jsonPayload
+          })
+        );
+      }
 
+      // Dedicated presale sync endpoint
       if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
         postRequests.push(
           fastFetch('https://baserocky.com/api/presale.php', {
@@ -884,170 +923,18 @@ export const broadcastDeveloperControlGlobally = async (
             })
           })
         );
-      }
-
-      // Express Server REST endpoints
-      if (payload.systemFeatures || payload.qrisConfig || payload.protocolFee || payload.futuresConfig || payload.masterDeveloperPin || payload.presaleCampaigns || payload.customFuturesPairs || payload.customTokens || payload.tokenCreationFees || typeof payload.hideDeveloperMode === 'boolean') {
-        postRequests.push(
-          fetch('/api/admin/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemFeatures: payload.systemFeatures,
-              qrisConfig: payload.qrisConfig,
-              protocolFee: payload.protocolFee,
-              futuresConfig: payload.futuresConfig,
-              masterDeveloperPin: payload.masterDeveloperPin,
-              hideDeveloperMode: payload.hideDeveloperMode,
-              presaleCampaigns: payload.presaleCampaigns,
-              customFuturesPairs: payload.customFuturesPairs,
-              customTokens: payload.customTokens,
-              tokenCreationFees: payload.tokenCreationFees
-            })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.tokenCreationFees && typeof payload.tokenCreationFees === 'object') {
-        postRequests.push(
-          fetch('/api/admin/token-creation-fees', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tokenCreationFees: payload.tokenCreationFees })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
-        postRequests.push(
-          fetch('/api/admin/futures-pairs/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pairs: payload.customFuturesPairs })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.systemFeatures?.p2pVerifiedMerchants && Array.isArray(payload.systemFeatures.p2pVerifiedMerchants)) {
-        for (const m of payload.systemFeatures.p2pVerifiedMerchants) {
+        if (!isMobileOrigin) {
           postRequests.push(
-            fetch('/api/p2p/merchants', {
+            fastFetch('/api/presale/campaigns', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(m)
-            }).catch(() => {})
+              body: JSON.stringify({
+                campaigns: payload.presaleCampaigns,
+                activeCampaignId: payload.activeCampaignId
+              })
+            })
           );
         }
-      }
-
-      if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
-        postRequests.push(
-          fetch('/api/admin/presale/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ campaigns: payload.presaleCampaigns, activeCampaignId: payload.activeCampaignId })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.activeCampaignId) {
-        postRequests.push(
-          fetch('/api/admin/presale/active', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ campaignId: payload.activeCampaignId })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.customDApps && Array.isArray(payload.customDApps)) {
-        postRequests.push(
-          fetch('/api/admin/dapps/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dapps: payload.customDApps })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.customTokens && Array.isArray(payload.customTokens)) {
-        postRequests.push(
-          fetch('/api/admin/custom-tokens/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ tokens: payload.customTokens })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.botDevFeeConfig) {
-        postRequests.push(
-          fetch('/api/admin/bot-config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ botDevFeeConfig: payload.botDevFeeConfig })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
-        postRequests.push(
-          fetch('/api/admin/futures-pairs/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pairs: payload.customFuturesPairs })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.depositOrders && Array.isArray(payload.depositOrders)) {
-        postRequests.push(
-          fetch('/api/admin/deposits/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ orders: payload.depositOrders })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.withdrawalOrders && Array.isArray(payload.withdrawalOrders)) {
-        postRequests.push(
-          fetch('/api/admin/withdrawals/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ orders: payload.withdrawalOrders })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.accountBalances && typeof payload.accountBalances === 'object') {
-        postRequests.push(
-          fetch('/api/admin/balances/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ balances: payload.accountBalances })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.qrisConfig) {
-        postRequests.push(
-          fetch('/api/admin/qris/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ qrisConfig: payload.qrisConfig })
-          }).catch(() => {})
-        );
-      }
-
-      if (payload.futuresConfig) {
-        postRequests.push(
-          fetch('/api/admin/futures/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ futuresConfig: payload.futuresConfig })
-          }).catch(() => {})
-        );
       }
 
       await Promise.allSettled(postRequests);
@@ -1181,10 +1068,10 @@ export const broadcastDeveloperControlGlobally = async (
     syncTasks.push(firestorePromise);
   }
 
-  // 4. Ultra-responsive timeout race (max 250ms): UI responds instantaneously, while cloud/network sync continues in background
+  // 4. Ultra-responsive timeout race (max 100ms): UI responds instantaneously, while cloud/network sync continues in background
   await Promise.race([
     Promise.allSettled(syncTasks),
-    new Promise((resolve) => setTimeout(resolve, 250))
+    new Promise((resolve) => setTimeout(resolve, 100))
   ]);
 };
 

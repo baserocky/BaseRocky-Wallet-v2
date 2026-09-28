@@ -858,20 +858,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     { symbol: 'SHIB', name: 'Shiba Inu', logoUrl: 'https://assets.coingecko.com/coins/images/11939/standard/shiba.png' },
   ];
 
-  const handleListingLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleListingLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      showToast?.('Ukuran file logo maksimal 3MB', 'error');
-      return;
+    try {
+      const compressed = await compressImageFile(file, 256, 256, 0.8);
+      setListingForm(prev => ({ ...prev, logoUrl: compressed }));
+      NativeBridge.hapticFeedback('success');
+      showToast?.('Logo koin berhasil dioptimasi & diunggah!', 'success');
+    } catch {
+      showToast?.('Gagal memproses file gambar logo koin', 'error');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      setListingForm(prev => ({ ...prev, logoUrl: result }));
-      showToast?.('Logo koin berhasil diunggah!', 'success');
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleAddPairSubmit = (e: React.FormEvent) => {
@@ -1069,12 +1066,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         if (remoteFees) setTokenCreationFees(remoteFees);
       }).catch(() => {});
 
-      // Pull latest protocol fee and token fees directly from server for instant parity
-      fetch('/api/config')
+      // Pull latest protocol fee and token fees directly from server for instant parity across all devices
+      const isMobileOrigin = typeof window !== 'undefined' && (
+        window.location.origin.includes('localhost') ||
+        window.location.origin.includes('capacitor') ||
+        window.location.protocol === 'file:'
+      );
+      const configUrl = isMobileOrigin ? 'https://baserocky.com/api/config.json' : '/api/config';
+      fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
         .then(r => r.json())
         .then(data => {
-          const hasLocalMod = !!localStorage.getItem('baserocky_dev_control_local_timestamp_v1');
-          if (data.protocolFee && !hasLocalMod) {
+          if (data.protocolFee && !feeEditedByUserRef.current) {
             setFeePercent(data.protocolFee.feePercent ?? 0.35);
             setPresaleListingFeeEth(data.protocolFee.presaleListingFeeEth ?? 0.002);
             if (data.protocolFee.feeRecipientAddress) {
@@ -1209,31 +1211,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     });
   };
 
-  const handleDAppLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleDAppLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
+    try {
+      const compressed = await compressImageFile(file, 256, 256, 0.8);
+      setDappForm(prev => ({ ...prev, icon: compressed }));
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Logo Berhasil Diunggah!',
+        message: 'Preview logo DApp telah diperbarui.'
+      });
+    } catch {
       showToast({
         type: 'error',
-        title: 'Ukuran Logo Terlalu Besar',
-        message: 'Maksimal ukuran gambar logo DApp adalah 2MB.'
+        title: 'Gagal Memproses Logo',
+        message: 'Gagal memproses gambar logo DApp.'
       });
-      return;
     }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      if (base64) {
-        setDappForm(prev => ({ ...prev, icon: base64 }));
-        NativeBridge.hapticFeedback('success');
-        showToast({
-          type: 'success',
-          title: 'Logo Berhasil Diunggah!',
-          message: 'Preview logo DApp telah diperbarui.'
-        });
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSaveDApp = () => {
@@ -1710,29 +1706,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   // Token logo upload handler
-  const handleTokenLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleTokenLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
+    try {
+      const compressed = await compressImageFile(file, 256, 256, 0.8);
+      setTokenFormLogoUrl(compressed);
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Logo Token Berhasil Dimuat',
+        message: 'Logo kustom siap disimpan.'
+      });
+    } catch {
       showToast({
         type: 'error',
-        title: 'Ukuran Gambar Terlalu Besar',
-        message: 'Maksimal ukuran file logo adalah 2MB.'
+        title: 'Gagal Memproses Gambar',
+        message: 'Gagal memproses file logo token.'
       });
-      return;
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        setTokenFormLogoUrl(reader.result);
-        showToast({
-          type: 'success',
-          title: 'Logo Token Berhasil Dimuat',
-          message: 'Logo kustom siap disimpan.'
-        });
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   // On-chain scan contract

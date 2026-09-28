@@ -154,12 +154,22 @@ export const compressBase64Image = (
   quality: number = 0.75
 ): Promise<string> => {
   return new Promise((resolve) => {
-    if (!dataUrl || !dataUrl.startsWith('data:image') || dataUrl.length < 80000) {
+    if (!dataUrl || !dataUrl.startsWith('data:image') || dataUrl.length < 50000) {
       return resolve(dataUrl);
     }
+
+    // Safety timeout: Never hang longer than 800ms
+    const safetyTimer = setTimeout(() => {
+      resolve(dataUrl);
+    }, 800);
+
     const img = new Image();
-    img.onerror = () => resolve(dataUrl);
+    img.onerror = () => {
+      clearTimeout(safetyTimer);
+      resolve(dataUrl);
+    };
     img.onload = () => {
+      clearTimeout(safetyTimer);
       try {
         let { width, height } = img;
         const ratio = Math.min(maxWidth / width, maxHeight / height, 1);

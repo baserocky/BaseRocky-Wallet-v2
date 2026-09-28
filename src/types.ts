@@ -713,6 +713,7 @@ export interface PresaleCampaign {
   minBuyEth?: number;
   maxBuyEth?: number;
   isVerifiedOnChain?: boolean;
+  updatedAt?: number;
   liveOnChainData?: {
     fetchedAt: number;
     blockNumber: number;

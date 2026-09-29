@@ -577,6 +577,7 @@ export interface QRISMerchantConfig {
   merchantName: string;
   qrisImageUrl?: string;
   qrisPayload?: string;
+  qrisRawPayload?: string;
   bankName: string;
   accountHolderName: string;
   accountNumber: string;
@@ -584,6 +585,7 @@ export interface QRISMerchantConfig {
   exchangeRateIdrPerUsd: number;
   autoCreditEnabled: boolean;
   enabled: boolean;
+  updatedAt?: number;
 }
 
 export interface BuyOrderRecord {

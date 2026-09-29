@@ -13,6 +13,7 @@ import { fetchTokenMetadata } from '../services/tokens';
 import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } from '../services/liveMarket';
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
+import { buildValidQrisPayload } from '../services/qrisService';
 import {
   getTokenCreationFees,
   saveTokenCreationFees,
@@ -1114,29 +1115,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   }, []);
 
   // --- QRIS state ---
+  const qrisEditedByUserRef = useRef<boolean>(false);
   const [merchantName, setMerchantName] = useState<string>(qrisConfig.merchantName || 'ALINA CELL');
   const [bankName, setBankName] = useState<string>(qrisConfig.bankName || 'QRIS All Payment');
   const [accountNumber, setAccountNumber] = useState<string>(qrisConfig.accountNumber || 'QRIS-LIVE-888');
   const [qrisPayload, setQrisPayload] = useState<string>(qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || '');
   const [qrisImageUrl, setQrisImageUrl] = useState<string>(qrisConfig.qrisImageUrl || '');
-  const [exchangeRate, setExchangeRate] = useState<number>(qrisConfig.exchangeRateIdrPerUsd || 17800);
+  const [exchangeRateStr, setExchangeRateStr] = useState<string>(qrisConfig.exchangeRateIdrPerUsd ? String(qrisConfig.exchangeRateIdrPerUsd) : '17800');
   const [autoCredit, setAutoCredit] = useState<boolean>(qrisConfig.autoCreditEnabled ?? true);
   const [qrisInstructions, setQrisInstructions] = useState<string>(qrisConfig.instructions || '');
   const [qrisSaved, setQrisSaved] = useState<boolean>(false);
+  const [isUploadingQrisImage, setIsUploadingQrisImage] = useState<boolean>(false);
 
-  // Sync QRIS inputs whenever qrisConfig changes or admin modal opens
+  // Sync QRIS inputs only when modal opens or when external config changes and user is not actively editing
   useEffect(() => {
-    if (qrisConfig) {
+    if (qrisConfig && (!qrisEditedByUserRef.current || isOpen)) {
       setMerchantName(qrisConfig.merchantName || '');
       setBankName(qrisConfig.bankName || '');
       setAccountNumber(qrisConfig.accountNumber || '');
       setQrisPayload(qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || '');
       setQrisImageUrl(qrisConfig.qrisImageUrl || '');
-      setExchangeRate(qrisConfig.exchangeRateIdrPerUsd || 17800);
+      setExchangeRateStr(qrisConfig.exchangeRateIdrPerUsd ? String(qrisConfig.exchangeRateIdrPerUsd) : '17800');
       setAutoCredit(qrisConfig.autoCreditEnabled ?? true);
       setQrisInstructions(qrisConfig.instructions || '');
     }
   }, [qrisConfig, isOpen]);
+
+  const handleQrisImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setIsUploadingQrisImage(true);
+      qrisEditedByUserRef.current = true;
+      const compressed = await compressImageFile(file, 512, 512, 0.85);
+      setQrisImageUrl(compressed);
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: 'Gambar QRIS Berhasil Diunggah!',
+        message: 'Gambar QRIS resmi siap disimpan.'
+      });
+    } catch {
+      showToast({
+        type: 'error',
+        title: 'Gagal Memproses Gambar',
+        message: 'Gagal memproses file gambar QRIS.'
+      });
+    } finally {
+      setIsUploadingQrisImage(false);
+      e.target.value = '';
+    }
+  };
 
   // --- Manual Balance Injection state ---
   const [injectAddress, setInjectAddress] = useState<string>(activeAccount?.address || '');
@@ -2021,16 +2050,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const handleSaveQRIS = () => {
     NativeBridge.hapticFeedback('success');
-    const effectiveMerchant = merchantName.trim() || qrisConfig.merchantName || 'ALINA CEL';
+    qrisEditedByUserRef.current = false;
+    const effectiveMerchant = merchantName.trim() || qrisConfig.merchantName || 'ALINA CELL';
+    const parsedRate = parseFloat(exchangeRateStr.replace(',', '.')) || 17800;
+    const cleanPayload = qrisPayload.trim() || qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || '';
+    const validatedPayload = buildValidQrisPayload(cleanPayload, 0, effectiveMerchant);
+
     const newConfig: QRISMerchantConfig = {
       merchantName: effectiveMerchant,
       qrisImageUrl: qrisImageUrl.trim(),
-      qrisPayload: qrisPayload.trim() || qrisConfig.qrisPayload || '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304',
+      qrisPayload: validatedPayload,
+      qrisRawPayload: validatedPayload,
       bankName: bankName.trim() || qrisConfig.bankName || 'QRIS All Payment',
       accountHolderName: `${effectiveMerchant} / BaseRocky Treasury`,
       accountNumber: accountNumber.trim() || qrisConfig.accountNumber || 'QRIS-LIVE-888',
       instructions: qrisInstructions.trim() || qrisConfig.instructions,
-      exchangeRateIdrPerUsd: Math.max(1000, Number(exchangeRate) || qrisConfig.exchangeRateIdrPerUsd || 17800),
+      exchangeRateIdrPerUsd: Math.max(1000, parsedRate),
       autoCreditEnabled: autoCredit,
       enabled: true
     };
@@ -2751,7 +2786,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       type="text"
                       placeholder="Contoh: 🔥 Event $ROCKY Listing segera dimulai! Bonus Deposit 10%"
                       value={featureFlags.announcementNotice || ''}
-                      onChange={e => setFeatureFlags(prev => ({ ...prev, announcementNotice: e.target.value }))}
+                      onChange={e => {
+                        lastUserToggleTimeRef.current = Date.now();
+                        setFeatureFlags(prev => ({ ...prev, announcementNotice: e.target.value }));
+                      }}
                       className="w-full bg-[#18212e] border border-[#243144] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                     <p className="text-[10px] text-slate-500 mt-1">
@@ -2785,7 +2823,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         type="text"
                         placeholder="Pesan pemeliharaan: Sistem BaseRocky sedang dalam pemeliharaan terencana..."
                         value={featureFlags.maintenanceNotice || ''}
-                        onChange={e => setFeatureFlags(prev => ({ ...prev, maintenanceNotice: e.target.value }))}
+                        onChange={e => {
+                          lastUserToggleTimeRef.current = Date.now();
+                          setFeatureFlags(prev => ({ ...prev, maintenanceNotice: e.target.value }));
+                        }}
                         className="w-full bg-[#101620] border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                       />
                     )}
@@ -6193,7 +6234,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <input
                       type="text"
                       value={merchantName}
-                      onChange={e => setMerchantName(e.target.value)}
+                      onChange={e => {
+                        qrisEditedByUserRef.current = true;
+                        setMerchantName(e.target.value);
+                      }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                   </div>
@@ -6201,9 +6245,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-300">Kurs IDR per USD (USDT)</label>
                     <input
-                      type="number"
-                      value={exchangeRate}
-                      onChange={e => setExchangeRate(Number(e.target.value))}
+                      type="text"
+                      inputMode="decimal"
+                      value={exchangeRateStr}
+                      onChange={e => {
+                        qrisEditedByUserRef.current = true;
+                        setExchangeRateStr(e.target.value);
+                      }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                   </div>
@@ -6215,7 +6263,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <input
                       type="text"
                       value={bankName}
-                      onChange={e => setBankName(e.target.value)}
+                      onChange={e => {
+                        qrisEditedByUserRef.current = true;
+                        setBankName(e.target.value);
+                      }}
                       placeholder="cth: QRIS All Payment / BCA / Mandiri"
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                     />
@@ -6226,21 +6277,56 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <input
                       type="text"
                       value={accountNumber}
-                      onChange={e => setAccountNumber(e.target.value)}
+                      onChange={e => {
+                        qrisEditedByUserRef.current = true;
+                        setAccountNumber(e.target.value);
+                      }}
                       placeholder="cth: QRIS-LIVE-888"
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-300">URL Gambar QRIS Statis (Opsional)</label>
+                <div className="space-y-1.5 p-3 rounded-xl bg-[#0d121a] border border-[#212c3d]">
+                  <label className="text-xs font-semibold text-slate-300 block">Gambar QRIS Resmi Merchant (Upload File atau URL)</label>
+                  <div className="flex flex-col sm:flex-row items-center gap-3">
+                    <label className="w-full sm:w-auto px-4 py-2 bg-[#1c2635] hover:bg-[#28364b] border border-[#2d3b4f] rounded-xl text-xs font-bold text-cyan-400 hover:text-white flex items-center justify-center gap-2 cursor-pointer transition-all">
+                      <Upload className="w-4 h-4" />
+                      <span>{isUploadingQrisImage ? 'Mengompres Gambar...' : 'Pilih File Gambar QRIS'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleQrisImageUpload}
+                        disabled={isUploadingQrisImage}
+                        className="hidden"
+                      />
+                    </label>
+                    {qrisImageUrl && (
+                      <div className="flex items-center gap-2">
+                        <img src={qrisImageUrl} alt="Preview QRIS" className="w-10 h-10 object-contain rounded-lg border border-[#2d3b4f] bg-white p-0.5" />
+                        <span className="text-[11px] text-emerald-400 font-semibold">✓ Gambar Siap Digunakan</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            qrisEditedByUserRef.current = true;
+                            setQrisImageUrl('');
+                          }}
+                          className="text-[10px] text-rose-400 hover:underline ml-1"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={qrisImageUrl}
-                    onChange={e => setQrisImageUrl(e.target.value)}
+                    onChange={e => {
+                      qrisEditedByUserRef.current = true;
+                      setQrisImageUrl(e.target.value);
+                    }}
                     placeholder="https://example.com/qris.jpg"
-                    className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                    className="w-full bg-[#121822] border border-[#212c3d] rounded-xl py-1.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                   />
                 </div>
 
@@ -6249,9 +6335,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <textarea
                     rows={3}
                     value={qrisPayload}
-                    onChange={e => setQrisPayload(e.target.value)}
+                    onChange={e => {
+                      qrisEditedByUserRef.current = true;
+                      setQrisPayload(e.target.value);
+                    }}
+                    placeholder="000201010211..."
                     className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                   />
+                  <p className="text-[10px] text-slate-400">
+                    Sistem otomatis memperbaiki dan menyematkan CRC-16 EMVCo standar Bank Indonesia agar selalu terbaca 100% di semua m-banking & e-wallet.
+                  </p>
                 </div>
 
                 <div className="space-y-1">
@@ -6259,7 +6352,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <textarea
                     rows={2}
                     value={qrisInstructions}
-                    onChange={e => setQrisInstructions(e.target.value)}
+                    onChange={e => {
+                      qrisEditedByUserRef.current = true;
+                      setQrisInstructions(e.target.value);
+                    }}
                     placeholder="1. Buka aplikasi M-Banking... 2. Scan QRIS..."
                     className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                   />
@@ -6273,7 +6369,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <input
                     type="checkbox"
                     checked={autoCredit}
-                    onChange={e => setAutoCredit(e.target.checked)}
+                    onChange={e => {
+                      qrisEditedByUserRef.current = true;
+                      setAutoCredit(e.target.checked);
+                    }}
                     className="w-5 h-5 accent-[#00f0ff] rounded cursor-pointer"
                   />
                 </div>

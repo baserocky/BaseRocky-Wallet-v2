@@ -5,6 +5,8 @@ import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId, WithdrawalMethodType, WithdrawalOrderRecord, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import confetti from 'canvas-confetti';
+import { QRCodeSVG } from 'qrcode.react';
+import { buildValidQrisPayload, extractNmidFromQris } from '../services/qrisService';
 import {
   ArrowLeft,
   ChevronDown,
@@ -400,23 +402,19 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     }
   };
 
+  // Generate authentic EMVCo QRIS Payload with valid CRC-16 Checksum
+  const basePayload = qrisConfig.qrisRawPayload || (qrisConfig as any).qrisPayload || '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA630488BC';
+  const effectiveAmount = fiatCurrency === 'IDR' ? numFiat : Math.round(numFiat * exchangeRate);
+  const validDynamicQris = buildValidQrisPayload(basePayload, effectiveAmount, qrisConfig.merchantName);
+  const nmid = extractNmidFromQris(validDynamicQris);
+  const hasCustomQrImage = Boolean(qrisConfig.qrisImageUrl && (qrisConfig.qrisImageUrl.startsWith('http') || qrisConfig.qrisImageUrl.startsWith('data:image')));
+
   const handleCopyQRIS = () => {
-    const payload = qrisConfig.qrisRawPayload || (qrisConfig as any).qrisPayload || '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304';
-    NativeBridge.copyToClipboard(payload);
+    NativeBridge.copyToClipboard(validDynamicQris);
     NativeBridge.hapticFeedback('success');
     setCopiedPayload(true);
     setTimeout(() => setCopiedPayload(false), 2000);
   };
-
-  // QR Code generator URL
-  const activeQrPayload = qrisConfig.qrisRawPayload || (qrisConfig as any).qrisPayload;
-  const qrData = activeQrPayload
-    ? encodeURIComponent(activeQrPayload)
-    : encodeURIComponent(`00020101021126580014ID.LINKAJA.WWW011893600000000000000052045812530336054${numFiat}5802ID5915BASEROCKYDIRECT6007JAKARTA6304`);
-  
-  const qrImageSrc = qrisConfig.qrisImageUrl && qrisConfig.qrisImageUrl.startsWith('http')
-    ? qrisConfig.qrisImageUrl
-    : `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${qrData}`;
 
   return (
     <div className="fixed inset-0 z-50 bg-[#0d1117] flex flex-col justify-between p-3 sm:p-6 overflow-y-auto select-none animate-fade-in text-white">
@@ -1139,15 +1137,27 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 </div>
               </div>
 
-              {/* Dynamic QRIS Image Display */}
-              <div className="relative p-4 bg-white rounded-2xl mx-auto inline-block shadow-2xl border-4 border-[#00f0ff]/30">
-                <img
-                  src={qrImageSrc}
-                  alt="QRIS Payment Code"
-                  className="w-48 h-48 sm:w-52 sm:h-52 object-contain"
-                />
-                <div className="mt-1 text-[10px] font-mono text-slate-800 font-bold tracking-tight">
-                  NMID: ID1020038829102 • QRIS GPN
+              {/* Dynamic QRIS Image / Vector SVG Display */}
+              <div className="relative p-3.5 bg-white rounded-2xl mx-auto inline-flex flex-col items-center justify-center shadow-2xl border-4 border-[#00f0ff]/30">
+                {hasCustomQrImage ? (
+                  <img
+                    src={qrisConfig.qrisImageUrl}
+                    alt="Official Merchant QRIS"
+                    className="w-48 h-48 sm:w-52 sm:h-52 object-contain rounded-lg"
+                  />
+                ) : (
+                  <QRCodeSVG
+                    value={validDynamicQris}
+                    size={210}
+                    level="M"
+                    includeMargin={true}
+                    fgColor="#000000"
+                    bgColor="#ffffff"
+                    className="rounded-lg shadow-sm"
+                  />
+                )}
+                <div className="mt-1.5 text-[10px] font-mono text-slate-800 font-bold tracking-tight">
+                  NMID: {nmid} • QRIS GPN (ASPI Standard)
                 </div>
               </div>
 

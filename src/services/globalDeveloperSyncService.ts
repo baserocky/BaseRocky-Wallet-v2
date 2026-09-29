@@ -538,6 +538,14 @@ export const subscribeToDeveloperControl = (
               localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(data.tokenCreationFees));
               window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
             }
+            if (Array.isArray(data.depositOrders)) {
+              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.depositOrders));
+              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: data.depositOrders }));
+            }
+            if (Array.isArray(data.withdrawalOrders)) {
+              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(data.withdrawalOrders));
+              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: data.withdrawalOrders }));
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
@@ -551,6 +559,8 @@ export const subscribeToDeveloperControl = (
               customFuturesPairs: data.customFuturesPairs,
               accountBalances: data.accountBalances,
               tokenCreationFees: data.tokenCreationFees,
+              depositOrders: data.depositOrders,
+              withdrawalOrders: data.withdrawalOrders,
               masterDeveloperPin: data.masterDeveloperPin,
               hideDeveloperMode: data.hideDeveloperMode,
               updatedAt: data.updatedAt
@@ -804,6 +814,7 @@ export const broadcastDeveloperControlGlobally = async (
     }
     if (payload.qrisConfig) {
       localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(payload.qrisConfig));
+      window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: payload.qrisConfig }));
     }
     if (payload.protocolFee) {
       localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(payload.protocolFee));

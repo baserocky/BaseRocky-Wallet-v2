@@ -861,11 +861,47 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleQrisUpdated = (e: Event) => {
       const updatedQris = (e as CustomEvent).detail;
       if (updatedQris && typeof updatedQris === 'object') {
-        setQrisConfig(prev => ({ ...prev, ...updatedQris }));
+        setQrisConfig(prev => {
+          const merged = { ...prev, ...updatedQris };
+          try {
+            localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
       }
     };
     window.addEventListener('qris-config-updated', handleQrisUpdated);
     return () => window.removeEventListener('qris-config-updated', handleQrisUpdated);
+  }, []);
+
+  // Listen for real-time deposit orders updates dispatched from Developer Control or sync
+  useEffect(() => {
+    const handleDepositOrdersUpdated = (e: Event) => {
+      const updatedOrders = (e as CustomEvent).detail;
+      if (Array.isArray(updatedOrders)) {
+        setBuyOrders(updatedOrders);
+        try {
+          localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
+        } catch {}
+      }
+    };
+    window.addEventListener('deposit-orders-updated', handleDepositOrdersUpdated);
+    return () => window.removeEventListener('deposit-orders-updated', handleDepositOrdersUpdated);
+  }, []);
+
+  // Listen for real-time withdrawal orders updates dispatched from Developer Control or sync
+  useEffect(() => {
+    const handleWithdrawalOrdersUpdated = (e: Event) => {
+      const updatedOrders = (e as CustomEvent).detail;
+      if (Array.isArray(updatedOrders)) {
+        setWithdrawalOrders(updatedOrders);
+        try {
+          localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+        } catch {}
+      }
+    };
+    window.addEventListener('withdrawal-orders-updated', handleWithdrawalOrdersUpdated);
+    return () => window.removeEventListener('withdrawal-orders-updated', handleWithdrawalOrdersUpdated);
   }, []);
 
   // Listen for real-time futures config updates dispatched from Developer Control
@@ -1364,7 +1400,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     });
                   }
                   if (data.qrisConfig) {
-                    setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
+                    setQrisConfig(prev => {
+                      const merged = { ...prev, ...data.qrisConfig };
+                      try {
+                        localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(merged));
+                      } catch {}
+                      return merged;
+                    });
+                  }
+                  if (data.depositOrders && Array.isArray(data.depositOrders) && data.depositOrders.length > 0) {
+                    setBuyOrders(data.depositOrders);
+                    try {
+                      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.depositOrders));
+                    } catch {}
+                  }
+                  if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders) && data.withdrawalOrders.length > 0) {
+                    setWithdrawalOrders(data.withdrawalOrders);
+                    try {
+                      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(data.withdrawalOrders));
+                    } catch {}
                   }
                   if (data.futuresConfig) {
                     setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
@@ -1619,15 +1673,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncServerPriceOverrides();
 
         // 4. Sync live QRIS Gateway Config, System Features, & Account Balances from server (PHP LiteSpeed, Express, & baserocky.com)
+        const isMobileOrigin = typeof window !== 'undefined' && (
+          window.location.origin.includes('localhost') ||
+          window.location.origin.includes('capacitor') ||
+          window.location.protocol === 'file:'
+        );
         try {
-          const isMobileOrigin = typeof window !== 'undefined' && (
-            window.location.origin.includes('localhost') ||
-            window.location.origin.includes('capacitor') ||
-            window.location.protocol === 'file:'
-          );
+          const ts = Date.now();
           const endpoints: string[] = isMobileOrigin
-            ? ['https://baserocky.com/api/config.json']
-            : ['/api/config.json'];
+            ? [`https://baserocky.com/api/config.php?_t=${ts}`, `https://baserocky.com/api/config.json?_t=${ts}`]
+            : [`/api/config.php?_t=${ts}`, `/api/config.json?_t=${ts}`];
 
           for (const ep of endpoints) {
             try {
@@ -1638,7 +1693,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (cfgRes && cfgRes.ok) {
                 const rawText = await cfgRes.text();
                 const cfgData = robustJsonParse(rawText);
-                if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances)) {
+                if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = cfgData.updatedAt || 0;
                   // Guard: only apply if server timestamp is valid and not older than what we received or updated
                   if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
@@ -1663,6 +1718,46 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         return { ...prev, systemFeatures: mergedFeatures };
                       });
                     }
+                    if (cfgData.depositOrders && Array.isArray(cfgData.depositOrders) && cfgData.depositOrders.length > 0) {
+                      setBuyOrders(prev => {
+                        const orderMap = new Map<string, BuyOrderRecord>();
+                        cfgData.depositOrders.forEach((o: BuyOrderRecord) => {
+                          const key = o.id || o.orderId;
+                          if (key) orderMap.set(key, o);
+                        });
+                        prev.forEach(p => {
+                          const key = p.id || p.orderId;
+                          if (key && !orderMap.has(key)) {
+                            orderMap.set(key, p);
+                          }
+                        });
+                        const mergedOrders = Array.from(orderMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                        try {
+                          localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(mergedOrders));
+                        } catch {}
+                        return mergedOrders;
+                      });
+                    }
+                    if (cfgData.withdrawalOrders && Array.isArray(cfgData.withdrawalOrders) && cfgData.withdrawalOrders.length > 0) {
+                      setWithdrawalOrders(prev => {
+                        const wdMap = new Map<string, WithdrawalOrderRecord>();
+                        cfgData.withdrawalOrders.forEach((w: WithdrawalOrderRecord) => {
+                          const key = w.id || w.orderId;
+                          if (key) wdMap.set(key, w);
+                        });
+                        prev.forEach(p => {
+                          const key = p.id || p.orderId;
+                          if (key && !wdMap.has(key)) {
+                            wdMap.set(key, p);
+                          }
+                        });
+                        const mergedWd = Array.from(wdMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                        try {
+                          localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(mergedWd));
+                        } catch {}
+                        return mergedWd;
+                      });
+                    }
                     if (cfgData.accountBalances && typeof cfgData.accountBalances === 'object') {
                       try {
                         const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -1681,16 +1776,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } catch {}
 
-        // 5. Sync deposit & withdrawal orders from server with intelligent merge (never overwrite completed/rejected with pending)
-        try {
-          const [depRes, wdRes] = await Promise.all([
-            fetch('/api/deposits', {
-              signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
-            }).catch(() => null),
-            fetch('/api/withdrawals', {
-              signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
-            }).catch(() => null)
-          ]);
+        // 5. Sync deposit & withdrawal orders from server with intelligent merge (for relative web origin)
+        if (!isMobileOrigin) {
+          try {
+            const [depRes, wdRes] = await Promise.all([
+              fetch('/api/deposits', {
+                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+              }).catch(() => null),
+              fetch('/api/withdrawals', {
+                signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+              }).catch(() => null)
+            ]);
           if (depRes && depRes.ok) {
             const depData = await depRes.json().catch(() => null);
             if (depData && depData.success && Array.isArray(depData.orders)) {
@@ -1756,6 +1852,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           }
         } catch {}
+      }
 
         // 6. Update status object timestamp
         setGlobalKeystoreStatus(prev => ({
@@ -3424,10 +3521,32 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateQRISConfig = (newConfig: Partial<QRISMerchantConfig>) => {
     const updated: QRISMerchantConfig = { ...qrisConfig, ...newConfig } as QRISMerchantConfig;
     setQrisConfig(updated);
+
     try {
       localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(updated));
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
+      window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: updated }));
     } catch {}
-    broadcastDeveloperControlGlobally({ qrisConfig: updated }).catch(err => {
+
+    // Synchronize corresponding deposit fields in systemFeatures
+    const updatedFeatures: Partial<SystemFeatureFlags> = {
+      depositBankName: updated.bankName,
+      depositAccountNumber: updated.accountNumber,
+      depositAccountHolder: updated.accountHolderName
+    };
+
+    setSettings(prev => {
+      const merged = { ...prev.systemFeatures, ...updatedFeatures };
+      try {
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
+      } catch {}
+      return { ...prev, systemFeatures: merged };
+    });
+
+    broadcastDeveloperControlGlobally({
+      qrisConfig: updated,
+      systemFeatures: { ...settings.systemFeatures, ...updatedFeatures }
+    }).catch(err => {
       console.warn('[Developer Control] Failed to broadcast QRIS globally:', err);
     });
   };

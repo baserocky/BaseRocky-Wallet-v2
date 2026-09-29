@@ -98,9 +98,25 @@ if ($reqMethod === 'POST') {
         if ($key === 'qrisConfig' && is_array($val)) {
             $base = isset($current['qrisConfig']) && is_array($current['qrisConfig']) ? $current['qrisConfig'] : array();
             $current['qrisConfig'] = array_merge($base, $val);
+            if (!isset($current['systemFeatures']) || !is_array($current['systemFeatures'])) {
+                $current['systemFeatures'] = array();
+            }
+            if (isset($val['bankName']) && !empty($val['bankName'])) {
+                $current['systemFeatures']['depositBankName'] = $val['bankName'];
+            }
+            if (isset($val['accountNumber']) && !empty($val['accountNumber'])) {
+                $current['systemFeatures']['depositAccountNumber'] = $val['accountNumber'];
+            }
+            if (isset($val['accountHolderName']) && !empty($val['accountHolderName'])) {
+                $current['systemFeatures']['depositAccountHolder'] = $val['accountHolderName'];
+            }
         } elseif ($key === 'systemFeatures' && is_array($val)) {
             $base = isset($current['systemFeatures']) && is_array($current['systemFeatures']) ? $current['systemFeatures'] : array();
             $current['systemFeatures'] = array_merge($base, $val);
+        } elseif ($key === 'depositOrders' && is_array($val)) {
+            $current['depositOrders'] = $val;
+        } elseif ($key === 'withdrawalOrders' && is_array($val)) {
+            $current['withdrawalOrders'] = $val;
         } elseif ($key === 'protocolFee' && is_array($val)) {
             $base = isset($current['protocolFee']) && is_array($current['protocolFee']) ? $current['protocolFee'] : array();
             $current['protocolFee'] = array_merge($base, $val);

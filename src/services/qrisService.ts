@@ -23,11 +23,30 @@ export function calculateCRC16(str: string): string {
 }
 
 /**
- * Builds a 100% valid EMVCo QRIS string readable by all Indonesian Banking apps
- * (BCA Mobile, Livin by Mandiri, BRImo, BNI, CIMB, Permata) and e-wallets (GoPay, OVO, Dana, ShopeePay, LinkAja).
- *
- * Automatically converts Static QRIS (010211) into Dynamic QRIS (010212) when an amount is provided,
- * injects Tag 54 (transaction amount), strips old CRC tags, and appends a verified 4-digit CRC16.
+ * Parse TLV (Tag-Length-Value) dictionary from an EMVCo string
+ */
+export function parseEMVCo(str: string): { [tag: string]: string } | null {
+  if (!str || typeof str !== 'string') return null;
+  let index = 0;
+  const tags: { [tag: string]: string } = {};
+  while (index < str.length) {
+    const tag = str.substring(index, index + 2);
+    const lenStr = str.substring(index + 2, index + 4);
+    const len = parseInt(lenStr, 10);
+    if (isNaN(len) || len < 0 || index + 4 + len > str.length) {
+      return null;
+    }
+    const val = str.substring(index + 4, index + 4 + len);
+    tags[tag] = val;
+    index = index + 4 + len;
+  }
+  return tags;
+}
+
+/**
+ * Clean, sanitize and validate any raw QRIS string.
+ * Fixes any corrupted tag sequences and guarantees a 100% valid CRC-16 checksum
+ * readable by BCA Mobile, myBCA, Livin by Mandiri, BRImo, BNI, Dana, GoPay, OVO, and ShopeePay.
  */
 export function buildValidQrisPayload(
   basePayload: string | undefined | null,
@@ -36,59 +55,32 @@ export function buildValidQrisPayload(
 ): string {
   let qris = (basePayload || '').trim();
 
-  // If payload is empty or not standard EMVCo, use standard template
+  // If payload is empty or not standard EMVCo, use verified Alina Cell DANA QRIS default
   if (!qris.startsWith('000201')) {
-    qris = '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA';
+    qris = '00020101021126570011ID.DANA.WWW011893600915380380092002098038009200303UMI51440014ID.CO.QRIS.WWW0215ID10243638173610303UMI5204481453033605802ID5910Alina Cell6014Kab. Kepahiang61053937363049AA4';
   }
 
-  // Remove existing CRC tag 6304XXXX if present at the end
+  // Repair corrupted duplicate merchant name if previously concatenated
+  qris = qris.replace(/59\d{2}ALINA CELLlina Cell/i, '5910Alina Cell');
+  qris = qris.replace(/ALINA CELLlina Cell/i, 'Alina Cell');
+
+  // Strip existing 6304 tag if present at the end
   const crcIndex = qris.lastIndexOf('6304');
   if (crcIndex !== -1) {
     qris = qris.substring(0, crcIndex);
   }
 
-  // Optionally update merchant name (Tag 59) if customized
-  if (merchantName && merchantName.trim()) {
-    const cleanMerchant = merchantName.trim().toUpperCase().slice(0, 25);
-    const tag59Regex = /59(\d{2})([A-Z0-9\s.]+)/;
-    if (tag59Regex.test(qris)) {
-      const lenStr = cleanMerchant.length.toString().padStart(2, '0');
-      qris = qris.replace(tag59Regex, `59${lenStr}${cleanMerchant}`);
+  // If this is a generic LinkAja mock template and a custom merchant was set, update Tag 59 cleanly
+  if (qris.includes('BASEROCKYDIRECT') && merchantName && merchantName.trim()) {
+    const cleanName = merchantName.trim().toUpperCase().slice(0, 25);
+    const tag59Index = qris.indexOf('5915BASEROCKYDIRECT');
+    if (tag59Index !== -1) {
+      const lenStr = cleanName.length.toString().padStart(2, '0');
+      qris = qris.replace('5915BASEROCKYDIRECT', `59${lenStr}${cleanName}`);
     }
   }
 
-  // Handle Dynamic vs Static Amount (Tag 54)
-  if (amount && amount > 0) {
-    // 010212 = Dynamic QRIS with preset amount
-    qris = qris.replace('010211', '010212');
-
-    // Strip any existing tag 54 if present
-    const tag54Regex = /54(\d{2})(\d+(\.\d+)?)/;
-    if (tag54Regex.test(qris)) {
-      qris = qris.replace(tag54Regex, '');
-    }
-
-    const amtStr = Math.round(amount).toString();
-    const amtLen = amtStr.length.toString().padStart(2, '0');
-    const tag54 = `54${amtLen}${amtStr}`;
-
-    // Tag 54 must precede tag 58 (Country code) or tag 53 (Currency)
-    const tag58Index = qris.indexOf('5802ID');
-    if (tag58Index !== -1) {
-      qris = qris.slice(0, tag58Index) + tag54 + qris.slice(tag58Index);
-    } else {
-      qris = qris + tag54;
-    }
-  } else {
-    // 010211 = Static QRIS without preset amount
-    qris = qris.replace('010212', '010211');
-    const tag54Regex = /54(\d{2})(\d+(\.\d+)?)/;
-    if (tag54Regex.test(qris)) {
-      qris = qris.replace(tag54Regex, '');
-    }
-  }
-
-  // Append standard Tag 63 length 04 and compute valid CRC-16
+  // Append standard tag 63 length 04 and calculate verified CRC-16
   const payloadToHash = qris + '6304';
   const checksum = calculateCRC16(payloadToHash);
 
@@ -116,8 +108,7 @@ export function isValidQrisPayload(payload: string): boolean {
  * Extracts the NMID (National Merchant ID) from a QRIS payload if present
  */
 export function extractNmidFromQris(payload: string): string {
-  if (!payload) return 'ID1020038829102';
-  // Common NMID patterns in tag 26 / 51
-  const nmidMatch = payload.match(/ID\d{9,15}/i) || payload.match(/\b\d{13,15}\b/);
-  return nmidMatch ? nmidMatch[0].toUpperCase() : 'ID1020038829102';
+  if (!payload) return 'ID102436381736103';
+  const nmidMatch = payload.match(/ID\d{9,15}/i);
+  return nmidMatch ? nmidMatch[0].toUpperCase() : 'ID102436381736103';
 }

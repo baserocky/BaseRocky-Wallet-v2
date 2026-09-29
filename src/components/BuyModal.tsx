@@ -403,7 +403,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   };
 
   // Generate authentic EMVCo QRIS Payload with valid CRC-16 Checksum
-  const basePayload = qrisConfig.qrisRawPayload || (qrisConfig as any).qrisPayload || '00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA630488BC';
+  const basePayload = qrisConfig.qrisRawPayload || (qrisConfig as any).qrisPayload || '00020101021126570011ID.DANA.WWW011893600915380380092002098038009200303UMI51440014ID.CO.QRIS.WWW0215ID10243638173610303UMI5204481453033605802ID5910Alina Cell6014Kab. Kepahiang61053937363049AA4';
   const effectiveAmount = fiatCurrency === 'IDR' ? numFiat : Math.round(numFiat * exchangeRate);
   const validDynamicQris = buildValidQrisPayload(basePayload, effectiveAmount, qrisConfig.merchantName);
   const nmid = extractNmidFromQris(validDynamicQris);

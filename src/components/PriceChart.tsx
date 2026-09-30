@@ -868,22 +868,24 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         )}
       </div>
 
-      {/* Timeframe Selector Ribbon */}
-      <div className="flex items-center justify-between pt-1 border-t border-[#212835]/80">
-        {(['1H', '1D', '1W', '1M', '1Y', 'ALL'] as const).map(tf => (
-          <button
-            key={tf}
-            onClick={() => handleTimeframeSelect(tf)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold font-mono transition-all ${
-              activeTimeframe === tf
-                ? 'bg-[#1e2736] text-[#00f0ff] shadow-sm border border-[#00f0ff]/30'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            {tf}
-          </button>
-        ))}
-      </div>
+      {/* Timeframe Selector Ribbon (Hidden in compact mode because parent modal provides it) */}
+      {!compact && (
+        <div className="flex items-center justify-between pt-1 border-t border-[#212835]/80">
+          {(['1H', '1D', '1W', '1M', '1Y', 'ALL'] as const).map(tf => (
+            <button
+              key={tf}
+              onClick={() => handleTimeframeSelect(tf)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold font-mono transition-all ${
+                activeTimeframe === tf
+                  ? 'bg-[#1e2736] text-[#00f0ff] shadow-sm border border-[#00f0ff]/30'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {tf}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

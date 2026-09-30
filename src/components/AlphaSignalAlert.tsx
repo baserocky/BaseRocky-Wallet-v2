@@ -12,17 +12,24 @@ import {
   X,
   Sparkles,
   CheckCircle2,
-  ChevronRight
+  ChevronRight,
+  Activity,
+  Droplet
 } from 'lucide-react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { NativeBridge } from '../services/nativeBridge';
 
 interface AlphaSignalAlertProps {
   onOpenSignalRadar: () => void;
+  onOpenFomoChart?: (token: any) => void;
   disabled?: boolean;
 }
 
-export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignalRadar, disabled = false }) => {
+export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
+  onOpenSignalRadar,
+  onOpenFomoChart,
+  disabled = false
+}) => {
   const [currentSignal, setCurrentSignal] = useState<MemecoinAlphaSignal | null>(null);
   const [sniped, setSniped] = useState(false);
   const [popupEnabled, setPopupEnabled] = useState(true);
@@ -101,24 +108,54 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignal
         className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[999999] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-[#0b121e]/95 backdrop-blur-xl border border-cyan-500/40 shadow-xl shadow-black/80 px-3 py-2 text-white overflow-hidden select-none"
       >
         <div className="flex items-center justify-between gap-2.5">
-          {/* Left: Mascot + Info Ringkas (Sentuh untuk buka radar) */}
+          {/* Left: Mascot + Info Ringkas (Sentuh untuk buka grafik langsung atau radar) */}
           <div
             onClick={() => {
+              const sig = currentSignal;
               setCurrentSignal(null);
-              onOpenSignalRadar();
+              if (onOpenFomoChart) {
+                onOpenFomoChart({
+                  symbol: sig.tokenSymbol,
+                  name: sig.tokenName,
+                  networkId: sig.networkId,
+                  networkName: sig.networkName,
+                  contractAddress: sig.contractAddress,
+                  devAddress: sig.devAddress,
+                  dexPlatform: sig.dexPlatform,
+                  priceUsd: sig.currentPriceUsd,
+                  change24h: sig.gainPercent,
+                  marketCapUsd: sig.marketCapUsd,
+                  liquidityUsd: sig.liquidityUsd,
+                  volume24hUsd: sig.volume24hUsd,
+                  lpLockPercent: sig.lpLockPercentage,
+                  isNewlyAddedLiquidity: sig.isNewlyAddedLiquidity,
+                  liquidityAddedAt: sig.liquidityAddedAt,
+                  logoUrl: sig.logoUrl,
+                  takeProfitPercent: sig.targetMultiplier * 10,
+                  stopLossPercent: 15
+                });
+              } else {
+                onOpenSignalRadar();
+              }
             }}
             className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer group"
           >
             <BaseRockyLogo size={24} showGlow={false} className="shrink-0" />
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 leading-tight">
+              <div className="flex items-center gap-1.5 leading-tight flex-wrap">
                 <span className="font-black text-xs text-white truncate group-hover:text-cyan-400 transition-colors">
                   ${currentSignal.tokenSymbol}
                 </span>
                 <span className="px-1.5 py-0.2 text-[9px] font-extrabold rounded-full bg-emerald-500/20 text-emerald-400 font-mono">
                   {currentSignal.targetMultiplier}x
                 </span>
+                {currentSignal.isNewlyAddedLiquidity && (
+                  <span className="px-1.5 py-0.2 text-[9px] font-black rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-0.5 animate-pulse">
+                    <Droplet className="w-2.5 h-2.5 text-cyan-400" />
+                    <span>Baru Add LP</span>
+                  </span>
+                )}
                 <span className="text-[9px] text-slate-400 font-medium truncate">
                   {currentSignal.networkId === 'arbitrum' ? 'Arbitrum' : currentSignal.networkId === 'solana' ? 'Solana' : currentSignal.networkName}
                 </span>
@@ -133,8 +170,47 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({ onOpenSignal
             </div>
           </div>
 
-          {/* Right: Quick Snipe Action + Close */}
+          {/* Right: Quick Direct Chart + Quick Snipe Action + Close */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                NativeBridge.hapticFeedback('medium');
+                const sig = currentSignal;
+                setCurrentSignal(null);
+                if (onOpenFomoChart) {
+                  onOpenFomoChart({
+                    symbol: sig.tokenSymbol,
+                    name: sig.tokenName,
+                    networkId: sig.networkId,
+                    networkName: sig.networkName,
+                    contractAddress: sig.contractAddress,
+                    devAddress: sig.devAddress,
+                    dexPlatform: sig.dexPlatform,
+                    priceUsd: sig.currentPriceUsd,
+                    change24h: sig.gainPercent,
+                    marketCapUsd: sig.marketCapUsd,
+                    liquidityUsd: sig.liquidityUsd,
+                    volume24hUsd: sig.volume24hUsd,
+                    lpLockPercent: sig.lpLockPercentage,
+                    isNewlyAddedLiquidity: sig.isNewlyAddedLiquidity,
+                    liquidityAddedAt: sig.liquidityAddedAt,
+                    logoUrl: sig.logoUrl,
+                    takeProfitPercent: sig.targetMultiplier * 10,
+                    stopLossPercent: 15
+                  });
+                } else {
+                  onOpenSignalRadar();
+                }
+              }}
+              className="px-2 py-1 rounded-lg text-[10px] font-black bg-gradient-to-r from-cyan-500/25 via-purple-500/25 to-pink-500/25 hover:from-cyan-500/35 hover:to-pink-500/35 text-cyan-300 border border-cyan-400/50 transition-all flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
+              title="Buka Grafik FOMO Realtime Langsung"
+            >
+              <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
+              <span>📈 Grafik</span>
+            </button>
+
             <button
               type="button"
               onClick={handleQuickSnipe}

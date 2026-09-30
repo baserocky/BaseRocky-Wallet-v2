@@ -34,6 +34,7 @@ import { TradingBotModal } from './components/TradingBotModal';
 import { SlotMachineModal } from './components/SlotMachineModal';
 import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
+import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -83,6 +84,16 @@ const WalletAppContent: React.FC = () => {
   const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
+
+  // FOMO Real-time Chart state
+  const [fomoChartTarget, setFomoChartTarget] = useState<FomoTokenTarget | null>(null);
+  const [showFomoChartModal, setShowFomoChartModal] = useState<boolean>(false);
+
+  const handleOpenFomoChart = (target: FomoTokenTarget) => {
+    NativeBridge.hapticFeedback('medium');
+    setFomoChartTarget(target);
+    setShowFomoChartModal(true);
+  };
 
   // Initialize automated background engines (Chart Bot MM & Memecoin Trading Bot)
   useEffect(() => {
@@ -501,6 +512,7 @@ const WalletAppContent: React.FC = () => {
         onClose={() => setShowTradingBotModal(false)}
         initialTab={botInitialTab}
         onOpenListingModal={() => setShowAddFuturesPairModal(true)}
+        onOpenFomoChart={handleOpenFomoChart}
       />
 
       {/* Add Custom Futures Market Listing Modal */}
@@ -543,6 +555,18 @@ const WalletAppContent: React.FC = () => {
         disabled={showTradingBotModal}
         onOpenSignalRadar={() => {
           setBotInitialTab('signals');
+          setShowTradingBotModal(true);
+        }}
+        onOpenFomoChart={handleOpenFomoChart}
+      />
+
+      {/* Global FOMO Live Chart Terminal Modal (Candlestick, Ticking Prices & Live Tape) */}
+      <FomoLiveChartModal
+        isOpen={showFomoChartModal}
+        onClose={() => setShowFomoChartModal(false)}
+        token={fomoChartTarget}
+        onBotCreated={() => {
+          setBotInitialTab('memecoin');
           setShowTradingBotModal(true);
         }}
       />

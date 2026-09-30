@@ -71,6 +71,7 @@ import { useWallet } from '../context/WalletContext';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import { AlphaSignalsRadarTab, getDexSwapUrl } from './AlphaSignalsRadarTab';
 import { executeWeb3OnChainTx } from '../services/web3Connect';
+import { FomoLiveChartModal, FomoTokenTarget } from './FomoLiveChartModal';
 
 interface TradingBotModalProps {
   isOpen: boolean;
@@ -78,6 +79,7 @@ interface TradingBotModalProps {
   onOpenListingModal?: () => void;
   initialTab?: 'signals' | 'onchain_sniper' | 'memecoin' | 'listing';
   isDeveloper?: boolean;
+  onOpenFomoChart?: (token: any) => void;
 }
 
 export const TradingBotModal: React.FC<TradingBotModalProps> = ({
@@ -85,11 +87,25 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   onClose,
   onOpenListingModal,
   initialTab = 'signals',
-  isDeveloper = false
+  isDeveloper = false,
+  onOpenFomoChart
 }) => {
   const { currentNetworkId, showToast, activeAccount } = useWallet();
 
   const isDev = isDeveloper || isAuthorizedDeveloperWallet(activeAccount?.address);
+
+  // FOMO Real-time Chart state
+  const [internalFomoTarget, setInternalFomoTarget] = useState<FomoTokenTarget | null>(null);
+  const [showInternalFomoModal, setShowInternalFomoModal] = useState<boolean>(false);
+
+  const handleOpenFomoChart = (tokenTarget: FomoTokenTarget) => {
+    if (onOpenFomoChart) {
+      onOpenFomoChart(tokenTarget);
+    } else {
+      setInternalFomoTarget(tokenTarget);
+      setShowInternalFomoModal(true);
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<'signals' | 'onchain_sniper' | 'memecoin'>(
     initialTab === 'memecoin'
@@ -649,6 +665,41 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 {memecoinBots.length}
               </span>
             </button>
+
+            {/* Quick FOMO Live Chart Terminal Button */}
+            <button
+              type="button"
+              onClick={() => {
+                const target = alphaSignals[0];
+                if (target) {
+                  handleOpenFomoChart({
+                    symbol: target.tokenSymbol,
+                    name: target.tokenName,
+                    networkId: target.networkId,
+                    networkName: target.networkName,
+                    contractAddress: target.contractAddress,
+                    devAddress: target.devAddress,
+                    dexPlatform: target.dexPlatform,
+                    priceUsd: target.currentPriceUsd,
+                    change24h: target.gainPercent,
+                    marketCapUsd: target.marketCapUsd,
+                    liquidityUsd: target.liquidityUsd,
+                    volume24hUsd: target.volume24hUsd,
+                    lpLockPercent: target.lpLockPercentage,
+                    isNewlyAddedLiquidity: target.isNewlyAddedLiquidity,
+                    liquidityAddedAt: target.liquidityAddedAt,
+                    logoUrl: target.logoUrl,
+                    takeProfitPercent: target.targetMultiplier * 10,
+                    stopLossPercent: 15
+                  });
+                }
+              }}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 bg-gradient-to-r from-purple-500/25 via-pink-500/25 to-cyan-500/25 hover:from-purple-500/35 hover:to-cyan-500/35 text-cyan-300 border border-cyan-400/40 shadow-sm active:scale-95 cursor-pointer"
+              title="Buka Terminal Grafik FOMO Realtime (Candlestick, Ticking Price & Live Tape)"
+            >
+              <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+              <span>📈 Grafik FOMO</span>
+            </button>
           </div>
 
           <div className="text-[11px] text-neutral-400 hidden md:flex items-center gap-2">
@@ -670,6 +721,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               onSimulateSignal={handleRefreshRealSignals}
               copyAddress={copyDevAddress}
               copiedAddress={copiedDevAddress}
+              onOpenFomoChart={handleOpenFomoChart}
             />
           </div>
         )}
@@ -1144,25 +1196,53 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                             <span className="text-white font-bold">${token.currentPriceUsd.toFixed(8)}</span>
                           </div>
 
-                          {isSafe ? (
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => handleManualSnipeToken(token)}
-                              className="px-4 py-2 bg-gradient-to-r from-[#00f0ff] to-[#00a3ff] hover:opacity-95 text-black font-extrabold rounded-xl text-xs transition-all shadow-md shadow-[#00f0ff]/10 flex items-center gap-1.5 cursor-pointer"
+                              onClick={() => handleOpenFomoChart({
+                                symbol: token.symbol,
+                                name: token.name,
+                                networkId: token.networkId,
+                                contractAddress: token.address,
+                                devAddress: token.devAddress,
+                                dexPlatform: token.dexPlatform,
+                                priceUsd: token.currentPriceUsd,
+                                change24h: token.gainPercent,
+                                marketCapUsd: token.currentMcapUsd,
+                                liquidityUsd: token.initialLiquidityUsd,
+                                lpLockPercent: token.lpBurnedPercent,
+                                isNewlyAddedLiquidity: true,
+                                takeProfitPercent: token.targetMultiplier ? token.targetMultiplier * 10 : 40,
+                                stopLossPercent: 15,
+                                logoUrl: token.logoUrl
+                              })}
+                              className="px-3 py-2 bg-[#121a28] hover:bg-[#1a2538] border border-cyan-500/40 text-cyan-300 font-bold rounded-xl text-xs transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer shadow-sm"
+                              title="Buka Terminal Grafik FOMO Realtime"
                             >
-                              <Zap className="w-3.5 h-3.5 fill-black" />
-                              <span>Snipe Sekarang (${autoSniperConfig.tradeAmountUsd})</span>
+                              <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+                              <span>📈 Grafik FOMO</span>
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              className="px-3.5 py-2 bg-rose-950/40 text-rose-400 border border-rose-800/40 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-not-allowed opacity-80"
-                            >
-                              <Shield className="w-3.5 h-3.5" />
-                              <span>Ditolak Rug-Shield</span>
-                            </button>
-                          )}
+
+                            {isSafe ? (
+                              <button
+                                type="button"
+                                onClick={() => handleManualSnipeToken(token)}
+                                className="px-4 py-2 bg-gradient-to-r from-[#00f0ff] to-[#00a3ff] hover:opacity-95 text-black font-extrabold rounded-xl text-xs transition-all shadow-md shadow-[#00f0ff]/10 flex items-center gap-1.5 cursor-pointer active:scale-95"
+                              >
+                                <Zap className="w-3.5 h-3.5 fill-black" />
+                                <span>Snipe Sekarang (${autoSniperConfig.tradeAmountUsd})</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                className="px-3.5 py-2 bg-rose-950/40 text-rose-400 border border-rose-800/40 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-not-allowed opacity-80"
+                              >
+                                <Shield className="w-3.5 h-3.5" />
+                                <span>Ditolak Rug-Shield</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1562,23 +1642,45 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Active Position indicator if any */}
-                    {bot.activePosition ? (
-                      <div className="p-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-emerald-400 flex items-center gap-1">
-                          <Activity className="w-3 h-3 animate-spin" />
-                          Posisi Terbuka:
-                        </span>
-                        <span className="text-white font-bold">
-                          ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="text-[10px] text-neutral-500 flex items-center gap-1 font-mono">
-                        <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
-                        {bot.isRunning ? 'Memantau sinyal entry DEX...' : 'Status bot sedang dijeda'}
-                      </div>
-                    )}
+                    {/* Active Position indicator & FOMO Chart Button */}
+                    <div className="pt-2 border-t border-neutral-800/80 flex items-center justify-between gap-2">
+                      {bot.activePosition ? (
+                        <div className="p-1.5 px-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center gap-1.5 text-[11px] font-mono">
+                          <span className="text-emerald-400 flex items-center gap-1">
+                            <Activity className="w-3 h-3 animate-spin" />
+                            Posisi:
+                          </span>
+                          <span className="text-white font-bold">
+                            ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-neutral-500 flex items-center gap-1 font-mono">
+                          <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
+                          <span>{bot.isRunning ? 'Memantau DEX...' : 'Dijeda'}</span>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFomoChart({
+                          symbol: bot.tokenSymbol,
+                          name: bot.name,
+                          networkId: bot.networkId,
+                          contractAddress: bot.tokenAddress,
+                          logoUrl: bot.logoUrl,
+                          priceUsd: bot.activePosition?.entryPrice || 0.000084,
+                          takeProfitPercent: bot.takeProfitPercent,
+                          stopLossPercent: bot.stopLossPercent,
+                          botId: bot.id
+                        })}
+                        className="px-2.5 py-1 rounded-xl bg-[#141b27] hover:bg-[#1f2b3e] text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm shrink-0"
+                        title="Lihat Grafik FOMO Realtime untuk Koin Ini"
+                      >
+                        <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
+                        <span>📈 Grafik FOMO</span>
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1692,6 +1794,14 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
           <span className="font-mono text-[10px]">BaseRocky Engine v4.2</span>
         </div>
       </div>
+
+      {/* Internal FOMO Live Chart Modal fallback */}
+      <FomoLiveChartModal
+        isOpen={showInternalFomoModal}
+        onClose={() => setShowInternalFomoModal(false)}
+        token={internalFomoTarget}
+        onBotCreated={() => setMemecoinBots(getMemecoinBots())}
+      />
     </div>
   );
 };

@@ -27,7 +27,7 @@ export interface ChartCandle {
   };
 }
 
-export type ChartTimeframe = '1H' | '4H' | '12H' | '1D' | '1W' | '1M' | '1Y' | 'ALL';
+export type ChartTimeframe = '1s' | '5s' | '1m' | '5m' | '15m' | '1H' | '4H' | '12H' | '1D' | '1W' | '1M' | '1Y' | 'ALL';
 
 /**
  * Procedurally generates realistic, continuous price series based on current live price and 24h delta.
@@ -43,6 +43,23 @@ export function generateDeterministicPriceSeries(
   let volatility = 0.012;
 
   switch (timeframe) {
+    case '1s':
+    case '5s':
+    case '1m':
+      count = 50;
+      intervalMs = 60 * 1000;
+      volatility = 0.005;
+      break;
+    case '5m':
+      count = 48;
+      intervalMs = 5 * 60 * 1000;
+      volatility = 0.008;
+      break;
+    case '15m':
+      count = 48;
+      intervalMs = 15 * 60 * 1000;
+      volatility = 0.011;
+      break;
     case '1H':
       count = 60;
       intervalMs = 60 * 1000;
@@ -360,6 +377,20 @@ export async function fetchTokenKlineData(
   let interval = '15m';
   let limit = 48;
   switch (timeframe) {
+    case '1s':
+    case '5s':
+    case '1m':
+      interval = '1m';
+      limit = 60;
+      break;
+    case '5m':
+      interval = '5m';
+      limit = 48;
+      break;
+    case '15m':
+      interval = '15m';
+      limit = 48;
+      break;
     case '1H':
       interval = '1m';
       limit = 60;

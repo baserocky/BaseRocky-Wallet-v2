@@ -1795,13 +1795,15 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
         </div>
       </div>
 
-      {/* Internal FOMO Live Chart Modal fallback */}
-      <FomoLiveChartModal
-        isOpen={showInternalFomoModal}
-        onClose={() => setShowInternalFomoModal(false)}
-        token={internalFomoTarget}
-        onBotCreated={() => setMemecoinBots(getMemecoinBots())}
-      />
+      {/* Internal FOMO Live Chart Modal fallback (only when root handler not provided) */}
+      {!onOpenFomoChart && (
+        <FomoLiveChartModal
+          isOpen={showInternalFomoModal}
+          onClose={() => setShowInternalFomoModal(false)}
+          token={internalFomoTarget}
+          onBotCreated={() => setMemecoinBots(getMemecoinBots())}
+        />
+      )}
     </div>
   );
 };

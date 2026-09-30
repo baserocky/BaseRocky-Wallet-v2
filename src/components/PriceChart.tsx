@@ -65,15 +65,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Load candles when symbol, timeframe, or price changes
+  // Load candles when symbol or timeframe changes (INSTANT deterministic fallback, never blank)
   useEffect(() => {
     let isMounted = true;
     const safePrice = (currentPrice && currentPrice > 0) ? currentPrice : 1;
-    // Set fallback immediately
     const fallback = generateDeterministicPriceSeries(symbol || 'TOKEN', safePrice, change24h || 0, activeTimeframe);
-    if (!candles.length) {
-      setCandles(fallback);
-    }
+    
+    // Set fallback immediately so user sees chart in 0ms
+    setCandles(fallback);
     
     fetchTokenKlineData(symbol, safePrice, change24h, activeTimeframe).then(data => {
       if (isMounted && data && data.length > 0) {
@@ -82,7 +81,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }).catch(() => {
       if (isMounted) {
-        setCandles(fallback);
         setIsLoading(false);
       }
     });
@@ -90,7 +88,24 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [symbol, activeTimeframe, currentPrice]);
+  }, [symbol, activeTimeframe]);
+
+  // Smooth live ticking price update on the latest candle (without re-fetching or reloading chart)
+  useEffect(() => {
+    if (!currentPrice || currentPrice <= 0) return;
+    setCandles(prev => {
+      if (!prev || !prev.length) return prev;
+      const last = prev[prev.length - 1];
+      if (last.close === currentPrice) return prev;
+      const updatedLast: ChartCandle = {
+        ...last,
+        close: currentPrice,
+        high: Math.max(last.high, currentPrice),
+        low: Math.min(last.low, currentPrice)
+      };
+      return [...prev.slice(0, -1), updatedLast];
+    });
+  }, [currentPrice]);
 
   const handleTimeframeSelect = (tf: ChartTimeframe) => {
     NativeBridge.hapticFeedback('light');
@@ -340,7 +355,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     : null;
 
   return (
-    <div className="w-full bg-[#11161d] border border-[#212835] rounded-3xl p-4 sm:p-5 space-y-3.5 select-none shadow-sm relative">
+    <div className={`w-full select-none relative ${
+      compact 
+        ? 'bg-transparent p-0 space-y-1.5' 
+        : 'bg-[#11161d] border border-[#212835] rounded-3xl p-4 sm:p-5 space-y-3.5 shadow-sm'
+    }`}>
       
       {/* Binary Live Trade Overlay Banner (if active) */}
       {binaryStrikePrice && binaryPredictionSide && (
@@ -373,108 +392,148 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       )}
 
       {/* Top Header: Current active price, Change stats, Chart Type & Indicators */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white font-mono tracking-tight">
-              {formatPrice(activeDisplayPrice)}
-            </h2>
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold font-mono ${
-                isPositive ? 'bg-emerald-500/15 text-[#00f0ff]' : 'bg-rose-500/15 text-[#ff3b69]'
-              }`}
-            >
-              {isPositive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-              {periodChange >= 0 ? '+' : ''}
-              {periodChange}%
-            </span>
+      {!compact ? (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white font-mono tracking-tight">
+                {formatPrice(activeDisplayPrice)}
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold font-mono ${
+                  isPositive ? 'bg-emerald-500/15 text-[#00f0ff]' : 'bg-rose-500/15 text-[#ff3b69]'
+                }`}
+              >
+                {isPositive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                {periodChange >= 0 ? '+' : ''}
+                {periodChange}%
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono flex-wrap">
+              <span>{activeCandle ? activeCandle.timeLabel : 'Live Ticker'}</span>
+              {activeCandle && (
+                <>
+                  <span className="text-slate-600">•</span>
+                  <span>O: <span className="text-slate-300">{formatPrice(activeCandle.open)}</span></span>
+                  <span>H: <span className="text-emerald-400">{formatPrice(activeCandle.high)}</span></span>
+                  <span>L: <span className="text-rose-400">{formatPrice(activeCandle.low)}</span></span>
+                  <span>C: <span className="text-cyan-400">{formatPrice(activeCandle.close)}</span></span>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono flex-wrap">
-            <span>{activeCandle ? activeCandle.timeLabel : 'Live Ticker'}</span>
-            {activeCandle && (
-              <>
-                <span className="text-slate-600">•</span>
-                <span>O: <span className="text-slate-300">{formatPrice(activeCandle.open)}</span></span>
-                <span>H: <span className="text-emerald-400">{formatPrice(activeCandle.high)}</span></span>
-                <span>L: <span className="text-rose-400">{formatPrice(activeCandle.low)}</span></span>
-                <span>C: <span className="text-cyan-400">{formatPrice(activeCandle.close)}</span></span>
-              </>
-            )}
-          </div>
-        </div>
+          {/* Action Controls: Chart Mode (Line / Candle), Indicators (MA, EMA, BOLL, RSI, VOL) */}
+          {showControls && (
+            <div className="flex items-center gap-1.5 bg-[#161c24] p-1 rounded-2xl border border-[#212835] flex-wrap">
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setChartType('line');
+                }}
+                title="Line Chart"
+                className={`p-1.5 rounded-xl text-xs font-bold transition-all ${
+                  chartType === 'line'
+                    ? 'bg-[#00f0ff] text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <LineChartIcon className="w-4 h-4" />
+              </button>
 
-        {/* Action Controls: Chart Mode (Line / Candle), Indicators (MA, EMA, BOLL, RSI, VOL) */}
-        {showControls && (
-          <div className="flex items-center gap-1.5 bg-[#161c24] p-1 rounded-2xl border border-[#212835] flex-wrap">
-            <button
-              onClick={() => {
-                NativeBridge.hapticFeedback('light');
-                setChartType('line');
-              }}
-              title="Line Chart"
-              className={`p-1.5 rounded-xl text-xs font-bold transition-all ${
-                chartType === 'line'
-                  ? 'bg-[#00f0ff] text-black shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LineChartIcon className="w-4 h-4" />
-            </button>
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setChartType('candle');
+                }}
+                title="Candlestick Chart"
+                className={`p-1.5 rounded-xl text-xs font-bold transition-all ${
+                  chartType === 'candle'
+                    ? 'bg-[#00f0ff] text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <BarChart2 className="w-4 h-4" />
+              </button>
 
-            <button
-              onClick={() => {
-                NativeBridge.hapticFeedback('light');
-                setChartType('candle');
-              }}
-              title="Candlestick Chart"
-              className={`p-1.5 rounded-xl text-xs font-bold transition-all ${
-                chartType === 'candle'
-                  ? 'bg-[#00f0ff] text-black shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <BarChart2 className="w-4 h-4" />
-            </button>
+              {showIndicators && (
+                <>
+                  <div className="w-[1px] h-4 bg-[#263142] mx-0.5" />
 
-            {showIndicators && (
-              <>
-                <div className="w-[1px] h-4 bg-[#263142] mx-0.5" />
+                  {(['MA', 'EMA', 'BOLL', 'RSI'] as const).map(ind => (
+                    <button
+                      key={ind}
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setActiveIndicator(prev => (prev === ind ? 'none' : ind));
+                      }}
+                      title={`Indikator Teknis ${ind}`}
+                      className={`px-2 py-1 rounded-xl text-[10px] font-extrabold font-mono transition-all ${
+                        activeIndicator === ind
+                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {ind}
+                    </button>
+                  ))}
 
-                {(['MA', 'EMA', 'BOLL', 'RSI'] as const).map(ind => (
                   <button
-                    key={ind}
-                    onClick={() => {
-                      NativeBridge.hapticFeedback('light');
-                      setActiveIndicator(prev => (prev === ind ? 'none' : ind));
-                    }}
-                    title={`Indikator Teknis ${ind}`}
+                    onClick={() => setShowVolume(!showVolume)}
+                    title="Volume Bars"
                     className={`px-2 py-1 rounded-xl text-[10px] font-extrabold font-mono transition-all ${
-                      activeIndicator === ind
-                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
+                      showVolume
+                        ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    {ind}
+                    VOL
                   </button>
-                ))}
-
-                <button
-                  onClick={() => setShowVolume(!showVolume)}
-                  title="Volume Bars"
-                  className={`px-2 py-1 rounded-xl text-[10px] font-extrabold font-mono transition-all ${
-                    showVolume
-                      ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  VOL
-                </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Compact Mode: Minimalist OHLC ticker strip (no duplicate big price) */
+        <div className="flex items-center justify-between text-[10px] sm:text-xs text-neutral-400 font-mono px-1 py-0.5 overflow-x-auto custom-scrollbar">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-neutral-500">{activeCandle ? activeCandle.timeLabel : 'Live'}</span>
+            {activeCandle && (
+              <>
+                <span>O:<span className="text-neutral-300">{formatPrice(activeCandle.open)}</span></span>
+                <span>H:<span className="text-emerald-400">{formatPrice(activeCandle.high)}</span></span>
+                <span>L:<span className="text-rose-400">{formatPrice(activeCandle.low)}</span></span>
+                <span>C:<span className="text-cyan-400 font-bold">{formatPrice(activeCandle.close)}</span></span>
               </>
             )}
           </div>
-        )}
-      </div>
+
+          <div className="flex items-center gap-1 shrink-0 ml-2">
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setChartType(chartType === 'candle' ? 'line' : 'candle');
+              }}
+              className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#141b26] text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/20"
+            >
+              {chartType === 'candle' ? '🕯️ Candle' : '📈 Line'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setActiveIndicator(prev => (prev === 'MA' ? 'EMA' : prev === 'EMA' ? 'BOLL' : prev === 'BOLL' ? 'none' : 'MA'));
+              }}
+              className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#141b26] text-amber-300 border border-amber-500/30 hover:bg-amber-500/20"
+            >
+              {activeIndicator === 'none' ? 'No Ind' : activeIndicator}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Interactive Chart Canvas (SVG) */}
       <div

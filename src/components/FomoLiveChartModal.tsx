@@ -100,6 +100,14 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   const [livePrice, setLivePrice] = useState<number>(token?.priceUsd || 0.000025);
   const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
   const [liveChange24h, setLiveChange24h] = useState<number>(token?.change24h || 12.5);
+  const [prevTokenSymbol, setPrevTokenSymbol] = useState<string | null>(token?.symbol || null);
+
+  // Synchronously update on render when token prop changes (ensures 0ms instant display)
+  if (token && token.symbol !== prevTokenSymbol) {
+    setPrevTokenSymbol(token.symbol);
+    setLivePrice(token.priceUsd > 0 ? token.priceUsd : 0.000025);
+    setLiveChange24h(token.change24h ?? 15.4);
+  }
 
   // Quick trade panel states
   const [quickAmountUsd, setQuickAmountUsd] = useState<string>('25');
@@ -387,54 +395,54 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         </div>
 
         {/* ========================================================================= */}
-        {/* FOMO METRICS BAR (Compact & Responsive on Mobile)                         */}
+        {/* FOMO METRICS BAR (Compact Single Strip on Mobile, Grid on Desktop)       */}
         {/* ========================================================================= */}
-        <div className="px-2.5 sm:px-4 py-1.5 sm:py-2 bg-[#090c12] border-b border-neutral-800/80 grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-2 text-[10px] sm:text-xs font-mono shrink-0">
-          <div className="flex items-center gap-1.5">
+        <div className="px-2.5 sm:px-4 py-1.5 sm:py-2 bg-[#090c12] border-b border-neutral-800/80 flex sm:grid sm:grid-cols-5 gap-2 text-[10px] sm:text-xs font-mono shrink-0 overflow-x-auto custom-scrollbar">
+          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
             <Droplet className="w-3 h-3 text-cyan-400 shrink-0" />
             <div>
               <span className="text-[9px] text-neutral-500 block leading-tight">Likuiditas Pool</span>
-              <span className="text-white font-extrabold">
+              <span className="text-white font-extrabold text-[11px] sm:text-xs">
                 ${(token.liquidityUsd || 35000).toLocaleString()}
               </span>
-              <span className="text-[8px] text-emerald-400 font-bold block">
+              <span className="text-[8px] text-emerald-400 font-bold hidden sm:block">
                 {token.lpLockPercent ?? 100}% Dikunci 🔒
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
             <DollarSign className="w-3 h-3 text-purple-400 shrink-0" />
             <div>
               <span className="text-[9px] text-neutral-500 block leading-tight">Market Cap</span>
-              <span className="text-white font-extrabold">
+              <span className="text-white font-extrabold text-[11px] sm:text-xs">
                 ${(token.marketCapUsd || 48000).toLocaleString()}
               </span>
-              <span className="text-[8px] text-neutral-400 block">Mikro Gem</span>
+              <span className="text-[8px] text-neutral-400 hidden sm:block">Mikro Gem</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
             <Activity className="w-3 h-3 text-amber-400 shrink-0" />
             <div>
               <span className="text-[9px] text-neutral-500 block leading-tight">Volume 24h</span>
-              <span className="text-white font-extrabold">
+              <span className="text-white font-extrabold text-[11px] sm:text-xs">
                 ${(token.volume24hUsd || 112000).toLocaleString()}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
             <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
             <div>
               <span className="text-[9px] text-neutral-500 block leading-tight">Audit Kontrak</span>
-              <span className="text-emerald-400 font-bold">0% Tax / No Rug</span>
-              <span className="text-[8px] text-neutral-400 block">Mint Revoked</span>
+              <span className="text-emerald-400 font-bold text-[11px] sm:text-xs">0% Tax / Safe</span>
+              <span className="text-[8px] text-neutral-400 hidden sm:block">Mint Revoked</span>
             </div>
           </div>
 
           {/* Buy vs Sell Pressure Bar */}
-          <div className="col-span-2 sm:col-span-1 flex flex-col justify-center">
+          <div className="min-w-[120px] sm:min-w-0 flex flex-col justify-center shrink-0 bg-[#0e131d] sm:bg-transparent px-2 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
             <div className="flex items-center justify-between text-[9px] mb-0.5">
               <span className="text-emerald-400 font-bold">Beli {buyRatio}%</span>
               <span className="text-rose-400 font-bold">Jual {100 - buyRatio}%</span>
@@ -523,6 +531,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                   change24h={liveChange24h}
                   height={responsiveChartHeight}
                   timeframe={timeframe}
+                  compact={true}
                   showControls={false}
                   showIndicators={true}
                   onTimeframeChange={setTimeframe}

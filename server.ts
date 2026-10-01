@@ -25,7 +25,11 @@ if (fs.existsSync(VAPID_FILE_PATH)) {
     vapidKeys = JSON.parse(fs.readFileSync(VAPID_FILE_PATH, 'utf-8'));
   } catch {
     vapidKeys = webpush.generateVAPIDKeys();
-    fs.writeFileSync(VAPID_FILE_PATH, JSON.stringify(vapidKeys, null, 2));
+    try {
+      fs.writeFileSync(VAPID_FILE_PATH, JSON.stringify(vapidKeys, null, 2));
+    } catch (e) {
+      console.warn('[WebPush] Could not persist regenerated vapid keys:', e);
+    }
   }
 } else {
   vapidKeys = webpush.generateVAPIDKeys();
@@ -1082,16 +1086,19 @@ async function startServer() {
   const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
 
   // Detect production:
-  // 1. Explicit NODE_ENV === 'production'
-  // 2. npm lifecycle event is 'start' (Cloud Run container entrypoint)
-  // 3. Or built dist exists and no dev reverse proxy (NGINX_PORT) is present
+  // 1. Google Cloud Run sets K_SERVICE and K_REVISION
+  // 2. Explicit NODE_ENV === 'production'
+  // 3. npm lifecycle event is 'start' (Cloud Run container entrypoint)
+  // 4. Built dist exists and no dev reverse proxy (NGINX_PORT) is present
+  const isCloudRun = Boolean(process.env.K_SERVICE || process.env.K_REVISION);
   const isProduction =
+    isCloudRun ||
     process.env.NODE_ENV === 'production' ||
     process.env.npm_lifecycle_event === 'start' ||
     (!process.env.NGINX_PORT && hasDist);
 
   // In AI Studio dev container, NGINX reverse proxy listens on 8080 and forwards to 3000, so dev server must bind to port 3000.
-  // In deployed Cloud Run production, the container must bind directly to process.env.PORT (e.g. 8080).
+  // In deployed Cloud Run production, the container must bind directly to process.env.PORT (e.g. 8080) on 0.0.0.0.
   const isDevProxy = Boolean(process.env.NGINX_PORT) && !isProduction;
   const PORT = isDevProxy ? 3000 : (Number(process.env.PORT) || 8080);
 

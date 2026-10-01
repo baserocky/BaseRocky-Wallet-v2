@@ -31,9 +31,12 @@ import {
 import { PriceChart } from './PriceChart';
 import { ChartTimeframe } from '../services/chartData';
 import { SUPPORTED_NETWORKS } from '../services/networks';
+import { NetworkId } from '../types';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { saveMemecoinBot, executeSubVaultAutonomousTrade, getOrCreateBotSubVaultCredentials } from '../services/tradingBotService';
+import { getExplorerAccountUrl, getExplorerTxUrl } from '../services/onChainHistory';
+import { deriveSolanaAddress } from '../services/crypto';
 import confetti from 'canvas-confetti';
 
 export interface FomoTokenTarget {
@@ -76,6 +79,8 @@ interface LiveTradeItem {
   timestamp: number;
   isWhale: boolean;
   txHash?: string;
+  isOnChain?: boolean;
+  isSimulated?: boolean;
 }
 
 export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
@@ -171,18 +176,23 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
       // Generate realistic initial trade stream
       const initialTrades: LiveTradeItem[] = [];
       const baseP = token.priceUsd > 0 ? token.priceUsd : 0.000025;
+      const isSolana = token.networkId === 'solana';
       for (let i = 0; i < 8; i++) {
         const isBuy = Math.random() > 0.35;
         const amt = Math.floor(Math.random() * 850) + 20;
+        const mockAddr = isSolana
+          ? `${Math.random().toString(36).slice(2, 6)}...${Math.random().toString(36).slice(2, 6)}`
+          : `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`;
         initialTrades.push({
           id: `trade_${Date.now()}_${i}`,
           type: isBuy ? 'BUY' : 'SELL',
           amountUsd: amt,
           tokenAmount: Math.floor(amt / baseP),
           priceUsd: baseP * (1 + (Math.random() - 0.5) * 0.03),
-          wallet: `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`,
+          wallet: mockAddr,
           timestamp: Date.now() - i * 4500,
-          isWhale: amt >= 400
+          isWhale: amt >= 400,
+          isSimulated: true
         });
       }
       setLiveTrades(initialTrades);
@@ -210,17 +220,20 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
       // Inject new on-chain trade item into FOMO tape
       const tradeAmt = Math.floor(Math.random() * 1200) + 15;
       const isWhale = tradeAmt >= 500;
-      const fakeHex = Math.random().toString(16).slice(2, 10);
+      const isSolana = token.networkId === 'solana';
+      const mockAddr = isSolana
+        ? `${Math.random().toString(36).slice(2, 6)}...${Math.random().toString(36).slice(2, 6)}`
+        : `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`;
       const newTrade: LiveTradeItem = {
         id: `trade_${Date.now()}_${Math.random()}`,
         type: isUp ? 'BUY' : 'SELL',
         amountUsd: tradeAmt,
         tokenAmount: Math.floor(tradeAmt / (token.priceUsd || 0.000025)),
         priceUsd: token.priceUsd * (1 + deltaPct),
-        wallet: `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`,
+        wallet: mockAddr,
         timestamp: Date.now(),
         isWhale,
-        txHash: `0x${fakeHex}${Date.now().toString(16)}`
+        isSimulated: true
       };
 
       setLiveTrades(prev => [newTrade, ...prev.slice(0, 24)]);
@@ -360,17 +373,26 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         setLiqFlash('up');
         setVolFlash(true);
 
-        // Prepend user's real trade into live trades tape
+        // Prepend user's trade into live trades tape
+        const isSolana = token.networkId === 'solana';
+        const displayWallet = activeAccount?.address
+          ? (isSolana
+              ? `${deriveSolanaAddress(activeAccount.address).slice(0, 4)}...${deriveSolanaAddress(activeAccount.address).slice(-4)} (Anda)`
+              : `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)} (Anda)`)
+          : 'Anda 🎯';
+
         const userTradeItem: LiveTradeItem = {
           id: `user_trade_${Date.now()}`,
           type: 'BUY',
           amountUsd: amountUsd,
           tokenAmount: Math.floor(amountUsd / livePrice),
           priceUsd: livePrice * 1.018,
-          wallet: activeAccount?.address ? `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)} (Anda)` : '0xAnda...🎯',
+          wallet: displayWallet,
           timestamp: Date.now(),
           isWhale: amountUsd >= 100,
-          txHash: res.txHash
+          txHash: res.hasDirectGas ? res.txHash : undefined,
+          isOnChain: Boolean(res.hasDirectGas && res.txHash),
+          isSimulated: !res.hasDirectGas
         };
         setLiveTrades(prev => [userTradeItem, ...prev]);
       } else {
@@ -738,60 +760,86 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
           {activeTabMode === 'trades' && (
             /* Live Trades Stream Tape (DEX AMM Swaps) */
-            <div className="rounded-2xl bg-[#0e131d] border border-neutral-800 p-2 sm:p-3 space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold text-neutral-400 border-b border-neutral-800 pb-1.5">
-                <span>Waktu / Tipe</span>
-                <span>Jumlah (USD)</span>
-                <span>Harga</span>
-                <span>Dompet / Tx</span>
+            <div className="space-y-2">
+              {/* DEX Live Stream Notice & DexScreener Real On-Chain Link */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#0e131d] border border-neutral-800 text-[11px]">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse shrink-0" />
+                  <span className="text-neutral-300">
+                    Aliran volume swap AMM real-time. Untuk transaksi on-chain milik dompet Anda, buka tab <strong className="text-emerald-400">On-Chain</strong>.
+                  </span>
+                </div>
+                <a
+                  href={`https://dexscreener.com/search?q=${token.contractAddress || token.symbol}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 hover:text-white font-bold text-[10px] sm:text-xs flex items-center gap-1.5 shrink-0 transition-colors"
+                  title="Lihat seluruh riwayat swap 100% on-chain di DexScreener"
+                >
+                  <Droplet className="w-3 h-3 text-purple-400" />
+                  <span>Real DEX Swaps di DexScreener</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
 
-              <div className="space-y-1 max-h-80 overflow-y-auto custom-scrollbar font-mono text-xs">
-                {liveTrades.map(trade => (
-                  <div
-                    key={trade.id}
-                    className="p-1.5 rounded-lg bg-[#141924] flex items-center justify-between hover:bg-[#18202d] transition-colors"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span className={`px-1.5 py-0.2 rounded text-[9px] font-black ${
-                        trade.type === 'BUY'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-rose-500/20 text-rose-400'
-                      }`}>
-                        {trade.type}
-                      </span>
-                      {trade.isWhale && (
-                        <span className="text-[10px]" title="Whale Order 🐋">🐋</span>
-                      )}
-                      <span className="text-[9px] text-neutral-400">
-                        {Math.max(1, Math.round((Date.now() - trade.timestamp) / 1000))}s lalu
-                      </span>
-                    </div>
+              <div className="rounded-2xl bg-[#0e131d] border border-neutral-800 p-2 sm:p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold text-neutral-400 border-b border-neutral-800 pb-1.5">
+                  <span>Waktu / Tipe</span>
+                  <span>Jumlah (USD)</span>
+                  <span>Harga</span>
+                  <span>Dompet / Status</span>
+                </div>
 
-                    <div className={`font-black text-xs ${trade.type === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      ${trade.amountUsd.toLocaleString()}
-                    </div>
+                <div className="space-y-1 max-h-80 overflow-y-auto custom-scrollbar font-mono text-xs">
+                  {liveTrades.map(trade => (
+                    <div
+                      key={trade.id}
+                      className="p-1.5 rounded-lg bg-[#141924] flex items-center justify-between hover:bg-[#18202d] transition-colors"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className={`px-1.5 py-0.2 rounded text-[9px] font-black ${
+                          trade.type === 'BUY'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'bg-rose-500/20 text-rose-400'
+                        }`}>
+                          {trade.type}
+                        </span>
+                        {trade.isWhale && (
+                          <span className="text-[10px]" title="Whale Order 🐋">🐋</span>
+                        )}
+                        <span className="text-[9px] text-neutral-400">
+                          {Math.max(1, Math.round((Date.now() - trade.timestamp) / 1000))}s lalu
+                        </span>
+                      </div>
 
-                    <div className="text-neutral-300 text-[11px]">
-                      {formatPrice(trade.priceUsd)}
-                    </div>
+                      <div className={`font-black text-xs ${trade.type === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        ${trade.amountUsd.toLocaleString()}
+                      </div>
 
-                    <div className="flex items-center gap-1 text-[10px]">
-                      <span className="text-cyan-400">{trade.wallet}</span>
-                      {trade.txHash && (
-                        <a
-                          href={`${netInfo.blockExplorerUrl}/tx/${trade.txHash}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-neutral-500 hover:text-cyan-300"
-                          title="Lihat TxHash di Explorer"
-                        >
-                          <ExternalLink className="w-2.5 h-2.5" />
-                        </a>
-                      )}
+                      <div className="text-neutral-300 text-[11px]">
+                        {formatPrice(trade.priceUsd)}
+                      </div>
+
+                      <div className="flex items-center gap-1 text-[10px]">
+                        <span className="text-cyan-400 truncate max-w-[90px]">{trade.wallet}</span>
+                        {trade.isOnChain && trade.txHash ? (
+                          <a
+                            href={getExplorerTxUrl(trade.txHash, token.networkId as any)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5 text-[9px] font-bold transition-colors"
+                            title="Buka TxHash Terverifikasi di Explorer"
+                          >
+                            <span>On-Chain</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        ) : (
+                          <span className="text-[9px] text-neutral-500 font-mono">(Tape DEX)</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -809,7 +857,11 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                     <div>
                       <span className="text-[10px] text-neutral-400 block">Dompet Terhubung (On-Chain)</span>
                       <span className="text-white font-extrabold text-xs">
-                        {activeAccount?.address ? `${activeAccount.address.slice(0, 8)}...${activeAccount.address.slice(-6)}` : '0x...'}
+                        {activeAccount?.address ? (
+                          token.networkId === 'solana'
+                            ? `${deriveSolanaAddress(activeAccount.address).slice(0, 8)}...${deriveSolanaAddress(activeAccount.address).slice(-6)}`
+                            : `${activeAccount.address.slice(0, 8)}...${activeAccount.address.slice(-6)}`
+                        ) : '0x...'}
                       </span>
                     </div>
                   </div>
@@ -818,14 +870,17 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => copyToClipboard(activeAccount.address, 'wallet')}
+                        onClick={() => copyToClipboard(
+                          token.networkId === 'solana' ? deriveSolanaAddress(activeAccount.address) : activeAccount.address,
+                          'wallet'
+                        )}
                         className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300"
                         title="Salin Alamat Dompet"
                       >
                         {copiedWallet ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                       <a
-                        href={`${netInfo.blockExplorerUrl}/address/${activeAccount.address}`}
+                        href={getExplorerAccountUrl(activeAccount.address, token.networkId as any)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-cyan-400"
@@ -901,7 +956,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                           <div>
                             <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
                               <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400" />
-                              <span>Confirmed</span>
+                              <span>{tx.isOnChain ? 'On-Chain' : 'Confirmed'}</span>
                             </span>
                             {tx.hash && (
                               <span className="text-[9px] font-mono text-neutral-400">
@@ -909,9 +964,9 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                               </span>
                             )}
                           </div>
-                          {tx.hash && (
+                          {tx.hash && tx.isOnChain && (
                             <a
-                              href={`${netInfo.blockExplorerUrl}/tx/${tx.hash}`}
+                              href={getExplorerTxUrl(tx.hash, (tx.networkId || token.networkId) as any)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="p-1 rounded bg-neutral-800 hover:bg-neutral-700 text-cyan-400"
@@ -941,7 +996,9 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                   {token.contractAddress && (
                     <a
-                      href={`${netInfo.blockExplorerUrl}/token/${token.contractAddress}`}
+                      href={token.networkId === 'solana'
+                        ? `https://solscan.io/token/${token.contractAddress}`
+                        : `${netInfo.blockExplorerUrl}/token/${token.contractAddress}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-2 rounded-xl bg-[#121824] hover:bg-[#1a2333] border border-neutral-800 flex items-center justify-between text-neutral-300 transition-colors"

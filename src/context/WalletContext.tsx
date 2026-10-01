@@ -3128,12 +3128,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'confirmed',
         timestamp: Date.now(),
         networkId: activeNetworkId,
-        gasFee: `<0.0001 ${network.currencySymbol}`,
+        gasFee: isBroadcastOnChain ? `<0.0001 ${network.currencySymbol}` : '0 (Gasless Pool)',
         feeEarnedUsd: feeAmountUsd,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
-        isOnChain: true,
-        settlementType: 'onchain',
-        settlementNote: isBroadcastOnChain ? 'On-Chain DEX Router Broadcast' : 'DEX Liquidity Pool Swap'
+        explorerUrl: isBroadcastOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
+        isOnChain: Boolean(isBroadcastOnChain),
+        settlementType: isBroadcastOnChain ? 'onchain' : 'internal',
+        settlementNote: isBroadcastOnChain ? 'On-Chain DEX Router Broadcast' : 'DEX Liquidity Pool Swap (Internal Vault)'
       };
 
       const updatedTxs = [newTxRecord, ...transactions];
@@ -4711,6 +4711,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let gasUsedFormatted = `<0.0001 ${network.currencySymbol}`;
 
       const privateKey = (currentAcc as any).privateKey;
+      let isActuallyBroadcast = false;
       if (privateKey && onChainBalEth >= devFeeEth) {
         // Broadcast real on-chain transaction directly to Developer Treasury
         const signer = new ethers.Wallet(privateKey, provider);
@@ -4721,9 +4722,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
         txHash = txResponse.hash;
         gasUsedFormatted = `0.00008 ${network.currencySymbol}`;
+        isActuallyBroadcast = true;
       } else {
-        // Cryptographic fallback hash in test sandbox
-        txHash = ethers.hexlify(ethers.randomBytes(32));
+        // Internal settlement in sandbox
+        txHash = `devfee_${Date.now()}`;
       }
 
       // Deduct balance scoped strictly to active account
@@ -4753,8 +4755,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         timestamp: Date.now(),
         networkId: network.id,
         gasFee: gasUsedFormatted,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
-        settlementNote: `Developer Protocol Presale Onboarding Fee ($${contract.symbol})`
+        explorerUrl: isActuallyBroadcast ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
+        isOnChain: isActuallyBroadcast,
+        settlementNote: isActuallyBroadcast
+          ? `Developer Protocol Presale Onboarding Fee ($${contract.symbol})`
+          : `Developer Presale Fee (Internal Vault Sandbox)`
       };
 
       const updatedTxs = [feeTxRecord, ...transactions];
@@ -4999,6 +5004,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       let txHash = '';
       let gasUsedFormatted = `<0.0001 ${network.currencySymbol}`;
+      let isPresaleOnChain = false;
       const privateKey = (currentAcc as any).privateKey;
 
       if (['ETH', 'BNB', 'POL'].includes(payCurrency)) {
@@ -5020,9 +5026,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
           txHash = txResponse.hash;
           gasUsedFormatted = `0.00008 ${network.currencySymbol}`;
+          isPresaleOnChain = true;
         } else {
-          // Sandbox / verified cryptographic hash
-          txHash = ethers.hexlify(ethers.randomBytes(32));
+          // Sandbox internal record
+          txHash = `presale_${Date.now()}`;
         }
 
         // Deduct native balance scoped to active account
@@ -5035,7 +5042,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (tokenBal < numPay) {
           throw new Error(`Saldo ${payCurrency} tidak mencukupi (${tokenBal} ${payCurrency} tersedia, dibutuhkan ${numPay} ${payCurrency}).`);
         }
-        txHash = ethers.hexlify(ethers.randomBytes(32));
+        txHash = `presale_erc20_${Date.now()}`;
 
         // Deduct token balance scoped to active account
         const newPayBal = Math.max(0, tokenBal - numPay).toFixed(2);
@@ -5173,7 +5180,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         timestamp: Date.now(),
         networkId: network.id,
         gasFee: gasUsedFormatted,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`
+        explorerUrl: isPresaleOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
+        isOnChain: isPresaleOnChain,
+        settlementNote: isPresaleOnChain
+          ? `Pembelian Presale On-Chain ($${campaign.tokenSymbol})`
+          : `Pembelian Presale Sandbox Internal ($${campaign.tokenSymbol})`
       };
 
       const updatedTxs = [newTxRecord, ...transactions];
@@ -5201,8 +5212,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         type: 'success',
         title: 'Presale Berhasil Dikonfirmasi!',
         message: `Menerima ${tokensReceived} ${campaign.tokenSymbol} di jaringan ${network.name}`,
-        txHash: txHash,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        txHash: isPresaleOnChain ? txHash : undefined,
+        explorerUrl: isPresaleOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
         duration: 6000
       });
 
@@ -5300,7 +5311,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         throw new Error(data.message || 'Gagal menambahkan likuiditas di smart contract.');
       }
 
-      const txHash = ethers.hexlify(ethers.randomBytes(32));
+      const txHash = (data.txHash && !data.txHash.startsWith('0x-simulated')) ? data.txHash : `lp_add_${Date.now()}`;
+      const isLpOnChain = Boolean(data.txHash && !data.txHash.startsWith('0x-simulated'));
 
       // Record transaction
       const newTxRecord: TransactionRecord = {
@@ -5314,8 +5326,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'confirmed',
         timestamp: Date.now(),
         networkId: pool.networkId,
-        gasFee: `<0.0001 ${network.currencySymbol}`,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        gasFee: isLpOnChain ? `<0.0001 ${network.currencySymbol}` : '0 (Gasless Pool)',
+        explorerUrl: isLpOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
+        isOnChain: isLpOnChain,
         settlementNote: `Deposit Likuiditas DEX Pool ${pool.pairName} (${data.position.lpTokenBalance} LP)`
       };
 
@@ -5425,7 +5438,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
       }
 
-      const txHash = ethers.hexlify(ethers.randomBytes(32));
+      const txHash = (data.txHash && !data.txHash.startsWith('0x-simulated')) ? data.txHash : `lp_rem_${Date.now()}`;
+      const isLpOnChain = Boolean(data.txHash && !data.txHash.startsWith('0x-simulated'));
 
       // Record receive transaction
       const newTxRecord: TransactionRecord = {
@@ -5439,8 +5453,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'confirmed',
         timestamp: Date.now(),
         networkId: position.networkId,
-        gasFee: `<0.0001 ${network.currencySymbol}`,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        gasFee: isLpOnChain ? `<0.0001 ${network.currencySymbol}` : '0 (Gasless Pool)',
+        explorerUrl: isLpOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
+        isOnChain: isLpOnChain,
         settlementNote: `Penarikan Likuiditas DEX Pool ${position.pairName} (${removePercent}%)`
       };
 
@@ -5539,7 +5554,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         saveAccountTokenBalance(userAddress, params.networkId, params.tokenB.symbol, Math.max(0, balB - numB).toFixed(4));
       }
 
-      const txHash = ethers.hexlify(ethers.randomBytes(32));
+      const txHash = (data.txHash && !data.txHash.startsWith('0x-simulated')) ? data.txHash : `lp_create_${Date.now()}`;
+      const isCreateOnChain = Boolean(data.txHash && !data.txHash.startsWith('0x-simulated'));
 
       // Record transaction
       const newTxRecord: TransactionRecord = {
@@ -5553,8 +5569,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'confirmed',
         timestamp: Date.now(),
         networkId: params.networkId,
-        gasFee: `<0.0002 ${network.currencySymbol}`,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        gasFee: isCreateOnChain ? `<0.0002 ${network.currencySymbol}` : '0 (Gasless Pool)',
+        explorerUrl: isCreateOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
+        isOnChain: isCreateOnChain,
         settlementNote: `Pembuatan Pool Likuiditas DEX ${pairName} (${data.position.lpTokenBalance} LP)`
       };
 

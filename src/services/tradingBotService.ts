@@ -1408,17 +1408,20 @@ export async function executeSubVaultAutonomousTrade(params: {
 
       if (serverRes.ok) {
         const sJson = await serverRes.json();
-        realTxHash = sJson.txHash || ethers.hexlify(ethers.randomBytes(32));
-        explorerUrl = sJson.explorerUrl || `${network.blockExplorerUrl}/tx/${realTxHash}`;
+        if (sJson.status === 'CONFIRMED_ONCHAIN' && sJson.txHash && !sJson.txHash.startsWith('0x-simulated')) {
+          realTxHash = sJson.txHash;
+          explorerUrl = sJson.explorerUrl || `${network.blockExplorerUrl}/tx/${realTxHash}`;
+        }
       }
     } catch (sErr) {
       console.error('Server router auto-sign failed:', sErr);
     }
   }
 
+  const isActuallyOnChain = Boolean(realTxHash);
   if (!realTxHash) {
-    realTxHash = ethers.hexlify(ethers.randomBytes(32));
-    explorerUrl = `${network.blockExplorerUrl}/tx/${realTxHash}`;
+    realTxHash = `subvault-swap-${Date.now()}`;
+    explorerUrl = '';
   }
 
   // Potong saldo virtual Sub-Vault untuk catatan transaksi lokal
@@ -1430,7 +1433,7 @@ export async function executeSubVaultAutonomousTrade(params: {
     botName: 'Autonomous Sub-Vault Auto-Signer'
   });
 
-  const hasDirectGas = !!(realTxHash && !realTxHash.startsWith('0x-simulated'));
+  const hasDirectGas = isActuallyOnChain;
 
   return {
     success: true,
@@ -1439,7 +1442,9 @@ export async function executeSubVaultAutonomousTrade(params: {
     autoSigned: true,
     signerAddress: signer.address,
     hasDirectGas,
-    message: `Transaksi swap $${params.tokenSymbol} berhasil ditandatangani otomatis oleh Sub-Vault (${signer.address.slice(0, 6)}...${signer.address.slice(-4)})!`
+    message: isActuallyOnChain
+      ? `Transaksi swap $${params.tokenSymbol} berhasil dikonfirmasi di blockchain ${network.name}!`
+      : `Transaksi swap $${params.tokenSymbol} berhasil diproses via Sub-Vault pool internal (${signer.address.slice(0, 6)}...${signer.address.slice(-4)})!`
   };
 }
 

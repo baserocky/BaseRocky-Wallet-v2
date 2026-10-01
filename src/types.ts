@@ -147,7 +147,7 @@ export interface DecryptedVaultContent {
 
 export type TransactionType = 'send' | 'receive' | 'swap' | 'approve' | 'contract';
 export type TransactionStatus = 'pending' | 'confirmed' | 'failed';
-export type SettlementType = 'onchain' | 'gateway_qris' | 'gateway_withdraw' | 'manual_adjust' | 'referral_bonus' | 'presale_order';
+export type SettlementType = 'onchain' | 'gateway_qris' | 'gateway_withdraw' | 'manual_adjust' | 'referral_bonus' | 'presale_order' | 'internal';
 
 export interface TransactionRecord {
   id: string;

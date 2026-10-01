@@ -63,15 +63,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="space-y-4 select-none animate-fade-in pb-16 max-w-md mx-auto">
       {/* 1. Big Balance & "Add funds" Cyan Button */}
-      <div className="flex items-center justify-between pt-1">
-        <div className="space-y-1">
-          <div className="text-4xl sm:text-5xl font-extrabold text-white tracking-tight font-mono transition-all duration-300">
-            {displayBalance}
+      <div className="flex items-center justify-between pt-1 gap-2">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-baseline gap-2 whitespace-nowrap overflow-hidden">
+            <span className="text-xs sm:text-sm font-black text-[#00f0ff] font-mono tracking-wider px-1.5 py-0.5 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 shrink-0">
+              IDR
+            </span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight font-mono transition-all duration-300 truncate">
+              {Math.round((totalPortfolioUsd || 0) * (settings?.rateIdr || 16350)).toLocaleString('id-ID')}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 text-xs font-mono">
-            <span className="text-[#00d182] font-medium">+2.15%</span>
-            <span className="text-slate-400 border-b border-dotted border-slate-500 cursor-pointer font-sans">
+            <span className="text-slate-400 font-medium">≈ ${(totalPortfolioUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-[#00d182] font-semibold">+2.15%</span>
+            <span className="text-slate-500 hidden xs:inline border-b border-dotted border-slate-600 font-sans text-[11px]">
               {t('todaysChange')}
             </span>
           </div>
@@ -83,7 +90,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             NativeBridge.hapticFeedback('medium');
             onOpenDeposit();
           }}
-          className="px-5 py-3 rounded-full bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-95 text-black font-extrabold text-xs shadow-lg shadow-[#00f0ff]/20 transition-all shrink-0"
+          className="px-4 sm:px-5 py-2.5 sm:py-3 rounded-full bg-[#00f0ff] hover:bg-[#00d8e6] active:scale-95 text-black font-extrabold text-xs shadow-lg shadow-[#00f0ff]/20 transition-all shrink-0 cursor-pointer"
         >
           {t('addFunds')}
         </button>

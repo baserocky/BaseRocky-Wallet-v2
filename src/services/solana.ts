@@ -349,6 +349,27 @@ export async function fetchSolanaTokenSupply(mintAddress: string): Promise<{
 }
 
 /**
+ * Fetches real on-chain transaction signatures for a Solana address
+ */
+export async function fetchSolanaSignaturesForAddress(
+  address: string,
+  limit: number = 15
+): Promise<Array<{ signature: string; slot: number; blockTime: number | null; err: any }>> {
+  try {
+    const result = await callSolanaRpc<
+      Array<{ signature: string; slot: number; blockTime: number | null; err: any }>
+    >('getSignaturesForAddress', [address, { limit }]);
+
+    if (Array.isArray(result)) {
+      return result;
+    }
+  } catch (err) {
+    console.warn('Failed to fetch Solana on-chain signatures:', err);
+  }
+  return [];
+}
+
+/**
  * Tests Solana RPC latency in milliseconds
  */
 export async function testSolanaRpcLatency(rpcUrl: string): Promise<number | null> {

@@ -288,7 +288,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       const amountInUsd = fiatCurrency === 'USD' ? numFiat : numFiat / 15850;
       if (amountInUsd < minDepUsd) {
         NativeBridge.hapticFeedback('warning');
-        alert(`Minimal deposit adalah $${minDepUsd} (sekitar Rp ${(minDepUsd * 15850).toLocaleString('id-ID')}).`);
+        alert(`Minimal deposit adalah $${minDepUsd} (sekitar IDR ${(minDepUsd * 15850).toLocaleString('id-ID')}).`);
         return;
       }
       if (numFiat <= 0) return;
@@ -303,7 +303,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       const amountInUsd = fiatCurrency === 'USD' ? sellFiatValue : sellFiatValue / 15850;
       if (amountInUsd < minWdUsd) {
         NativeBridge.hapticFeedback('warning');
-        alert(`Minimal penarikan adalah $${minWdUsd} (sekitar Rp ${(minWdUsd * 15850).toLocaleString('id-ID')}).`);
+        alert(`Minimal penarikan adalah $${minWdUsd} (sekitar IDR ${(minWdUsd * 15850).toLocaleString('id-ID')}).`);
         return;
       }
       if (numSellCrypto <= 0) return;
@@ -518,7 +518,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-xs text-slate-400 font-medium">Bayar (Mata Uang Fiat)</span>
                 <span className="text-[10px] text-slate-400 font-mono">
-                  1 USD ≈ Rp {exchangeRate.toLocaleString('id-ID')}
+                  1 USD ≈ IDR {exchangeRate.toLocaleString('id-ID')}
                 </span>
               </div>
 
@@ -533,7 +533,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 </button>
 
                 <div className="text-2xl sm:text-3xl font-extrabold text-white font-mono tracking-tight text-right">
-                  {fiatCurrency === 'IDR' ? 'Rp ' : '$ '}
+                  {fiatCurrency === 'IDR' ? 'IDR ' : '$ '}
                   {fiatCurrency === 'IDR'
                     ? numFiat.toLocaleString('id-ID')
                     : numFiat.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
@@ -647,7 +647,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   }}
                   className="flex-1 py-1.5 bg-[#161c24] hover:bg-[#1f2836] border border-[#212835] rounded-xl text-[11px] font-mono font-bold text-slate-300 transition-colors"
                 >
-                  {fiatCurrency === 'IDR' ? `Rp ${parseInt(preset) / 1000}k` : `$${preset}`}
+                  {fiatCurrency === 'IDR' ? `IDR ${parseInt(preset) / 1000}k` : `$${preset}`}
                 </button>
               ))}
             </div>
@@ -736,12 +736,12 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 </span>
               </div>
 
-              {/* Fiat Subtext & Dropdown (≈ Rp 0 IDR v) */}
+              {/* Fiat Subtext & Dropdown (≈ IDR 0) */}
               <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400 font-mono">
                 <span>≈</span>
                 <span className="text-slate-200 font-bold">
                   {fiatCurrency === 'IDR'
-                    ? `Rp ${sellFiatValue.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`
+                    ? `IDR ${sellFiatValue.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`
                     : `$${sellFiatValue.toFixed(2)}`}
                 </span>
                 <button
@@ -1016,17 +1016,17 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span>Kurs Penarikan (IDR):</span>
-                  <span className="text-white font-bold">1 USD = Rp {exchangeRate.toLocaleString('id-ID')}</span>
+                  <span className="text-white font-bold">1 USD = IDR {exchangeRate.toLocaleString('id-ID')}</span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span>Biaya Penarikan:</span>
-                  <span className="text-emerald-400 font-bold">Bebas Biaya (Rp 0)</span>
+                  <span className="text-emerald-400 font-bold">Bebas Biaya (IDR 0)</span>
                 </div>
                 <div className="border-t border-[#212835] pt-2 flex items-center justify-between text-sm">
                   <span className="text-slate-300 font-bold">Total Dana Diterima:</span>
                   <span className="text-[#00f0ff] font-extrabold text-base">
                     {fiatCurrency === 'IDR'
-                      ? `Rp ${sellFiatValue.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`
+                      ? `IDR ${sellFiatValue.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`
                       : `$${sellFiatValue.toFixed(2)} USD`}
                   </span>
                 </div>
@@ -1166,12 +1166,12 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                 <div className="text-xs text-slate-400">Nominal Tagihan:</div>
                 <div className="text-2xl font-black text-white font-mono tracking-tight">
                   {fiatCurrency === 'IDR' ? (
-                    `Rp ${numFiat.toLocaleString('id-ID')}`
+                    `IDR ${numFiat.toLocaleString('id-ID')}`
                   ) : (
                     <>
                       ${numFiat.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
                       <span className="block text-xs font-normal text-slate-400 font-sans mt-0.5">
-                        (Ekuivalen QRIS: Rp {(numFiat * exchangeRate).toLocaleString('id-ID')})
+                        (Ekuivalen QRIS: IDR {(numFiat * exchangeRate).toLocaleString('id-ID')})
                       </span>
                     </>
                   )}
@@ -1332,7 +1332,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                         -{wo.tokenAmount} {wo.tokenSymbol}
                       </div>
                       <div className="text-[10px] text-emerald-400 font-bold">
-                        Rp {wo.fiatAmount.toLocaleString('id-ID')}
+                        IDR {wo.fiatAmount.toLocaleString('id-ID')}
                       </div>
                     </div>
                   </div>

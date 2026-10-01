@@ -2076,7 +2076,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     showToast({
       type: 'success',
       title: 'Pengaturan QRIS Tersimpan',
-      message: `Nama merchant "${newConfig.merchantName}" dan Kurs Rp ${newConfig.exchangeRateIdrPerUsd.toLocaleString('id-ID')} otomatis tersinkron ke semua user & website.`
+      message: `Nama merchant "${newConfig.merchantName}" dan Kurs IDR ${newConfig.exchangeRateIdrPerUsd.toLocaleString('id-ID')} otomatis tersinkron ke semua user & website.`
     });
     setTimeout(() => setQrisSaved(false), 3000);
   };
@@ -3215,7 +3215,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                 )}
                               </div>
                               <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 flex-wrap">
-                                <span className="text-white font-bold font-mono">Rp {offer.pricePerUnit.toLocaleString('id-ID')}</span>
+                                <span className="text-white font-bold font-mono">IDR {offer.pricePerUnit.toLocaleString('id-ID')}</span>
                                 <span>•</span>
                                 <span>Tersedia: {offer.availableAmount} {offer.cryptoSymbol}</span>
                                 <span>•</span>
@@ -5317,7 +5317,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <span>2. Admin Transfer Rupiah ke User:</span>
                     </span>
                     <p className="text-slate-400 text-[10px] leading-relaxed">
-                      Admin mentransfer dana Rupiah (misal: Rp 81.758) melalui m-Banking/DANA/BCA ke nomor rekening user, lalu klik tombol <strong>"Setujui & Selesaikan"</strong>.
+                      Admin mentransfer dana Rupiah (misal: IDR 81.758) melalui m-Banking/DANA/BCA ke nomor rekening user, lalu klik tombol <strong>"Setujui & Selesaikan"</strong>.
                     </p>
                   </div>
                 </div>
@@ -5334,7 +5334,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     {(withdrawalOrders || []).filter(w => w.status === 'pending').length}
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">
-                    Rp {(withdrawalOrders || []).filter(w => w.status === 'pending').reduce((acc, w) => acc + (w.fiatCurrency === 'IDR' ? w.fiatAmount : w.fiatAmount * (w.exchangeRate || 16350)), 0).toLocaleString('id-ID')}
+                    IDR {(withdrawalOrders || []).filter(w => w.status === 'pending').reduce((acc, w) => acc + (w.fiatCurrency === 'IDR' ? w.fiatAmount : w.fiatAmount * (w.exchangeRate || 16350)), 0).toLocaleString('id-ID')}
                   </div>
                 </div>
 
@@ -5453,7 +5453,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           </div>
                           <div className="text-xs font-black text-white font-mono">
                             {order.fiatCurrency === 'IDR'
-                              ? `Rp ${order.fiatAmount.toLocaleString('id-ID')}`
+                              ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}`
                               : `$${order.fiatAmount} USD`}
                           </div>
                         </div>
@@ -5554,7 +5554,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             <span className="text-slate-400 text-[11px]">Admin Transfer Rupiah:</span>
                             <span className="text-white font-mono font-black">
                               {order.fiatCurrency === 'IDR'
-                                ? `Rp ${order.fiatAmount.toLocaleString('id-ID')}`
+                                ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}`
                                 : `$${order.fiatAmount} USD`}
                             </span>
                           </div>
@@ -5602,7 +5602,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       {/* Action Buttons for Manual Processing */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#1f2838]">
                         <div className="text-[11px] text-slate-500 font-mono">
-                          Kurs: 1 USD = Rp {(order.exchangeRate || 16350).toLocaleString('id-ID')}
+                          Kurs: 1 USD = IDR {(order.exchangeRate || 16350).toLocaleString('id-ID')}
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap">
@@ -5708,7 +5708,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         <span className="text-slate-400">Total Ditransfer:</span>
                         <span className="font-black text-emerald-400 text-sm font-mono">
                           {approveWithdrawModal.fiatCurrency === 'IDR'
-                            ? `Rp ${approveWithdrawModal.fiatAmount.toLocaleString('id-ID')}`
+                            ? `IDR ${approveWithdrawModal.fiatAmount.toLocaleString('id-ID')}`
                             : `$${approveWithdrawModal.fiatAmount} USD`}
                         </span>
                       </div>
@@ -5912,7 +5912,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             <span>{order.cryptoAmount} {order.targetCrypto}</span>
                           </div>
                           <div className="text-[11px] text-slate-400 font-mono">
-                            Rp {order.fiatAmount?.toLocaleString()} {order.fiatCurrency}
+                            IDR {order.fiatAmount?.toLocaleString()} {order.fiatCurrency}
                           </div>
                         </div>
                       </div>

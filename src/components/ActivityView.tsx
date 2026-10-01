@@ -24,6 +24,7 @@ import { formatAddress, deriveSolanaAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NativeBridge } from '../services/nativeBridge';
 import { QRCodeSVG } from 'qrcode.react';
+import { getExplorerAccountUrl } from '../services/onChainHistory';
 
 export const ActivityView: React.FC = () => {
   const {
@@ -695,6 +696,7 @@ export const ActivityView: React.FC = () => {
             </div>
 
             <div className="pt-2 space-y-2">
+              {/* If transaction has an on-chain explorer URL, provide direct view button */}
               {selectedTx.isOnChain && selectedTx.explorerUrl ? (
                 <a
                   href={selectedTx.explorerUrl}
@@ -705,7 +707,21 @@ export const ActivityView: React.FC = () => {
                   <span>{t('viewOnExplorer')}</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
-              ) : (
+              ) : null}
+
+              {/* Verified Explorer Account Address Link (Always valid and verifiable 100% on-chain) */}
+              <a
+                href={getExplorerAccountUrl(effectiveAddress, selectedTx.networkId || activeNetworkId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 bg-[#16202e] hover:bg-[#1f2b3e] border border-[#2b3a4e] text-slate-200 hover:text-white font-bold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all"
+              >
+                <span>{settings.language === 'id' ? 'Cek Akun Dompet di Explorer Resmi' : 'Verify Wallet Account on Explorer'}</span>
+                <ExternalLink className="w-3.5 h-3.5 text-[#00f0ff]" />
+              </a>
+
+              {/* Copy Reference ID button for off-chain / gateway transactions */}
+              {!selectedTx.isOnChain && (
                 <button
                   onClick={() => {
                     const refId = selectedTx.orderId || selectedTx.hash;
@@ -717,7 +733,7 @@ export const ActivityView: React.FC = () => {
                       message: refId
                     });
                   }}
-                  className="w-full py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-[#00f0ff] font-bold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all"
+                  className="w-full py-2 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-[#00f0ff] font-bold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>{t('copyReferenceId')}</span>

@@ -138,7 +138,7 @@ export const FeaturesSection: React.FC<FeaturesSectionProps> = ({
               <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-400">
                 <div className="p-2.5 bg-[#141a24] rounded-xl border border-[#1e2634]">
                   <span className="block text-[10px] text-slate-500">Deposit Amount</span>
-                  <span className="font-bold text-white font-mono">Rp 100.000</span>
+                  <span className="font-bold text-white font-mono">IDR 100.000</span>
                 </div>
                 <div className="p-2.5 bg-[#141a24] rounded-xl border border-[#1e2634]">
                   <span className="block text-[10px] text-slate-500">Credited To Wallet</span>

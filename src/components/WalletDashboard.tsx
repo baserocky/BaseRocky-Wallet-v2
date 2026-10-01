@@ -132,7 +132,44 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
         </div>
       </div>
 
-      {/* 2. Top Action Buttons: Deposit, Send, Swap, P2P */}
+      {/* 2. Primary Wallet Balance Card (IDR & USD Clean Display) */}
+      <div className="bg-gradient-to-br from-[#161c24] via-[#141a23] to-[#0f141c] border border-[#212835] rounded-3xl p-4.5 space-y-3 shadow-xl relative overflow-hidden">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold text-[#00f0ff] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#00f0ff]/10 border border-[#00f0ff]/20">
+              {settings.language === 'id' ? 'Total Saldo Dompet' : 'Total Portfolio Balance'}
+            </span>
+            <span className="text-[10px] text-slate-400 font-mono">
+              {settings.activeNetworkId === 'all' ? 'Multi-Chain' : settings.activeNetworkId.toUpperCase()}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-semibold font-mono bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+            <span>+2.15%</span>
+            <span className="text-slate-500">• 24h</span>
+          </div>
+        </div>
+
+        {/* Primary Clean IDR Balance */}
+        <div className="space-y-1">
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs sm:text-sm font-extrabold text-[#00f0ff] font-mono px-2 py-0.5 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 shrink-0">
+              IDR
+            </span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight font-mono truncate">
+              {Math.round((totalPortfolioUsd || 0) * (settings?.rateIdr || 16350)).toLocaleString('id-ID')}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-mono text-slate-400 pt-0.5">
+            <span className="font-medium">≈ ${(totalPortfolioUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-slate-400">{tokens?.length || 0} {t('tokens')}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Top Action Buttons: Deposit, Send, Swap, P2P */}
       <div className="grid grid-cols-4 gap-2">
         <button
           onClick={() => {
@@ -289,13 +326,14 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
                   </div>
                 </div>
 
-                {/* Right: Balance & Converted Value */}
-                <div className="text-right">
+                {/* Right: Balance & Converted Value in IDR */}
+                <div className="text-right shrink-0">
                   <div className="text-sm font-extrabold text-white font-mono">
                     {token.balance || '0.00'}
                   </div>
-                  <div className="text-xs text-slate-400 font-mono transition-all duration-300">
-                    {formatCurrency(tokenUsd)}
+                  <div className="text-[11px] text-slate-300 font-mono flex items-center justify-end gap-1">
+                    <span className="text-[#00f0ff] font-semibold text-[10px]">IDR</span>
+                    <span>{Math.round(tokenUsd * (settings?.rateIdr || 16350)).toLocaleString('id-ID')}</span>
                   </div>
                 </div>
               </div>

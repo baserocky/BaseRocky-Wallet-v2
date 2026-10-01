@@ -155,7 +155,7 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     triggerToast(
       'Konfigurasi QRIS Berhasil Disimpan!',
-      `Merchant ${newConfig.merchantName} (Kurs: Rp ${Number(newConfig.exchangeRateIdrPerUsd).toLocaleString('id-ID')}) telah tersinkron otomatis ke seluruh website & APK.`
+      `Merchant ${newConfig.merchantName} (Kurs: IDR ${Number(newConfig.exchangeRateIdrPerUsd).toLocaleString('id-ID')}) telah tersinkron otomatis ke seluruh website & APK.`
     );
     setTimeout(() => setQrisSaved(false), 3000);
   };
@@ -552,7 +552,7 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
                         </div>
 
                         <div className="flex items-center justify-between text-slate-300 font-mono">
-                          <span>Bayar: Rp {order.fiatAmount.toLocaleString('id-ID')}</span>
+                          <span>Bayar: IDR {order.fiatAmount.toLocaleString('id-ID')}</span>
                           <span className="text-[#00f0ff] font-bold">
                             +{order.cryptoAmount} {order.targetCrypto} ({SUPPORTED_NETWORKS[order.targetNetworkId]?.name})
                           </span>

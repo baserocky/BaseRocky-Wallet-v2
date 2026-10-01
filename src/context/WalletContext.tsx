@@ -3913,7 +3913,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     NotificationService.addNotification({
       title: `Permintaan Penarikan: -${tokenAmount} ${tokenSymbol}`,
-      body: `Permintaan transfer ke ${destination.providerName} (${destination.accountNumber}) sebesar ${fiatCurrency === 'IDR' ? `Rp ${fiatAmount.toLocaleString('id-ID')}` : `$${fiatAmount} USD`} telah dikirim & menunggu proses admin.`,
+      body: `Permintaan transfer ke ${destination.providerName} (${destination.accountNumber}) sebesar ${fiatCurrency === 'IDR' ? `IDR ${fiatAmount.toLocaleString('id-ID')}` : `$${fiatAmount} USD`} telah dikirim & menunggu proses admin.`,
       type: 'tx_outgoing',
       category: 'tx',
       tokenSymbol
@@ -3961,7 +3961,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ...t,
             status: 'confirmed' as const,
-            settlementNote: `Penarikan Selesai: Dana ${order.fiatCurrency === 'IDR' ? `Rp ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} telah ditransfer ke ${order.destination.providerName} (${order.destination.accountNumber}) a.n. ${order.destination.accountHolderName}`
+            settlementNote: `Penarikan Selesai: Dana ${order.fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} telah ditransfer ke ${order.destination.providerName} (${order.destination.accountNumber}) a.n. ${order.destination.accountHolderName}`
           };
         }
         return t;
@@ -3976,7 +3976,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     NotificationService.addNotification({
       title: `Penarikan Selesai! (#${order.orderId})`,
-      body: `Transfer sebesar ${order.fiatCurrency === 'IDR' ? `Rp ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} telah berhasil dikirim ke ${order.destination.providerName} (${order.destination.accountNumber}).`,
+      body: `Transfer sebesar ${order.fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} telah berhasil dikirim ke ${order.destination.providerName} (${order.destination.accountNumber}).`,
       type: 'tx_outgoing',
       category: 'tx',
       tokenSymbol: order.tokenSymbol

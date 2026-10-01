@@ -560,7 +560,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       showToast({
         type: 'error',
         title: 'Batas Minimum Belum Terpenuhi',
-        message: `Minimal transaksi adalah Rp ${activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')}`
+        message: `Minimal transaksi adalah IDR ${activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')}`
       });
       return;
     }
@@ -569,7 +569,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       showToast({
         type: 'error',
         title: 'Batas Maksimum Terlampaui',
-        message: `Maksimal transaksi adalah Rp ${activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}`
+        message: `Maksimal transaksi adalah IDR ${activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}`
       });
       return;
     }
@@ -597,8 +597,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         category: 'tx',
         title: isId ? `Pesanan P2P #${order.orderNumber}` : `P2P Order #${order.orderNumber}`,
         body: isId 
-          ? `Order ${order.cryptoAmount} ${order.cryptoSymbol} (Rp ${order.fiatAmount.toLocaleString('id-ID')}) telah dibuat. Dana escrow aman.`
-          : `Order ${order.cryptoAmount} ${order.cryptoSymbol} (Rp ${order.fiatAmount.toLocaleString('id-ID')}) created. Escrow funds locked safely.`
+          ? `Order ${order.cryptoAmount} ${order.cryptoSymbol} (IDR ${order.fiatAmount.toLocaleString('id-ID')}) telah dibuat. Dana escrow aman.`
+          : `Order ${order.cryptoAmount} ${order.cryptoSymbol} (IDR ${order.fiatAmount.toLocaleString('id-ID')}) created. Escrow funds locked safely.`
       }, settings?.notifications);
 
       showToast({
@@ -632,8 +632,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         category: 'qris',
         title: isId ? `Pembayaran Terkirim #${updated.orderNumber}` : `Payment Sent #${updated.orderNumber}`,
         body: isId 
-          ? `Pembeli telah mentransfer Rp ${updated.fiatAmount.toLocaleString('id-ID')}. Penjual segera konfirmasi & lepas escrow.`
-          : `Buyer has transferred Rp ${updated.fiatAmount.toLocaleString('id-ID')}. Seller please verify and release escrow.`
+          ? `Pembeli telah mentransfer IDR ${updated.fiatAmount.toLocaleString('id-ID')}. Penjual segera konfirmasi & lepas escrow.`
+          : `Buyer has transferred IDR ${updated.fiatAmount.toLocaleString('id-ID')}. Seller please verify and release escrow.`
       }, settings?.notifications);
 
       showToast({
@@ -1210,7 +1210,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         <div className="text-right">
                           <div className="text-xs text-slate-400">Harga Satuan</div>
                           <div className="text-sm sm:text-base font-black text-white font-mono">
-                            Rp {offer.pricePerUnit.toLocaleString('id-ID')}
+                            IDR {offer.pricePerUnit.toLocaleString('id-ID')}
                           </div>
                         </div>
                       </div>
@@ -1226,7 +1226,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         <div>
                           <span className="text-[10px] text-slate-400 block">Batas Transaksi:</span>
                           <span className="font-bold text-slate-200 font-mono">
-                            Rp {offer.minLimitFiat.toLocaleString('id-ID')} - Rp {offer.maxLimitFiat.toLocaleString('id-ID')}
+                            IDR {offer.minLimitFiat.toLocaleString('id-ID')} - IDR {offer.maxLimitFiat.toLocaleString('id-ID')}
                           </span>
                         </div>
                       </div>
@@ -1336,7 +1336,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       <div>
                         <span className="text-[10px] text-slate-400 block">Jumlah Rupiah</span>
                         <span className="font-mono font-black text-white text-sm">
-                          Rp {ord.fiatAmount.toLocaleString('id-ID')}
+                          IDR {ord.fiatAmount.toLocaleString('id-ID')}
                         </span>
                       </div>
 
@@ -1819,7 +1819,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               <div className="flex items-center justify-between bg-[#151d2a] p-3 rounded-xl border border-[#222e42] text-xs">
                 <span className="text-slate-400">Harga Kesepakatan:</span>
                 <span className="font-mono font-black text-white">
-                  Rp {activeOfferForTrade.pricePerUnit.toLocaleString('id-ID')} / {activeOfferForTrade.cryptoSymbol}
+                  IDR {activeOfferForTrade.pricePerUnit.toLocaleString('id-ID')} / {activeOfferForTrade.cryptoSymbol}
                 </span>
               </div>
 
@@ -1828,17 +1828,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 <div>
                   <label className="text-[11px] font-bold text-slate-300 block mb-1">Jumlah Pembayaran (Rupiah):</label>
                   <div className="relative">
-                    <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">Rp</span>
+                    <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-400">IDR</span>
                     <input
                       type="text"
                       value={tradeFiatInput}
                       onChange={(e) => handleFiatInputChange(e.target.value)}
-                      className="w-full bg-[#151d2a] border border-[#222e42] rounded-xl pl-9 pr-3 py-2.5 text-xs font-black text-white font-mono outline-none focus:border-[#00f0ff]"
+                      className="w-full bg-[#151d2a] border border-[#222e42] rounded-xl pl-11 pr-3 py-2.5 text-xs font-black text-white font-mono outline-none focus:border-[#00f0ff]"
                       placeholder="50000"
                     />
                   </div>
                   <div className="flex items-center justify-between text-[10px] text-slate-400 mt-1">
-                    <span>Limit: Rp {activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')} - Rp {activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}</span>
+                    <span>Limit: IDR {activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')} - IDR {activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}</span>
                     <button
                       type="button"
                       onClick={() => handleFiatInputChange(activeOfferForTrade.maxLimitFiat.toString())}
@@ -1947,7 +1947,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     </span>
                   </div>
                   <div className="text-[10px] text-slate-400">
-                    {selectedOrder.takerType === 'buy' ? 'Membeli' : 'Menjual'} {selectedOrder.cryptoAmount} {selectedOrder.cryptoSymbol} seharga Rp {selectedOrder.fiatAmount.toLocaleString('id-ID')}
+                    {selectedOrder.takerType === 'buy' ? 'Membeli' : 'Menjual'} {selectedOrder.cryptoAmount} {selectedOrder.cryptoSymbol} seharga IDR {selectedOrder.fiatAmount.toLocaleString('id-ID')}
                   </div>
                 </div>
               </div>
@@ -2049,7 +2049,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       <span className="text-slate-400">Total Transfer</span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-black text-emerald-400 text-sm">
-                          Rp {selectedOrder.fiatAmount.toLocaleString('id-ID')}
+                          IDR {selectedOrder.fiatAmount.toLocaleString('id-ID')}
                         </span>
                         <button
                           onClick={() => handleCopy(selectedOrder.fiatAmount.toString(), 'Nominal')}

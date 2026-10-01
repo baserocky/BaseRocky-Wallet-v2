@@ -385,7 +385,7 @@ class P2PService {
           id: `msg-${now}-2`,
           senderAddress: offer.creatorAddress,
           senderName: offer.creatorName,
-          text: `Halo ${takerName}! Silakan transfer sejumlah Rp ${fiatAmount.toLocaleString('id-ID')} ke rekening ${selectedPaymentMethod.name} (${selectedPaymentMethod.accountNumber} a.n. ${selectedPaymentMethod.accountHolder}). Jangan lupa klik 'Saya Sudah Bayar' setelah transfer selesai.`,
+          text: `Halo ${takerName}! Silakan transfer sejumlah IDR ${fiatAmount.toLocaleString('id-ID')} ke rekening ${selectedPaymentMethod.name} (${selectedPaymentMethod.accountNumber} a.n. ${selectedPaymentMethod.accountHolder}). Jangan lupa klik 'Saya Sudah Bayar' setelah transfer selesai.`,
           timestamp: now + 500
         }
       ]

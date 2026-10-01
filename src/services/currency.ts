@@ -8,7 +8,7 @@ export const DEFAULT_EXCHANGE_RATES: Record<Currency, number> = {
 
 export const CURRENCY_SYMBOLS: Record<Currency, string> = {
   USD: '$',
-  IDR: 'Rp',
+  IDR: 'IDR',
   EUR: '€'
 };
 
@@ -46,17 +46,17 @@ export function formatCurrencyValue(
 
   if (currency === 'IDR') {
     if (options?.compact && Math.abs(converted) >= 1_000_000_000) {
-      return `${symbol} ${(converted / 1_000_000_000).toFixed(2)} Milyar`;
+      return `IDR ${(converted / 1_000_000_000).toFixed(2)} Milyar`;
     }
     if (options?.compact && Math.abs(converted) >= 1_000_000) {
-      return `${symbol} ${(converted / 1_000_000).toFixed(2)} Juta`;
+      return `IDR ${(converted / 1_000_000).toFixed(2)} Juta`;
     }
     if (options?.compact && Math.abs(converted) >= 1_000) {
-      return `${symbol} ${(converted / 1_000).toFixed(1)} Rb`;
+      return `IDR ${(converted / 1_000).toFixed(1)} Rb`;
     }
 
     const formatted = Math.round(converted).toLocaleString('id-ID');
-    return `${symbol} ${formatted}${options?.showCode ? ' IDR' : ''}`;
+    return `IDR ${formatted}`;
   }
 
   if (currency === 'EUR') {

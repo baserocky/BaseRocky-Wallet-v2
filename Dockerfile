@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for BaseRocky Web3 Wallet
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -16,7 +16,7 @@ COPY . .
 RUN npm run build
 
 # Production runner image
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 
 WORKDIR /app
 
@@ -29,6 +29,8 @@ RUN npm install --omit=dev
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
+COPY --from=builder /app/server.ts ./server.ts
+COPY --from=builder /app/data ./data
 
 EXPOSE 8080 3000
 

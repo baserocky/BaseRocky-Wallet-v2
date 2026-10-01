@@ -1,7 +1,7 @@
-import { SUPPORTED_NETWORKS, NetworkId } from './networks';
+import { SUPPORTED_NETWORKS } from './networks';
 import { fetchSolanaSignaturesForAddress } from './solana';
 import { deriveSolanaAddress } from './crypto';
-import { TransactionRecord } from '../types';
+import { TransactionRecord, NetworkId } from '../types';
 
 export interface OnChainTxInfo {
   hash: string;

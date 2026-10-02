@@ -1085,22 +1085,14 @@ async function startServer() {
   const distPath = path.join(process.cwd(), 'dist');
   const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
 
-  // Detect production:
-  // 1. Google Cloud Run sets K_SERVICE and K_REVISION
-  // 2. Explicit NODE_ENV === 'production'
-  // 3. npm lifecycle event is 'start' (Cloud Run container entrypoint)
-  // 4. Built dist exists and no dev reverse proxy (NGINX_PORT) is present
-  const isCloudRun = Boolean(process.env.K_SERVICE || process.env.K_REVISION);
-  const isProduction =
-    isCloudRun ||
-    process.env.NODE_ENV === 'production' ||
-    process.env.npm_lifecycle_event === 'start' ||
-    (!process.env.NGINX_PORT && hasDist);
-
-  // In AI Studio dev container, NGINX reverse proxy listens on 8080 and forwards to 3000, so dev server must bind to port 3000.
-  // In deployed Cloud Run production, the container must bind directly to process.env.PORT (e.g. 8080) on 0.0.0.0.
-  const isDevProxy = Boolean(process.env.NGINX_PORT) && !isProduction;
-  const PORT = isDevProxy ? 3000 : (Number(process.env.PORT) || 8080);
+  // Detect production vs AI Studio development container:
+  // In AI Studio dev container, NGINX reverse proxy listens on 8080 and forwards to 3000,
+  // so dev server must bind to port 3000 and mount Vite middlewares.
+  // In Cloud Run (or any deployed production), NGINX_PORT is NOT present, so the container
+  // must run in production mode and bind directly to process.env.PORT (e.g. 8080) on 0.0.0.0.
+  const isDevContainer = Boolean(process.env.NGINX_PORT) && process.env.NODE_ENV !== 'production' && process.env.npm_lifecycle_event !== 'start';
+  const isProduction = !isDevContainer;
+  const PORT = isDevContainer ? 3000 : (Number(process.env.PORT) || 8080);
 
   app.use(express.json());
 

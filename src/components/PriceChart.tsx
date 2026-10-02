@@ -26,6 +26,11 @@ interface PriceChartProps {
   showIndicators?: boolean;
   compact?: boolean;
   onTimeframeChange?: (tf: ChartTimeframe) => void;
+  // DEX On-Chain integration props
+  pairAddress?: string;
+  networkId?: string;
+  contractAddress?: string;
+  dexEmbedUrl?: string;
   // Binary options live visualizer overlay
   binaryStrikePrice?: number | null;
   binaryPredictionSide?: 'call' | 'put' | null;
@@ -43,6 +48,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   showIndicators = true,
   compact = false,
   onTimeframeChange,
+  pairAddress,
+  networkId,
+  dexEmbedUrl,
   binaryStrikePrice = null,
   binaryPredictionSide = null,
   binaryTimeRemaining = 0,
@@ -54,6 +62,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const [chartType, setChartType] = useState<'line' | 'candle'>('candle');
   const [showVolume, setShowVolume] = useState<boolean>(true);
   const [activeIndicator, setActiveIndicator] = useState<'none' | 'MA' | 'EMA' | 'BOLL' | 'RSI'>('MA');
+  const [showDexEmbed, setShowDexEmbed] = useState<boolean>(false);
   
   // Initialize with immediate deterministic candles so chart is NEVER blank on Android APK
   const [candles, setCandles] = useState<ChartCandle[]>(() => 
@@ -65,7 +74,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Load candles when symbol or timeframe changes (INSTANT deterministic fallback, never blank)
+  // Load candles when symbol, timeframe, or pairAddress changes
   useEffect(() => {
     let isMounted = true;
     const safePrice = (currentPrice && currentPrice > 0) ? currentPrice : 1;
@@ -74,7 +83,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     // Set fallback immediately so user sees chart in 0ms
     setCandles(fallback);
     
-    fetchTokenKlineData(symbol, safePrice, change24h, activeTimeframe).then(data => {
+    fetchTokenKlineData(symbol, safePrice, change24h, activeTimeframe, pairAddress, networkId).then(data => {
       if (isMounted && data && data.length > 0) {
         setCandles(data);
         setIsLoading(false);
@@ -88,7 +97,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [symbol, activeTimeframe]);
+  }, [symbol, activeTimeframe, pairAddress, networkId]);
 
   // Smooth live ticking price update on the latest candle (without re-fetching or reloading chart)
   useEffect(() => {
@@ -511,6 +520,24 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0 ml-2">
+            {dexEmbedUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  setShowDexEmbed(!showDexEmbed);
+                }}
+                className={`px-2 py-0.5 rounded text-[9px] font-bold flex items-center gap-1 transition-all ${
+                  showDexEmbed
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'bg-purple-500/20 text-purple-300 border border-purple-500/30 hover:bg-purple-500/30'
+                }`}
+                title="Beralih ke tampilan live chart resmi DexScreener"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
+                <span>{showDexEmbed ? 'Candle Asli' : 'DexScreener Embed'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -535,14 +562,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         </div>
       )}
 
-      {/* Main Interactive Chart Canvas (SVG) */}
-      <div
-        ref={containerRef}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={handlePointerLeave}
-        className="relative w-full cursor-crosshair touch-none"
-        style={{ height: `${height}px` }}
-      >
+      {/* DexScreener Official Live Embed View */}
+      {showDexEmbed && dexEmbedUrl ? (
+        <div
+          className="relative w-full rounded-2xl overflow-hidden border border-neutral-800 bg-[#0c1017] shadow-inner"
+          style={{ height: `${Math.max(height, 320)}px` }}
+        >
+          <iframe
+            src={dexEmbedUrl}
+            title={`DexScreener Official Live Chart ${symbol}`}
+            className="w-full h-full border-0"
+            loading="lazy"
+          />
+        </div>
+      ) : (
+        /* Main Interactive Chart Canvas (SVG) */
+        <div
+          ref={containerRef}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="relative w-full cursor-crosshair touch-none"
+          style={{ height: `${height}px` }}
+        >
         {/* Horizontal Guide Grid Lines */}
         <div className="absolute inset-0 flex flex-col justify-between pointer-events-none opacity-20">
           <div className="border-b border-dashed border-slate-600 w-full" />
@@ -813,6 +854,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           )}
         </svg>
       </div>
+      )}
 
       {/* Indicator Legend Ribbon */}
       <div className="flex items-center gap-3 text-[10px] font-mono text-slate-400 pt-1 flex-wrap">

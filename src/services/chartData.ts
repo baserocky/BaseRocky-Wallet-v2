@@ -337,15 +337,31 @@ export function enrichWithIndicators(candles: ChartCandle[]): ChartCandle[] {
 }
 
 /**
- * Fetch live kline from Binance with strict timeout and seamless deterministic fallback
+ * Fetch live kline from Binance or GeckoTerminal DEX Pool with strict timeout and seamless fallback
  */
 export async function fetchTokenKlineData(
   symbol: string,
   currentPrice: number,
   change24h: number,
-  timeframe: ChartTimeframe
+  timeframe: ChartTimeframe,
+  pairAddress?: string,
+  networkId?: string
 ): Promise<ChartCandle[]> {
   const cleanSym = (symbol || 'BTC').toUpperCase().trim();
+
+  // 1. If explicit DEX pairAddress & networkId are provided, fetch real DEX pool OHLCV directly
+  if (pairAddress && networkId) {
+    try {
+      const { fetchRealGeckoTerminalKline } = await import('./dexTradesService');
+      const dexCandles = await fetchRealGeckoTerminalKline(networkId, pairAddress, timeframe);
+      if (dexCandles && dexCandles.length > 0) {
+        return dexCandles;
+      }
+    } catch {
+      // Continue to Binance or fallback
+    }
+  }
+
   const binanceMap: Record<string, string> = {
     BTC: 'BTCUSDT',
     ETH: 'ETHUSDT',
@@ -371,6 +387,20 @@ export async function fetchTokenKlineData(
 
   const binanceSymbol = binanceMap[cleanSym];
   if (!binanceSymbol) {
+    // Try auto-resolving DEX pair via DexScreener before fallback
+    try {
+      const { findDexPair, fetchRealGeckoTerminalKline } = await import('./dexTradesService');
+      const foundPair = await findDexPair({ symbol: cleanSym, networkId });
+      if (foundPair?.pairAddress && foundPair?.chainId) {
+        const dexCandles = await fetchRealGeckoTerminalKline(foundPair.chainId, foundPair.pairAddress, timeframe);
+        if (dexCandles && dexCandles.length > 0) {
+          return dexCandles;
+        }
+      }
+    } catch {
+      // Continue to fallback
+    }
+
     return generateDeterministicPriceSeries(cleanSym, currentPrice, change24h, timeframe);
   }
 

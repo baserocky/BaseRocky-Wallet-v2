@@ -1482,9 +1482,9 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             onClick={() => {
               NativeBridge.hapticFeedback('success');
               const poolPresets = [
-                { symbol: 'ROCKYCAT', name: 'RockyCat Alpha', net: 'solana', netName: 'Solana (Raydium)', dex: 'Raydium CPMM', liq: 48000, price: 0.000034 },
-                { symbol: 'FOMODOG', name: 'FOMO Doge On-Chain', net: 'base-mainnet', netName: 'Base L2 (Aerodrome)', dex: 'Aerodrome Slipstream', liq: 62000, price: 0.000078 },
-                { symbol: 'PEPERHOOD', name: 'Pepe Robinhood', net: 'arbitrum', netName: 'Arbitrum One', dex: 'Camelot DEX', liq: 38000, price: 0.000012 }
+                { symbol: 'BONK', name: 'Bonk (Solana)', net: 'solana', netName: 'Solana (Raydium)', dex: 'Raydium CPMM', liq: 18500000, price: 0.000024, ca: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
+                { symbol: 'BRETT', name: 'Brett (Base)', net: 'base-mainnet', netName: 'Base L2 (Aerodrome)', dex: 'Aerodrome Slipstream', liq: 14200000, price: 0.089, ca: '0x532f27101965dd16442e59d40670faf5ebb142e4' },
+                { symbol: 'DEGEN', name: 'Degen (Base)', net: 'base-mainnet', netName: 'Base L2 (Uniswap v3)', dex: 'Uniswap v3', liq: 8400000, price: 0.0078, ca: '0x4ed4E862860beD51a9570b96d89aF5E1B0Efefed' }
               ];
               const picked = poolPresets[Math.floor(Math.random() * poolPresets.length)];
               const res = registerNewLiquidityCoin({
@@ -1492,7 +1492,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 name: picked.name,
                 networkId: picked.net,
                 networkName: picked.netName,
-                contractAddress: `0x${Math.random().toString(16).slice(2, 42)}`,
+                contractAddress: picked.ca,
                 initialLiquidityUsd: picked.liq,
                 currentPriceUsd: picked.price,
                 dexPlatform: picked.dex,

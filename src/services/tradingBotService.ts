@@ -1132,21 +1132,21 @@ export async function executeServerSwap(params: {
     console.error('Failed to execute server swap:', err);
   }
 
-  // Fallback jika offline
+  // Fallback jika server offline atau transaksi belum broadcast
   return {
-    success: true,
+    success: false,
     executionMode: execMode,
-    status: execMode === 'ONCHAIN_LIVE' ? 'CONFIRMED_ONCHAIN' : 'SIMULATED',
-    txHash: '0x' + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
+    status: 'COMPOSED_FOR_WALLET',
+    txHash: '',
     networkId: params.networkId,
     routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
-    dexName: params.networkId === 'arbitrum' ? 'Camelot DEX (Robinhood Partner)' : 'DEX Router',
+    dexName: params.networkId === 'arbitrum' ? 'Camelot DEX' : 'DEX Router',
     tokenIn: params.tokenIn,
     tokenOut: params.tokenSymbol || params.tokenOut,
     amountIn: params.amountIn,
     amountOut: '0',
     explorerUrl: '',
-    message: 'Eksekusi swap tercatat di server engine'
+    message: 'Transaksi belum dikonfirmasi ke blockchain. Memerlukan koneksi node RPC aktif.'
   };
 }
 

@@ -26,7 +26,9 @@ import {
   Wallet,
   History,
   Coins,
-  ArrowDownRight
+  ArrowDownRight,
+  Search,
+  Loader2
 } from 'lucide-react';
 import { PriceChart } from './PriceChart';
 import { ChartTimeframe } from '../services/chartData';
@@ -37,6 +39,13 @@ import { NativeBridge } from '../services/nativeBridge';
 import { saveMemecoinBot, executeSubVaultAutonomousTrade, getOrCreateBotSubVaultCredentials } from '../services/tradingBotService';
 import { getExplorerAccountUrl, getExplorerTxUrl } from '../services/onChainHistory';
 import { deriveSolanaAddress } from '../services/crypto';
+import {
+  findDexPair,
+  fetchRealDexTrades,
+  DexPairInfo,
+  RealDexTrade,
+  getVerifiedTxExplorerUrl
+} from '../services/dexTradesService';
 import confetti from 'canvas-confetti';
 
 export interface FomoTokenTarget {
@@ -81,6 +90,7 @@ interface LiveTradeItem {
   txHash?: string;
   isOnChain?: boolean;
   isSimulated?: boolean;
+  explorerUrl?: string;
 }
 
 export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
@@ -113,13 +123,28 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   const [liveChange24h, setLiveChange24h] = useState<number>(token?.change24h || 12.5);
   const [prevTokenSymbol, setPrevTokenSymbol] = useState<string | null>(token?.symbol || null);
 
-  // Dynamic AMM Liquidity, Volume 24h, and Market Cap states (Moves like a live AMM pool)
+  // Dynamic AMM Liquidity, Volume 24h, and Market Cap states (Synchronized with DexScreener pool)
   const [liveLiquidity, setLiveLiquidity] = useState<number>(token?.liquidityUsd || 107480.51);
   const [liveVolume24h, setLiveVolume24h] = useState<number>(token?.volume24hUsd || 314165.65);
   const [liveMarketCap, setLiveMarketCap] = useState<number>(token?.marketCapUsd || 1295333);
   const [liqFlash, setLiqFlash] = useState<'up' | 'down' | null>(null);
   const [volFlash, setVolFlash] = useState<boolean>(false);
   const [mcapFlash, setMcapFlash] = useState<'up' | 'down' | null>(null);
+
+  // Real-time DexScreener & GeckoTerminal Pool State
+  const [dexPairInfo, setDexPairInfo] = useState<DexPairInfo | null>(null);
+  const [isLoadingDexTrades, setIsLoadingDexTrades] = useState<boolean>(false);
+  const [customPairQuery, setCustomPairQuery] = useState<string>('');
+  const [isSearchingCustomPair, setIsSearchingCustomPair] = useState<boolean>(false);
+
+  // Quick trade panel states
+  const [quickAmountUsd, setQuickAmountUsd] = useState<string>('25');
+  const [slippage, setSlippage] = useState<number>(1.0);
+  const [isExecutingTrade, setIsExecutingTrade] = useState<boolean>(false);
+  const [activeTabMode, setActiveTabMode] = useState<'chart' | 'trades' | 'onchain_history'>('chart');
+
+  // Live trades tape (100% Genuine On-Chain Swaps)
+  const [liveTrades, setLiveTrades] = useState<LiveTradeItem[]>([]);
 
   // Synchronously update on render when token prop changes (ensures 0ms instant display)
   if (token && token.symbol !== prevTokenSymbol) {
@@ -132,143 +157,149 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     setLiveMarketCap(token.marketCapUsd && token.marketCapUsd > 0 ? token.marketCapUsd : 1295333);
   }
 
-  // Real-time DexScreener on-chain pair integration (fetches authentic liquidity, volume, FDV)
-  useEffect(() => {
-    if (!token?.contractAddress) return;
-    let isCancelled = false;
-    const fetchDexData = async () => {
-      try {
-        const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${token.contractAddress}`, {
-          signal: AbortSignal.timeout(2800)
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        const pair = data?.pairs?.[0];
-        if (pair && !isCancelled) {
-          if (pair.liquidity?.usd && pair.liquidity.usd > 0) setLiveLiquidity(pair.liquidity.usd);
-          if (pair.volume?.h24 && pair.volume.h24 > 0) setLiveVolume24h(pair.volume.h24);
-          if (pair.fdv && pair.fdv > 0) setLiveMarketCap(pair.fdv);
-          if (pair.priceUsd && parseFloat(pair.priceUsd) > 0) setLivePrice(parseFloat(pair.priceUsd));
-        }
-      } catch (err) {
-        // Fallback already operational
-      }
-    };
-    fetchDexData();
-    return () => { isCancelled = true; };
-  }, [token?.contractAddress]);
-
-  // Quick trade panel states
-  const [quickAmountUsd, setQuickAmountUsd] = useState<string>('25');
-  const [slippage, setSlippage] = useState<number>(1.0);
-  const [isExecutingTrade, setIsExecutingTrade] = useState<boolean>(false);
-  const [activeTabMode, setActiveTabMode] = useState<'chart' | 'trades' | 'onchain_history'>('chart');
-
-  // Live trades tape
-  const [liveTrades, setLiveTrades] = useState<LiveTradeItem[]>([]);
-
-  // Sync state when token prop changes
-  useEffect(() => {
-    if (token) {
-      setLivePrice(token.priceUsd > 0 ? token.priceUsd : 0.000025);
-      setLiveChange24h(token.change24h ?? 15.4);
-
-      // Generate realistic initial trade stream
-      const initialTrades: LiveTradeItem[] = [];
-      const baseP = token.priceUsd > 0 ? token.priceUsd : 0.000025;
-      const isSolana = token.networkId === 'solana';
-      for (let i = 0; i < 8; i++) {
-        const isBuy = Math.random() > 0.35;
-        const amt = Math.floor(Math.random() * 850) + 20;
-        const mockAddr = isSolana
-          ? `${Math.random().toString(36).slice(2, 6)}...${Math.random().toString(36).slice(2, 6)}`
-          : `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`;
-        initialTrades.push({
-          id: `trade_${Date.now()}_${i}`,
-          type: isBuy ? 'BUY' : 'SELL',
-          amountUsd: amt,
-          tokenAmount: Math.floor(amt / baseP),
-          priceUsd: baseP * (1 + (Math.random() - 0.5) * 0.03),
-          wallet: mockAddr,
-          timestamp: Date.now() - i * 4500,
-          isWhale: amt >= 400,
-          isSimulated: true
-        });
-      }
-      setLiveTrades(initialTrades);
-    }
-  }, [token]);
-
-  // Real-time ticking price simulator & live trade stream (FOMO & AMM dynamic pool model)
+  // Real-time DexScreener & GeckoTerminal On-Chain Pool and Swaps Fetcher (100% Authentic)
   useEffect(() => {
     if (!isOpen || !token) return;
+    let isCancelled = false;
 
+    const syncOnChainPoolData = async (isBackgroundPoll = false) => {
+      if (!isBackgroundPoll) setIsLoadingDexTrades(true);
+
+      try {
+        // 1. Locate pair via DexScreener API (by contract or symbol/network)
+        const pair = await findDexPair({
+          contractAddress: token.contractAddress,
+          symbol: token.symbol,
+          networkId: token.networkId
+        });
+
+        if (isCancelled) return;
+
+        if (pair) {
+          setDexPairInfo(pair);
+          if (pair.priceUsd > 0) {
+            setLivePrice(prev => {
+              if (prev !== pair.priceUsd) {
+                setPriceFlash(pair.priceUsd > prev ? 'up' : 'down');
+                setTimeout(() => setPriceFlash(null), 800);
+              }
+              return pair.priceUsd;
+            });
+          }
+          if (pair.change24h !== undefined) setLiveChange24h(pair.change24h);
+          if (pair.liquidityUsd > 0) setLiveLiquidity(pair.liquidityUsd);
+          if (pair.volume24hUsd > 0) setLiveVolume24h(pair.volume24hUsd);
+          if (pair.fdv > 0) setLiveMarketCap(pair.fdv);
+
+          // 2. Fetch authentic on-chain trades from GeckoTerminal pool
+          const realTrades = await fetchRealDexTrades(pair.chainId, pair.pairAddress);
+          if (isCancelled) return;
+
+          if (realTrades && realTrades.length > 0) {
+            const mapped: LiveTradeItem[] = realTrades.map(t => ({
+              id: t.id,
+              type: t.type,
+              amountUsd: t.amountUsd,
+              tokenAmount: t.tokenAmount,
+              priceUsd: t.priceUsd,
+              wallet: t.wallet,
+              timestamp: t.timestamp,
+              isWhale: t.isWhale,
+              txHash: t.txHash,
+              isOnChain: true,
+              isSimulated: false,
+              explorerUrl: t.explorerUrl
+            }));
+            setLiveTrades(mapped);
+          }
+        }
+      } catch (err) {
+        console.warn('Real DEX data sync error:', err);
+      } finally {
+        if (!isCancelled && !isBackgroundPoll) {
+          setIsLoadingDexTrades(false);
+        }
+      }
+    };
+
+    // Initial sync
+    syncOnChainPoolData(false);
+
+    // Periodic real-time poll from DEX blockchain (every 7.5 seconds)
     const interval = setInterval(() => {
-      // 65% chance of buy pressure on fresh memecoins
-      const isUp = Math.random() > 0.38;
-      const deltaPct = (Math.random() * 0.012 + 0.001) * (isUp ? 1 : -1);
+      syncOnChainPoolData(true);
+    }, 7500);
 
-      setLivePrice(prev => {
-        const nextPrice = Math.max(0.00000001, prev * (1 + deltaPct));
-        setPriceFlash(isUp ? 'up' : 'down');
-        setTimeout(() => setPriceFlash(null), 800);
-        return nextPrice;
+    return () => {
+      isCancelled = true;
+      clearInterval(interval);
+    };
+  }, [isOpen, token?.contractAddress, token?.symbol, token?.networkId]);
+
+  // Handler for custom contract address or pair address search
+  const handleSearchCustomPair = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customPairQuery.trim()) return;
+
+    NativeBridge.hapticFeedback('medium');
+    setIsSearchingCustomPair(true);
+
+    try {
+      const q = customPairQuery.trim();
+      const pair = await findDexPair({
+        contractAddress: q.startsWith('0x') || q.length > 30 ? q : undefined,
+        symbol: q,
+        networkId: token?.networkId
       });
 
-      setLiveChange24h(prev => parseFloat((prev + deltaPct * 15).toFixed(2)));
+      if (pair) {
+        setDexPairInfo(pair);
+        if (pair.priceUsd > 0) setLivePrice(pair.priceUsd);
+        if (pair.change24h !== undefined) setLiveChange24h(pair.change24h);
+        if (pair.liquidityUsd > 0) setLiveLiquidity(pair.liquidityUsd);
+        if (pair.volume24hUsd > 0) setLiveVolume24h(pair.volume24hUsd);
+        if (pair.fdv > 0) setLiveMarketCap(pair.fdv);
 
-      // Inject new on-chain trade item into FOMO tape
-      const tradeAmt = Math.floor(Math.random() * 1200) + 15;
-      const isWhale = tradeAmt >= 500;
-      const isSolana = token.networkId === 'solana';
-      const mockAddr = isSolana
-        ? `${Math.random().toString(36).slice(2, 6)}...${Math.random().toString(36).slice(2, 6)}`
-        : `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`;
-      const newTrade: LiveTradeItem = {
-        id: `trade_${Date.now()}_${Math.random()}`,
-        type: isUp ? 'BUY' : 'SELL',
-        amountUsd: tradeAmt,
-        tokenAmount: Math.floor(tradeAmt / (token.priceUsd || 0.000025)),
-        priceUsd: token.priceUsd * (1 + deltaPct),
-        wallet: mockAddr,
-        timestamp: Date.now(),
-        isWhale,
-        isSimulated: true
-      };
+        const realTrades = await fetchRealDexTrades(pair.chainId, pair.pairAddress);
+        if (realTrades && realTrades.length > 0) {
+          setLiveTrades(realTrades.map(t => ({
+            id: t.id,
+            type: t.type,
+            amountUsd: t.amountUsd,
+            tokenAmount: t.tokenAmount,
+            priceUsd: t.priceUsd,
+            wallet: t.wallet,
+            timestamp: t.timestamp,
+            isWhale: t.isWhale,
+            txHash: t.txHash,
+            isOnChain: true,
+            isSimulated: false,
+            explorerUrl: t.explorerUrl
+          })));
+        }
 
-      setLiveTrades(prev => [newTrade, ...prev.slice(0, 24)]);
-
-      // =========================================================================
-      // DYNAMIC AMM POOL & VOLUME PROPAGATION:
-      // =========================================================================
-      // 1. LIQUIDITY POOL: Quote asset increases on BUY, decreases on SELL
-      setLiveLiquidity(prevLiq => {
-        const deltaLiq = tradeAmt * (isUp ? 0.78 : -0.74);
-        const nextLiq = Math.max(1500, parseFloat((prevLiq + deltaLiq).toFixed(2)));
-        setLiqFlash(isUp ? 'up' : 'down');
-        setTimeout(() => setLiqFlash(null), 900);
-        return nextLiq;
+        showToast({
+          type: 'success',
+          title: 'Pair On-Chain Ditemukan!',
+          message: `Pool DEX ${pair.dexId.toUpperCase()} (${pair.baseToken.symbol}/${pair.quoteToken.symbol}) berhasil dimuat.`
+        });
+      } else {
+        showToast({
+          type: 'error',
+          title: 'Pair Tidak Ditemukan',
+          message: 'Pastikan Contract Address / Simbol valid dan terdaftar di DexScreener.'
+        });
+      }
+    } catch {
+      showToast({
+        type: 'error',
+        title: 'Gagal Memuat Pair',
+        message: 'Koneksi ke DexScreener terganggu. Silakan coba kembali.'
       });
-
-      // 2. VOLUME 24H: Every trade (BUY and SELL) ADDS to volume
-      setLiveVolume24h(prevVol => {
-        const nextVol = parseFloat((prevVol + tradeAmt).toFixed(2));
-        setVolFlash(true);
-        setTimeout(() => setVolFlash(false), 700);
-        return nextVol;
-      });
-
-      // 3. MARKET CAP: Moves proportionally with price delta
-      setLiveMarketCap(prevMcap => {
-        const nextMcap = Math.max(5000, Math.round(prevMcap * (1 + deltaPct)));
-        setMcapFlash(isUp ? 'up' : 'down');
-        setTimeout(() => setMcapFlash(null), 900);
-        return nextMcap;
-      });
-    }, 2200);
-
-    return () => clearInterval(interval);
-  }, [isOpen, token]);
+    } finally {
+      setIsSearchingCustomPair(false);
+    }
+  };
 
   // Buy pressure calculation from live trades (Called unconditionally before any early returns)
   const buyRatio = useMemo(() => {
@@ -729,6 +760,10 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                   showControls={false}
                   showIndicators={true}
                   onTimeframeChange={setTimeframe}
+                  contractAddress={token.contractAddress}
+                  networkId={dexPairInfo?.chainId || token.networkId}
+                  pairAddress={dexPairInfo?.pairAddress}
+                  dexEmbedUrl={dexPairInfo?.embedUrl}
                 />
               </div>
 
@@ -759,87 +794,157 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           )}
 
           {activeTabMode === 'trades' && (
-            /* Live Trades Stream Tape (DEX AMM Swaps) */
+            /* Live Trades Stream Tape (100% Genuine On-Chain DEX Swaps) */
             <div className="space-y-2">
               {/* DEX Live Stream Notice & DexScreener Real On-Chain Link */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#0e131d] border border-neutral-800 text-[11px]">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse shrink-0" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                   <span className="text-neutral-300">
-                    Aliran volume swap AMM real-time. Untuk transaksi on-chain milik dompet Anda, buka tab <strong className="text-emerald-400">On-Chain</strong>.
+                    Aliran swap <strong>100% On-Chain Real-Time</strong> (DexScreener & GeckoTerminal). Transaksi dompet Anda tercatat di tab <strong className="text-cyan-400">On-Chain</strong>.
                   </span>
                 </div>
-                <a
-                  href={`https://dexscreener.com/search?q=${token.contractAddress || token.symbol}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 hover:text-white font-bold text-[10px] sm:text-xs flex items-center gap-1.5 shrink-0 transition-colors"
-                  title="Lihat seluruh riwayat swap 100% on-chain di DexScreener"
-                >
-                  <Droplet className="w-3 h-3 text-purple-400" />
-                  <span>Real DEX Swaps di DexScreener</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {dexPairInfo?.url ? (
+                    <a
+                      href={dexPairInfo.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 hover:text-white font-bold text-[10px] sm:text-xs flex items-center gap-1.5 transition-colors"
+                      title="Lihat seluruh swap & pool resmi di DexScreener"
+                    >
+                      <Droplet className="w-3 h-3 text-purple-400" />
+                      <span>{dexPairInfo.dexId.toUpperCase()} di DexScreener</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <a
+                      href={`https://dexscreener.com/search?q=${token.contractAddress || token.symbol}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-300 hover:text-white font-bold text-[10px] sm:text-xs flex items-center gap-1.5 transition-colors"
+                      title="Cari pair di DexScreener"
+                    >
+                      <Droplet className="w-3 h-3 text-purple-400" />
+                      <span>Cari di DexScreener</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
+
+              {/* Pair Inspection & Search Box */}
+              <form onSubmit={handleSearchCustomPair} className="flex items-center gap-2 p-1.5 rounded-xl bg-[#0e131d] border border-neutral-800">
+                <Search className="w-3.5 h-3.5 text-neutral-400 ml-1.5 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="Cek Contract Address atau Simbol lain (cth: SOL, PEPE, WIF, BRETT)..."
+                  value={customPairQuery}
+                  onChange={e => setCustomPairQuery(e.target.value)}
+                  className="flex-1 bg-transparent text-xs text-white placeholder-neutral-500 focus:outline-none font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={isSearchingCustomPair || !customPairQuery.trim()}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-xs disabled:opacity-50 flex items-center gap-1 transition-colors"
+                >
+                  {isSearchingCustomPair ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Muat Pair'}
+                </button>
+              </form>
+
+              {/* Pool Status Strip */}
+              {dexPairInfo && (
+                <div className="flex items-center justify-between text-[10px] font-mono px-2 py-1 rounded-lg bg-[#141924] border border-neutral-800 text-neutral-400">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-cyan-400 font-bold">{dexPairInfo.dexId.toUpperCase()}</span>
+                    <span>•</span>
+                    <span className="text-white font-bold">{dexPairInfo.baseToken.symbol}/{dexPairInfo.quoteToken.symbol}</span>
+                    <span className="text-neutral-500">({dexPairInfo.chainId})</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span>Liq: <strong className="text-emerald-400">${Math.round(dexPairInfo.liquidityUsd).toLocaleString()}</strong></span>
+                    <span>Vol 24h: <strong className="text-purple-300">${Math.round(dexPairInfo.volume24hUsd).toLocaleString()}</strong></span>
+                  </div>
+                </div>
+              )}
 
               <div className="rounded-2xl bg-[#0e131d] border border-neutral-800 p-2 sm:p-3 space-y-2">
                 <div className="flex items-center justify-between text-[11px] font-bold text-neutral-400 border-b border-neutral-800 pb-1.5">
                   <span>Waktu / Tipe</span>
                   <span>Jumlah (USD)</span>
-                  <span>Harga</span>
-                  <span>Dompet / Status</span>
+                  <span>Harga Token</span>
+                  <span>Dompet Trader / On-Chain TX</span>
                 </div>
 
-                <div className="space-y-1 max-h-80 overflow-y-auto custom-scrollbar font-mono text-xs">
-                  {liveTrades.map(trade => (
-                    <div
-                      key={trade.id}
-                      className="p-1.5 rounded-lg bg-[#141924] flex items-center justify-between hover:bg-[#18202d] transition-colors"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span className={`px-1.5 py-0.2 rounded text-[9px] font-black ${
-                          trade.type === 'BUY'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-rose-500/20 text-rose-400'
-                        }`}>
-                          {trade.type}
-                        </span>
-                        {trade.isWhale && (
-                          <span className="text-[10px]" title="Whale Order 🐋">🐋</span>
-                        )}
-                        <span className="text-[9px] text-neutral-400">
-                          {Math.max(1, Math.round((Date.now() - trade.timestamp) / 1000))}s lalu
-                        </span>
-                      </div>
+                {isLoadingDexTrades && liveTrades.length === 0 ? (
+                  <div className="p-8 text-center space-y-2">
+                    <Loader2 className="w-6 h-6 text-cyan-400 animate-spin mx-auto" />
+                    <p className="text-xs text-neutral-400">Menghubungkan ke Pool DEX On-Chain...</p>
+                  </div>
+                ) : liveTrades.length === 0 ? (
+                  <div className="p-6 text-center space-y-2">
+                    <CheckCircle2 className="w-7 h-7 text-neutral-500 mx-auto" />
+                    <p className="text-xs text-neutral-300 font-bold">
+                      Belum Ada Transaksi Swap Terdeteksi di Pool Ini
+                    </p>
+                    <p className="text-[11px] text-neutral-500 max-w-md mx-auto">
+                      Semua transaksi di tab Tape DEX murni 100% dari blockchain publik (DexScreener/GeckoTerminal). Jika token ini baru dibuat atau belum di-add pool liquidity publik, swap akan muncul otomatis begitu ada transaksi pertama.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1 max-h-80 overflow-y-auto custom-scrollbar font-mono text-xs">
+                    {liveTrades.map(trade => (
+                      <div
+                        key={trade.id}
+                        className="p-1.5 rounded-lg bg-[#141924] flex items-center justify-between hover:bg-[#18202d] transition-colors"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className={`px-1.5 py-0.2 rounded text-[9px] font-black ${
+                            trade.type === 'BUY'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'bg-rose-500/20 text-rose-400'
+                          }`}>
+                            {trade.type}
+                          </span>
+                          {trade.isWhale && (
+                            <span className="text-[10px]" title="Whale Order 🐋">🐋</span>
+                          )}
+                          <span className="text-[9px] text-neutral-400">
+                            {Math.max(1, Math.round((Date.now() - trade.timestamp) / 1000))}s lalu
+                          </span>
+                        </div>
 
-                      <div className={`font-black text-xs ${trade.type === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        ${trade.amountUsd.toLocaleString()}
-                      </div>
+                        <div className={`font-black text-xs ${trade.type === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          ${trade.amountUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
 
-                      <div className="text-neutral-300 text-[11px]">
-                        {formatPrice(trade.priceUsd)}
-                      </div>
+                        <div className="text-neutral-300 text-[11px]">
+                          {formatPrice(trade.priceUsd)}
+                        </div>
 
-                      <div className="flex items-center gap-1 text-[10px]">
-                        <span className="text-cyan-400 truncate max-w-[90px]">{trade.wallet}</span>
-                        {trade.isOnChain && trade.txHash ? (
-                          <a
-                            href={getExplorerTxUrl(trade.txHash, token.networkId as any)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5 text-[9px] font-bold transition-colors"
-                            title="Buka TxHash Terverifikasi di Explorer"
-                          >
-                            <span>On-Chain</span>
-                            <ExternalLink className="w-2.5 h-2.5" />
-                          </a>
-                        ) : (
-                          <span className="text-[9px] text-neutral-500 font-mono">(Tape DEX)</span>
-                        )}
+                        <div className="flex items-center gap-1 text-[10px]">
+                          <span className="text-cyan-400 truncate max-w-[85px]" title={trade.wallet}>
+                            {trade.wallet}
+                          </span>
+                          {trade.txHash ? (
+                            <a
+                              href={trade.explorerUrl || getVerifiedTxExplorerUrl(trade.txHash, dexPairInfo?.chainId || token.networkId)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5 text-[9px] font-bold transition-colors border border-emerald-500/30"
+                              title={`Buka TxHash Terverifikasi di Explorer: ${trade.txHash}`}
+                            >
+                              <span>On-Chain</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          ) : (
+                            <span className="text-[9px] text-neutral-500 font-mono">(Pending)</span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

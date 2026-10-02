@@ -13,7 +13,9 @@ import {
   FuturesMarketPair,
   BuyOrderRecord,
   WithdrawalOrderRecord,
-  SlotEngineConfig
+  SlotEngineConfig,
+  CustomerSupportConfig,
+  SupportTicket
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 
@@ -44,6 +46,8 @@ export interface GlobalDeveloperControlPayload {
   accountBalances?: Record<string, any>;
   tokenCreationFees?: Record<string, any>;
   slotEngineConfig?: SlotEngineConfig;
+  supportConfig?: CustomerSupportConfig;
+  supportTickets?: SupportTicket[];
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -65,6 +69,8 @@ const STORAGE_WITHDRAW_ORDERS_KEY = 'baserocky_withdraw_orders';
 const STORAGE_BALANCES_KEY = 'baserocky_account_balances_v2';
 export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
 export const TOKEN_CREATION_FEES_UPDATED_EVENT = 'token_creation_fees_updated';
+const STORAGE_SUPPORT_CONFIG_KEY = 'tapdex_customer_support_config_v1';
+const STORAGE_SUPPORT_TICKETS_KEY = 'tapdex_customer_support_tickets_v1';
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -865,6 +871,14 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.tokenCreationFees && typeof payload.tokenCreationFees === 'object') {
       localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(payload.tokenCreationFees));
       window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: payload.tokenCreationFees }));
+    }
+    if (payload.supportConfig) {
+      localStorage.setItem(STORAGE_SUPPORT_CONFIG_KEY, JSON.stringify(payload.supportConfig));
+      window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: payload.supportConfig } }));
+    }
+    if (payload.supportTickets && Array.isArray(payload.supportTickets)) {
+      localStorage.setItem(STORAGE_SUPPORT_TICKETS_KEY, JSON.stringify(payload.supportTickets));
+      window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: payload.supportTickets } }));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}

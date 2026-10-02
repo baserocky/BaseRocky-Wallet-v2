@@ -29,7 +29,9 @@ import {
   Radio,
   Gift,
   Users,
-  Star
+  Star,
+  Headphones,
+  PhoneCall
 } from 'lucide-react';
 
 export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
@@ -184,10 +186,17 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     seconds: 15
   });
 
-  // Countdown timer calculation based on campaign.endTime
+  // Countdown timer calculation based on campaign.startTime, campaign.endTime & status
   useEffect(() => {
     const updateCountdown = () => {
-      const remainingMs = Math.max(0, (campaign.endTime || Date.now() + 4 * 86400000) - Date.now());
+      const now = Date.now();
+      const start = campaign.startTime || now;
+      const end = campaign.endTime || (now + 7 * 86400000);
+
+      const isUpcoming = now < start;
+      const targetTime = isUpcoming ? start : end;
+      const remainingMs = Math.max(0, targetTime - now);
+
       const days = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
       const hours = Math.floor((remainingMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
       const minutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
@@ -198,7 +207,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     updateCountdown();
     const timer = setInterval(updateCountdown, 1000);
     return () => clearInterval(timer);
-  }, [campaign.endTime]);
+  }, [campaign.startTime, campaign.endTime, campaign.status]);
 
   if (!isOpen) return null;
 
@@ -652,19 +661,59 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   <img src={runningDogsImg} alt="Rocky" className="w-full h-full object-cover" />
                 </div>
 
-                {/* Countdown Bar */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#00f0ff]">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>{isId ? 'Berakhir Dalam:' : 'Ends In:'}</span>
-                  </div>
-                  <div className="flex items-center gap-1 font-mono text-xs font-bold">
-                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.days}{isId ? 'h' : 'd'}</span>:
-                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.hours}{isId ? 'j' : 'h'}</span>:
-                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.minutes}m</span>:
-                    <span className="px-1.5 py-0.5 rounded bg-[#162232] text-[#00f0ff]">{timeLeft.seconds}s</span>
-                  </div>
-                </div>
+                {/* Countdown Bar with Schedule Status */}
+                {(() => {
+                  const now = Date.now();
+                  const isUpcoming = campaign.startTime ? now < campaign.startTime : false;
+                  const isEnded = campaign.endTime ? (now >= campaign.endTime || campaign.status === 'ended') : false;
+                  const isLive = !isUpcoming && !isEnded;
+
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#00f0ff]">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>
+                            {isUpcoming
+                              ? (isId ? 'Dimulai Dalam:' : 'Starts In:')
+                              : isEnded
+                              ? (isId ? 'Presale Berakhir' : 'Presale Ended')
+                              : (isId ? 'Berakhir Dalam:' : 'Ends In:')}
+                          </span>
+                          {isUpcoming ? (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40">
+                              UPCOMING
+                            </span>
+                          ) : isLive ? (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/40 animate-pulse">
+                              LIVE
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] bg-slate-700 text-slate-300 font-bold">
+                              SELESAI
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 font-mono text-xs font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.days}{isId ? 'h' : 'd'}</span>:
+                          <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.hours}{isId ? 'j' : 'h'}</span>:
+                          <span className="px-1.5 py-0.5 rounded bg-[#162232] text-white">{timeLeft.minutes}m</span>:
+                          <span className="px-1.5 py-0.5 rounded bg-[#162232] text-[#00f0ff]">{timeLeft.seconds}s</span>
+                        </div>
+                      </div>
+
+                      {/* Configured Presale Time Schedule */}
+                      {(campaign.startTime || campaign.endTime) && (
+                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 bg-[#0c141e]/80 px-2.5 py-1 rounded-lg border border-[#1b2533]">
+                          <span>{isId ? 'Jadwal Presale:' : 'Schedule:'}</span>
+                          <span className="text-cyan-300 font-semibold">
+                            {new Date(campaign.startTime || Date.now()).toLocaleDateString([], { day: 'numeric', month: 'short' })} - {new Date(campaign.endTime || (Date.now() + 7 * 86400000)).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Hardcap Progress Bar */}
                 <div className="space-y-1.5">
@@ -967,6 +1016,38 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                     <span>{copiedPresaleRef ? (isId ? 'Tersalin' : 'Copied') : (isId ? 'Salin Link' : 'Copy Link')}</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Customer Support & WhatsApp Official Help */}
+              <div className="bg-[#0f1722] border border-[#1e2a3a] rounded-2xl p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                    <Headphones className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span>{isId ? 'Butuh Bantuan Presale atau Konsultasi Token?' : 'Need Help with Presale?'}</span>
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {isId ? 'Hubungi Developer & Customer Support Resmi via WA 24/7' : 'Contact Official Support & Dev via WhatsApp 24/7'}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('medium');
+                    window.dispatchEvent(new CustomEvent('open_customer_support', {
+                      detail: { category: 'presale', subject: `Pertanyaan Presale $${campaign.tokenSymbol}` }
+                    }));
+                  }}
+                  className="px-3 py-1.5 bg-[#25D366]/20 hover:bg-[#25D366]/30 text-[#25D366] border border-[#25D366]/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1 shrink-0"
+                >
+                  <PhoneCall className="w-3.5 h-3.5" />
+                  <span>{isId ? 'Bantuan WA' : 'Support'}</span>
+                </button>
               </div>
 
               {/* Verified Token Metrics Card */}

@@ -27,6 +27,7 @@ import { QRScanModal } from './components/QRScanModal';
 import { ReferralCenterModal } from './components/ReferralCenterModal';
 import { GoogleDriveBackupModal } from './components/GoogleDriveBackupModal';
 import { PresaleModal } from './components/PresaleModal';
+import { CustomerSupportModal } from './components/CustomerSupportModal';
 import { FuturesTradingModal } from './components/FuturesTradingModal';
 import { P2PTradingModal } from './components/P2PTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
@@ -84,6 +85,8 @@ const WalletAppContent: React.FC = () => {
   const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
+  const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
+  const [supportInitialData, setSupportInitialData] = useState<{ category?: any; subject?: string }>({});
 
   // FOMO Real-time Chart state
   const [fomoChartTarget, setFomoChartTarget] = useState<FomoTokenTarget | null>(null);
@@ -100,7 +103,20 @@ const WalletAppContent: React.FC = () => {
     initTradingBotEngines();
     const handleOpenSlotEvent = () => setShowSlotModal(true);
     window.addEventListener('open-slot-machine', handleOpenSlotEvent);
-    return () => window.removeEventListener('open-slot-machine', handleOpenSlotEvent);
+
+    const handleOpenSupport = (e: any) => {
+      setSupportInitialData({
+        category: e?.detail?.category,
+        subject: e?.detail?.subject
+      });
+      setShowCustomerSupportModal(true);
+    };
+    window.addEventListener('open_customer_support', handleOpenSupport);
+
+    return () => {
+      window.removeEventListener('open-slot-machine', handleOpenSlotEvent);
+      window.removeEventListener('open_customer_support', handleOpenSupport);
+    };
   }, []);
 
   const handleOpenSlot = () => {
@@ -497,6 +513,14 @@ const WalletAppContent: React.FC = () => {
       <PresaleModal
         isOpen={showPresaleModal}
         onClose={() => setShowPresaleModal(false)}
+      />
+
+      {/* Official Customer Support & WhatsApp Modal */}
+      <CustomerSupportModal
+        isOpen={showCustomerSupportModal}
+        onClose={() => setShowCustomerSupportModal(false)}
+        initialCategory={supportInitialData.category}
+        initialSubject={supportInitialData.subject}
       />
 
       {/* Real-time Futures Trading Modal (100x Leverage, Auto-Fee Deduction & Kas Dev) */}

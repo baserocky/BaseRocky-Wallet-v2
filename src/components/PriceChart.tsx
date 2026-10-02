@@ -13,7 +13,13 @@ import {
   Sparkles,
   Target
 } from 'lucide-react';
-import { ChartCandle, ChartTimeframe, fetchTokenKlineData, generateDeterministicPriceSeries } from '../services/chartData';
+import {
+  ChartCandle,
+  ChartTimeframe,
+  fetchTokenKlineData,
+  generateDeterministicPriceSeries,
+  enrichWithIndicators
+} from '../services/chartData';
 import { NativeBridge } from '../services/nativeBridge';
 
 interface PriceChartProps {
@@ -110,9 +116,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ...last,
         close: currentPrice,
         high: Math.max(last.high, currentPrice),
-        low: Math.min(last.low, currentPrice)
+        low: Math.min(last.low, currentPrice),
+        volume: last.volume + Math.round(Math.abs(currentPrice - last.close) * (last.volume > 0 ? 50 : 10))
       };
-      return [...prev.slice(0, -1), updatedLast];
+      return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
   }, [currentPrice]);
 

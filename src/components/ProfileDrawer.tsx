@@ -95,12 +95,13 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             <button
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
-                setShowHelpModal(true);
+                onClose();
+                window.dispatchEvent(new CustomEvent('open_customer_support'));
               }}
-              title="Customer Support"
-              className="p-2 rounded-full hover:bg-[#161c24] hover:text-white transition-colors"
+              title="Customer Support & Bantuan WA"
+              className="p-2 rounded-full hover:bg-[#161c24] hover:text-emerald-400 transition-colors"
             >
-              <Headphones className="w-5 h-5" />
+              <Headphones className="w-5 h-5 text-emerald-400" />
             </button>
 
             <button

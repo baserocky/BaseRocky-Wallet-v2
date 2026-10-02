@@ -1075,5 +1075,46 @@ export interface SlotSpinResult {
   txHash?: string;
 }
 
+// ==========================================
+// CUSTOMER SUPPORT & WHATSAPP INTEGRATION
+// ==========================================
+
+export interface CustomerSupportConfig {
+  whatsappNumber: string; // e.g. "6281234567890" or "+62 812-3456-7890"
+  whatsappAgentName: string; // e.g. "Official TapDEX Support Team"
+  whatsappDefaultMessage: string; // pre-filled message template
+  isOnline: boolean;
+  workingHoursText: string; // e.g. "24 Jam / 7 Hari (Nonstop)" or "08:00 - 23:00 WIB"
+  telegramSupportUrl?: string; // e.g. "https://t.me/tapdex_official_support"
+  autoReplyGreeting?: string;
+  announcement?: string;
+  updatedAt?: number;
+}
+
+export interface SupportChatMessage {
+  id: string;
+  sender: 'user' | 'developer' | 'system';
+  senderName?: string;
+  message: string;
+  timestamp: number;
+}
+
+export interface SupportTicket {
+  id: string;
+  userAddress: string;
+  userName?: string;
+  userContact?: string; // Optional WhatsApp phone or email for direct follow up
+  category: 'swap' | 'presale' | 'deposit_withdraw' | 'trading_bot' | 'wallet_security' | 'general';
+  subject: string;
+  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  createdAt: number;
+  updatedAt: number;
+  messages: SupportChatMessage[];
+  unreadByAdmin?: boolean;
+  unreadByUser?: boolean;
+}
+
+
 
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress } from '../services/crypto';
@@ -22,12 +22,17 @@ import {
   DEFAULT_TOKEN_CREATION_FEES
 } from '../services/tokenDeployer';
 import { slotEngineService } from '../services/slotEngineService';
+import { customerSupportService, CS_UPDATED_EVENT } from '../services/customerSupportService';
 import confetti from 'canvas-confetti';
 import {
   X,
   ShieldCheck,
   Zap,
   Server,
+  Headphones,
+  MessageSquare,
+  PhoneCall,
+  Calendar,
   Layers,
   Coins,
   DollarSign,
@@ -151,10 +156,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
+
+  // --- Customer Support & WhatsApp State ---
+  const [csConfig, setCsConfig] = useState<CustomerSupportConfig>(() => customerSupportService.getConfig());
+  const [csTickets, setCsTickets] = useState<SupportTicket[]>(() => customerSupportService.getAllTickets());
+  const [isSavingCSConfig, setIsSavingCSConfig] = useState<boolean>(false);
+  const [csConfigSavedSuccess, setCsConfigSavedSuccess] = useState<boolean>(false);
+  const [activeCSTicketId, setActiveCSTicketId] = useState<string | null>(null);
+  const [adminReplyInput, setAdminReplyInput] = useState<string>('');
+  const [isSendingAdminReply, setIsSendingAdminReply] = useState<boolean>(false);
+  const [ticketFilterStatus, setTicketFilterStatus] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
+
+  useEffect(() => {
+    const handleCSUpdate = () => {
+      setCsConfig(customerSupportService.getConfig());
+      setCsTickets(customerSupportService.getAllTickets());
+    };
+    window.addEventListener(CS_UPDATED_EVENT, handleCSUpdate);
+    window.addEventListener('storage', handleCSUpdate);
+    return () => {
+      window.removeEventListener(CS_UPDATED_EVENT, handleCSUpdate);
+      window.removeEventListener('storage', handleCSUpdate);
+    };
+  }, []);
+
+  // Helper functions for Presale Timing (Start & End Time)
+  const formatTimestampForDateTimeInput = (ts: number | undefined): string => {
+    if (!ts || isNaN(ts)) return '';
+    const date = new Date(ts);
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const year = date.getFullYear();
+    const month = pad(date.getMonth() + 1);
+    const day = pad(date.getDate());
+    const hours = pad(date.getHours());
+    const minutes = pad(date.getMinutes());
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  };
+
+  const parseDateTimeInputToTimestamp = (val: string): number => {
+    if (!val) return Date.now();
+    const parsed = new Date(val).getTime();
+    return isNaN(parsed) ? Date.now() : parsed;
+  };
 
   // --- Slot Engine & Arcade State ---
   const [slotConfig, setSlotConfig] = useState<SlotEngineConfig>(() => slotEngineService.getConfig());
@@ -2293,6 +2340,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           </button>
 
           <button
+            onClick={() => setActiveTab('customer_support')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'customer_support'
+                ? 'bg-gradient-to-r from-emerald-400 to-[#25D366] text-black font-extrabold shadow-md shadow-emerald-500/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Headphones className="w-3.5 h-3.5" />
+            <span>Support & CS WA ({csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length})</span>
+            {csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length > 0 && (
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+            )}
+          </button>
+
+          <button
             onClick={() => setActiveTab('futures')}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
               activeTab === 'futures'
@@ -3621,6 +3683,44 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                   </div>
                                 </div>
 
+                                {/* Presale Timing & Schedule Badges */}
+                                <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
+                                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d131c] border border-cyan-500/30 text-cyan-300">
+                                    <Clock className="w-3 h-3 text-[#00f0ff]" />
+                                    <span>Mulai: {camp.startTime ? new Date(camp.startTime).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Langsung'}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d131c] border border-cyan-500/30 text-cyan-300">
+                                    <Clock className="w-3 h-3 text-[#ff007a]" />
+                                    <span>Selesai: {camp.endTime ? new Date(camp.endTime).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '30 Hari'}</span>
+                                  </div>
+                                  {(() => {
+                                    const now = Date.now();
+                                    const isUpcoming = camp.startTime && now < camp.startTime;
+                                    const isEnded = camp.endTime && now >= camp.endTime;
+                                    if (isUpcoming) {
+                                      const diffDays = Math.ceil((camp.startTime - now) / 86400000);
+                                      return (
+                                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">
+                                          ⏳ Mulai dlm {diffDays} hari
+                                        </span>
+                                      );
+                                    }
+                                    if (isEnded) {
+                                      return (
+                                        <span className="px-2 py-0.5 rounded-full bg-slate-700/50 text-slate-400 border border-slate-600 text-[10px] font-bold">
+                                          🏁 Presale Selesai
+                                        </span>
+                                      );
+                                    }
+                                    const remDays = Math.ceil(((camp.endTime || now) - now) / 86400000);
+                                    return (
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[10px] font-bold animate-pulse">
+                                        🚀 Live ({remDays} hari lagi)
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
+
                                 {/* Smart Contract Info */}
                                 {camp.tokenContractAddress && (
                                   <div className="flex items-center gap-2 pt-1 text-xs font-mono text-slate-400">
@@ -3759,6 +3859,193 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         <option value="ended">Ended (Telah Berakhir)</option>
                       </select>
                     </div>
+                  </div>
+
+                  {/* PENGATURAN WAKTU & JADWAL PRESALE (START & END TIME) */}
+                  <div className="p-4 bg-gradient-to-r from-cyan-950/40 via-[#101924] to-[#121c2b] border border-cyan-500/40 rounded-2xl space-y-3.5 shadow-lg">
+                    <div className="flex items-center justify-between border-b border-cyan-500/20 pb-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-[#00f0ff]" />
+                        <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">
+                          Pengaturan Jadwal & Waktu Presale (On-Chain Countdown)
+                        </h4>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#00f0ff]/10 text-[#00f0ff] border border-[#00f0ff]/30">
+                        Sinkron ke Dashboard & Modal
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {/* Waktu Mulai (Start Time) */}
+                      <div className="space-y-2 bg-[#0c121a] p-3 rounded-xl border border-[#1e2a3a]">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-[#00f0ff]" />
+                            <span>Waktu Mulai Presale</span>
+                          </label>
+                          <span className="text-[10px] text-slate-400 font-mono">WIB / Waktu Lokal</span>
+                        </div>
+
+                        <input
+                          type="datetime-local"
+                          value={formatTimestampForDateTimeInput(campaignForm.startTime)}
+                          onChange={e => {
+                            const newStart = parseDateTimeInputToTimestamp(e.target.value);
+                            setCampaignForm(prev => ({
+                              ...prev,
+                              startTime: newStart,
+                              // If end time is earlier than start time, automatically push end time forward
+                              endTime: (prev.endTime && prev.endTime > newStart) ? prev.endTime : (newStart + 7 * 86400000)
+                            }));
+                          }}
+                          className="w-full bg-[#141b26] border border-[#232f42] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
+                        />
+
+                        {/* Quick Presets for Start Time */}
+                        <div className="space-y-1">
+                          <span className="text-[10px] text-slate-400 font-semibold block">Pilih Cepat Mulai:</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const now = Date.now();
+                                setCampaignForm(prev => ({ ...prev, startTime: now, status: 'active' }));
+                              }}
+                              className="px-2 py-1 bg-[#1a2332] hover:bg-cyan-900/40 text-[10px] text-cyan-300 font-bold rounded-lg border border-cyan-500/30 transition-all"
+                            >
+                              🟢 Mulai Sekarang
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const tomorrow = new Date();
+                                tomorrow.setDate(tomorrow.getDate() + 1);
+                                tomorrow.setHours(0, 0, 0, 0);
+                                setCampaignForm(prev => ({ ...prev, startTime: tomorrow.getTime(), status: 'upcoming' }));
+                              }}
+                              className="px-2 py-1 bg-[#1a2332] hover:bg-[#253246] text-[10px] text-slate-300 rounded-lg border border-[#283548] transition-all"
+                            >
+                              📅 Besok (00:00)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const in3 = new Date();
+                                in3.setDate(in3.getDate() + 3);
+                                in3.setHours(0, 0, 0, 0);
+                                setCampaignForm(prev => ({ ...prev, startTime: in3.getTime(), status: 'upcoming' }));
+                              }}
+                              className="px-2 py-1 bg-[#1a2332] hover:bg-[#253246] text-[10px] text-slate-300 rounded-lg border border-[#283548] transition-all"
+                            >
+                              ⏳ 3 Hari Lagi
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Waktu Berakhir (End Time) */}
+                      <div className="space-y-2 bg-[#0c121a] p-3 rounded-xl border border-[#1e2a3a]">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-[#ff007a]" />
+                            <span>Waktu Berakhir Presale (Deadline)</span>
+                          </label>
+                          <span className="text-[10px] text-slate-400 font-mono">Batas Akhir Beli</span>
+                        </div>
+
+                        <input
+                          type="datetime-local"
+                          value={formatTimestampForDateTimeInput(campaignForm.endTime)}
+                          onChange={e => {
+                            const newEnd = parseDateTimeInputToTimestamp(e.target.value);
+                            setCampaignForm(prev => ({
+                              ...prev,
+                              endTime: newEnd
+                            }));
+                          }}
+                          className="w-full bg-[#141b26] border border-[#232f42] focus:border-[#ff007a] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
+                        />
+
+                        {/* Quick Extensions for End Time */}
+                        <div className="space-y-1">
+                          <span className="text-[10px] text-slate-400 font-semibold block">Durasi / Perpanjang Waktu:</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              { label: '+1 Hari', days: 1 },
+                              { label: '+3 Hari', days: 3 },
+                              { label: '+7 Hari (1 Mgg)', days: 7 },
+                              { label: '+14 Hari (2 Mgg)', days: 14 },
+                              { label: '+30 Hari (1 Bln)', days: 30 }
+                            ].map(dur => (
+                              <button
+                                key={dur.label}
+                                type="button"
+                                onClick={() => {
+                                  const baseStart = campaignForm.startTime || Date.now();
+                                  const newEnd = Math.max(Date.now(), baseStart) + dur.days * 86400000;
+                                  setCampaignForm(prev => ({ ...prev, endTime: newEnd }));
+                                }}
+                                className="px-2 py-1 bg-[#1a2332] hover:bg-pink-950/40 text-[10px] text-pink-300 font-bold rounded-lg border border-pink-500/30 transition-all"
+                              >
+                                {dur.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Live Timing & Status Calculation Banner */}
+                    {(() => {
+                      const now = Date.now();
+                      const start = campaignForm.startTime || now;
+                      const end = campaignForm.endTime || (now + 7 * 86400000);
+                      const isUpcoming = now < start;
+                      const isEnded = now >= end;
+                      const isLive = !isUpcoming && !isEnded;
+
+                      const targetMs = isUpcoming ? (start - now) : (end - now);
+                      const safeMs = Math.max(0, targetMs);
+                      const d = Math.floor(safeMs / (1000 * 60 * 60 * 24));
+                      const h = Math.floor((safeMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                      const m = Math.floor((safeMs % (1000 * 60 * 60)) / (1000 * 60));
+
+                      return (
+                        <div className="p-3 bg-[#0a0e14] border border-[#1b2533] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-slate-400">Status Waktu Otomatis:</span>
+                            {isUpcoming ? (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold text-[10px] flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-amber-400" />
+                                <span>UPCOMING (Dimulai dalam {d}h {h}j {m}m)</span>
+                              </span>
+                            ) : isLive ? (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-bold text-[10px] flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                                <span>LIVE / AKTIF (Sisa waktu: {d}h {h}j {m}m)</span>
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold text-[10px] flex items-center gap-1">
+                                <XCircle className="w-3 h-3 text-rose-400" />
+                                <span>ENDED (Presale Telah Berakhir)</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const calculatedStatus = isUpcoming ? 'upcoming' : isLive ? 'active' : 'ended';
+                              setCampaignForm(prev => ({ ...prev, status: calculatedStatus }));
+                              NativeBridge.hapticFeedback('light');
+                            }}
+                            className="px-2.5 py-1 bg-cyan-950/50 hover:bg-cyan-900/60 text-cyan-300 border border-cyan-500/40 rounded-lg text-[10px] font-bold transition-all self-start sm:self-auto"
+                          >
+                            Terapkan Status Sesuai Waktu
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* LOGO UPLOAD & CONFIGURATION SECTION */}
@@ -8108,6 +8395,547 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 );
               })()}
+            </div>
+          )}
+
+          {/* TAB: CUSTOMER SUPPORT & OFFICIAL WHATSAPP DEVELOPER CONTROL */}
+          {activeTab === 'customer_support' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#11231a] via-[#142920] to-[#0f1d17] border border-emerald-500/40 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-md">
+                      <Headphones className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-base font-extrabold text-white">
+                          Customer Support & WhatsApp Developer Control
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                          TERHUBUNG LANGSUNG
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 mt-0.5">
+                        Kelola nomor WhatsApp CS resmi, tangani tiket bantuan live dari pengguna, dan balas chat user langsung dari panel ini.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const testUrl = customerSupportService.buildWhatsAppUrl({
+                          customNumber: csConfig.whatsappNumber,
+                          customMessage: 'Halo CS TapDEX (Test Developer)',
+                          userAddress: activeAccount?.address
+                        });
+                        window.open(testUrl, '_blank');
+                      }}
+                      className="px-3.5 py-2 bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5"
+                    >
+                      <PhoneCall className="w-3.5 h-3.5" />
+                      <span>Uji Buka WA CS</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Stats */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs">
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                    <span className="text-slate-400 block text-[10px]">Nomor WhatsApp CS:</span>
+                    <span className="text-emerald-400 font-bold truncate block">{csConfig.whatsappNumber}</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                    <span className="text-slate-400 block text-[10px]">Status Layanan:</span>
+                    <span className="text-white font-bold">{csConfig.isOnline ? '🟢 Online 24 Jam' : '🔴 Nonaktif'}</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                    <span className="text-slate-400 block text-[10px]">Tiket Menunggu Dev:</span>
+                    <span className="text-amber-400 font-bold">
+                      {csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length} Tiket
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                    <span className="text-slate-400 block text-[10px]">Total Tiket Masuk:</span>
+                    <span className="text-cyan-400 font-bold">{csTickets.length} Tiket</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 1: WHATSAPP CS CONFIGURATION FORM */}
+              <div className="p-4 bg-[#121822] border border-[#1e2736] rounded-3xl space-y-4">
+                <div className="flex items-center justify-between border-b border-[#1e2736] pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <PhoneCall className="w-4 h-4 text-[#25D366]" />
+                    <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">
+                      Pengaturan Kontak Resmi WhatsApp CS & Info Layanan
+                    </h4>
+                  </div>
+                  <span className="text-[11px] text-slate-400">Sinkron ke seluruh APK & Web</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Nomor WhatsApp Resmi Developer / CS</label>
+                    <input
+                      type="text"
+                      value={csConfig.whatsappNumber}
+                      onChange={e => setCsConfig({ ...csConfig, whatsappNumber: e.target.value })}
+                      placeholder="Contoh: +6281289001234 atau 081289001234"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white font-mono focus:outline-none"
+                    />
+                    <span className="text-[10px] text-slate-500">
+                      Bisa format internasional (+62...) atau lokal (08...). Sistem otomatis mengonversi ke tautan wa.me.
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Nama Agen / Label Dukungan CS</label>
+                    <input
+                      type="text"
+                      value={csConfig.whatsappAgentName}
+                      onChange={e => setCsConfig({ ...csConfig, whatsappAgentName: e.target.value })}
+                      placeholder="Contoh: TapDEX Official Support & Dev Team"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Jam Operasional Layanan CS</label>
+                    <input
+                      type="text"
+                      value={csConfig.workingHoursText}
+                      onChange={e => setCsConfig({ ...csConfig, workingHoursText: e.target.value })}
+                      placeholder="Contoh: 24 Jam / 7 Hari (Non-stop)"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Link Telegram Support (Opsional)</label>
+                    <input
+                      type="text"
+                      value={csConfig.telegramSupportUrl || ''}
+                      onChange={e => setCsConfig({ ...csConfig, telegramSupportUrl: e.target.value })}
+                      placeholder="https://t.me/tapdex_official_support"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label className="font-semibold text-slate-300">Template Pesan WhatsApp Default</label>
+                    <input
+                      type="text"
+                      value={csConfig.whatsappDefaultMessage}
+                      onChange={e => setCsConfig({ ...csConfig, whatsappDefaultMessage: e.target.value })}
+                      placeholder="Halo CS TapDEX, saya butuh bantuan terkait transaksi/akun saya."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label className="font-semibold text-slate-300">Pesan Balasan Sambutan Otomatis (In-App Auto-Reply)</label>
+                    <textarea
+                      rows={2}
+                      value={csConfig.autoReplyGreeting || ''}
+                      onChange={e => setCsConfig({ ...csConfig, autoReplyGreeting: e.target.value })}
+                      placeholder="Pesan sambutan yang otomatis dikirim ke user saat tiket dibuat..."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl p-3 text-white focus:outline-none resize-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 space-y-1.5">
+                    <label className="font-semibold text-slate-300">Pengumuman CS Berjalan (Banner Announcement)</label>
+                    <input
+                      type="text"
+                      value={csConfig.announcement || ''}
+                      onChange={e => setCsConfig({ ...csConfig, announcement: e.target.value })}
+                      placeholder="Contoh: Layanan Customer Support & Live Chat aktif 24 jam untuk membantu Anda."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-[#1e2736]">
+                  <div className="flex items-center gap-2">
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={csConfig.isOnline}
+                        onChange={e => setCsConfig({ ...csConfig, isOnline: e.target.checked })}
+                        className="sr-only peer"
+                      />
+                      <div className="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+                    </label>
+                    <span className="text-xs font-semibold text-slate-300">
+                      Status CS: {csConfig.isOnline ? 'Online (Menerima Pesan)' : 'Offline / Libur'}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSavingCSConfig(true);
+                      try {
+                        customerSupportService.saveConfig(csConfig);
+                        setCsConfigSavedSuccess(true);
+                        NativeBridge.hapticFeedback('success');
+                        showToast({
+                          type: 'success',
+                          title: 'Pengaturan CS Disimpan',
+                          message: `Nomor WhatsApp ${csConfig.whatsappNumber} berhasil disinkronkan ke seluruh aplikasi.`
+                        });
+                        setTimeout(() => setCsConfigSavedSuccess(false), 2500);
+                      } catch {
+                        showToast({
+                          type: 'error',
+                          title: 'Gagal Menyimpan',
+                          message: 'Terjadi kesalahan saat menyimpan pengaturan CS.'
+                        });
+                      } finally {
+                        setIsSavingCSConfig(false);
+                      }
+                    }}
+                    disabled={isSavingCSConfig}
+                    className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-1.5"
+                  >
+                    {csConfigSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Tersimpan & Tersinkron</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        <span>Simpan Pengaturan CS Global</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* SECTION 2: LIVE TICKETS INBOX & DEVELOPER CHAT THREAD */}
+              <div className="p-4 bg-[#121822] border border-[#1e2736] rounded-3xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#1e2736] pb-3">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-[#00f0ff]" />
+                    <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">
+                      Kotak Masuk Tiket & Live Chat Bantuan User ({csTickets.length})
+                    </h4>
+                  </div>
+
+                  {/* Filter Status */}
+                  <div className="flex items-center gap-1 bg-[#0d121a] p-1 rounded-xl border border-[#1e2736]">
+                    {[
+                      { id: 'all', label: 'Semua' },
+                      { id: 'open', label: '🔴 Menunggu Dev' },
+                      { id: 'in_progress', label: '🟡 Diproses' },
+                      { id: 'resolved', label: '🟢 Selesai' }
+                    ].map(f => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setTicketFilterStatus(f.id as any)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
+                          ticketFilterStatus === f.id
+                            ? 'bg-[#00f0ff] text-black shadow'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Split View: Left Ticket List, Right Active Thread */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* Left Column: Tickets List */}
+                  <div className="lg:col-span-5 space-y-2 max-h-[500px] overflow-y-auto pr-1">
+                    {csTickets
+                      .filter(t => {
+                        if (ticketFilterStatus === 'open') return t.status === 'open' || t.unreadByAdmin;
+                        if (ticketFilterStatus === 'in_progress') return t.status === 'in_progress';
+                        if (ticketFilterStatus === 'resolved') return t.status === 'resolved';
+                        return true;
+                      })
+                      .map(ticket => {
+                        const isSelected = activeCSTicketId === ticket.id;
+                        const lastMsg = ticket.messages[ticket.messages.length - 1];
+                        return (
+                          <div
+                            key={ticket.id}
+                            onClick={() => {
+                              setActiveCSTicketId(ticket.id);
+                              customerSupportService.markAsReadByAdmin(ticket.id);
+                              setCsTickets(customerSupportService.getAllTickets());
+                            }}
+                            className={`p-3 rounded-2xl border cursor-pointer transition-all space-y-1.5 ${
+                              isSelected
+                                ? 'bg-[#182333] border-[#00f0ff] shadow-md shadow-[#00f0ff]/10'
+                                : 'bg-[#0e141e] border-[#1d2737] hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#00f0ff]/10 text-[#00f0ff]">
+                                  {ticket.id}
+                                </span>
+                                {ticket.unreadByAdmin && (
+                                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" title="Pesan Baru"></span>
+                                )}
+                                <span className="text-xs font-bold text-white truncate max-w-[140px]">
+                                  {ticket.userName || 'User'}
+                                </span>
+                              </div>
+
+                              <span
+                                className={`px-2 py-0.2 rounded-full text-[9px] font-bold ${
+                                  ticket.status === 'resolved'
+                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                    : ticket.status === 'in_progress'
+                                    ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
+                                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                }`}
+                              >
+                                {ticket.status === 'resolved' ? 'Selesai' : ticket.status === 'in_progress' ? 'Diproses' : 'Menunggu'}
+                              </span>
+                            </div>
+
+                            <p className="text-xs font-semibold text-slate-200 line-clamp-1">
+                              {ticket.subject}
+                            </p>
+
+                            <p className="text-[11px] text-slate-400 line-clamp-1">
+                              {lastMsg?.message || 'Tidak ada pesan.'}
+                            </p>
+
+                            <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 font-mono">
+                              <span>{formatAddress(ticket.userAddress)}</span>
+                              <span>{new Date(ticket.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                    {csTickets.length === 0 && (
+                      <div className="p-8 text-center bg-[#0d121a] rounded-2xl border border-[#1e2736] text-slate-400 text-xs">
+                        Belum ada tiket bantuan masuk dari pengguna.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Chat Thread & Reply Controls */}
+                  <div className="lg:col-span-7 bg-[#0d121a] border border-[#1e2736] rounded-2xl p-4 flex flex-col justify-between space-y-3 min-h-[420px]">
+                    {(() => {
+                      const activeTicket = csTickets.find(t => t.id === activeCSTicketId);
+                      if (!activeTicket) {
+                        return (
+                          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400 space-y-2">
+                            <MessageSquare className="w-10 h-10 text-slate-600 mb-1" />
+                            <p className="text-sm font-bold text-white">Pilih Tiket Bantuan di Sebelah Kiri</p>
+                            <p className="text-xs max-w-sm">
+                              Klik salah satu tiket pengguna untuk melihat riwayat pesan, membalas chat secara live, atau menghubungi nomor WhatsApp user.
+                            </p>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <>
+                          {/* Thread Header */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1e2736] pb-3">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-[#00f0ff]">
+                                  [{activeTicket.id}]
+                                </span>
+                                <span className="text-sm font-bold text-white">
+                                  {activeTicket.subject}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 font-mono mt-0.5 flex items-center gap-2">
+                                <span>User: {activeTicket.userName} ({formatAddress(activeTicket.userAddress)})</span>
+                                {activeTicket.userContact && (
+                                  <span className="text-emerald-400 font-bold">• WA: {activeTicket.userContact}</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {/* Direct WhatsApp Call/Chat to User */}
+                              {activeTicket.userContact && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const userWAUrl = customerSupportService.buildWhatsAppUrl({
+                                      customNumber: activeTicket.userContact,
+                                      customMessage: `Halo ${activeTicket.userName || 'Bpk/Ibu'}, saya Developer dari TapDEX menanggapi tiket ${activeTicket.id}: "${activeTicket.subject}".`
+                                    });
+                                    window.open(userWAUrl, '_blank');
+                                  }}
+                                  className="px-2.5 py-1 bg-[#25D366]/20 hover:bg-[#25D366]/30 text-[#25D366] border border-[#25D366]/40 rounded-lg text-xs font-bold flex items-center gap-1 transition-all"
+                                  title="Chat User via WhatsApp"
+                                >
+                                  <PhoneCall className="w-3 h-3" />
+                                  <span>Chat User di WA</span>
+                                </button>
+                              )}
+
+                              {/* Status Dropdown */}
+                              <select
+                                value={activeTicket.status}
+                                onChange={e => {
+                                  customerSupportService.updateTicketStatus(activeTicket.id, e.target.value as any);
+                                  setCsTickets(customerSupportService.getAllTickets());
+                                  showToast({
+                                    type: 'success',
+                                    title: 'Status Tiket Diperbarui',
+                                    message: `Tiket ${activeTicket.id} diubah menjadi ${e.target.value}.`
+                                  });
+                                }}
+                                className="bg-[#141b26] border border-[#232f42] rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
+                              >
+                                <option value="open">Open (Menunggu Dev)</option>
+                                <option value="in_progress">In Progress (Sedang Ditangani)</option>
+                                <option value="resolved">Resolved (Selesai)</option>
+                              </select>
+
+                              {/* Delete Ticket Button */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (confirm(`Yakin ingin menghapus tiket ${activeTicket.id}?`)) {
+                                    customerSupportService.deleteTicket(activeTicket.id);
+                                    setActiveCSTicketId(null);
+                                    setCsTickets(customerSupportService.getAllTickets());
+                                    showToast({
+                                      type: 'info',
+                                      title: 'Tiket Dihapus',
+                                      message: `Tiket ${activeTicket.id} berhasil dihapus.`
+                                    });
+                                  }
+                                }}
+                                className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg border border-rose-500/20 transition-all"
+                                title="Hapus Tiket"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Messages Thread Container */}
+                          <div className="flex-1 space-y-2.5 max-h-64 overflow-y-auto p-2 bg-[#080c12] rounded-xl border border-[#16202e]">
+                            {activeTicket.messages.map((msg, idx) => {
+                              const isDev = msg.sender === 'developer';
+                              return (
+                                <div
+                                  key={msg.id || idx}
+                                  className={`flex flex-col ${isDev ? 'items-end' : 'items-start'}`}
+                                >
+                                  <div className="flex items-center gap-1 text-[10px] text-slate-400 mb-0.5 px-1">
+                                    <span className="font-bold text-slate-300">
+                                      {isDev ? '👨‍💻 Tim Developer (Admin)' : msg.senderName || 'User'}
+                                    </span>
+                                    <span>• {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                  </div>
+
+                                  <div
+                                    className={`p-3 rounded-2xl max-w-[85%] text-xs leading-relaxed ${
+                                      isDev
+                                        ? 'bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 rounded-tr-sm'
+                                        : 'bg-[#182333] border border-[#273850] text-slate-200 rounded-tl-sm'
+                                    }`}
+                                  >
+                                    {msg.message}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Quick Canned Responses */}
+                          <div className="space-y-1">
+                            <span className="text-[10px] text-slate-400 font-semibold block">Template Balasan Cepat:</span>
+                            <div className="flex flex-wrap gap-1">
+                              {[
+                                'Halo, tim developer sedang mengecek kendala transaksi Anda.',
+                                'Waktu presale koin telah disesuaikan di Developer Control.',
+                                'Deposit QRIS telah berhasil diverifikasi dan saldo dompet masuk.',
+                                'Kendala swap on-chain telah diatasi. Silakan coba kembali.'
+                              ].map(replyTemplate => (
+                                <button
+                                  key={replyTemplate}
+                                  type="button"
+                                  onClick={() => setAdminReplyInput(replyTemplate)}
+                                  className="text-[10px] text-left px-2 py-0.5 rounded bg-[#16202e] hover:bg-[#202c3e] text-cyan-300 border border-cyan-500/20 truncate max-w-[200px]"
+                                >
+                                  {replyTemplate}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Reply Box */}
+                          <form
+                            onSubmit={e => {
+                              e.preventDefault();
+                              if (!adminReplyInput.trim()) return;
+
+                              setIsSendingAdminReply(true);
+                              try {
+                                customerSupportService.addReply(
+                                  activeTicket.id,
+                                  adminReplyInput.trim(),
+                                  'developer',
+                                  'Lead Developer TapDEX'
+                                );
+                                setAdminReplyInput('');
+                                setCsTickets(customerSupportService.getAllTickets());
+                                NativeBridge.hapticFeedback('success');
+                                showToast({
+                                  type: 'success',
+                                  title: 'Balasan Terkirim ke User',
+                                  message: `Pesan developer berhasil diteruskan ke user ${activeTicket.id}.`
+                                });
+                              } catch {
+                                showToast({
+                                  type: 'error',
+                                  title: 'Gagal Mengirim',
+                                  message: 'Balasan gagal terkirim.'
+                                });
+                              } finally {
+                                setIsSendingAdminReply(false);
+                              }
+                            }}
+                            className="flex gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={adminReplyInput}
+                              onChange={e => setAdminReplyInput(e.target.value)}
+                              placeholder="Ketik balasan resmi developer ke user..."
+                              className="flex-1 bg-[#141b26] border border-[#232f42] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={isSendingAdminReply || !adminReplyInput.trim()}
+                              className="px-4 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow flex items-center gap-1.5 transition-all disabled:opacity-50"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>Balas User</span>
+                            </button>
+                          </form>
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

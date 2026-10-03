@@ -112,6 +112,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
       if (last.close === currentPrice) return prev;
+
+      // Sane range protection: If currentPrice diverges by > 2.5x from last.close,
+      // re-anchor the series smoothly instead of creating a freak spike that distorts the SVG coordinate space!
+      const ratio = last.close > 0 ? currentPrice / last.close : 1;
+      if (ratio > 2.5 || ratio < 0.4) {
+        return generateDeterministicPriceSeries(symbol || 'TOKEN', currentPrice, change24h || 0, activeTimeframe);
+      }
+
       const updatedLast: ChartCandle = {
         ...last,
         close: currentPrice,

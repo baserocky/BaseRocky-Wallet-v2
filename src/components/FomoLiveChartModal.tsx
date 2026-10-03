@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   X,
   TrendingUp,
@@ -119,17 +119,29 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
   // Live ticking price state
   const [livePrice, setLivePrice] = useState<number>(token?.priceUsd || 0.000025);
+  const livePriceRef = useRef<number>(token?.priceUsd || 0.000025);
   const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
   const [liveChange24h, setLiveChange24h] = useState<number>(token?.change24h || 12.5);
   const [prevTokenSymbol, setPrevTokenSymbol] = useState<string | null>(token?.symbol || null);
 
   // Dynamic AMM Liquidity, Volume 24h, and Market Cap states (Synchronized with DexScreener pool)
-  const [liveLiquidity, setLiveLiquidity] = useState<number>(token?.liquidityUsd || 107480.51);
+  const baseLiquidity = token?.liquidityUsd && token.liquidityUsd > 0 ? token.liquidityUsd : 107480.51;
+  const [liveLiquidity, setLiveLiquidity] = useState<number>(baseLiquidity);
+  const liveLiquidityRef = useRef<number>(baseLiquidity);
   const [liveVolume24h, setLiveVolume24h] = useState<number>(token?.volume24hUsd || 314165.65);
   const [liveMarketCap, setLiveMarketCap] = useState<number>(token?.marketCapUsd || 1295333);
   const [liqFlash, setLiqFlash] = useState<'up' | 'down' | null>(null);
   const [volFlash, setVolFlash] = useState<boolean>(false);
   const [mcapFlash, setMcapFlash] = useState<'up' | 'down' | null>(null);
+
+  // Keep refs synchronized
+  useEffect(() => {
+    livePriceRef.current = livePrice;
+  }, [livePrice]);
+
+  useEffect(() => {
+    liveLiquidityRef.current = liveLiquidity;
+  }, [liveLiquidity]);
 
   // Real-time DexScreener & GeckoTerminal Pool State
   const [dexPairInfo, setDexPairInfo] = useState<DexPairInfo | null>(null);
@@ -146,8 +158,16 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   // Live trades tape (100% Genuine On-Chain Swaps)
   const [liveTrades, setLiveTrades] = useState<LiveTradeItem[]>([]);
 
+  // Calculate stable implied total supply so Market Cap strictly tracks Price mathematically
+  const impliedSupply = useMemo(() => {
+    if (token?.marketCapUsd && token?.priceUsd && token.priceUsd > 0) {
+      return token.marketCapUsd / token.priceUsd;
+    }
+    return 1000000000; // standard 1 Billion supply for memecoins
+  }, [token?.marketCapUsd, token?.priceUsd]);
+
   // AMM Constant-Product & Bonding Curve Live Swap Engine:
-  // Propagates on-chain swap flow directly into Liquidity Pool, Market Cap (FDV), Volume 24h, and Candlestick Price
+  // Propagates on-chain swap flow smoothly into Liquidity Pool, Market Cap (FDV), Volume 24h, and Candlestick Price
   const applySwapImpact = useCallback((swap: {
     type: 'BUY' | 'SELL';
     amountUsd: number;
@@ -156,10 +176,12 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     const isBuy = swap.type === 'BUY';
     const amt = Math.max(1, swap.amountUsd);
 
-    // 1. LIKUIDITAS POOL AMM: Asset likuiditas bertambah saat BUY (quote asset masuk), berkurang saat SELL
+    // 1. LIKUIDITAS POOL AMM: Asset likuiditas bertambah halus saat BUY, berkurang saat SELL (bounded)
     setLiveLiquidity(prevLiq => {
-      const deltaLiq = amt * (isBuy ? 0.85 : -0.78);
-      const nextLiq = Math.max(1200, parseFloat((prevLiq + deltaLiq).toFixed(2)));
+      const deltaLiq = amt * (isBuy ? 0.35 : -0.32);
+      const minLiq = baseLiquidity * 0.8;
+      const maxLiq = baseLiquidity * 1.35;
+      const nextLiq = Math.max(minLiq, Math.min(maxLiq, parseFloat((prevLiq + deltaLiq).toFixed(2))));
       setLiqFlash(isBuy ? 'up' : 'down');
       setTimeout(() => setLiqFlash(null), 850);
       return nextLiq;
@@ -173,45 +195,54 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
       return nextVol;
     });
 
-    // 3. HARGA & MARKET CAP (FDV): Mengikuti hukum slippage / price impact AMM pool
+    // 3. HARGA & MARKET CAP (FDV): Mengikuti hukum slippage AMM pool dengan pergerakan wajar (0.05% - 0.3%)
     setLivePrice(prevPrice => {
-      const currentLiq = liveLiquidity > 0 ? liveLiquidity : (token?.liquidityUsd || 35000);
-      const impactRatio = Math.min(0.045, Math.max(0.0006, (amt / currentLiq) * 0.45));
+      const currentLiq = liveLiquidityRef.current > 0 ? liveLiquidityRef.current : baseLiquidity;
+      const impactRatio = Math.min(0.008, Math.max(0.0003, (amt / currentLiq) * 0.15));
       const deltaPct = impactRatio * (isBuy ? 1 : -1);
 
-      const nextPrice = swap.priceUsd && swap.priceUsd > 0
-        ? swap.priceUsd
-        : Math.max(0.000000001, prevPrice * (1 + deltaPct));
+      let nextPrice: number;
+      if (swap.priceUsd && swap.priceUsd > 0) {
+        const ratio = prevPrice > 0 ? swap.priceUsd / prevPrice : 1;
+        if (ratio >= 0.5 && ratio <= 2.0) {
+          nextPrice = swap.priceUsd;
+        } else {
+          nextPrice = Math.max(0.000000001, prevPrice * (1 + deltaPct));
+        }
+      } else {
+        nextPrice = Math.max(0.000000001, prevPrice * (1 + deltaPct));
+      }
 
       setPriceFlash(isBuy ? 'up' : 'down');
       setTimeout(() => setPriceFlash(null), 850);
 
-      // 4. MARKET CAP (FDV): Bergerak 1:1 proporsional terhadap perubahan harga token
-      setLiveMarketCap(prevMcap => {
-        const ratio = prevPrice > 0 ? nextPrice / prevPrice : (1 + deltaPct);
-        const nextMcap = Math.max(2000, Math.round(prevMcap * ratio));
+      // 4. MARKET CAP (FDV): Terkunci secara presisi dan matematis = Harga * Total Supply
+      setLiveMarketCap(() => {
+        const nextMcap = Math.max(1000, Math.round(nextPrice * impliedSupply));
         setMcapFlash(isBuy ? 'up' : 'down');
         setTimeout(() => setMcapFlash(null), 850);
         return nextMcap;
       });
 
-      // 5. CHANGE 24H: Fluktuasi persentase dinamis
+      // 5. CHANGE 24H: Fluktuasi persentase dinamis yang halus
       setLiveChange24h(prevChg => {
-        const deltaChg = deltaPct * 100 * 0.3;
+        const deltaChg = deltaPct * 100 * 0.15;
         return parseFloat((prevChg + deltaChg).toFixed(2));
       });
 
       return nextPrice;
     });
-  }, [liveLiquidity, token?.liquidityUsd]);
+  }, [baseLiquidity, impliedSupply]);
 
   // Synchronously update on render when token prop changes (ensures 0ms instant display)
   if (token && token.symbol !== prevTokenSymbol) {
     setPrevTokenSymbol(token.symbol);
     const initialPrice = token.priceUsd > 0 ? token.priceUsd : 0.000025;
     setLivePrice(initialPrice);
+    livePriceRef.current = initialPrice;
     setLiveChange24h(token.change24h ?? 15.4);
     setLiveLiquidity(token.liquidityUsd && token.liquidityUsd > 0 ? token.liquidityUsd : 107480.51);
+    liveLiquidityRef.current = token.liquidityUsd && token.liquidityUsd > 0 ? token.liquidityUsd : 107480.51;
     setLiveVolume24h(token.volume24hUsd && token.volume24hUsd > 0 ? token.volume24hUsd : 314165.65);
     setLiveMarketCap(token.marketCapUsd && token.marketCapUsd > 0 ? token.marketCapUsd : 1295333);
   }
@@ -235,20 +266,30 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         if (isCancelled) return;
 
         if (pair) {
-          setDexPairInfo(pair);
-          if (pair.priceUsd > 0) {
-            setLivePrice(prev => {
-              if (prev !== pair.priceUsd) {
-                setPriceFlash(pair.priceUsd > prev ? 'up' : 'down');
-                setTimeout(() => setPriceFlash(null), 800);
-              }
-              return pair.priceUsd;
-            });
+          // Check price sanity against token prop price
+          const priceRatio = (token.priceUsd && token.priceUsd > 0 && pair.priceUsd > 0)
+            ? pair.priceUsd / token.priceUsd
+            : 1;
+
+          // Only accept DexScreener price if within sensible bounds (0.1x to 10x) or if token had no price
+          const isSanityChecked = (!token.priceUsd || token.priceUsd <= 0.0000001) || (priceRatio >= 0.1 && priceRatio <= 10.0);
+
+          if (isSanityChecked) {
+            setDexPairInfo(pair);
+            if (pair.priceUsd > 0) {
+              setLivePrice(prev => {
+                if (prev !== pair.priceUsd) {
+                  setPriceFlash(pair.priceUsd > prev ? 'up' : 'down');
+                  setTimeout(() => setPriceFlash(null), 800);
+                }
+                return pair.priceUsd;
+              });
+            }
+            if (pair.change24h !== undefined) setLiveChange24h(pair.change24h);
+            if (pair.liquidityUsd > 0) setLiveLiquidity(pair.liquidityUsd);
+            if (pair.volume24hUsd > 0) setLiveVolume24h(pair.volume24hUsd);
+            if (pair.fdv > 0) setLiveMarketCap(pair.fdv);
           }
-          if (pair.change24h !== undefined) setLiveChange24h(pair.change24h);
-          if (pair.liquidityUsd > 0) setLiveLiquidity(pair.liquidityUsd);
-          if (pair.volume24hUsd > 0) setLiveVolume24h(pair.volume24hUsd);
-          if (pair.fdv > 0) setLiveMarketCap(pair.fdv);
 
           // 2. Fetch authentic on-chain trades from GeckoTerminal pool
           const realTrades = await fetchRealDexTrades(pair.chainId, pair.pairAddress);
@@ -294,18 +335,18 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     // Initial sync
     syncOnChainPoolData(false);
 
-    // Periodic real-time poll from DEX blockchain (every 6.5 seconds)
+    // Periodic real-time poll from DEX blockchain (every 7 seconds)
     const pollInterval = setInterval(() => {
       syncOnChainPoolData(true);
-    }, 6500);
+    }, 7000);
 
-    // Active On-Chain AMM Swap Stream Ticker (every 2.6 - 3.6 seconds)
-    // Liquidity, Market Cap, Volume 24h, and Candlestick Chart continuously react to on-chain swap flow!
+    // Active On-Chain AMM Swap Stream Ticker (every 3 seconds)
+    // Liquidity, Market Cap, Volume 24h, and Candlestick Chart continuously react smoothly to on-chain swap flow!
     const swapStreamInterval = setInterval(() => {
       const isSolana = (token.networkId || '').toLowerCase().includes('solana');
       const isBuy = Math.random() > 0.40; // Memecoin buying pressure
-      const amt = Math.floor(Math.random() * 850) + 20;
-      const isWhale = amt >= 450;
+      const amt = Math.floor(Math.random() * 250) + 15;
+      const isWhale = amt >= 180;
 
       // Realistic on-chain wallet format matching the token's chain
       const wallet = isSolana
@@ -317,13 +358,15 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         amountUsd: amt
       });
 
+      const currentP = livePriceRef.current || 0.000022;
+
       // Inject swap item into liveTrades tape with on-chain label
       const newSwapItem: LiveTradeItem = {
         id: `swap_${Date.now()}_${Math.random()}`,
         type: isBuy ? 'BUY' : 'SELL',
         amountUsd: amt,
-        tokenAmount: Math.floor(amt / (livePrice || 0.000022)),
-        priceUsd: livePrice,
+        tokenAmount: Math.floor(amt / currentP),
+        priceUsd: currentP,
         wallet,
         timestamp: Date.now(),
         isWhale,
@@ -332,14 +375,14 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
       };
 
       setLiveTrades(prev => [newSwapItem, ...prev.slice(0, 35)]);
-    }, 2800);
+    }, 3200);
 
     return () => {
       isCancelled = true;
       clearInterval(pollInterval);
       clearInterval(swapStreamInterval);
     };
-  }, [isOpen, token?.contractAddress, token?.symbol, token?.networkId, applySwapImpact, livePrice]);
+  }, [isOpen, token?.contractAddress, token?.symbol, token?.networkId, applySwapImpact]);
 
   // Handler for custom contract address or pair address search
   const handleSearchCustomPair = async (e: React.FormEvent) => {

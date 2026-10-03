@@ -33,6 +33,7 @@ import {
   Headphones,
   PhoneCall
 } from 'lucide-react';
+import { TelegramIcon } from './CustomerSupportModal';
 
 export const BASEROCKY_TOKEN_CONTRACT = '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900';
 export const BASEROCKY_PRESALE_CONTRACT = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
@@ -1043,10 +1044,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                       detail: { category: 'presale', subject: `Pertanyaan Presale $${campaign.tokenSymbol}` }
                     }));
                   }}
-                  className="px-3 py-1.5 bg-[#25D366]/20 hover:bg-[#25D366]/30 text-[#25D366] border border-[#25D366]/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1 shrink-0"
+                  className="px-3 py-1.5 bg-[#229ED9]/20 hover:bg-[#229ED9]/30 text-[#229ED9] border border-[#229ED9]/40 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 shrink-0"
                 >
-                  <PhoneCall className="w-3.5 h-3.5" />
-                  <span>{isId ? 'Bantuan WA' : 'Support'}</span>
+                  <TelegramIcon className="w-3.5 h-3.5 fill-current" />
+                  <span>{isId ? 'CS Telegram' : 'Telegram CS'}</span>
                 </button>
               </div>
 

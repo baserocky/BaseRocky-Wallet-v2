@@ -23,6 +23,7 @@ import {
 } from '../services/tokenDeployer';
 import { slotEngineService } from '../services/slotEngineService';
 import { customerSupportService, CS_UPDATED_EVENT } from '../services/customerSupportService';
+import { TelegramIcon } from './CustomerSupportModal';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -2343,12 +2344,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             onClick={() => setActiveTab('customer_support')}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
               activeTab === 'customer_support'
-                ? 'bg-gradient-to-r from-emerald-400 to-[#25D366] text-black font-extrabold shadow-md shadow-emerald-500/20'
+                ? 'bg-gradient-to-r from-[#229ED9] to-[#0088cc] text-white font-extrabold shadow-md shadow-[#229ED9]/30'
                 : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
             }`}
           >
-            <Headphones className="w-3.5 h-3.5" />
-            <span>Support & CS WA ({csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length})</span>
+            <TelegramIcon className="w-3.5 h-3.5 fill-current" />
+            <span>Support & Telegram CS ({csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length})</span>
             {csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length > 0 && (
               <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
             )}
@@ -8398,28 +8399,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             </div>
           )}
 
-          {/* TAB: CUSTOMER SUPPORT & OFFICIAL WHATSAPP DEVELOPER CONTROL */}
+          {/* TAB: CUSTOMER SUPPORT & OFFICIAL TELEGRAM DEVELOPER CONTROL */}
           {activeTab === 'customer_support' && (
             <div className="space-y-4">
               {/* Header Card */}
-              <div className="bg-gradient-to-r from-[#11231a] via-[#142920] to-[#0f1d17] border border-emerald-500/40 p-4 rounded-3xl space-y-3 shadow-lg">
+              <div className="bg-gradient-to-r from-[#0c1824] via-[#0f2133] to-[#0a131c] border border-[#229ED9]/40 p-4 rounded-3xl space-y-3 shadow-xl">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shadow-md">
-                      <Headphones className="w-6 h-6" />
+                    <div className="w-12 h-12 rounded-2xl bg-[#229ED9]/20 border border-[#229ED9]/40 flex items-center justify-center text-[#229ED9] shadow-md shadow-[#229ED9]/10">
+                      <TelegramIcon className="w-6 h-6 fill-current" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="text-base font-extrabold text-white">
-                          Customer Support & WhatsApp Developer Control
+                          Customer Support & Telegram Developer Control
                         </h3>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                          TERHUBUNG LANGSUNG
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#229ED9]/20 text-[#229ED9] border border-[#229ED9]/30 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#229ED9] animate-pulse"></span>
+                          TELEGRAM CONNECTED
                         </span>
                       </div>
                       <p className="text-xs text-slate-300 mt-0.5">
-                        Kelola nomor WhatsApp CS resmi, tangani tiket bantuan live dari pengguna, dan balas chat user langsung dari panel ini.
+                        Kelola akun Telegram CS resmi, terima tiket bantuan live dari pengguna, dan balas chat user secara real-time dari panel ini.
                       </p>
                     </div>
                   </div>
@@ -8428,51 +8429,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <button
                       type="button"
                       onClick={() => {
-                        const testUrl = customerSupportService.buildWhatsAppUrl({
-                          customNumber: csConfig.whatsappNumber,
-                          customMessage: 'Halo CS TapDEX (Test Developer)',
-                          userAddress: activeAccount?.address
+                        const testUrl = customerSupportService.buildTelegramUrl({
+                          customUsername: csConfig.telegramUsername
                         });
                         window.open(testUrl, '_blank');
                       }}
-                      className="px-3.5 py-2 bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5"
+                      className="px-3.5 py-2 bg-gradient-to-r from-[#229ED9] to-[#0088cc] hover:from-[#1f93cc] hover:to-[#007ab8] text-white font-extrabold text-xs rounded-xl shadow-md shadow-[#229ED9]/20 transition-all flex items-center gap-1.5 active:scale-98"
                     >
-                      <PhoneCall className="w-3.5 h-3.5" />
-                      <span>Uji Buka WA CS</span>
+                      <TelegramIcon className="w-3.5 h-3.5 fill-current" />
+                      <span>Uji Buka Telegram CS</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Quick Stats */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs">
-                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
-                    <span className="text-slate-400 block text-[10px]">Nomor WhatsApp CS:</span>
-                    <span className="text-emerald-400 font-bold truncate block">{csConfig.whatsappNumber}</span>
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-[#229ED9]/20">
+                    <span className="text-slate-400 block text-[10px]">Username Telegram CS:</span>
+                    <span className="text-[#229ED9] font-bold truncate block">
+                      {csConfig.telegramUsername || '@tapdex_official_support'}
+                    </span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-[#229ED9]/20">
                     <span className="text-slate-400 block text-[10px]">Status Layanan:</span>
                     <span className="text-white font-bold">{csConfig.isOnline ? '🟢 Online 24 Jam' : '🔴 Nonaktif'}</span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-[#229ED9]/20">
                     <span className="text-slate-400 block text-[10px]">Tiket Menunggu Dev:</span>
                     <span className="text-amber-400 font-bold">
                       {csTickets.filter(t => t.status === 'open' || t.unreadByAdmin).length} Tiket
                     </span>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-black/40 border border-emerald-500/20">
+                  <div className="p-2.5 rounded-xl bg-black/40 border border-[#229ED9]/20">
                     <span className="text-slate-400 block text-[10px]">Total Tiket Masuk:</span>
                     <span className="text-cyan-400 font-bold">{csTickets.length} Tiket</span>
                   </div>
                 </div>
               </div>
 
-              {/* SECTION 1: WHATSAPP CS CONFIGURATION FORM */}
+              {/* SECTION 1: TELEGRAM CS CONFIGURATION FORM */}
               <div className="p-4 bg-[#121822] border border-[#1e2736] rounded-3xl space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1e2736] pb-2.5">
                   <div className="flex items-center gap-2">
-                    <PhoneCall className="w-4 h-4 text-[#25D366]" />
+                    <TelegramIcon className="w-4 h-4 text-[#229ED9] fill-current" />
                     <h4 className="text-xs font-extrabold text-white uppercase tracking-wider">
-                      Pengaturan Kontak Resmi WhatsApp CS & Info Layanan
+                      Pengaturan Kontak Resmi Telegram CS & Info Layanan (ID/EN)
                     </h4>
                   </div>
                   <span className="text-[11px] text-slate-400">Sinkron ke seluruh APK & Web</span>
@@ -8480,27 +8481,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-slate-300">Nomor WhatsApp Resmi Developer / CS</label>
+                    <label className="font-semibold text-slate-300">Username Telegram Resmi CS</label>
                     <input
                       type="text"
-                      value={csConfig.whatsappNumber}
-                      onChange={e => setCsConfig({ ...csConfig, whatsappNumber: e.target.value })}
-                      placeholder="Contoh: +6281289001234 atau 081289001234"
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white font-mono focus:outline-none"
+                      value={csConfig.telegramUsername || ''}
+                      onChange={e => setCsConfig({ ...csConfig, telegramUsername: e.target.value })}
+                      placeholder="@tapdex_official_support"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white font-mono focus:outline-none"
                     />
                     <span className="text-[10px] text-slate-500">
-                      Bisa format internasional (+62...) atau lokal (08...). Sistem otomatis mengonversi ke tautan wa.me.
+                      Bisa format @handle atau t.me/username. Sistem otomatis mengonversi ke link direct chat Telegram.
                     </span>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-slate-300">Nama Agen / Label Dukungan CS</label>
+                    <label className="font-semibold text-slate-300">Nama Agen / Label Tim CS</label>
                     <input
                       type="text"
-                      value={csConfig.whatsappAgentName}
-                      onChange={e => setCsConfig({ ...csConfig, whatsappAgentName: e.target.value })}
+                      value={csConfig.supportAgentName || csConfig.whatsappAgentName || ''}
+                      onChange={e => setCsConfig({ ...csConfig, supportAgentName: e.target.value })}
                       placeholder="Contoh: TapDEX Official Support & Dev Team"
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Tautan Langsung Web Telegram (Support URL)</label>
+                    <input
+                      type="text"
+                      value={csConfig.telegramSupportUrl || ''}
+                      onChange={e => setCsConfig({ ...csConfig, telegramSupportUrl: e.target.value })}
+                      placeholder="https://t.me/tapdex_official_support"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Saluran Pengumuman Telegram (Official Channel)</label>
+                    <input
+                      type="text"
+                      value={csConfig.telegramChannelUrl || ''}
+                      onChange={e => setCsConfig({ ...csConfig, telegramChannelUrl: e.target.value })}
+                      placeholder="https://t.me/tapdex_announcements"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none font-mono"
                     />
                   </div>
 
@@ -8508,54 +8531,80 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <label className="font-semibold text-slate-300">Jam Operasional Layanan CS</label>
                     <input
                       type="text"
-                      value={csConfig.workingHoursText}
+                      value={csConfig.workingHoursText || ''}
                       onChange={e => setCsConfig({ ...csConfig, workingHoursText: e.target.value })}
-                      placeholder="Contoh: 24 Jam / 7 Hari (Non-stop)"
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                      placeholder="Contoh: Online 24/7 (Non-stop Developer Support)"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="font-semibold text-slate-300">Link Telegram Support (Opsional)</label>
+                    <label className="font-semibold text-slate-300">Nomor WhatsApp Cadangan (Opsional)</label>
                     <input
                       type="text"
-                      value={csConfig.telegramSupportUrl || ''}
-                      onChange={e => setCsConfig({ ...csConfig, telegramSupportUrl: e.target.value })}
-                      placeholder="https://t.me/tapdex_official_support"
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                      value={csConfig.whatsappNumber || ''}
+                      onChange={e => setCsConfig({ ...csConfig, whatsappNumber: e.target.value })}
+                      placeholder="+6281289001234"
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none font-mono"
                     />
                   </div>
 
                   <div className="sm:col-span-2 space-y-1.5">
-                    <label className="font-semibold text-slate-300">Template Pesan WhatsApp Default</label>
+                    <label className="font-semibold text-slate-300">Template Pesan Pertanyaan Default</label>
                     <input
                       type="text"
-                      value={csConfig.whatsappDefaultMessage}
-                      onChange={e => setCsConfig({ ...csConfig, whatsappDefaultMessage: e.target.value })}
-                      placeholder="Halo CS TapDEX, saya butuh bantuan terkait transaksi/akun saya."
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                      value={csConfig.supportDefaultMessage || ''}
+                      onChange={e => setCsConfig({ ...csConfig, supportDefaultMessage: e.target.value })}
+                      placeholder="Halo CS Telegram TapDEX, saya butuh bantuan terkait transaksi/akun saya."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none"
                     />
                   </div>
 
-                  <div className="sm:col-span-2 space-y-1.5">
-                    <label className="font-semibold text-slate-300">Pesan Balasan Sambutan Otomatis (In-App Auto-Reply)</label>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">
+                      Pesan Balasan Sambutan Otomatis (ID - Bahasa Indonesia)
+                    </label>
                     <textarea
                       rows={2}
                       value={csConfig.autoReplyGreeting || ''}
                       onChange={e => setCsConfig({ ...csConfig, autoReplyGreeting: e.target.value })}
-                      placeholder="Pesan sambutan yang otomatis dikirim ke user saat tiket dibuat..."
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl p-3 text-white focus:outline-none resize-none"
+                      placeholder="Pesan sambutan otomatis bahasa Indonesia..."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl p-3 text-white focus:outline-none resize-none"
                     />
                   </div>
 
-                  <div className="sm:col-span-2 space-y-1.5">
-                    <label className="font-semibold text-slate-300">Pengumuman CS Berjalan (Banner Announcement)</label>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">
+                      Auto-Reply Greeting Message (EN - English)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={csConfig.autoReplyGreetingEn || ''}
+                      onChange={e => setCsConfig({ ...csConfig, autoReplyGreetingEn: e.target.value })}
+                      placeholder="Automated welcome reply for English users..."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl p-3 text-white focus:outline-none resize-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Pengumuman CS Berjalan (ID - Banner)</label>
                     <input
                       type="text"
                       value={csConfig.announcement || ''}
                       onChange={e => setCsConfig({ ...csConfig, announcement: e.target.value })}
-                      placeholder="Contoh: Layanan Customer Support & Live Chat aktif 24 jam untuk membantu Anda."
-                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#25D366] rounded-xl px-3 py-2 text-white focus:outline-none"
+                      placeholder="Layanan Customer Support & Live Chat aktif 24 jam via Telegram..."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-300">Announcement Banner (EN - English)</label>
+                    <input
+                      type="text"
+                      value={csConfig.announcementEn || ''}
+                      onChange={e => setCsConfig({ ...csConfig, announcementEn: e.target.value })}
+                      placeholder="24/7 Customer Support & Live Developer Chat is active via Telegram..."
+                      className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#229ED9] rounded-xl px-3 py-2 text-white focus:outline-none"
                     />
                   </div>
                 </div>
@@ -8569,10 +8618,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         onChange={e => setCsConfig({ ...csConfig, isOnline: e.target.checked })}
                         className="sr-only peer"
                       />
-                      <div className="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
+                      <div className="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#229ED9]"></div>
                     </label>
                     <span className="text-xs font-semibold text-slate-300">
-                      Status CS: {csConfig.isOnline ? 'Online (Menerima Pesan)' : 'Offline / Libur'}
+                      Status CS: {csConfig.isOnline ? '🟢 Online (Menerima Tiket & Pesan)' : '🔴 Offline / Libur'}
                     </span>
                   </div>
 
@@ -8587,7 +8636,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         showToast({
                           type: 'success',
                           title: 'Pengaturan CS Disimpan',
-                          message: `Nomor WhatsApp ${csConfig.whatsappNumber} berhasil disinkronkan ke seluruh aplikasi.`
+                          message: `Akun Telegram ${csConfig.telegramUsername} berhasil disinkronkan ke seluruh aplikasi.`
                         });
                         setTimeout(() => setCsConfigSavedSuccess(false), 2500);
                       } catch {
@@ -8601,7 +8650,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       }
                     }}
                     disabled={isSavingCSConfig}
-                    className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-1.5"
+                    className="px-4 py-2.5 bg-gradient-to-r from-[#229ED9] to-[#0088cc] hover:from-[#1f93cc] hover:to-[#007ab8] text-white font-extrabold text-xs rounded-xl shadow-lg shadow-[#229ED9]/20 transition-all flex items-center gap-1.5 active:scale-98"
                   >
                     {csConfigSavedSuccess ? (
                       <>
@@ -8761,28 +8810,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               <div className="text-[11px] text-slate-400 font-mono mt-0.5 flex items-center gap-2">
                                 <span>User: {activeTicket.userName} ({formatAddress(activeTicket.userAddress)})</span>
                                 {activeTicket.userContact && (
-                                  <span className="text-emerald-400 font-bold">• WA: {activeTicket.userContact}</span>
+                                  <span className="text-[#229ED9] font-bold flex items-center gap-1">
+                                    <TelegramIcon className="w-3 h-3 fill-current" />
+                                    <span>{activeTicket.userContact}</span>
+                                  </span>
                                 )}
                               </div>
                             </div>
 
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              {/* Direct WhatsApp Call/Chat to User */}
+                              {/* Direct Telegram / WA Chat to User */}
                               {activeTicket.userContact && (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const userWAUrl = customerSupportService.buildWhatsAppUrl({
-                                      customNumber: activeTicket.userContact,
-                                      customMessage: `Halo ${activeTicket.userName || 'Bpk/Ibu'}, saya Developer dari TapDEX menanggapi tiket ${activeTicket.id}: "${activeTicket.subject}".`
-                                    });
-                                    window.open(userWAUrl, '_blank');
+                                    const contact = activeTicket.userContact || '';
+                                    const isTg = contact.startsWith('@') || !/^\+?[0-9\s-]+$/.test(contact);
+                                    if (isTg) {
+                                      const handle = customerSupportService.cleanTelegramUsername(contact);
+                                      window.open(`https://t.me/${handle}`, '_blank');
+                                    } else {
+                                      const userWAUrl = customerSupportService.buildWhatsAppUrl({
+                                        customNumber: contact,
+                                        customMessage: `Halo ${activeTicket.userName || 'Bpk/Ibu'}, saya Developer dari TapDEX menanggapi tiket ${activeTicket.id}: "${activeTicket.subject}".`
+                                      });
+                                      window.open(userWAUrl, '_blank');
+                                    }
                                   }}
-                                  className="px-2.5 py-1 bg-[#25D366]/20 hover:bg-[#25D366]/30 text-[#25D366] border border-[#25D366]/40 rounded-lg text-xs font-bold flex items-center gap-1 transition-all"
-                                  title="Chat User via WhatsApp"
+                                  className="px-2.5 py-1 bg-[#229ED9]/20 hover:bg-[#229ED9]/30 text-[#229ED9] border border-[#229ED9]/40 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all"
+                                  title="Hubungi Pengguna Langsung"
                                 >
-                                  <PhoneCall className="w-3 h-3" />
-                                  <span>Chat User di WA</span>
+                                  <TelegramIcon className="w-3 h-3 fill-current" />
+                                  <span>Chat User ({activeTicket.userContact.startsWith('@') ? activeTicket.userContact : 'Telegram'})</span>
                                 </button>
                               )}
 
@@ -8847,7 +8906,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                   <div
                                     className={`p-3 rounded-2xl max-w-[85%] text-xs leading-relaxed ${
                                       isDev
-                                        ? 'bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 rounded-tr-sm'
+                                        ? 'bg-[#12283d] border border-[#229ED9]/40 text-sky-100 rounded-tr-sm'
                                         : 'bg-[#182333] border border-[#273850] text-slate-200 rounded-tl-sm'
                                     }`}
                                   >
@@ -8858,13 +8917,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             })}
                           </div>
 
-                          {/* Quick Canned Responses */}
+                          {/* Quick Canned Responses (Bilingual ID & EN) */}
                           <div className="space-y-1">
-                            <span className="text-[10px] text-slate-400 font-semibold block">Template Balasan Cepat:</span>
+                            <span className="text-[10px] text-slate-400 font-semibold block">Template Balasan Cepat (ID & EN):</span>
                             <div className="flex flex-wrap gap-1">
                               {[
                                 'Halo, tim developer sedang mengecek kendala transaksi Anda.',
+                                'Hello! The developer team is currently investigating your inquiry.',
                                 'Waktu presale koin telah disesuaikan di Developer Control.',
+                                'Presale timing & schedule has been configured in Developer Control.',
                                 'Deposit QRIS telah berhasil diverifikasi dan saldo dompet masuk.',
                                 'Kendala swap on-chain telah diatasi. Silakan coba kembali.'
                               ].map(replyTemplate => (
@@ -8872,7 +8933,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                   key={replyTemplate}
                                   type="button"
                                   onClick={() => setAdminReplyInput(replyTemplate)}
-                                  className="text-[10px] text-left px-2 py-0.5 rounded bg-[#16202e] hover:bg-[#202c3e] text-cyan-300 border border-cyan-500/20 truncate max-w-[200px]"
+                                  className="text-[10px] text-left px-2 py-0.5 rounded bg-[#16202e] hover:bg-[#202c3e] text-cyan-300 border border-cyan-500/20 truncate max-w-[210px]"
                                 >
                                   {replyTemplate}
                                 </button>

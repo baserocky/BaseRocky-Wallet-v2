@@ -636,15 +636,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const notifyIncomingBalance = useCallback((symbol: string, amount: string | number, networkId: NetworkId, accountName?: string) => {
     // Only notify if initial sync was already completed and outside switch grace period
     if (!initialSyncDoneRef.current || Date.now() < switchGracePeriodRef.current) return;
+    // Never notify on 'all' network mode (it is an aggregation view, not a deposit)
+    if (networkId === 'all' || activeNetworkId === 'all') return;
 
     const numAmt = typeof amount === 'number' ? amount : parseFloat(amount);
     if (isNaN(numAmt) || numAmt <= 0.000001) return;
 
-    // Rate-limit notifications for the same token & network to at most once per 60 seconds
+    // Rate-limit notifications for the same token & network to at most once per 120 seconds
     const throttleKey = `${accountName || 'acc'}_${networkId}_${symbol.toUpperCase()}`;
     const now = Date.now();
     const lastNotified = lastNotifiedAtRef.current[throttleKey] || 0;
-    if (now - lastNotified < 60000) return;
+    if (now - lastNotified < 120000) return;
     lastNotifiedAtRef.current[throttleKey] = now;
 
     NativeBridge.hapticFeedback('success');
@@ -2136,29 +2138,51 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normKey = ethers.isAddress(targetAddr) ? ethers.getAddress(targetAddr) : targetAddr;
       const lowerKey = typeof targetAddr === 'string' ? targetAddr.toLowerCase() : '';
 
-      // Check current in-memory tokens state if active network matches
-      if (normalizeNetworkId(activeNetworkId) === targetNetId && (!accountAddress || accountAddress.toLowerCase() === activeAcc?.address?.toLowerCase())) {
-        const found = tokens.find(t => t.symbol.toUpperCase() === sym && normalizeNetworkId(t.networkId || activeNetworkId) === targetNetId);
-        if (found && found.balance !== undefined) {
-          const parsedVal = parseFloat(found.balance);
-          if (!isNaN(parsedVal)) return parsedVal;
-        }
+      // 1. Check in-memory tokens state first (instant 0ms)
+      const matchingTok = tokens.find(t =>
+        t.symbol.toUpperCase() === sym &&
+        (targetNetId === 'all' || normalizeNetworkId(t.networkId || activeNetworkId) === targetNetId)
+      );
+      if (matchingTok && matchingTok.balance !== undefined) {
+        const parsedVal = parseFloat(matchingTok.balance);
+        if (!isNaN(parsedVal) && parsedVal > 0) return parsedVal;
       }
 
-      // Check localStorage
+      // 2. Check localStorage persistent store
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         const accMap = parsed[normKey] || (lowerKey ? parsed[lowerKey] : null) || parsed[targetAddr] || parsed[activeAccountId] || {};
-        const netMap = accMap[targetNetId] || (networkId ? accMap[networkId] : null) || {};
-        const val = netMap[sym] || netMap[tokenSymbol];
-        if (val !== undefined) {
-          const parsedNum = parseFloat(val);
-          if (!isNaN(parsedNum)) return parsedNum;
+        
+        if (targetNetId === 'all') {
+          let maxVal = 0;
+          Object.values(accMap).forEach((netMap: any) => {
+            if (netMap && typeof netMap === 'object') {
+              const v = netMap[sym] || netMap[tokenSymbol];
+              if (v !== undefined) {
+                const n = parseFloat(v);
+                if (!isNaN(n) && n > maxVal) maxVal = n;
+              }
+            }
+          });
+          if (maxVal > 0) return maxVal;
+        } else {
+          const netMap = accMap[targetNetId] || (networkId ? accMap[networkId] : null) || {};
+          const val = netMap[sym] || netMap[tokenSymbol];
+          if (val !== undefined) {
+            const parsedNum = parseFloat(val);
+            if (!isNaN(parsedNum) && parsedNum > 0) return parsedNum;
+          }
         }
       }
 
-      // Fallback to default tokens list initial balance
+      // If in-memory token was 0.00, return 0
+      if (matchingTok && matchingTok.balance !== undefined) {
+        const parsedVal = parseFloat(matchingTok.balance);
+        if (!isNaN(parsedVal)) return parsedVal;
+      }
+
+      // 3. Fallback to default tokens list initial balance
       const baseToks = DEFAULT_TOKENS[targetNetId] || DEFAULT_TOKENS['ethereum'] || [];
       const defaultTok = baseToks.find(t => t.symbol.toUpperCase() === sym);
       if (defaultTok?.balance) {
@@ -2585,8 +2609,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const switchNetwork = (networkId: NetworkId) => {
-    switchGracePeriodRef.current = Date.now() + 6000;
+    switchGracePeriodRef.current = Date.now() + 15000;
     initialSyncDoneRef.current = false;
+    prevBalancesRef.current = {};
     setActiveNetworkId(networkId);
     const newSettings = { ...settings, activeNetworkId: networkId };
     setSettings(newSettings);
@@ -6235,8 +6260,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (balanceResponse.multiNetworkBalances) {
           Object.entries(balanceResponse.multiNetworkBalances).forEach(([netId, tokenMap]) => {
             const castNetId = netId as NetworkId;
+            const existingBals = getAccountBalances(accKey, castNetId);
             Object.entries(tokenMap).forEach(([sym, balStr]) => {
-              saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
+              const prevVal = parseFloat(existingBals[sym] || existingBals[sym.toUpperCase()] || '0');
+              // Protect verified positive balances from transient RPC failures
+              if (parseFloat(balStr || '0') > 0 || prevVal <= 0 || forceRefresh) {
+                saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
+              }
             });
           });
         }
@@ -6244,20 +6274,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 2. Single network balances
         if (effectiveNetworkId !== 'all') {
           const netDef = SUPPORTED_NETWORKS[effectiveNetworkId];
+          const existingBals = getAccountBalances(accKey, effectiveNetworkId);
           if (netDef && balanceResponse.nativeBalance !== undefined) {
-            saveAccountTokenBalance(
-              accKey,
-              effectiveNetworkId,
-              netDef.currencySymbol,
-              balanceResponse.nativeBalance,
-              false
-            );
+            const prevNative = parseFloat(existingBals[netDef.currencySymbol] || '0');
+            if (parseFloat(balanceResponse.nativeBalance) > 0 || prevNative <= 0 || forceRefresh) {
+              saveAccountTokenBalance(
+                accKey,
+                effectiveNetworkId,
+                netDef.currencySymbol,
+                balanceResponse.nativeBalance,
+                false
+              );
+            }
           }
 
-          // Save token balances
+          // Save token balances safely
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
             const balStr = String(bal || '0.00');
-            saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
+            const prevVal = parseFloat(existingBals[symbol] || existingBals[symbol.toUpperCase()] || '0');
+            if (parseFloat(balStr) > 0 || prevVal <= 0 || forceRefresh) {
+              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
+            }
           });
         }
       }
@@ -6292,8 +6329,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           let effectiveBal: string;
-          if (rpcBalStr !== undefined) {
-            // Live on-chain balance accurately takes precedence
+          const rpcNum = rpcBalStr !== undefined ? parseFloat(rpcBalStr) : -1;
+          const savedNum = savedBalStr !== undefined ? parseFloat(savedBalStr) : -1;
+
+          if (rpcNum > 0) {
+            effectiveBal = rpcBalStr!;
+          } else if (savedNum > 0) {
+            // Live on-chain balance or verified saved balance takes precedence over temporary 0.00 RPC timeouts
+            effectiveBal = savedBalStr!;
+          } else if (rpcBalStr !== undefined) {
             effectiveBal = rpcBalStr;
           } else if (savedBalStr !== undefined) {
             effectiveBal = savedBalStr;
@@ -6302,14 +6346,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           const currentNum = parseFloat(effectiveBal || '0');
-          // Scoped cache key with network ID and contract address to prevent token collision (e.g. USDT on Base vs USDT on Ethereum)
-          const cacheKey = `${accKey}_${tokNet}_${tok.address || 'native'}_${sym}`;
+          // Scoped cache key with network ID and contract address to prevent token collision
+          const cacheKey = `${accKey}_${effectiveNetworkId}_${tokNet}_${tok.address || 'native'}_${sym}`;
           const prevNum = prevBalancesRef.current[cacheKey];
 
-          // Check if balance increased unexpectedly (e.g. incoming transfer / deposit) only AFTER initial sync is complete
+          // Check if balance increased unexpectedly only AFTER initial sync is complete,
+          // outside grace period, on single network mode, and only from known baseline > 0
           if (
             initialSyncDoneRef.current &&
+            Date.now() >= switchGracePeriodRef.current &&
+            effectiveNetworkId !== 'all' &&
             prevNum !== undefined &&
+            prevNum > 0 &&
             currentNum > prevNum &&
             !isNaN(currentNum) &&
             !isNaN(prevNum)

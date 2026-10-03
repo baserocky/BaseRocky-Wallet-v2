@@ -117,16 +117,31 @@ export async function findDexPair(target: {
     const pairs = json?.pairs;
     if (!Array.isArray(pairs) || pairs.length === 0) return null;
 
-    // Filter by network preference if provided, otherwise pick highest liquidity
-    let bestPair = pairs[0];
-    if (target.networkId) {
-      const targetNetSlug = mapToGeckoTerminalNetwork(target.networkId);
-      const matched = pairs.find(p => {
-        const pNet = mapToGeckoTerminalNetwork(p.chainId || '');
-        return pNet === targetNetSlug;
-      });
-      if (matched) bestPair = matched;
-    }
+    // Prioritize pairs that match contract address, exact base token symbol, and network
+    const targetSymbolUpper = (target.symbol || '').toUpperCase().trim();
+    const targetNetSlug = target.networkId ? mapToGeckoTerminalNetwork(target.networkId) : null;
+    const targetContract = (target.contractAddress || '').toLowerCase().trim();
+
+    // Score and sort pairs:
+    const scoredPairs = pairs.filter(p => p && p.pairAddress).map(p => {
+      let score = 0;
+      const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();
+      const baseAddr = (p.baseToken?.address || '').toLowerCase().trim();
+      const pNet = mapToGeckoTerminalNetwork(p.chainId || '');
+      const liq = p.liquidity?.usd ? parseFloat(p.liquidity.usd) : 0;
+
+      if (targetContract && baseAddr === targetContract) score += 1000;
+      if (targetSymbolUpper && baseSym === targetSymbolUpper) score += 500;
+      if (targetNetSlug && pNet === targetNetSlug) score += 200;
+      if (liq > 5000) score += Math.min(100, Math.log10(liq) * 15);
+
+      return { pair: p, score, liq };
+    });
+
+    scoredPairs.sort((a, b) => b.score !== a.score ? b.score - a.score : b.liq - a.liq);
+
+    if (scoredPairs.length === 0) return null;
+    const bestPair = scoredPairs[0].pair;
 
     // Ensure valid pair address
     if (!bestPair.pairAddress) return null;
@@ -204,8 +219,36 @@ export async function fetchRealDexTrades(
       const kind = (attrs.kind || '').toLowerCase();
       const isBuy = kind === 'buy';
       const volUsd = parseFloat(attrs.volume_in_usd || '0');
-      const tokenAmt = parseFloat(attrs.from_token_amount || attrs.to_token_amount || '0');
-      const priceUsd = volUsd > 0 && tokenAmt > 0 ? volUsd / tokenAmt : parseFloat(attrs.price_to_in_currency_token || '0');
+
+      // In GeckoTerminal on-chain DEX trade events:
+      // When kind is 'buy': from_token is quote asset (SOL/USDT/BNB), to_token is the target memecoin/base asset.
+      // When kind is 'sell': from_token is the target memecoin/base asset, to_token is quote asset.
+      const fromAmt = parseFloat(attrs.from_token_amount || '0');
+      const toAmt = parseFloat(attrs.to_token_amount || '0');
+
+      // The base memecoin amount is toAmt for BUY, fromAmt for SELL
+      let baseTokenAmt = isBuy ? (toAmt > 0 ? toAmt : fromAmt) : (fromAmt > 0 ? fromAmt : toAmt);
+      // If one amount is huge (typical memecoin e.g. millions) and the other is small (e.g. 0.38 SOL), ensure baseTokenAmt is the larger one
+      if (Math.max(fromAmt, toAmt) > 1000 && Math.min(fromAmt, toAmt) < 50) {
+        baseTokenAmt = Math.max(fromAmt, toAmt);
+      }
+
+      let priceUsd = 0;
+      if (volUsd > 0 && baseTokenAmt > 0) {
+        priceUsd = volUsd / baseTokenAmt;
+      }
+
+      // Check fallback price attributes if priceUsd is still 0
+      if (priceUsd <= 0) {
+        const pTo = parseFloat(attrs.price_to_in_currency_token || '0');
+        const pFrom = parseFloat(attrs.price_from_in_currency_token || '0');
+        priceUsd = isBuy ? (pTo > 0 ? pTo : pFrom) : (pFrom > 0 ? pFrom : pTo);
+      }
+
+      // Sanity check: If priceUsd is abnormally high (e.g. > $10) while baseTokenAmt was huge (> 10,000), recompute to avoid quote-token contamination
+      if (priceUsd > 10 && baseTokenAmt > 10000 && volUsd > 0) {
+        priceUsd = volUsd / baseTokenAmt;
+      }
 
       const rawWallet = attrs.tx_from_address || '0x...';
       const formattedWallet = rawWallet.length > 12
@@ -218,7 +261,7 @@ export async function fetchRealDexTrades(
         id: item.id || `trade_${txHash}_${attrs.block_number || Date.now()}`,
         type: isBuy ? 'BUY' : 'SELL',
         amountUsd: Math.round(volUsd * 100) / 100,
-        tokenAmount: Math.round(tokenAmt),
+        tokenAmount: Math.round(baseTokenAmt),
         priceUsd: priceUsd > 0 ? priceUsd : 0.000001,
         wallet: formattedWallet,
         timestamp,

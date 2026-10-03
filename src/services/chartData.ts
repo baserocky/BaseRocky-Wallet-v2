@@ -355,6 +355,23 @@ export async function fetchTokenKlineData(
       const { fetchRealGeckoTerminalKline } = await import('./dexTradesService');
       const dexCandles = await fetchRealGeckoTerminalKline(networkId, pairAddress, timeframe);
       if (dexCandles && dexCandles.length > 0) {
+        const lastCandle = dexCandles[dexCandles.length - 1];
+        if (currentPrice > 0 && lastCandle && lastCandle.close > 0) {
+          const ratio = currentPrice / lastCandle.close;
+          // If within realistic price range (0.3x to 3.0x), return as is
+          if (ratio >= 0.3 && ratio <= 3.0) {
+            return dexCandles;
+          }
+          // If denominated in quote token (e.g. pool in SOL or ETH), scale accurately to current USD price
+          const scaledCandles = dexCandles.map(c => ({
+            ...c,
+            open: c.open * ratio,
+            high: c.high * ratio,
+            low: c.low * ratio,
+            close: c.close * ratio
+          }));
+          return enrichWithIndicators(scaledCandles);
+        }
         return dexCandles;
       }
     } catch {
@@ -394,6 +411,21 @@ export async function fetchTokenKlineData(
       if (foundPair?.pairAddress && foundPair?.chainId) {
         const dexCandles = await fetchRealGeckoTerminalKline(foundPair.chainId, foundPair.pairAddress, timeframe);
         if (dexCandles && dexCandles.length > 0) {
+          const lastCandle = dexCandles[dexCandles.length - 1];
+          if (currentPrice > 0 && lastCandle && lastCandle.close > 0) {
+            const ratio = currentPrice / lastCandle.close;
+            if (ratio >= 0.3 && ratio <= 3.0) {
+              return dexCandles;
+            }
+            const scaledCandles = dexCandles.map(c => ({
+              ...c,
+              open: c.open * ratio,
+              high: c.high * ratio,
+              low: c.low * ratio,
+              close: c.close * ratio
+            }));
+            return enrichWithIndicators(scaledCandles);
+          }
           return dexCandles;
         }
       }

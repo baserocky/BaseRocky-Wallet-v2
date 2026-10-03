@@ -38,6 +38,7 @@ import {
   Sparkles,
   Headphones
 } from 'lucide-react';
+import { TelegramIcon } from './CustomerSupportModal';
 
 interface SettingsViewProps {
   onBack?: () => void;
@@ -339,29 +340,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
           <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white" />
         </div>
 
-        {/* Customer Support & WhatsApp Official Help */}
+        {/* Customer Support & Telegram Official Help */}
         <div
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
             window.dispatchEvent(new CustomEvent('open_customer_support'));
           }}
-          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group bg-gradient-to-r from-emerald-500/10 to-transparent"
+          className="p-4 hover:bg-[#1c2430] flex items-center justify-between cursor-pointer transition-all group bg-gradient-to-r from-[#229ED9]/10 to-transparent"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-              <Headphones className="w-4 h-4 text-emerald-400" />
+            <div className="w-6 h-6 rounded-full bg-[#229ED9]/20 flex items-center justify-center text-[#229ED9]">
+              <TelegramIcon className="w-4 h-4 fill-current" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-white group-hover:text-emerald-400 transition-colors">
-                  {isId ? 'Customer Support & Bantuan WA' : 'Customer Support & WhatsApp'}
+                <span className="text-sm font-semibold text-white group-hover:text-[#229ED9] transition-colors">
+                  {isId ? 'Customer Support & Telegram CS' : 'Customer Support & Telegram CS'}
                 </span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#25D366]/20 text-[#25D366] border border-[#25D366]/40">
+                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#229ED9]/20 text-[#229ED9] border border-[#229ED9]/40">
                   ONLINE 24/7
                 </span>
               </div>
               <span className="block text-[11px] text-slate-400">
-                {isId ? 'Hubungi Developer & Chat WhatsApp CS Resmi' : 'Direct Developer Control & Official WhatsApp'}
+                {isId ? 'Hubungi Developer & Chat Telegram CS Resmi' : 'Direct Developer Control & Official Telegram CS'}
               </span>
             </div>
           </div>

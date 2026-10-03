@@ -1,25 +1,29 @@
 /**
- * Customer Support & WhatsApp Service for TapDEX
- * Connects User Support Tickets directly with Developer Control (Admin Panel) & Official WhatsApp
+ * Customer Support & Telegram Service for TapDEX
+ * Connects User Support Tickets directly with Developer Control (Admin Panel) & Official Telegram CS
  */
 
 import { CustomerSupportConfig, SupportTicket, SupportChatMessage } from '../types';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
 
-export const STORAGE_CS_CONFIG_KEY = 'tapdex_customer_support_config_v1';
-export const STORAGE_CS_TICKETS_KEY = 'tapdex_customer_support_tickets_v1';
+export const STORAGE_CS_CONFIG_KEY = 'tapdex_customer_support_config_v2';
+export const STORAGE_CS_TICKETS_KEY = 'tapdex_customer_support_tickets_v2';
 export const CS_UPDATED_EVENT = 'tapdex_customer_support_updated';
 
-// Default configuration for Official Customer Support & WhatsApp
+// Default configuration for Official Customer Support & Telegram
 export const DEFAULT_SUPPORT_CONFIG: CustomerSupportConfig = {
-  whatsappNumber: '+6281289001234',
-  whatsappAgentName: 'TapDEX Official Support & Dev Team',
-  whatsappDefaultMessage: 'Halo CS TapDEX, saya membutuhkan bantuan terkait aplikasi / transaksi saya.',
-  isOnline: true,
-  workingHoursText: 'Online 24/7 (Non-stop Developer & Support)',
+  telegramUsername: '@tapdex_official_support',
   telegramSupportUrl: 'https://t.me/tapdex_official_support',
-  autoReplyGreeting: 'Halo! Tiket Anda telah diteruskan langsung ke Developer Control. Tim Developer akan segera memeriksa & merespons di ruang chat ini atau menghubungi nomor WA Anda.',
+  telegramChannelUrl: 'https://t.me/tapdex_announcements',
+  supportAgentName: 'TapDEX Official Support & Dev Team',
+  supportDefaultMessage: 'Halo CS TapDEX, saya membutuhkan bantuan terkait aplikasi / transaksi saya.',
+  isOnline: true,
+  workingHoursText: 'Online 24/7 (Non-stop Developer Support)',
+  autoReplyGreeting: 'Halo! Tiket Anda telah diteruskan langsung ke Developer Control. Tim Developer akan segera memeriksa & merespons di ruang chat ini atau via Telegram.',
+  autoReplyGreetingEn: 'Hello! Your ticket has been forwarded directly to Developer Control. The Developer Team will review & reply in this chat room or via Telegram.',
   announcement: 'Layanan Customer Support & Live Chat Developer aktif 24 jam untuk membantu kendala swap, presale, p2p, dan saldo dompet.',
+  announcementEn: '24/7 Customer Support & Live Developer Chat is active for assistance with swaps, presale, P2P, and wallet balance.',
+  whatsappNumber: '+6281289001234',
   updatedAt: Date.now()
 };
 
@@ -29,7 +33,7 @@ const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
     id: 'CS-882109',
     userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
     userName: 'AlphaTrader_01',
-    userContact: '+6281299887766',
+    userContact: '@alphatrader_id',
     category: 'presale',
     subject: 'Konfirmasi Waktu Presale Koin & Jadwal Listing On-Chain',
     status: 'in_progress',
@@ -59,7 +63,7 @@ const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
     id: 'CS-441203',
     userAddress: '0x71C88039670748293117e2736b4EEb8296317765',
     userName: 'Budi_Crypto',
-    userContact: '+6285712345678',
+    userContact: '@budicrypto99',
     category: 'swap',
     subject: 'Pertanyaan Transaksi Swap & Slippage Proteksi',
     status: 'open',
@@ -163,6 +167,7 @@ export const customerSupportService = {
     category: SupportTicket['category'];
     subject: string;
     initialMessage: string;
+    language?: 'id' | 'en';
   }): SupportTicket {
     const all = this.getAllTickets();
     const ticketId = `CS-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -179,13 +184,18 @@ export const customerSupportService = {
 
     const messages: SupportChatMessage[] = [userMsg];
 
-    // Optional automated greeting response from developer bot
-    if (config.autoReplyGreeting) {
+    // Optional automated greeting response from developer bot (bilingual support)
+    const isEn = params.language === 'en';
+    const autoGreeting = isEn
+      ? (config.autoReplyGreetingEn || config.autoReplyGreeting)
+      : (config.autoReplyGreeting || config.autoReplyGreetingEn);
+
+    if (autoGreeting) {
       messages.push({
         id: `msg_${now + 500}_dev`,
         sender: 'developer',
-        senderName: config.whatsappAgentName || 'TapDEX Support Bot',
-        message: config.autoReplyGreeting,
+        senderName: config.supportAgentName || config.whatsappAgentName || 'TapDEX Support Bot',
+        message: autoGreeting,
         timestamp: now + 500
       });
     }
@@ -305,6 +315,37 @@ export const customerSupportService = {
       return true;
     }
     return false;
+  },
+
+  /**
+   * Clean Telegram username or URL to standard handle
+   */
+  cleanTelegramUsername(input?: string): string {
+    if (!input) return 'tapdex_official_support';
+    let clean = input.trim();
+    // Remove https://t.me/ or t.me/
+    clean = clean.replace(/^https?:\/\/t\.me\//i, '');
+    clean = clean.replace(/^t\.me\//i, '');
+    // Remove leading @
+    clean = clean.replace(/^@/, '');
+    // Strip query parameters
+    clean = clean.split('?')[0].split('/')[0];
+    return clean.trim() || 'tapdex_official_support';
+  },
+
+  /**
+   * Generate official Telegram direct chat link
+   */
+  buildTelegramUrl(params?: {
+    customUsername?: string;
+    customMessage?: string;
+    userAddress?: string;
+    ticketId?: string;
+    category?: string;
+  }): string {
+    const config = this.getConfig();
+    const handle = this.cleanTelegramUsername(params?.customUsername || config.telegramUsername);
+    return `https://t.me/${handle}`;
   },
 
   /**

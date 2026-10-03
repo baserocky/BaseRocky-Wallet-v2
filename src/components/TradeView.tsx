@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NetworkId, Token, LiquidityPool, UserLiquidityPosition } from '../types';
 import { CryptoIcon } from './CryptoIcon';
@@ -109,6 +109,8 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [selectingFor, setSelectingFor] = useState<'from' | 'to' | 'poolA' | 'poolB' | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [swapStep, setSwapStep] = useState<number>(1);
+  const [swapStepText, setSwapStepText] = useState<string>('');
   const [successTx, setSuccessTx] = useState<string | null>(null);
   const [isCrossChain, setIsCrossChain] = useState<boolean>(false);
   const [showOwnerAuthModal, setShowOwnerAuthModal] = useState<boolean>(false);
@@ -239,11 +241,29 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
 
     setLoading(true);
     setSuccessTx(null);
+    setSwapStep(1);
+    setSwapStepText(isId ? '1/4 Memeriksa Likuiditas On-Chain & Jalur AMM...' : '1/4 Checking On-Chain Liquidity & AMM Route...');
     NativeBridge.hapticFeedback('medium');
+
+    const stepTimer1 = setTimeout(() => {
+      setSwapStep(2);
+      setSwapStepText(isId ? '2/4 Menyiapkan & Menandatangani Transaksi Swap...' : '2/4 Preparing & Signing Swap Transaction...');
+    }, 600);
+
+    const stepTimer2 = setTimeout(() => {
+      setSwapStep(3);
+      setSwapStepText(isId ? '3/4 Menyiarkan Transaksi ke Jaringan Blockchain...' : '3/4 Broadcasting Transaction to Blockchain...');
+    }, 1300);
 
     try {
       const txRes = await swapTokens(fromToken, toToken, fromAmount, toAmount);
       const hashStr = typeof txRes === 'string' ? txRes : (txRes as any)?.hash || '';
+
+      clearTimeout(stepTimer1);
+      clearTimeout(stepTimer2);
+      setSwapStep(4);
+      setSwapStepText(isId ? '4/4 Swap Sukses! Saldo Berhasil Diperbarui.' : '4/4 Swap Confirmed! Balances Updated.');
+
       setSuccessTx(hashStr);
       setFromAmount('');
       setToAmount('');
@@ -251,21 +271,47 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
       // Refresh token local balances immediately
       const newFromBal = getWalletTokenBalance(fromToken.symbol, fromToken.networkId, activeAccount?.address);
       const newToBal = getWalletTokenBalance(toToken.symbol, toToken.networkId, activeAccount?.address);
+
+      const fromKey = `${fromToken.networkId || 'any'}_${fromToken.symbol.toUpperCase()}`;
+      const toKey = `${toToken.networkId || 'any'}_${toToken.symbol.toUpperCase()}`;
+      lastKnownBalancesRef.current[fromKey] = newFromBal;
+      lastKnownBalancesRef.current[toKey] = newToBal;
+
       setFromToken(prev => ({ ...prev, balance: String(newFromBal) }));
       setToToken(prev => ({ ...prev, balance: String(newToBal) }));
 
       NativeBridge.hapticFeedback('success');
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+
+      // Keep confirmation screen visible briefly so user has clear success feedback
+      await new Promise(r => setTimeout(r, 1200));
     } catch (e: any) {
+      clearTimeout(stepTimer1);
+      clearTimeout(stepTimer2);
       NativeBridge.hapticFeedback('error');
     } finally {
       setLoading(false);
+      setSwapStep(1);
     }
   };
 
-  // Helper to read genuine token balance for any symbol and network
-  const getTokenBalance = (symbol: string, networkId: string): number => {
-    return getWalletTokenBalance(symbol, networkId, activeAccount?.address);
-  };
+  // Resilient memory cache so token balance NEVER disappears or flashes 0 during RPC latency
+  const lastKnownBalancesRef = useRef<Record<string, number>>({});
+
+  // Helper to read genuine token balance for any symbol and network with anti-flicker protection
+  const getTokenBalance = useCallback((symbol: string, networkId: string): number => {
+    const key = `${networkId || 'any'}_${(symbol || '').toUpperCase()}`;
+    const freshBal = getWalletTokenBalance(symbol, networkId, activeAccount?.address);
+    if (freshBal > 0) {
+      lastKnownBalancesRef.current[key] = freshBal;
+      return freshBal;
+    }
+    // If fresh balance momentarily returns 0 during async RPC resolution, return last known non-zero balance
+    if (lastKnownBalancesRef.current[key] !== undefined && lastKnownBalancesRef.current[key] > 0) {
+      return lastKnownBalancesRef.current[key];
+    }
+    return freshBal || 0;
+  }, [getWalletTokenBalance, activeAccount?.address]);
 
   // --- LIQUIDITY HANDLERS ---
   const handleOpenAddLiquidity = (pool: LiquidityPool) => {
@@ -1272,6 +1318,98 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
           preselectedToken={preselectedPoolToken}
           onPoolCreated={handlePoolCreated}
         />
+      )}
+
+      {/* Interactive On-Chain Swap Execution Loading Modal */}
+      {loading && (
+        <div className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none">
+          <div className="bg-[#0e131d] border border-cyan-500/40 rounded-3xl p-6 shadow-2xl max-w-sm w-full text-center space-y-5 relative overflow-hidden">
+            {/* Top ambient glow */}
+            <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-40 h-40 bg-cyan-500/20 rounded-full blur-3xl pointer-events-none" />
+
+            {/* Glowing Spinner / Checkmark */}
+            <div className="relative flex items-center justify-center pt-2">
+              {swapStep === 4 ? (
+                <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center text-emerald-400 animate-bounce">
+                  <CheckCircle2 className="w-9 h-9" />
+                </div>
+              ) : (
+                <div className="relative w-16 h-16 flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-full border-2 border-cyan-500/20" />
+                  <div className="absolute inset-0 rounded-full border-2 border-t-cyan-400 border-r-cyan-400 border-b-transparent border-l-transparent animate-spin" />
+                  <div className="w-10 h-10 rounded-full bg-[#141b26] border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-inner">
+                    <Zap className="w-5 h-5 animate-pulse" />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Title & Status Step */}
+            <div className="space-y-1">
+              <h3 className="text-base font-extrabold text-white">
+                {swapStep === 4
+                  ? (isId ? 'Swap Berhasil Dikonfirmasi!' : 'Swap Successfully Confirmed!')
+                  : (isId ? 'Sedang Memproses Swap...' : 'Processing Token Swap...')}
+              </h3>
+              <p className="text-xs font-semibold text-cyan-400 min-h-[18px]">
+                {swapStepText}
+              </p>
+            </div>
+
+            {/* Token Exchange Visualizer Card */}
+            <div className="p-3.5 bg-[#141b26] border border-[#212835] rounded-2xl flex items-center justify-between gap-3 text-left">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CryptoIcon symbol={fromToken.symbol} logoUrl={fromToken.logoUrl} size={32} />
+                <div className="truncate">
+                  <span className="text-[10px] text-slate-400 block">{isId ? 'Bayar' : 'Pay'}</span>
+                  <span className="text-xs font-mono font-bold text-white block truncate">
+                    {fromAmount || '0'} {fromToken.symbol}
+                  </span>
+                </div>
+              </div>
+
+              <div className="w-7 h-7 rounded-full bg-[#1c2432] border border-[#2c384a] flex items-center justify-center text-slate-300 shrink-0">
+                ➔
+              </div>
+
+              <div className="flex items-center gap-2.5 min-w-0 text-right">
+                <div className="truncate flex-1">
+                  <span className="text-[10px] text-slate-400 block">{isId ? 'Terima' : 'Receive'}</span>
+                  <span className="text-xs font-mono font-bold text-emerald-400 block truncate">
+                    ~{toAmount || '0'} {toToken.symbol}
+                  </span>
+                </div>
+                <CryptoIcon symbol={toToken.symbol} logoUrl={toToken.logoUrl} size={32} />
+              </div>
+            </div>
+
+            {/* Step Progress Dots */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-4 gap-1.5">
+                {[1, 2, 3, 4].map(st => (
+                  <div
+                    key={st}
+                    className={`h-1.5 rounded-full transition-all duration-300 ${
+                      swapStep >= st
+                        ? 'bg-gradient-to-r from-cyan-400 to-emerald-400 shadow-sm shadow-cyan-400/50'
+                        : 'bg-neutral-800'
+                    }`}
+                  />
+                ))}
+              </div>
+              <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                <span>{isId ? 'Langkah' : 'Step'} {swapStep}/4</span>
+                <span>{fromNetDef.name}</span>
+              </div>
+            </div>
+
+            <p className="text-[10px] text-slate-400 leading-relaxed">
+              {isId
+                ? 'Transaksi dieksekusi secara aman di blockchain. Mohon tunggu proses konfirmasi validator.'
+                : 'Transaction is safely executing on-chain. Please wait for validator block confirmation.'}
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

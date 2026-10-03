@@ -1076,18 +1076,24 @@ export interface SlotSpinResult {
 }
 
 // ==========================================
-// CUSTOMER SUPPORT & WHATSAPP INTEGRATION
+// CUSTOMER SUPPORT & TELEGRAM INTEGRATION
 // ==========================================
 
 export interface CustomerSupportConfig {
-  whatsappNumber: string; // e.g. "6281234567890" or "+62 812-3456-7890"
-  whatsappAgentName: string; // e.g. "Official TapDEX Support Team"
-  whatsappDefaultMessage: string; // pre-filled message template
+  telegramUsername: string; // e.g. "@tapdex_official_support" or "tapdex_support"
+  telegramSupportUrl: string; // e.g. "https://t.me/tapdex_official_support"
+  telegramChannelUrl?: string; // e.g. "https://t.me/tapdex_announcements"
+  supportAgentName: string; // e.g. "TapDEX Official Support & Dev Team"
+  supportDefaultMessage: string; // pre-filled message template
   isOnline: boolean;
-  workingHoursText: string; // e.g. "24 Jam / 7 Hari (Nonstop)" or "08:00 - 23:00 WIB"
-  telegramSupportUrl?: string; // e.g. "https://t.me/tapdex_official_support"
+  workingHoursText: string; // e.g. "24 Jam / 7 Hari (Nonstop)" or "24/7 (Nonstop Developer Support)"
   autoReplyGreeting?: string;
+  autoReplyGreetingEn?: string;
   announcement?: string;
+  announcementEn?: string;
+  whatsappNumber?: string; // Optional legacy fallback
+  whatsappAgentName?: string;
+  whatsappDefaultMessage?: string;
   updatedAt?: number;
 }
 

@@ -98,10 +98,10 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 onClose();
                 window.dispatchEvent(new CustomEvent('open_customer_support'));
               }}
-              title="Customer Support & Bantuan WA"
-              className="p-2 rounded-full hover:bg-[#161c24] hover:text-emerald-400 transition-colors"
+              title="Customer Support & Telegram CS"
+              className="p-2 rounded-full hover:bg-[#161c24] hover:text-[#229ED9] transition-colors"
             >
-              <Headphones className="w-5 h-5 text-emerald-400" />
+              <Headphones className="w-5 h-5 text-[#229ED9]" />
             </button>
 
             <button

@@ -47,7 +47,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenP2P,
   onOpenSlot
 }) => {
-  const { totalPortfolioUsd, livePrices, formatCurrency, t, activeCampaign, settings, language, referralProfile, showToast } = useWallet();
+  const { totalPortfolioUsd, livePrices, formatCurrency, convertCurrency, currencySymbol, t, activeCampaign, settings, language, referralProfile, showToast } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
   const [showPromo, setShowPromo] = useState(true);
   const [showRockyPromo, setShowRockyPromo] = useState(true);
@@ -67,10 +67,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="space-y-1 min-w-0">
           <div className="flex items-baseline gap-2 whitespace-nowrap overflow-hidden">
             <span className="text-xs sm:text-sm font-black text-[#00f0ff] font-mono tracking-wider px-1.5 py-0.5 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 shrink-0">
-              IDR
+              {currencySymbol}
             </span>
             <span className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight font-mono transition-all duration-300 truncate">
-              {Math.round((totalPortfolioUsd || 0) * (settings?.rateIdr || 16350)).toLocaleString('id-ID')}
+              {Math.round(convertCurrency(totalPortfolioUsd || 0)).toLocaleString(settings?.currency === 'IDR' ? 'id-ID' : 'en-US')}
             </span>
           </div>
 

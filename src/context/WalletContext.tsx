@@ -2306,7 +2306,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Dynamic real-time total portfolio USD calculation
   const totalPortfolioUsd = tokens.reduce((acc, tok) => {
     const liveP = livePrices[tok.symbol]?.priceUsd || tok.priceUsd || 0;
-    const balNum = parseFloat(tok.balance || '0');
+    const cleanStr = String(tok.balance || '0').replace(/,/g, '');
+    const balNum = parseFloat(cleanStr);
     return acc + (isNaN(balNum) ? 0 : balNum * liveP);
   }, 0);
 

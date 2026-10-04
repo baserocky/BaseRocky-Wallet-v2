@@ -53,7 +53,7 @@ export function formatBalancePrecise(val: string | number): string {
   if (num < 1000) {
     return num.toFixed(4).replace(/\.?0+$/, '');
   }
-  return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return num.toFixed(2);
 }
 
 /**

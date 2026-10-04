@@ -52,6 +52,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
     livePrices,
     totalPortfolioUsd,
     formatCurrency,
+    convertCurrency,
+    currencySymbol,
     refreshBalances,
     t,
     settings
@@ -150,14 +152,14 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           </div>
         </div>
 
-        {/* Primary Clean IDR Balance */}
+        {/* Primary Clean Balance */}
         <div className="space-y-1">
           <div className="flex items-baseline gap-2">
             <span className="text-xs sm:text-sm font-extrabold text-[#00f0ff] font-mono px-2 py-0.5 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 shrink-0">
-              IDR
+              {currencySymbol}
             </span>
             <span className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight font-mono truncate">
-              {Math.round((totalPortfolioUsd || 0) * (settings?.rateIdr || 16350)).toLocaleString('id-ID')}
+              {Math.round(convertCurrency(totalPortfolioUsd || 0)).toLocaleString(settings.currency === 'IDR' ? 'id-ID' : 'en-US')}
             </span>
           </div>
 
@@ -332,8 +334,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
                     {token.balance || '0.00'}
                   </div>
                   <div className="text-[11px] text-slate-300 font-mono flex items-center justify-end gap-1">
-                    <span className="text-[#00f0ff] font-semibold text-[10px]">IDR</span>
-                    <span>{Math.round(tokenUsd * (settings?.rateIdr || 16350)).toLocaleString('id-ID')}</span>
+                    <span className="text-[#00f0ff] font-semibold text-[10px]">{currencySymbol}</span>
+                    <span>{Math.round(convertCurrency(tokenUsd)).toLocaleString(settings.currency === 'IDR' ? 'id-ID' : 'en-US')}</span>
                   </div>
                 </div>
               </div>

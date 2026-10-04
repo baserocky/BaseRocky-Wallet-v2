@@ -20,6 +20,7 @@ import {
   saveLocalUserPositions
 } from '../services/liquidity';
 import confetti from 'canvas-confetti';
+import { detectTokenSmart, DetectedTokenResult } from '../services/smartTokenDetector';
 import {
   SlidersHorizontal,
   ArrowUpDown,
@@ -41,7 +42,8 @@ import {
   Info,
   X,
   LineChart as LineChartIcon,
-  FileCode2
+  FileCode2,
+  Loader2
 } from 'lucide-react';
 
 interface TradeViewProps {
@@ -60,12 +62,51 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     livePrices,
     switchNetwork,
     settings,
+    updateSettings,
     totalRevenueEarnedUsd,
     activeAccount,
     formatCurrency,
     showToast,
+    addCustomToken,
     t
   } = useWallet();
+
+  const isId = settings?.language === 'id';
+  const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
+
+  // Smart Auto-Detector State
+  const [showSmartDetector, setShowSmartDetector] = useState<boolean>(false);
+  const [smartImportQuery, setSmartImportQuery] = useState<string>('');
+  const [smartDetectedResults, setSmartDetectedResults] = useState<DetectedTokenResult[]>([]);
+  const [isSmartDetecting, setIsSmartDetecting] = useState<boolean>(false);
+
+  // Auto-detect effect
+  useEffect(() => {
+    const q = smartImportQuery.trim();
+    if (q.length < 2) {
+      setSmartDetectedResults([]);
+      setIsSmartDetecting(false);
+      return;
+    }
+    let isCancelled = false;
+    setIsSmartDetecting(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await detectTokenSmart(q);
+        if (!isCancelled) {
+          setSmartDetectedResults(res);
+          setIsSmartDetecting(false);
+        }
+      } catch {
+        if (!isCancelled) setIsSmartDetecting(false);
+      }
+    }, 380);
+
+    return () => {
+      isCancelled = true;
+      clearTimeout(timer);
+    };
+  }, [smartImportQuery]);
 
   const [, setBalanceTick] = useState<number>(0);
 
@@ -209,8 +250,6 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     setToAmount('');
     setSuccessTx(null);
   };
-
-  const isId = settings.language === 'id';
 
   const handleTrade = async () => {
     if (settings.systemFeatures?.swapEnabled === false) {
@@ -505,6 +544,35 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 <span className="hidden sm:inline">Info</span>
               </button>
 
+              {/* Smart Token Auto-Detector Toggle */}
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('selection');
+                  setShowSmartDetector(!showSmartDetector);
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all ${
+                  showSmartDetector
+                    ? 'bg-gradient-to-r from-[#00f0ff] to-[#00a3ff] text-black border-[#00f0ff] shadow-sm font-extrabold'
+                    : 'bg-[#161c24] border-[#212835] text-cyan-400 hover:text-white'
+                }`}
+                title={isId ? 'Deteksi Cerdas Token & Jaringan' : 'Smart Auto-Detect Any Token & Network'}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isId ? 'Auto-Detect' : 'Auto-Detect'}</span>
+              </button>
+
+              {/* Language Toggle ID / EN */}
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  toggleLanguage();
+                }}
+                className="px-2 py-1 rounded-xl bg-[#161c24] border border-[#212835] text-slate-300 hover:text-white text-xs font-bold font-mono transition-colors"
+                title={isId ? 'Ganti ke Bahasa Inggris' : 'Switch to English'}
+              >
+                {isId ? 'ID' : 'EN'}
+              </button>
+
               <button
                 onClick={() => {
                   NativeBridge.hapticFeedback('selection');
@@ -521,6 +589,106 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
               </button>
             </div>
           </div>
+
+          {/* Smart Token & Network Auto-Detector Drawer */}
+          {showSmartDetector && (
+            <div className="p-3.5 rounded-2xl bg-[#0f1722] border border-cyan-500/40 space-y-3 animate-fade-in shadow-xl">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-[#00f0ff]" />
+                  <span className="text-xs font-bold text-white">
+                    {isId ? 'Deteksi Cerdas Token & Jaringan Otomatis' : 'Smart Auto-Detect Any Coin/Token & Network'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSmartDetector(false)}
+                  className="p-1 rounded-lg text-neutral-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="relative">
+                <input
+                  type="text"
+                  value={smartImportQuery}
+                  onChange={e => setSmartImportQuery(e.target.value)}
+                  placeholder={isId ? 'Tempel Contract Address (0x... / Solana) atau Simbol (misal: DARK, ROBINHOOD, PEPE)...' : 'Paste Contract Address (0x... / Solana) or Symbol (e.g. DARK, ROBINHOOD, PEPE)...'}
+                  className="w-full bg-[#161c24] border border-[#2b3749] rounded-xl py-2 pl-3 pr-8 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#00f0ff] font-mono"
+                  autoFocus
+                />
+                {isSmartDetecting && (
+                  <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                )}
+              </div>
+
+              {smartDetectedResults.length > 0 && (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar">
+                  {smartDetectedResults.map((dt, idx) => (
+                    <div
+                      key={`detected_trade_${dt.address}_${dt.networkId}_${idx}`}
+                      className="p-2 rounded-xl bg-[#141d2b] border border-neutral-800 flex items-center justify-between hover:border-cyan-500/50 transition-all"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-base">{dt.networkLogo}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-white truncate">${dt.symbol}</span>
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                              {dt.networkName}
+                            </span>
+                            {dt.liquidityUsd > 0 && (
+                              <span className="text-[9px] text-emerald-400 font-mono">
+                                Liq: ${Math.round(dt.liquidityUsd).toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-neutral-400 truncate max-w-xs">
+                            {dt.name} • {dt.address.slice(0, 6)}...{dt.address.slice(-4)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            NativeBridge.hapticFeedback('medium');
+                            const added = await addCustomToken(
+                              dt.address,
+                              dt.symbol,
+                              dt.decimals,
+                              dt.name,
+                              dt.networkId,
+                              dt.logoUrl
+                            );
+                            setToToken({
+                              ...added,
+                              priceUsd: dt.priceUsd,
+                              change24h: dt.change24h
+                            });
+                            setShowSmartDetector(false);
+                            setSmartImportQuery('');
+                            setSmartDetectedResults([]);
+                            showToast({
+                              type: 'success',
+                              title: isId ? 'Token Diimpor!' : 'Token Imported!',
+                              message: `$${dt.symbol} (${dt.networkName}) siap diswap on-chain.`
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs flex items-center gap-1 transition-all"
+                        >
+                          <Plus className="w-3 h-3 stroke-[3]" />
+                          <span>{isId ? 'Pasang ke Swap' : 'Set as Receive'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Interactive Price Chart Drawer */}
           {showChart && (

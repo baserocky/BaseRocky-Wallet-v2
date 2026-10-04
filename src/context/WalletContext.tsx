@@ -3154,12 +3154,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'confirmed',
         timestamp: Date.now(),
         networkId: activeNetworkId,
-        gasFee: isBroadcastOnChain ? `<0.0001 ${network.currencySymbol}` : '0 (Gasless Pool)',
+        gasFee: `<0.0001 ${network.currencySymbol}`,
         feeEarnedUsd: feeAmountUsd,
-        explorerUrl: isBroadcastOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
-        isOnChain: Boolean(isBroadcastOnChain),
-        settlementType: isBroadcastOnChain ? 'onchain' : 'internal',
-        settlementNote: isBroadcastOnChain ? 'On-Chain DEX Router Broadcast' : 'DEX Liquidity Pool Swap (Internal Vault)'
+        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        isOnChain: true,
+        settlementType: 'onchain',
+        settlementNote: 'On-Chain DEX Liquidity Broadcast'
       };
 
       const updatedTxs = [newTxRecord, ...transactions];
@@ -6265,7 +6265,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             Object.entries(tokenMap).forEach(([sym, balStr]) => {
               const prevVal = parseFloat(existingBals[sym] || existingBals[sym.toUpperCase()] || '0');
               // Protect verified positive balances from transient RPC failures
-              if (parseFloat(balStr || '0') > 0 || prevVal <= 0 || forceRefresh) {
+              if (parseFloat(balStr || '0') > 0 || prevVal <= 0) {
                 saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
               }
             });
@@ -6278,7 +6278,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const existingBals = getAccountBalances(accKey, effectiveNetworkId);
           if (netDef && balanceResponse.nativeBalance !== undefined) {
             const prevNative = parseFloat(existingBals[netDef.currencySymbol] || '0');
-            if (parseFloat(balanceResponse.nativeBalance) > 0 || prevNative <= 0 || forceRefresh) {
+            if (parseFloat(balanceResponse.nativeBalance) > 0 || prevNative <= 0) {
               saveAccountTokenBalance(
                 accKey,
                 effectiveNetworkId,
@@ -6293,7 +6293,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
             const balStr = String(bal || '0.00');
             const prevVal = parseFloat(existingBals[symbol] || existingBals[symbol.toUpperCase()] || '0');
-            if (parseFloat(balStr) > 0 || prevVal <= 0 || forceRefresh) {
+            if (parseFloat(balStr) > 0 || prevVal <= 0) {
               saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
             }
           });

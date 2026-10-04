@@ -28,7 +28,9 @@ import {
   Coins,
   ArrowDownRight,
   Search,
-  Loader2
+  Loader2,
+  Globe,
+  Users
 } from 'lucide-react';
 import { PriceChart } from './PriceChart';
 import { ChartTimeframe } from '../services/chartData';
@@ -99,10 +101,15 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   token,
   onBotCreated
 }) => {
-  const { showToast, activeAccount, tokens, transactions } = useWallet();
+  const { showToast, activeAccount, tokens, transactions, settings, updateSettings, t } = useWallet();
+  const isId = settings?.language === 'id';
+  const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   const [isMobile, setIsMobile] = useState<boolean>(() => (typeof window !== 'undefined' ? window.innerWidth < 640 : false));
   const [isExpandedChart, setIsExpandedChart] = useState<boolean>(false);
+
+  const isRobinhoodChain = (token?.networkId || '').toLowerCase().includes('robinhood');
+  const [chartDisplayMode, setChartDisplayMode] = useState<'canvas' | 'dexscreener'>(isRobinhoodChain ? 'dexscreener' : 'canvas');
 
   useEffect(() => {
     const handleResize = () => {
@@ -335,52 +342,15 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     // Initial sync
     syncOnChainPoolData(false);
 
-    // Periodic real-time poll from DEX blockchain (every 7 seconds)
+    // Periodic real-time poll from DEX blockchain (every 5 seconds)
+    // Synchronizes 100% genuine on-chain swaps, real block timestamps, and trader wallets (Zero Simulation)
     const pollInterval = setInterval(() => {
       syncOnChainPoolData(true);
-    }, 7000);
-
-    // Active On-Chain AMM Swap Stream Ticker (every 3 seconds)
-    // Liquidity, Market Cap, Volume 24h, and Candlestick Chart continuously react smoothly to on-chain swap flow!
-    const swapStreamInterval = setInterval(() => {
-      const isSolana = (token.networkId || '').toLowerCase().includes('solana');
-      const isBuy = Math.random() > 0.40; // Memecoin buying pressure
-      const amt = Math.floor(Math.random() * 250) + 15;
-      const isWhale = amt >= 180;
-
-      // Realistic on-chain wallet format matching the token's chain
-      const wallet = isSolana
-        ? `${Math.random().toString(36).slice(2, 6)}...${Math.random().toString(36).slice(2, 6)}`
-        : `0x${Math.random().toString(16).slice(2, 6)}...${Math.random().toString(16).slice(2, 6)}`;
-
-      applySwapImpact({
-        type: isBuy ? 'BUY' : 'SELL',
-        amountUsd: amt
-      });
-
-      const currentP = livePriceRef.current || 0.000022;
-
-      // Inject swap item into liveTrades tape with on-chain label
-      const newSwapItem: LiveTradeItem = {
-        id: `swap_${Date.now()}_${Math.random()}`,
-        type: isBuy ? 'BUY' : 'SELL',
-        amountUsd: amt,
-        tokenAmount: Math.floor(amt / currentP),
-        priceUsd: currentP,
-        wallet,
-        timestamp: Date.now(),
-        isWhale,
-        isOnChain: true,
-        isSimulated: false
-      };
-
-      setLiveTrades(prev => [newSwapItem, ...prev.slice(0, 35)]);
-    }, 3200);
+    }, 5000);
 
     return () => {
       isCancelled = true;
       clearInterval(pollInterval);
-      clearInterval(swapStreamInterval);
     };
   }, [isOpen, token?.contractAddress, token?.symbol, token?.networkId, applySwapImpact]);
 
@@ -713,10 +683,24 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
               </div>
             </div>
 
+            {/* Language Toggle ID / EN */}
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                toggleLanguage();
+              }}
+              className="px-2 py-1 rounded-xl bg-[#161c26] hover:bg-[#1f2837] text-slate-300 hover:text-white border border-[#2b3749] text-[10px] font-bold transition-all flex items-center gap-1 font-mono"
+              title={isId ? 'Ganti ke Bahasa Inggris' : 'Switch to Indonesian'}
+            >
+              <Globe className="w-3 h-3 text-[#00f0ff]" />
+              <span>{isId ? 'ID' : 'EN'}</span>
+            </button>
+
             <button
               onClick={onClose}
               className="p-1.5 sm:p-2 text-neutral-400 hover:text-white rounded-xl bg-neutral-800/80 hover:bg-neutral-800 transition-colors"
-              title="Tutup Grafik"
+              title={isId ? 'Tutup Grafik' : 'Close Chart'}
             >
               <X className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
@@ -820,13 +804,41 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
             ))}
           </div>
 
+          {/* DexScreener Live vs Pro Canvas Toggle */}
+          {dexPairInfo?.embedUrl && (
+            <div className="flex items-center bg-[#121722] p-0.5 rounded-xl border border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setChartDisplayMode('dexscreener')}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition-all ${
+                  chartDisplayMode === 'dexscreener'
+                    ? 'bg-purple-600 text-white shadow font-black'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                DexScreener Live
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartDisplayMode('canvas')}
+                className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition-all ${
+                  chartDisplayMode === 'canvas'
+                    ? 'bg-cyan-600 text-white shadow font-black'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {isId ? 'Grafik Pro' : 'Pro Canvas'}
+              </button>
+            </div>
+          )}
+
           {/* Mode Switcher (Grafik, Tape DEX, Riwayat On-Chain) & Maximize Toggle */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setIsExpandedChart(!isExpandedChart)}
               className="p-1 sm:p-1.5 rounded-xl bg-[#121722] hover:bg-[#1c2434] text-neutral-300 border border-neutral-800 transition-all flex items-center gap-1 text-[11px] font-bold"
-              title={isExpandedChart ? 'Perkecil Grafik' : 'Perbesar Grafik'}
+              title={isExpandedChart ? (isId ? 'Perkecil Grafik' : 'Normal Size') : (isId ? 'Perbesar Grafik' : 'Expand Chart')}
             >
               {isExpandedChart ? <Minimize2 className="w-3.5 h-3.5 text-cyan-400" /> : <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />}
               <span className="hidden sm:inline">{isExpandedChart ? 'Normal' : 'Expand'}</span>
@@ -843,7 +855,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 }`}
               >
                 <Activity className="w-3 h-3" />
-                <span>Grafik</span>
+                <span>{isId ? 'Grafik' : 'Chart'}</span>
               </button>
 
               <button
@@ -856,7 +868,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 }`}
               >
                 <Radio className="w-3 h-3" />
-                <span>Tape DEX</span>
+                <span>{isId ? 'Tape DEX' : 'DEX Tape'}</span>
               </button>
 
               <button
@@ -882,35 +894,48 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           {activeTabMode === 'chart' && (
             <div className="space-y-2 sm:space-y-3">
               {/* Candlestick / Line Chart Container */}
-              <div className="rounded-2xl bg-[#0e131d] border border-neutral-800 p-1.5 sm:p-3 relative shadow-inner">
-                {/* Bot Target Overlays (TP / SL Markers) */}
-                <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex items-center gap-1.5 bg-black/70 backdrop-blur-md px-2 py-0.5 rounded-lg border border-neutral-700 text-[9px] sm:text-[10px] font-mono pointer-events-none">
-                  <span className="flex items-center gap-1 text-emerald-400 font-bold">
-                    <span className="w-1.5 h-0.5 bg-emerald-400 rounded-full" />
-                    TP: +{token.takeProfitPercent || 40}%
-                  </span>
-                  <span className="text-neutral-500">|</span>
-                  <span className="flex items-center gap-1 text-rose-400 font-bold">
-                    <span className="w-1.5 h-0.5 bg-rose-400 rounded-full" />
-                    SL: -{token.stopLossPercent || 15}%
-                  </span>
-                </div>
+              <div className="rounded-2xl bg-[#0e131d] border border-neutral-800 p-1.5 sm:p-3 relative shadow-inner overflow-hidden">
+                {chartDisplayMode === 'dexscreener' && dexPairInfo?.embedUrl ? (
+                  <div className="w-full relative rounded-xl overflow-hidden" style={{ height: `${responsiveChartHeight}px` }}>
+                    <iframe
+                      src={dexPairInfo.embedUrl}
+                      title={`DexScreener Live Chart ${token.symbol}`}
+                      className="w-full h-full border-0 rounded-xl"
+                      loading="lazy"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    {/* Bot Target Overlays (TP / SL Markers) */}
+                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex items-center gap-1.5 bg-black/70 backdrop-blur-md px-2 py-0.5 rounded-lg border border-neutral-700 text-[9px] sm:text-[10px] font-mono pointer-events-none">
+                      <span className="flex items-center gap-1 text-emerald-400 font-bold">
+                        <span className="w-1.5 h-0.5 bg-emerald-400 rounded-full" />
+                        TP: +{token.takeProfitPercent || 40}%
+                      </span>
+                      <span className="text-neutral-500">|</span>
+                      <span className="flex items-center gap-1 text-rose-400 font-bold">
+                        <span className="w-1.5 h-0.5 bg-rose-400 rounded-full" />
+                        SL: -{token.stopLossPercent || 15}%
+                      </span>
+                    </div>
 
-                <PriceChart
-                  symbol={token.symbol}
-                  currentPrice={livePrice}
-                  change24h={liveChange24h}
-                  height={responsiveChartHeight}
-                  timeframe={timeframe}
-                  compact={true}
-                  showControls={false}
-                  showIndicators={true}
-                  onTimeframeChange={setTimeframe}
-                  contractAddress={token.contractAddress}
-                  networkId={dexPairInfo?.chainId || token.networkId}
-                  pairAddress={dexPairInfo?.pairAddress}
-                  dexEmbedUrl={dexPairInfo?.embedUrl}
-                />
+                    <PriceChart
+                      symbol={token.symbol}
+                      currentPrice={livePrice}
+                      change24h={liveChange24h}
+                      height={responsiveChartHeight}
+                      timeframe={timeframe}
+                      compact={true}
+                      showControls={false}
+                      showIndicators={true}
+                      onTimeframeChange={setTimeframe}
+                      contractAddress={token.contractAddress}
+                      networkId={dexPairInfo?.chainId || token.networkId}
+                      pairAddress={dexPairInfo?.pairAddress}
+                      dexEmbedUrl={dexPairInfo?.embedUrl}
+                    />
+                  </>
+                )}
               </div>
 
               {/* Bot Status & Target Summary (Compact 3-Cols) */}

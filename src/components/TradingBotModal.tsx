@@ -31,8 +31,10 @@ import {
   Unlock,
   SlidersHorizontal,
   AlertTriangle,
-  RotateCcw
+  RotateCcw,
+  Globe
 } from 'lucide-react';
+import { NativeBridge } from '../services/nativeBridge';
 import {
   MemecoinBotConfig,
   BotTradeLog,
@@ -90,7 +92,9 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   isDeveloper = false,
   onOpenFomoChart
 }) => {
-  const { currentNetworkId, showToast, activeAccount } = useWallet();
+  const { currentNetworkId, showToast, activeAccount, settings, updateSettings, t } = useWallet();
+  const isId = settings?.language === 'id';
+  const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   const isDev = isDeveloper || isAuthorizedDeveloperWallet(activeAccount?.address);
 
@@ -602,9 +606,24 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-[#17202c] hover:bg-[#1f2c3d] text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl text-xs font-bold transition-all"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
-                <span>+ Listing Koin</span>
+                <span>{isId ? '+ Listing Koin' : '+ List Coin'}</span>
               </button>
             )}
+
+            {/* Language Toggle ID / EN */}
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                toggleLanguage();
+              }}
+              className="px-2 py-1 rounded-xl bg-[#17202c] hover:bg-[#202c3d] text-slate-300 hover:text-white border border-[#2b3749] text-xs font-bold transition-all flex items-center gap-1 font-mono"
+              title={isId ? 'Ganti ke Bahasa Inggris' : 'Switch to English'}
+            >
+              <Globe className="w-3.5 h-3.5 text-[#00f0ff]" />
+              <span>{isId ? 'ID' : 'EN'}</span>
+            </button>
+
             <button
               type="button"
               onClick={onClose}
@@ -628,7 +647,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               }`}
             >
               <Target className="w-3.5 h-3.5" />
-              <span>Radar Sinyal 100x ($10 ➔ $1k)</span>
+              <span>{isId ? 'Radar Sinyal 100x ($10 ➔ $1k)' : '100x Signal Radar ($10 ➔ $1k)'}</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'signals' ? 'bg-black/20 text-black' : 'bg-[#00f0ff]/20 text-[#00f0ff]'}`}>
                 {alphaSignals.length} LIVE
               </span>
@@ -644,7 +663,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               }`}
             >
               <Radio className="w-3.5 h-3.5" />
-              <span>Auto-Sniper On-Chain & Dev Tracker</span>
+              <span>{isId ? 'Auto-Sniper On-Chain & Dev Tracker' : 'On-Chain Auto-Sniper & Dev Tracker'}</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'onchain_sniper' ? 'bg-black/20 text-black' : 'bg-neutral-800 text-neutral-300'}`}>
                 {autoSniperConfig.enabled ? 'ONLINE 24/7' : 'STANDBY'}
               </span>
@@ -660,7 +679,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               }`}
             >
               <Zap className="w-3.5 h-3.5" />
-              <span>Bot Memecoin Kustom & Grid</span>
+              <span>{isId ? 'Bot Memecoin Kustom & Grid' : 'Custom Memecoin & Grid Bots'}</span>
               <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'memecoin' ? 'bg-black/20 text-black' : 'bg-neutral-800 text-neutral-300'}`}>
                 {memecoinBots.length}
               </span>

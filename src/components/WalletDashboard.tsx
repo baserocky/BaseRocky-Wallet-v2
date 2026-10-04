@@ -271,6 +271,8 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
               ? 'ARB'
               : netKey === 'optimism'
               ? 'OP'
+              : netKey === 'robinhood-chain' || netKey === 'robinhood'
+              ? 'RH'
               : netKey === 'ethereum'
               ? 'ETH'
               : undefined;

@@ -89,6 +89,18 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
             {/* Language Switcher Pill */}
             <LanguageSwitcher compact={true} />
 
+            {/* Launch Web Wallet Button */}
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                onLaunchWallet();
+              }}
+              className="py-1.5 px-3 sm:py-2 sm:px-4 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-black text-[11px] sm:text-xs tracking-wide transition-all shadow-md active:scale-95 cursor-pointer uppercase font-sans flex items-center gap-1.5"
+              title="Launch Web3 Wallet"
+            >
+              <span>{t.nav.openWallet}</span>
+            </button>
+
             {/* Pill Button: "GET BASEROCKY" */}
             <button
               onClick={() => {

@@ -25,30 +25,20 @@ function resolveRouteFromPath(pathname: string, search: string): AppRoute {
   }
 
   // 2. On the Web Browser:
-  // The wallet is EXCLUSIVELY available in the APK.
-  // Developer portal can be accessed if explicitly navigated
   const cleanPath = pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(search);
-  const explicitRoute = params.get('page')?.toLowerCase();
+  const explicitRoute = params.get('page')?.toLowerCase() || params.get('app')?.toLowerCase();
 
   if (cleanPath === '/developer' || explicitRoute === 'developer') {
     return 'developer';
   }
 
-  // If visitor opens /wallet or ?page=wallet on the web:
-  // Redirect to landing page and prompt them to download the APK
+  // If visitor opens /wallet or ?page=wallet / ?app=wallet:
   if (cleanPath === '/wallet' || explicitRoute === 'wallet') {
-    if (typeof window !== 'undefined') {
-      try {
-        window.history.replaceState({}, '', '/?download=apk&from=wallet');
-      } catch {
-        // ignore
-      }
-    }
-    return 'home';
+    return 'wallet';
   }
 
-  // 3. All web visitors see the Landing Page
+  // Default web visitors see the Landing Page
   return 'home';
 }
 
@@ -79,14 +69,8 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       nextRoute = 'developer';
       targetPath = '/developer';
     } else if (target === 'wallet' || target === '/wallet') {
-      if (isNative) {
-        nextRoute = 'wallet';
-        targetPath = '/wallet';
-      } else {
-        // On web browser, wallet is not accessible directly - prompt APK download
-        nextRoute = 'home';
-        targetPath = '/?download=apk';
-      }
+      nextRoute = 'wallet';
+      targetPath = '/wallet';
     } else if (target === 'home' || target === '/home' || target === '/') {
       if (isNative) {
         nextRoute = 'wallet';

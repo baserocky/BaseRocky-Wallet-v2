@@ -64,8 +64,14 @@ export function mapToGeckoTerminalNetwork(rawNetwork: string): string {
 /**
  * Builds verified block explorer URL for a given txHash on any chain
  */
-export function getVerifiedTxExplorerUrl(txHash: string, networkId: string): string {
+export function getVerifiedTxExplorerUrl(arg1: string, arg2: string): string {
+  const isAHash = (arg1 || '').startsWith('0x') || (arg1 || '').length > 30;
+  const isBHash = (arg2 || '').startsWith('0x') || (arg2 || '').length > 30;
+
+  const txHash = isAHash ? arg1 : (isBHash ? arg2 : arg1);
+  const networkId = isAHash ? arg2 : (isBHash ? arg1 : arg2);
   const net = (networkId || '').toLowerCase();
+
   if (net.includes('robinhood')) {
     return `https://robinhoodchain.blockscout.com/tx/${txHash}`;
   }

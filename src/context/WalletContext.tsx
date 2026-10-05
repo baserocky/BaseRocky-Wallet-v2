@@ -285,6 +285,7 @@ interface WalletContextType {
   fetchServerFuturesPositions: () => Promise<void>;
   updateFuturesConfig: (newConfig: Partial<FuturesConfig>) => Promise<void>;
   settings: WalletSettings;
+  language: Language;
   t: (key: keyof typeof TRANSLATIONS['en']) => string;
   setAppLanguage: (lang: Language) => void;
   toggleLanguage: () => void;
@@ -6569,6 +6570,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fetchServerFuturesPositions,
         updateFuturesConfig,
         settings,
+        language: settings.language,
         t,
         setAppLanguage,
         toggleLanguage,

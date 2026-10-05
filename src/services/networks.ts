@@ -179,9 +179,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Ether',
     decimals: 18,
     rpcUrls: [
-      'https://arb1.arbitrum.io/rpc',
+      'https://robinhood.drpc.org',
       'https://rpc.mainnet.chain.robinhood.com',
-      'https://robinhood.drpc.org'
+      'https://arb1.arbitrum.io/rpc'
     ],
     blockExplorerUrl: 'https://arbiscan.io',
     logo: '🏹',
@@ -196,9 +196,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Ether',
     decimals: 18,
     rpcUrls: [
-      'https://arb1.arbitrum.io/rpc',
+      'https://robinhood.drpc.org',
       'https://rpc.mainnet.chain.robinhood.com',
-      'https://robinhood.drpc.org'
+      'https://arb1.arbitrum.io/rpc'
     ],
     blockExplorerUrl: 'https://arbiscan.io',
     logo: '🏹',

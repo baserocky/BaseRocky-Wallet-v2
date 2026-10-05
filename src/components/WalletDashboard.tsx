@@ -56,8 +56,10 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
     currencySymbol,
     refreshBalances,
     t,
-    settings
+    settings,
+    language
   } = useWallet();
+  const isId = language === 'id' || settings?.language === 'id';
   const [copied, setCopied] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -100,9 +102,9 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={onOpenAccountModal}
-            className="flex items-center gap-1 text-sm font-bold text-slate-200 hover:text-white transition-colors group"
+            className="flex items-center gap-1.5 text-sm font-bold text-slate-200 hover:text-white transition-colors group"
           >
-            <span>{activeAccount?.name || (settings.language === 'id' ? 'Dompet Saya' : 'My wallet')}</span>
+            <span>{activeAccount?.name || (isId ? 'Dompet Utama' : 'Main Wallet')}</span>
             <span className="text-xs text-slate-400 font-mono">
               ({activeAddress ? formatAddress(activeAddress, 4, 4) : 'c0f4'})
             </span>
@@ -111,7 +113,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
           <button
             onClick={handleCopyAddress}
-            title={settings.language === 'id' ? 'Salin alamat' : 'Copy address'}
+            title={isId ? 'Salin alamat dompet' : 'Copy wallet address'}
             className="p-1 text-slate-400 hover:text-white transition-colors"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
@@ -126,7 +128,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
           <button
             onClick={handleRefresh}
-            title={settings.language === 'id' ? 'Segarkan saldo dan harga langsung' : 'Refresh balance and live prices'}
+            title={isId ? 'Segarkan saldo dan harga live' : 'Refresh balance and live prices'}
             className="p-1.5 text-slate-400 hover:text-white transition-colors rounded-lg hover:bg-[#161c24]"
           >
             <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
@@ -135,11 +137,11 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
       </div>
 
       {/* 2. Primary Wallet Balance Card (IDR & USD Clean Display) */}
-      <div className="bg-gradient-to-br from-[#161c24] via-[#141a23] to-[#0f141c] border border-[#212835] rounded-3xl p-4.5 space-y-3 shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-br from-[#161c24] via-[#141a23] to-[#0f141c] border border-[#212835] hover:border-[#00f0ff]/30 transition-colors rounded-3xl p-4.5 space-y-3 shadow-xl relative overflow-hidden">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-bold text-[#00f0ff] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#00f0ff]/10 border border-[#00f0ff]/20">
-              {settings.language === 'id' ? 'Total Saldo Dompet' : 'Total Portfolio Balance'}
+              {isId ? 'Total Saldo Dompet' : 'Total Portfolio Balance'}
             </span>
             <span className="text-[10px] text-slate-400 font-mono">
               {settings.activeNetworkId === 'all' ? 'Multi-Chain' : settings.activeNetworkId.toUpperCase()}
@@ -238,7 +240,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
           <button
             onClick={onOpenAddToken}
-            title={settings.language === 'id' ? 'Kelola dan tambah token' : 'Filter and add tokens'}
+            title={isId ? 'Kelola dan tambah token' : 'Filter and add tokens'}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-[#161c24] transition-colors"
           >
             <SlidersHorizontal className="w-4 h-4" />
@@ -354,7 +356,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           className="mt-3 p-3.5 bg-gradient-to-r from-[#09262c] to-[#161c24] border border-[#00f0ff]/20 hover:border-[#00f0ff]/40 rounded-2xl flex items-center justify-between cursor-pointer transition-all group"
         >
           <span className="text-xs font-bold text-[#00f0ff] group-hover:underline">
-            {settings.language === 'id' ? 'Nikmati 6.09% APY' : 'Enjoy 6.09% APY'}
+            {isId ? 'Nikmati 6.09% APY' : 'Enjoy 6.09% APY'}
           </span>
           <ChevronRight className="w-4 h-4 text-[#00f0ff]" />
         </div>

@@ -612,13 +612,12 @@ const MainAppRouter: React.FC = () => {
     return <DeveloperPortalView />;
   }
 
-  // WALLET IS STRICTLY EXCLUSIVE TO THE DOWNLOADED APK!
-  // In the native Android APK, the Web3 Wallet is always served
-  if (isNative) {
+  // In native Android APK or when route is wallet:
+  if (isNative || currentRoute === 'wallet') {
     return <WalletAppContent />;
   }
 
-  // ALL web visitors (including /wallet in web browser) ALWAYS see the Landing Page
+  // Web visitors see the Landing Page
   return <LandingPageView />;
 };
 

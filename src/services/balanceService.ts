@@ -17,7 +17,7 @@ export interface TokenBalanceResult {
 export interface NetworkBalancesResponse {
   address: string;
   networkId: NetworkId;
-  nativeBalance: string;
+  nativeBalance?: string;
   tokenBalances: Record<string, string>; // Symbol -> balance string
   multiNetworkBalances?: Record<NetworkId, Record<string, string>>; // networkId -> symbol -> balance
   fetchedAt: number;
@@ -99,7 +99,7 @@ export const MAIN_SCAN_NETWORKS: NetworkId[] = [
 export async function scanMultiNetworkBalances(
   walletAddress: string,
   customTokens: Token[] = [],
-  forceRefresh: boolean = true
+  forceRefresh: boolean = false
 ): Promise<Record<NetworkId, NetworkBalancesResponse>> {
   if (!walletAddress) return {} as Record<NetworkId, NetworkBalancesResponse>;
 
@@ -209,7 +209,7 @@ export async function fetchAccountBalancesOptimized(
     ];
 
     const tokenBalances: Record<string, string> = {};
-    let nativeBalance = '0.00';
+    let nativeBalance: string | undefined = undefined;
     let querySucceeded = false;
 
     if (isSolana) {
@@ -227,7 +227,7 @@ export async function fetchAccountBalancesOptimized(
               );
               return {
                 symbol: token.symbol.toUpperCase(),
-                balance: res ? formatBalancePrecise(res.balance) : '0.00',
+                balance: res ? formatBalancePrecise(res.balance) : undefined,
                 success: res !== null
               };
             })
@@ -242,9 +242,9 @@ export async function fetchAccountBalancesOptimized(
 
       if (splResults.status === 'fulfilled') {
         splResults.value.forEach((item) => {
-          if (item.status === 'fulfilled' && item.value) {
+          if (item.status === 'fulfilled' && item.value && item.value.success && item.value.balance !== undefined) {
             tokenBalances[item.value.symbol] = item.value.balance;
-            if (item.value.success) querySucceeded = true;
+            querySucceeded = true;
           }
         });
       }
@@ -283,7 +283,7 @@ export async function fetchAccountBalancesOptimized(
             success: true
           };
         } catch {
-          return { symbol: tok.symbol.toUpperCase(), balance: '0.00', success: true };
+          return { symbol: tok.symbol.toUpperCase(), balance: undefined, success: false };
         }
       });
 
@@ -299,9 +299,9 @@ export async function fetchAccountBalancesOptimized(
       }
 
       erc20ResList.forEach((res) => {
-        if (res.status === 'fulfilled' && res.value) {
+        if (res.status === 'fulfilled' && res.value && res.value.success && res.value.balance !== undefined) {
           tokenBalances[res.value.symbol] = res.value.balance;
-          if (res.value.success) querySucceeded = true;
+          querySucceeded = true;
         }
       });
     }
@@ -316,11 +316,13 @@ export async function fetchAccountBalancesOptimized(
       success: querySucceeded
     };
 
-    // Save to cache
-    balanceCache.set(cacheKey, {
-      data: result,
-      expiresAt: Date.now() + CACHE_TTL_MS
-    });
+    // Save to cache only if at least partial query succeeded
+    if (querySucceeded) {
+      balanceCache.set(cacheKey, {
+        data: result,
+        expiresAt: Date.now() + CACHE_TTL_MS
+      });
+    }
 
     return result;
   })()

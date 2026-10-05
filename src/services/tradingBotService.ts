@@ -3199,11 +3199,11 @@ export function initTradingBotEngines() {
           if (priceDiffPct >= bot.takeProfitPercent) {
             shouldExit = true;
             isWin = true;
-            exitReason = `Target TP +${bot.takeProfitPercent}% Tercapai!`;
+            exitReason = `Take Profit +${bot.takeProfitPercent}% Tercapai`;
           } else if (priceDiffPct <= -bot.stopLossPercent) {
             shouldExit = true;
             isWin = false;
-            exitReason = `Stop Loss -${bot.stopLossPercent}% Proteksi Eksekusi`;
+            exitReason = `Stop Loss -${bot.stopLossPercent}% Terpicu`;
           } else if (bot.trailingStop && pos.highestPrice > pos.entryPrice * 1.15) {
             const drawdownFromPeak = ((pos.highestPrice - currentPrice) / pos.highestPrice) * 100;
             if (drawdownFromPeak >= 5) {
@@ -3225,7 +3225,7 @@ export function initTradingBotEngines() {
               devFeeUsd = parseFloat(((grossPnlUsd * devFeeConfig.feePercent) / 100).toFixed(4));
               netPnlUsd = parseFloat((grossPnlUsd - devFeeUsd).toFixed(4));
               addBotDevFeeRevenue(devFeeUsd);
-              exitReason += ` | Kas Dev (${devFeeConfig.feePercent}%): +$${devFeeUsd.toFixed(2)}`;
+              exitReason += ` | Fee Dev (${devFeeConfig.feePercent}%): $${devFeeUsd.toFixed(2)}`;
             }
 
             bot.tradesCount += 1;

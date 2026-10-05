@@ -32,7 +32,8 @@ import {
   SlidersHorizontal,
   AlertTriangle,
   RotateCcw,
-  Globe
+  Globe,
+  Filter
 } from 'lucide-react';
 import { NativeBridge } from '../services/nativeBridge';
 import {
@@ -92,8 +93,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   isDeveloper = false,
   onOpenFomoChart
 }) => {
-  const { currentNetworkId, showToast, activeAccount, settings, updateSettings, t } = useWallet();
-  const isId = settings?.language === 'id';
+  const { currentNetworkId, showToast, activeAccount, settings, updateSettings, language, t } = useWallet();
+  const isId = language === 'id' || settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   const isDev = isDeveloper || isAuthorizedDeveloperWallet(activeAccount?.address);
@@ -151,6 +152,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const [newBotTp, setNewBotTp] = useState('40');
   const [newBotSl, setNewBotSl] = useState('15');
   const [newBotTrailing, setNewBotTrailing] = useState(true);
+
+  // Memecoin Tab UI Filters & Search
+  const [memeSearchQuery, setMemeSearchQuery] = useState('');
+  const [memeNetworkFilter, setMemeNetworkFilter] = useState<string>('all');
+  const [tradeLogFilter, setTradeLogFilter] = useState<'all' | 'BUY' | 'SELL'>('all');
 
   // Synchronize activeTab with initialTab when opened
   useEffect(() => {
@@ -457,16 +463,24 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     const isNowRunning = toggleMemecoinBot(botId);
     setMemecoinBots(getMemecoinBots());
     showToast({
-      type: 'info',
-      title: isNowRunning ? 'Bot Diaktifkan' : 'Bot Dijeda',
-      message: isNowRunning ? 'Bot trading sedang memonitor pergerakan pasar.' : 'Eksekusi bot trading sementara dihentikan.'
+      type: isNowRunning ? 'success' : 'info',
+      title: isId
+        ? (isNowRunning ? 'Bot Berhasil Dijalankan' : 'Bot Berhasil Dijeda')
+        : (isNowRunning ? 'Bot Activated' : 'Bot Paused'),
+      message: isId
+        ? (isNowRunning ? 'Bot trading aktif memonitor pergerakan pasar & likuiditas DEX.' : 'Eksekusi transaksi otomatis bot sementara dijeda.')
+        : (isNowRunning ? 'Trading bot is actively monitoring market moves & DEX liquidity.' : 'Automated bot execution temporarily paused.')
     });
   };
 
   const handleDeleteMemeBot = (botId: string) => {
     deleteMemecoinBot(botId);
     setMemecoinBots(getMemecoinBots());
-    showToast({ type: 'info', title: 'Bot Dihapus', message: 'Konfigurasi bot telah dihapus.' });
+    showToast({
+      type: 'info',
+      title: isId ? 'Bot Dihapus' : 'Bot Deleted',
+      message: isId ? 'Konfigurasi bot memecoin telah berhasil dihapus.' : 'Memecoin bot configuration has been removed.'
+    });
   };
 
   const POPULAR_MEME_PRESETS = [
@@ -564,8 +578,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
     showToast({
       type: 'success',
-      title: 'Bot Berhasil Dibuat!',
-      message: `Bot ${newBot.name} telah aktif dan siap mengeksekusi perdagangan on-chain di jaringan ${SUPPORTED_NETWORKS[newBotNetwork]?.name}.`
+      title: isId ? 'Bot Berhasil Dibuat!' : 'Bot Successfully Created!',
+      message: isId
+        ? `Bot "${newBot.name}" telah aktif dan siap mengeksekusi order di jaringan ${SUPPORTED_NETWORKS[newBotNetwork]?.name}.`
+        : `Bot "${newBot.name}" is now active and ready for execution on ${SUPPORTED_NETWORKS[newBotNetwork]?.name}.`
     });
   };
 
@@ -574,28 +590,28 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       <div className="relative w-full max-w-4xl bg-[#0b0e14] border border-neutral-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[92vh] max-h-[880px]">
         
         {/* Header Bar */}
-        <div className="px-5 py-3.5 border-b border-neutral-800/80 flex items-center justify-between bg-[#10141d] shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 rounded-2xl border border-[#00f0ff]/30 text-[#00f0ff]">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-neutral-800/80 flex items-center justify-between bg-[#0e131d] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 bg-gradient-to-br from-[#00f0ff]/20 via-[#3b82f6]/15 to-[#7000ff]/20 rounded-2xl border border-[#00f0ff]/30 text-[#00f0ff] shrink-0 shadow-sm shadow-[#00f0ff]/10">
               <Bot className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-extrabold text-white tracking-tight">
-                  Bot Trading & Auto-Sniper Console
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
+                  {isId ? 'Konsol Bot Trading & Auto-Sniper' : 'Trading Bot & Auto-Sniper Console'}
                 </h3>
-                <span className="px-2 py-0.5 text-[10px] font-extrabold bg-emerald-500/15 text-emerald-400 rounded-full border border-emerald-500/20 flex items-center gap-1">
+                <span className="px-2 py-0.5 text-[10px] font-extrabold bg-emerald-500/15 text-emerald-400 rounded-full border border-emerald-500/30 flex items-center gap-1 shrink-0">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Engine Live
+                  {isId ? 'Mesin Aktif' : 'Engine Live'}
                 </span>
               </div>
-              <p className="text-xs text-neutral-400">
-                Eksekusi otomatis bot memecoin multi-chain dan sinyal alpha radar on-chain 24/7
+              <p className="text-[11px] sm:text-xs text-neutral-400 truncate max-w-xs sm:max-w-xl">
+                {isId ? 'Eksekusi otomatis bot memecoin multi-chain & sinyal radar alpha on-chain 24/7' : '24/7 multi-chain memecoin bot execution & on-chain alpha radar signals'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {isDev && onOpenListingModal && (
               <button
                 type="button"
@@ -603,25 +619,29 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   onClose();
                   onOpenListingModal();
                 }}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-[#17202c] hover:bg-[#1f2c3d] text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl text-xs font-bold transition-all"
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-[#17202c] hover:bg-[#1f2c3d] text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl text-xs font-bold transition-all shadow-sm"
               >
                 <PlusCircle className="w-3.5 h-3.5" />
                 <span>{isId ? '+ Listing Koin' : '+ List Coin'}</span>
               </button>
             )}
 
-            {/* Language Toggle ID / EN */}
+            {/* Language Switcher Pill */}
             <button
               type="button"
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
                 toggleLanguage();
               }}
-              className="px-2 py-1 rounded-xl bg-[#17202c] hover:bg-[#202c3d] text-slate-300 hover:text-white border border-[#2b3749] text-xs font-bold transition-all flex items-center gap-1 font-mono"
-              title={isId ? 'Ganti ke Bahasa Inggris' : 'Switch to English'}
+              className="px-2.5 py-1.5 rounded-xl bg-[#141b27] hover:bg-[#1c2637] border border-slate-700/80 text-xs font-mono transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+              title={isId ? 'Ganti ke Bahasa Inggris' : 'Ganti ke Bahasa Indonesia'}
             >
               <Globe className="w-3.5 h-3.5 text-[#00f0ff]" />
-              <span>{isId ? 'ID' : 'EN'}</span>
+              <div className="flex items-center gap-0.5 text-[11px] font-bold">
+                <span className={isId ? 'text-[#00f0ff] font-extrabold' : 'text-slate-400'}>ID</span>
+                <span className="text-slate-600">/</span>
+                <span className={!isId ? 'text-[#00f0ff] font-extrabold' : 'text-slate-400'}>EN</span>
+              </div>
             </button>
 
             <button
@@ -634,21 +654,21 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
           </div>
         </div>
 
-        {/* Tab Switcher */}
-        <div className="px-5 py-2.5 bg-[#0e121a] border-b border-neutral-800/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Tab Switcher - Smooth Horizontal Scrollable Bar */}
+        <div className="px-3 sm:px-5 py-2 bg-[#090d15] border-b border-neutral-800/70 flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('signals')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'signals'
-                  ? 'bg-gradient-to-r from-[#00f0ff] via-[#00c3ff] to-[#7000ff] text-black shadow-lg shadow-[#00f0ff]/25 font-extrabold'
-                  : 'bg-[#151a24] text-neutral-400 hover:text-white hover:bg-[#1c2331]'
+                  ? 'bg-gradient-to-r from-cyan-500/25 via-sky-500/20 to-purple-500/20 text-cyan-300 border border-cyan-400/50 shadow-sm shadow-cyan-500/20 font-black'
+                  : 'bg-[#121722] text-slate-400 hover:text-white hover:bg-[#18202e] border border-slate-800/80'
               }`}
             >
-              <Target className="w-3.5 h-3.5" />
-              <span>{isId ? 'Radar Sinyal 100x ($10 ➔ $1k)' : '100x Signal Radar ($10 ➔ $1k)'}</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'signals' ? 'bg-black/20 text-black' : 'bg-[#00f0ff]/20 text-[#00f0ff]'}`}>
+              <Target className={`w-3.5 h-3.5 ${activeTab === 'signals' ? 'text-cyan-300' : 'text-slate-400'}`} />
+              <span>{isId ? 'Radar Sinyal 100x ($10 ➔ $1.000)' : '100x Signal Radar ($10 ➔ $1K)'}</span>
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${activeTab === 'signals' ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/40' : 'bg-slate-800 text-slate-400'}`}>
                 {alphaSignals.length} LIVE
               </span>
             </button>
@@ -656,31 +676,31 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('onchain_sniper')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'onchain_sniper'
-                  ? 'bg-gradient-to-r from-[#00f0ff] via-[#00c3ff] to-[#7000ff] text-black shadow-lg shadow-[#00f0ff]/20 font-extrabold'
-                  : 'bg-[#151a24] text-neutral-400 hover:text-white hover:bg-[#1c2331]'
+                  ? 'bg-gradient-to-r from-cyan-500/25 via-sky-500/20 to-purple-500/20 text-cyan-300 border border-cyan-400/50 shadow-sm shadow-cyan-500/20 font-black'
+                  : 'bg-[#121722] text-slate-400 hover:text-white hover:bg-[#18202e] border border-slate-800/80'
               }`}
             >
-              <Radio className="w-3.5 h-3.5" />
-              <span>{isId ? 'Auto-Sniper On-Chain & Dev Tracker' : 'On-Chain Auto-Sniper & Dev Tracker'}</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'onchain_sniper' ? 'bg-black/20 text-black' : 'bg-neutral-800 text-neutral-300'}`}>
-                {autoSniperConfig.enabled ? 'ONLINE 24/7' : 'STANDBY'}
+              <Radio className={`w-3.5 h-3.5 ${activeTab === 'onchain_sniper' ? 'text-cyan-300' : 'text-slate-400'}`} />
+              <span>{isId ? 'Auto-Sniper On-Chain & Anti-Rug' : 'On-Chain Auto-Sniper & Anti-Rug'}</span>
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${activeTab === 'onchain_sniper' ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/40' : 'bg-slate-800 text-slate-400'}`}>
+                {autoSniperConfig.enabled ? 'ONLINE 24/7' : (isId ? 'SIAGA' : 'STANDBY')}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('memecoin')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'memecoin'
-                  ? 'bg-gradient-to-r from-[#00e5ff] to-[#00a3ff] text-black shadow-lg shadow-[#00e5ff]/20'
-                  : 'bg-[#151a24] text-neutral-400 hover:text-white hover:bg-[#1c2331]'
+                  ? 'bg-gradient-to-r from-cyan-500/25 via-sky-500/20 to-purple-500/20 text-cyan-300 border border-cyan-400/50 shadow-sm shadow-cyan-500/20 font-black'
+                  : 'bg-[#121722] text-slate-400 hover:text-white hover:bg-[#18202e] border border-slate-800/80'
               }`}
             >
-              <Zap className="w-3.5 h-3.5" />
-              <span>{isId ? 'Bot Memecoin Kustom & Grid' : 'Custom Memecoin & Grid Bots'}</span>
-              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${activeTab === 'memecoin' ? 'bg-black/20 text-black' : 'bg-neutral-800 text-neutral-300'}`}>
+              <Zap className={`w-3.5 h-3.5 ${activeTab === 'memecoin' ? 'text-cyan-300' : 'text-slate-400'}`} />
+              <span>{isId ? 'Bot Trading Memecoin & Grid DCA' : 'Memecoin Trading & Grid DCA Bots'}</span>
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${activeTab === 'memecoin' ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/40' : 'bg-slate-800 text-slate-400'}`}>
                 {memecoinBots.length}
               </span>
             </button>
@@ -713,17 +733,17 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   });
                 }
               }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 bg-gradient-to-r from-purple-500/25 via-pink-500/25 to-cyan-500/25 hover:from-purple-500/35 hover:to-cyan-500/35 text-cyan-300 border border-cyan-400/40 shadow-sm active:scale-95 cursor-pointer"
-              title="Buka Terminal Grafik FOMO Realtime (Candlestick, Ticking Price & Live Tape)"
+              className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 bg-gradient-to-r from-purple-500/20 via-pink-500/15 to-cyan-500/20 hover:from-purple-500/30 hover:to-cyan-500/30 text-cyan-300 border border-cyan-400/40 shadow-sm active:scale-95 cursor-pointer"
+              title={isId ? 'Buka Terminal Grafik FOMO Realtime (Candlestick, Ticking Price & Live Tape)' : 'Open Realtime FOMO Chart Terminal (Candlestick, Ticking Price & Live Tape)'}
             >
               <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-              <span>📈 Grafik FOMO</span>
+              <span>{isId ? '📈 Terminal FOMO' : '📈 FOMO Terminal'}</span>
             </button>
           </div>
 
-          <div className="text-[11px] text-neutral-400 hidden md:flex items-center gap-2">
+          <div className="text-[11px] text-neutral-400 hidden lg:flex items-center gap-2 shrink-0">
             <Shield className="w-3.5 h-3.5 text-[#00f0ff]" />
-            <span>Kas Dev Take Profit Fee: <strong className="text-white font-mono">{devFeeConfig.feePercent}%</strong></span>
+            <span>{isId ? 'Fee Pengembang Take Profit:' : 'Dev Fee:'} <strong className="text-white font-mono">{devFeeConfig.feePercent}%</strong></span>
           </div>
         </div>
 
@@ -761,7 +781,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-base font-extrabold text-white tracking-tight">
-                        Full Otomatis Auto-Sniper On-Chain
+                        {isId ? 'Auto-Sniper On-Chain & Pelindung Anti-Rug' : 'Autonomous On-Chain Auto-Sniper & Anti-Rug'}
                       </h4>
                       <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full flex items-center gap-1.5 ${
                         autoSniperConfig.enabled
@@ -769,14 +789,16 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                           : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
                       }`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${autoSniperConfig.enabled ? 'bg-emerald-400' : 'bg-neutral-500'}`} />
-                        {autoSniperConfig.enabled ? 'RADAR AKTIF 24/7' : 'STANDBY'}
+                        {autoSniperConfig.enabled ? (isId ? 'RADAR AKTIF 24/7' : 'RADAR ACTIVE 24/7') : (isId ? 'SIAGA' : 'STANDBY')}
                       </span>
                       <span className="px-2 py-0.5 text-[10px] font-bold bg-purple-500/20 text-purple-300 rounded-full border border-purple-500/30">
-                        Target Multiplier: {autoSniperConfig.targetMultiplier}x (+{autoSniperConfig.targetMultiplier * 100}%)
+                        {isId ? 'Target Multiplier:' : 'Target Multiplier:'} {autoSniperConfig.targetMultiplier}x (+{autoSniperConfig.targetMultiplier * 100}%)
                       </span>
                     </div>
                     <p className="text-xs text-neutral-300 mt-1 max-w-2xl leading-relaxed">
-                      Sistem autonomous mendeteksi koin baru listing di DEX Solana (Raydium / Pump.fun), Robinhood (Arbitrum Camelot), Base, & BSC. Mengejar multiplier profit ribuan persen dengan filter ketat rekam jejak developer (Rugpull / Safe).
+                      {isId
+                        ? 'Sistem autonomous mendeteksi koin baru listing di DEX Solana (Raydium / Pump.fun), Robinhood (Arbitrum Camelot), Base, & BSC. Mengejar multiplier profit ribuan persen dengan filter ketat rekam jejak developer (Rugpull / Safe).'
+                        : 'Autonomous system detecting fresh listings across Solana (Raydium / Pump.fun), Robinhood (Arbitrum Camelot), Base, & BSC DEXes. Pursuing moonshot multipliers with strict developer track record audits (Rugpull / Safe).'}
                     </p>
                   </div>
                 </div>
@@ -786,7 +808,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleAutoSniper}
-                    className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer shadow-lg ${
+                    className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer shadow-lg active:scale-95 ${
                       autoSniperConfig.enabled
                         ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/25 hover:from-emerald-300 hover:to-teal-300'
                         : 'bg-gradient-to-r from-[#00f0ff] to-[#00a3ff] text-black shadow-[#00f0ff]/20 hover:opacity-90'
@@ -795,12 +817,12 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     {autoSniperConfig.enabled ? (
                       <>
                         <Pause className="w-4 h-4" />
-                        <span>JEDA AUTO-SNIPER</span>
+                        <span>{isId ? 'JEDA AUTO-SNIPER' : 'PAUSE AUTO-SNIPER'}</span>
                       </>
                     ) : (
                       <>
                         <Play className="w-4 h-4 fill-black" />
-                        <span>AKTIFKAN FULL OTOMATIS</span>
+                        <span>{isId ? 'AKTIFKAN AUTO-SNIPER' : 'ACTIVATE AUTONOMOUS'}</span>
                       </>
                     )}
                   </button>
@@ -810,30 +832,30 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               {/* Metrics Bar */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-neutral-800/80 text-xs font-mono">
                 <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-0.5">Total Koin Di-Snipe</span>
+                  <span className="text-[10px] text-neutral-400 block mb-0.5">{isId ? 'Total Koin Di-Snipe' : 'Total Tokens Sniped'}</span>
                   <span className="text-white font-extrabold text-sm flex items-center gap-1">
                     <Target className="w-3.5 h-3.5 text-[#00f0ff]" />
-                    {autoSniperConfig.totalSnipedTokens} Pasang Koin
+                    {autoSniperConfig.totalSnipedTokens} {isId ? 'Pasang Koin' : 'Pairs'}
                   </span>
                 </div>
                 <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-0.5">Profit Moonshot Bersih</span>
+                  <span className="text-[10px] text-neutral-400 block mb-0.5">{isId ? 'Profit Moonshot Bersih' : 'Net Moonshot Profit'}</span>
                   <span className="text-emerald-400 font-extrabold text-sm flex items-center gap-1">
                     <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
                     +${(autoSniperConfig.totalMoonshotProfitUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-0.5">Modal per Snipe</span>
+                  <span className="text-[10px] text-neutral-400 block mb-0.5">{isId ? 'Modal per Snipe' : 'Capital per Snipe'}</span>
                   <span className="text-[#00f0ff] font-extrabold text-sm">
                     ${autoSniperConfig.tradeAmountUsd} USD / Token
                   </span>
                 </div>
                 <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800">
-                  <span className="text-[10px] text-neutral-400 block mb-0.5">Proteksi Dev Rug-Shield</span>
+                  <span className="text-[10px] text-neutral-400 block mb-0.5">{isId ? 'Proteksi Dev Rug-Shield' : 'Dev Rug-Shield'}</span>
                   <span className="text-teal-400 font-extrabold text-sm flex items-center gap-1">
                     <Shield className="w-3.5 h-3.5 text-teal-400" />
-                    {autoSniperConfig.autoFilterRugs ? 'AKTIF (Skor ≥ 85)' : 'NON-AKTIF'}
+                    {autoSniperConfig.autoFilterRugs ? (isId ? 'AKTIF (Skor ≥ 85)' : 'ACTIVE (Score ≥ 85)') : (isId ? 'NON-AKTIF' : 'DISABLED')}
                   </span>
                 </div>
               </div>
@@ -843,11 +865,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 <button
                   type="button"
                   onClick={handleResetMetrics}
-                  className="text-[11px] text-neutral-400 hover:text-cyan-400 flex items-center gap-1 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/50"
-                  title="Hapus riwayat simulasi dan mulai ulang metrik riil dari 0 koin"
+                  className="text-[11px] text-neutral-400 hover:text-cyan-400 flex items-center gap-1 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/50 cursor-pointer"
+                  title={isId ? 'Hapus riwayat simulasi dan mulai ulang metrik riil dari 0 koin' : 'Reset metrics to clean 0 coins baseline'}
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>Reset Metrik Riil (0 Koin)</span>
+                  <span>{isId ? 'Atur Ulang Metrik (0 Koin)' : 'Reset Metrics (0 Coins)'}</span>
                 </button>
               </div>
             </div>
@@ -857,10 +879,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               <div className="flex items-center justify-between border-b border-neutral-800/80 pb-3">
                 <div className="flex items-center gap-2">
                   <SlidersHorizontal className="w-4 h-4 text-[#00f0ff]" />
-                  <h4 className="text-sm font-bold text-white">Parameter Eksekusi Otomatis & Alokasi Modal</h4>
+                  <h4 className="text-sm font-bold text-white">{isId ? 'Parameter Eksekusi Otomatis & Alokasi Modal' : 'Autonomous Execution Parameters & Capital Allocation'}</h4>
                 </div>
                 <span className="text-[11px] text-neutral-400">
-                  Konfigurasi aman untuk modal kecil hingga besar
+                  {isId ? 'Konfigurasi aman untuk modal kecil hingga besar' : 'Safe configuration for small to large capital'}
                 </span>
               </div>
 
@@ -869,10 +891,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 {/* 1. Target Jaringan Multi-Select */}
                 <div className="p-3.5 rounded-xl bg-[#131924] border border-neutral-800/80 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-200">1. Jaringan Target (Multi-Chain)</span>
+                    <span className="text-xs font-bold text-neutral-200">{isId ? '1. Jaringan Target (Multi-Chain)' : '1. Target Networks (Multi-Chain)'}</span>
                     <span className="text-[10px] text-neutral-400 font-mono">DEX Radar</span>
                   </div>
-                  <p className="text-[11px] text-neutral-400">Pilih blockchain tempat bot memindai pair baru listing:</p>
+                  <p className="text-[11px] text-neutral-400">{isId ? 'Pilih blockchain tempat bot memindai pair baru listing:' : 'Select blockchains for newly listed pair scanning:'}</p>
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       { id: 'solana', label: 'Solana (Pump/Raydium)' },
@@ -905,10 +927,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 {/* 2. Pilihan Modal (Kecil hingga Besar) */}
                 <div className="p-3.5 rounded-xl bg-[#131924] border border-neutral-800/80 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-200">2. Alokasi Modal per Snipe</span>
+                    <span className="text-xs font-bold text-neutral-200">{isId ? '2. Alokasi Modal per Snipe' : '2. Capital Allocation per Snipe'}</span>
                     <span className="text-[10px] font-mono text-[#00f0ff] font-bold">${autoSniperConfig.tradeAmountUsd}</span>
                   </div>
-                  <p className="text-[11px] text-neutral-400">Tentukan batas nominal modal setiap koin baru:</p>
+                  <p className="text-[11px] text-neutral-400">{isId ? 'Tentukan batas nominal modal setiap koin baru:' : 'Set capital limit for each newly sniped coin:'}</p>
                   
                   {/* Preset Tiers */}
                   <div className="grid grid-cols-4 gap-1.5">
@@ -935,7 +957,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
                   <div className="pt-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-neutral-400 shrink-0">Custom ($):</span>
+                      <span className="text-[11px] text-neutral-400 shrink-0">{isId ? 'Kustom ($):' : 'Custom ($):'}</span>
                       <input
                         type="number"
                         min="5"
@@ -952,10 +974,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 {/* 3. Target Multiplier Profit (Ribuan Persen) & Dev Rug Filter */}
                 <div className="p-3.5 rounded-xl bg-[#131924] border border-neutral-800/80 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-neutral-200">3. Target Multiplier Ribuan %</span>
+                    <span className="text-xs font-bold text-neutral-200">{isId ? '3. Target Multiplier Profit' : '3. Profit Multiplier Target'}</span>
                     <span className="text-[10px] font-mono text-emerald-400 font-bold">{autoSniperConfig.targetMultiplier}x Moonshot</span>
                   </div>
-                  <p className="text-[11px] text-neutral-400">Pilih target puncak take profit otomatis:</p>
+                  <p className="text-[11px] text-neutral-400">{isId ? 'Pilih target puncak take profit otomatis:' : 'Select peak take-profit target for auto-exit:'}</p>
                   
                   <div className="grid grid-cols-4 gap-1.5">
                     {[
@@ -987,7 +1009,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       onChange={e => handleUpdateSniperConfig({ autoFilterRugs: e.target.checked })}
                       className="rounded border-neutral-700 text-[#00f0ff] focus:ring-[#00f0ff]"
                     />
-                    <span className="font-semibold text-teal-300">🛡️ Filter Dev Rug-Shield Wajib (Skor ≥ 85)</span>
+                    <span className="font-semibold text-teal-300">{isId ? '🛡️ Filter Dev Rug-Shield Wajib (Skor ≥ 85)' : '🛡️ Enforce Dev Rug-Shield Filter (Score ≥ 85)'}</span>
                   </label>
                 </div>
 
@@ -998,28 +1020,34 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 <div className="p-2.5 bg-[#151c2a] rounded-lg border border-neutral-800">
                   <div className="flex items-center gap-1.5 text-emerald-400 font-bold mb-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Tier 1: Free-Ride Modal (2x / +100%)</span>
+                    <span>{isId ? 'Tier 1: Free-Ride Modal (2x / +100%)' : 'Tier 1: Free-Ride Capital (2x / +100%)'}</span>
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Saat koin naik 2x, sistem otomatis menarik 100% modal awal keluar. Sisa koin berjalan bebas risiko (zero-risk moonbag).
+                    {isId
+                      ? 'Saat koin naik 2x, sistem otomatis menarik 100% modal awal keluar. Sisa koin berjalan bebas risiko (zero-risk moonbag).'
+                      : 'When coin doubles (2x), system pulls out 100% of initial capital. Remaining coins run as a zero-risk moonbag.'}
                   </p>
                 </div>
                 <div className="p-2.5 bg-[#151c2a] rounded-lg border border-neutral-800">
                   <div className="flex items-center gap-1.5 text-[#00f0ff] font-bold mb-1">
                     <DollarSign className="w-3.5 h-3.5" />
-                    <span>Tier 2: Harvest Profit (10x / +1,000%)</span>
+                    <span>{isId ? 'Tier 2: Panen Profit (10x / +1,000%)' : 'Tier 2: Harvest Profit (10x / +1,000%)'}</span>
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Mengunci 50% profit bersih ke kas dompet saat koin mencapai 10x (+1,000%). Kas developer ({devFeeConfig.feePercent}%) dipotong transparan.
+                    {isId
+                      ? `Mengunci 50% profit bersih ke kas dompet saat koin mencapai 10x (+1,000%). Kas developer (${devFeeConfig.feePercent}%) dipotong transparan.`
+                      : `Locks 50% net profit back to wallet when coin reaches 10x (+1,000%). Developer fee (${devFeeConfig.feePercent}%) applied transparently.`}
                   </p>
                 </div>
                 <div className="p-2.5 bg-[#151c2a] rounded-lg border border-neutral-800">
                   <div className="flex items-center gap-1.5 text-[#a855f7] font-bold mb-1">
                     <Flame className="w-3.5 h-3.5 text-[#fa3481]" />
-                    <span>Tier 3: Apex Trailing (50x-100x Moonshot)</span>
+                    <span>{isId ? 'Tier 3: Apex Trailing (50x-100x Moonshot)' : 'Tier 3: Apex Trailing (50x-100x Moonshot)'}</span>
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    Sisa posisi dibiarkan berlari hingga ribuan persen dengan pengaman Trailing Stop (-12% dari puncak ATH).
+                    {isId
+                      ? 'Sisa posisi dibiarkan berlari hingga ribuan persen dengan pengaman Trailing Stop (-12% dari puncak ATH).'
+                      : 'Remaining position runs for thousands of percent with dynamic trailing stop protection (-12% from ATH peak).'}
                   </p>
                 </div>
               </div>
@@ -1032,13 +1060,15 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <Search className="w-4 h-4 text-[#00f0ff]" />
-                    <h4 className="text-sm font-bold text-white">Live On-Chain Scanner & Dev Tracker</h4>
+                    <h4 className="text-sm font-bold text-white">{isId ? 'Pemindai On-Chain & Pelacak Dev Real-Time' : 'Live On-Chain Scanner & Dev Tracker'}</h4>
                     <span className="px-2 py-0.2 text-[10px] font-bold bg-[#00f0ff]/10 text-[#00f0ff] rounded-full border border-[#00f0ff]/20">
-                      {onchainTokens.length} Koin Terpantau
+                      {onchainTokens.length} {isId ? 'Koin Terpantau' : 'Tokens Tracked'}
                     </span>
                   </div>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Memantau pembuatan likuiditas di Raydium, Pump.fun, Camelot (Robinhood), Aerodrome, & PancakeSwap.
+                    {isId
+                      ? 'Memantau pembuatan likuiditas di Raydium, Pump.fun, Camelot (Robinhood), Aerodrome, & PancakeSwap.'
+                      : 'Tracking liquidity deployment on Raydium, Pump.fun, Camelot (Robinhood), Aerodrome, & PancakeSwap.'}
                   </p>
                 </div>
 
@@ -1056,7 +1086,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                             : 'text-neutral-400 hover:text-white'
                         }`}
                       >
-                        {net === 'all' ? 'Semua' : net === 'base-mainnet' ? 'Base' : net}
+                        {net === 'all' ? (isId ? 'Semua' : 'All') : net === 'base-mainnet' ? 'Base' : net}
                       </button>
                     ))}
                   </div>
@@ -1069,7 +1099,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     className="px-3 py-1.5 bg-[#1a2332] hover:bg-[#222e42] text-[#00f0ff] border border-[#00f0ff]/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isScanningNewPair ? 'animate-spin' : ''}`} />
-                    <span>+ Pindai Dex Live</span>
+                    <span>{isId ? '+ Pindai DEX Sekarang' : '+ Scan Live DEX'}</span>
                   </button>
                 </div>
               </div>
@@ -1156,8 +1186,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               )}
                               <span>
                                 {isSafe
-                                  ? `🛡️ SAFE DEV (Skor: ${token.safetyScore}/100)`
-                                  : `🚨 RUGPULL DETECTED (Skor: ${token.safetyScore}/100)`}
+                                  ? (isId ? `🛡️ DEV AMAN (Skor: ${token.safetyScore}/100)` : `🛡️ SAFE DEV (Score: ${token.safetyScore}/100)`)
+                                  : (isId ? `🚨 RISIKO RUGPULL (Skor: ${token.safetyScore}/100)` : `🚨 RUGPULL RISK (Score: ${token.safetyScore}/100)`)}
                               </span>
                             </div>
 
@@ -1166,7 +1196,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               type="button"
                               onClick={() => copyDevAddress(token.devAddress)}
                               className="px-2 py-0.5 bg-black/40 hover:bg-black/60 rounded text-[10px] font-mono text-neutral-300 flex items-center gap-1 transition-colors"
-                              title="Salin Alamat Dev"
+                              title={isId ? 'Salin Alamat Dev' : 'Copy Dev Address'}
                             >
                               <span>Dev: {token.devAddress.slice(0, 6)}...{token.devAddress.slice(-4)}</span>
                               {copiedDevAddress === token.devAddress ? (
@@ -1185,7 +1215,12 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               ) : (
                                 <Unlock className="w-3 h-3 text-rose-400" />
                               )}
-                              <span>Mint Revoked: {token.mintAuthorityRevoked ? '✅ Ya' : '❌ Aktif (Bahaya)'}</span>
+                              <span>
+                                {isId ? 'Otoritas Mint: ' : 'Mint Authority: '}
+                                {token.mintAuthorityRevoked
+                                  ? (isId ? '✅ Dicabut' : '✅ Revoked')
+                                  : (isId ? '❌ Aktif (Risiko)' : '❌ Active (Risk)')}
+                              </span>
                             </div>
                             <div className="flex items-center gap-1">
                               {token.freezeAuthorityDisabled ? (
@@ -1193,25 +1228,30 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               ) : (
                                 <AlertCircle className="w-3 h-3 text-rose-400" />
                               )}
-                              <span>Freeze Authority: {token.freezeAuthorityDisabled ? '✅ Mati' : '❌ Aktif (Honeypot)'}</span>
+                              <span>
+                                {isId ? 'Otoritas Freeze: ' : 'Freeze Authority: '}
+                                {token.freezeAuthorityDisabled
+                                  ? (isId ? '✅ Dinonaktifkan' : '✅ Disabled')
+                                  : (isId ? '❌ Aktif (Risiko)' : '❌ Active (Honeypot)')}
+                              </span>
                             </div>
                             <div>
-                              <span>LP Terkunci: <strong>{token.lpBurnedPercent}%</strong></span>
+                              <span>{isId ? 'Likuiditas Terkunci: ' : 'LP Locked: '}<strong>{token.lpBurnedPercent}%</strong></span>
                             </div>
                             <div>
-                              <span>Top 10 Holders: <strong>{token.top10HoldersPercent}%</strong></span>
+                              <span>{isId ? 'Pemegang 10 Besar: ' : 'Top 10 Holders: '}<strong>{token.top10HoldersPercent}%</strong></span>
                             </div>
                           </div>
 
                           <div className="text-[10px] text-neutral-400 leading-snug border-t border-white/5 pt-1.5">
-                            {token.devHistory.notes} (Riwayat Dev: {token.devHistory.pastTokensCreated} peluncuran, {token.devHistory.rugCount} rugpull).
+                            {token.devHistory.notes} ({isId ? 'Riwayat Dev:' : 'Dev History:'} {token.devHistory.pastTokensCreated} {isId ? 'peluncuran' : 'launches'}, {token.devHistory.rugCount} rugpull).
                           </div>
                         </div>
 
                         {/* Price & Action Row */}
                         <div className="flex items-center justify-between pt-1 text-xs">
                           <div className="font-mono">
-                            <span className="text-[10px] text-neutral-400 block">Harga Saat Ini</span>
+                            <span className="text-[10px] text-neutral-400 block">{isId ? 'Harga Terkini' : 'Current Price'}</span>
                             <span className="text-white font-bold">${token.currentPriceUsd.toFixed(8)}</span>
                           </div>
 
@@ -1236,10 +1276,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                                 logoUrl: token.logoUrl
                               })}
                               className="px-3 py-2 bg-[#121a28] hover:bg-[#1a2538] border border-cyan-500/40 text-cyan-300 font-bold rounded-xl text-xs transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer shadow-sm"
-                              title="Buka Terminal Grafik FOMO Realtime"
+                              title={isId ? 'Buka Terminal Grafik FOMO Realtime' : 'Open Realtime FOMO Chart Terminal'}
                             >
                               <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-                              <span>📈 Grafik FOMO</span>
+                              <span>{isId ? '📈 Grafik FOMO' : '📈 FOMO Chart'}</span>
                             </button>
 
                             {isSafe ? (
@@ -1249,7 +1289,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                                 className="px-4 py-2 bg-gradient-to-r from-[#00f0ff] to-[#00a3ff] hover:opacity-95 text-black font-extrabold rounded-xl text-xs transition-all shadow-md shadow-[#00f0ff]/10 flex items-center gap-1.5 cursor-pointer active:scale-95"
                               >
                                 <Zap className="w-3.5 h-3.5 fill-black" />
-                                <span>Snipe Sekarang (${autoSniperConfig.tradeAmountUsd})</span>
+                                <span>{isId ? `Snipe Sekarang ($${autoSniperConfig.tradeAmountUsd})` : `Snipe Now ($${autoSniperConfig.tradeAmountUsd})`}</span>
                               </button>
                             ) : (
                               <button
@@ -1258,7 +1298,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                                 className="px-3.5 py-2 bg-rose-950/40 text-rose-400 border border-rose-800/40 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-not-allowed opacity-80"
                               >
                                 <Shield className="w-3.5 h-3.5" />
-                                <span>Ditolak Rug-Shield</span>
+                                <span>{isId ? 'Dicegah oleh Rug-Shield' : 'Blocked by Rug-Shield'}</span>
                               </button>
                             )}
                           </div>
@@ -1273,544 +1313,771 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
         )}
 
         {/* ========================================================================= */}
-        {/* TAB 1: BOT TRADING MEMECOIN                                               */}
         {/* ========================================================================= */}
-        {activeTab === 'memecoin' && (
-          <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-5">
-            
-            {/* Top Metrics Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3.5 bg-[#121620] border border-neutral-800/80 rounded-2xl">
-                <div className="text-[11px] text-neutral-400 font-medium mb-1">Total Profit Bot</div>
-                <div className="text-lg font-extrabold text-emerald-400 font-mono flex items-center gap-1">
-                  +${totalMemeProfit.toFixed(2)}
-                  <ArrowUpRight className="w-4 h-4 text-emerald-400" />
+        {/* TAB 2: BOT TRADING MEMECOIN & GRID DCA                                    */}
+        {/* ========================================================================= */}
+        {activeTab === 'memecoin' && (() => {
+          const filteredMemecoinBots = memecoinBots.filter(bot => {
+            const matchesNetwork = memeNetworkFilter === 'all' || bot.networkId === memeNetworkFilter;
+            const matchesQuery = !memeSearchQuery.trim() ||
+              bot.tokenSymbol.toLowerCase().includes(memeSearchQuery.toLowerCase().trim()) ||
+              bot.name.toLowerCase().includes(memeSearchQuery.toLowerCase().trim());
+            return matchesNetwork && matchesQuery;
+          });
+
+          const filteredTradeLogs = tradeLogs.filter(log => {
+            if (tradeLogFilter === 'all') return true;
+            return log.action === tradeLogFilter;
+          });
+
+          return (
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-5">
+              {/* Top Summary Metrics Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 bg-[#0f1522] border border-emerald-500/25 hover:border-emerald-500/40 rounded-2xl transition-all shadow-sm">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] text-neutral-400 font-medium">
+                      {isId ? 'Total Keuntungan Realisasi' : 'Total Realized Profit'}
+                    </span>
+                    <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                  </div>
+                  <div className="text-xl font-extrabold text-emerald-400 font-mono flex items-center gap-1">
+                    +${totalMemeProfit.toFixed(2)}
+                  </div>
+                  <span className="text-[10px] text-neutral-500 block mt-0.5">
+                    {isId ? 'Akumulasi seluruh bot aktif' : 'Accumulated across all bots'}
+                  </span>
+                </div>
+
+                <div className="p-3.5 bg-[#0f1522] border border-cyan-500/25 hover:border-cyan-500/40 rounded-2xl transition-all shadow-sm">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] text-neutral-400 font-medium">
+                      {isId ? 'Rata-Rata Win Rate' : 'Average Win Rate'}
+                    </span>
+                    <Target className="w-3.5 h-3.5 text-cyan-400" />
+                  </div>
+                  <div className="text-xl font-extrabold text-[#00f0ff] font-mono">
+                    {avgWinRate}%
+                  </div>
+                  <span className="text-[10px] text-neutral-500 block mt-0.5">
+                    {isId ? 'Tingkat kesuksesan order' : 'Successful trade ratio'}
+                  </span>
+                </div>
+
+                <div className="p-3.5 bg-[#0f1522] border border-neutral-800 hover:border-neutral-700 rounded-2xl transition-all shadow-sm">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] text-neutral-400 font-medium">
+                      {isId ? 'Total Transaksi Selesai' : 'Completed Trades'}
+                    </span>
+                    <Activity className="w-3.5 h-3.5 text-purple-400" />
+                  </div>
+                  <div className="text-xl font-extrabold text-white font-mono">
+                    {totalTrades}
+                  </div>
+                  <span className="text-[10px] text-neutral-500 block mt-0.5">
+                    {isId ? 'Eksekusi buy & sell on-chain' : 'On-chain buy & sell orders'}
+                  </span>
+                </div>
+
+                <div className="p-3.5 bg-[#0f1522] border border-neutral-800 hover:border-neutral-700 rounded-2xl transition-all shadow-sm">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] text-neutral-400 font-medium">
+                      {isId ? 'Bot Aktif Beroperasi' : 'Active Running Bots'}
+                    </span>
+                    <Zap className="w-3.5 h-3.5 text-amber-400" />
+                  </div>
+                  <div className="text-xl font-extrabold text-white font-mono flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    {activeBotsCount} / {memecoinBots.length}
+                  </div>
+                  <span className="text-[10px] text-neutral-500 block mt-0.5">
+                    {isId ? 'Mesin monitoring 24/7' : '24/7 monitoring engine'}
+                  </span>
                 </div>
               </div>
 
-              <div className="p-3.5 bg-[#121620] border border-neutral-800/80 rounded-2xl">
-                <div className="text-[11px] text-neutral-400 font-medium mb-1">Rata-Rata Win Rate</div>
-                <div className="text-lg font-extrabold text-[#00f0ff] font-mono">
-                  {avgWinRate}%
+              {/* Developer Take Profit Fee Protocol Notice */}
+              <div className="p-3.5 bg-[#0e1420] border border-cyan-500/20 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-[#00f0ff]/10 text-[#00f0ff] rounded-xl border border-[#00f0ff]/25 shrink-0">
+                    <Shield className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+                      <span>
+                        {isId
+                          ? `Fee Protokol Pengembang: ${devFeeConfig.feePercent}% pada Take Profit`
+                          : `Developer Protocol Fee: ${devFeeConfig.feePercent}% on Take Profit`}
+                      </span>
+                      <span className="px-2 py-0.5 text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/30">
+                        {isId ? 'Hanya Saat Posisi Untung (Profit)' : 'Profitable Positions Only'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-neutral-400 mt-0.5 leading-relaxed">
+                      {isId
+                        ? `Setiap eksekusi take profit yang menghasilkan keuntungan secara otomatis menyalurkan fee protokol ${devFeeConfig.feePercent}% ke Kas Pengembang (${devFeeConfig.feeRecipientAddress.slice(0, 6)}...${devFeeConfig.feeRecipientAddress.slice(-4)}). Posisi rugi atau stop loss 100% bebas biaya (0% fee).`
+                        : `Each profitable take profit execution automatically routes a ${devFeeConfig.feePercent}% protocol fee to Developer Treasury (${devFeeConfig.feeRecipientAddress.slice(0, 6)}...${devFeeConfig.feeRecipientAddress.slice(-4)}). Unprofitable trades and stop losses are 100% fee-free (0% fee).`}
+                    </div>
+                  </div>
+                </div>
+                <div className="px-3 py-1.5 bg-[#141b27] border border-neutral-700/80 rounded-xl text-right shrink-0">
+                  <div className="text-[10px] text-neutral-400 font-medium">
+                    {isId ? 'Total Fee Pengembang Terkumpul' : 'Total Dev Treasury Collected'}
+                  </div>
+                  <div className="text-xs font-mono font-bold text-emerald-400">
+                    ${devFeeConfig.totalCollectedUsd?.toFixed(2) || '0.00'} USD
+                  </div>
                 </div>
               </div>
 
-              <div className="p-3.5 bg-[#121620] border border-neutral-800/80 rounded-2xl">
-                <div className="text-[11px] text-neutral-400 font-medium mb-1">Eksekusi Trade Selesai</div>
-                <div className="text-lg font-extrabold text-white font-mono">
-                  {totalTrades}
-                </div>
-              </div>
-
-              <div className="p-3.5 bg-[#121620] border border-neutral-800/80 rounded-2xl">
-                <div className="text-[11px] text-neutral-400 font-medium mb-1">Bot Aktif Berjalan</div>
-                <div className="text-lg font-extrabold text-white font-mono flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  {activeBotsCount} / {memecoinBots.length}
-                </div>
-              </div>
-            </div>
-
-            {/* Developer Take Profit Fee Notice */}
-            <div className="p-3 bg-[#111622] border border-neutral-800 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 bg-[#00f0ff]/10 text-[#00f0ff] rounded-xl border border-[#00f0ff]/20 shrink-0">
-                  <Shield className="w-4 h-4" />
-                </div>
+              {/* Bot Control & Filter Bar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                 <div>
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>Protokol Fee Developer: {devFeeConfig.feePercent}% pada Take Profit</span>
-                    <span className="px-1.5 py-0.2 text-[9px] font-extrabold bg-emerald-500/20 text-emerald-400 rounded-full">
-                      Hanya Saat Posisi Untung
+                  <div className="text-sm font-extrabold text-white flex items-center gap-2">
+                    <span>{isId ? 'Daftar Bot Memecoin & Grid DCA' : 'Active Memecoin & Grid Bots'}</span>
+                    <span className="text-xs font-normal text-neutral-400 hidden md:inline">
+                      {isId ? '(Eksekusi Otomatis Beli/Jual di Router DEX On-Chain)' : '(Automated Buy/Sell via On-Chain DEX Routers)'}
                     </span>
                   </div>
-                  <div className="text-[11px] text-neutral-400">
-                    Eksekusi take profit secara otomatis menyetor fee {devFeeConfig.feePercent}% ke Kas Pengembang ({devFeeConfig.feeRecipientAddress.slice(0, 6)}...{devFeeConfig.feeRecipientAddress.slice(-4)}). Posisi rugi/stop loss 100% bebas fee (0%).
-                  </div>
-                </div>
-              </div>
-              <div className="px-3 py-1.5 bg-[#171e2c] border border-neutral-700/80 rounded-xl text-right shrink-0">
-                <div className="text-[10px] text-neutral-400">Total Kas Dev Terkumpul</div>
-                <div className="text-xs font-mono font-bold text-emerald-400">
-                  ${devFeeConfig.totalCollectedUsd?.toFixed(2) || '0.00'} USD
-                </div>
-              </div>
-            </div>
-
-            {/* Action Bar */}
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-extrabold text-white flex items-center gap-2">
-                <span>Daftar Bot Memecoin Aktif</span>
-                <span className="text-xs font-normal text-neutral-400">
-                  (Otomatis Buy/Sell via DEX Router)
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowAddMemeForm(!showAddMemeForm)}
-                className="px-3 py-1.5 bg-[#1a2332] hover:bg-[#233044] text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{showAddMemeForm ? 'Tutup Form' : 'Buat Bot Baru'}</span>
-              </button>
-            </div>
-
-            {/* Create Bot Accordion Form */}
-            {showAddMemeForm && (
-              <form onSubmit={handleCreateMemeBot} className="p-4 bg-[#121722] border border-[#00f0ff]/30 rounded-2xl space-y-4 animate-in fade-in">
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#00f0ff]" />
-                  <span>Konfigurasi Bot Memecoin Baru</span>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    {isId
+                      ? 'Kelola bot trading per koin, atur parameter modal, TP/SL, dan pantau eksekusi live.'
+                      : 'Manage per-token trading bots, configure trade size, TP/SL, and monitor live trades.'}
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Nama Bot</label>
-                    <input
-                      type="text"
-                      placeholder="misal: Solana Moonshot Sniper"
-                      value={newBotName}
-                      onChange={e => setNewBotName(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
-                    />
-                  </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddMemeForm(!showAddMemeForm)}
+                  className="px-3.5 py-2 bg-gradient-to-r from-cyan-500/20 via-sky-500/20 to-purple-500/20 hover:from-cyan-500/30 hover:to-purple-500/30 text-cyan-300 border border-cyan-400/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95 shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{showAddMemeForm ? (isId ? 'Tutup Formulir' : 'Close Form') : (isId ? '+ Buat Bot Baru' : '+ Create New Bot')}</span>
+                </button>
+              </div>
 
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Jaringan Eksekusi</label>
-                    <select
-                      value={newBotNetwork}
-                      onChange={e => setNewBotNetwork(e.target.value as NetworkId)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+              {/* Search & Network Filter Pills */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-2.5 bg-[#0c111a] border border-neutral-800/80 rounded-2xl">
+                {/* Search Input */}
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memeSearchQuery}
+                    onChange={e => setMemeSearchQuery(e.target.value)}
+                    placeholder={isId ? 'Cari bot berdasarkan simbol, nama...' : 'Search bot by symbol, name...'}
+                    className="w-full pl-9 pr-3 py-1.5 bg-[#121824] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-cyan-400 transition-colors"
+                  />
+                  {memeSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setMemeSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white text-xs cursor-pointer"
                     >
-                      {Object.entries(SUPPORTED_NETWORKS).map(([id, net]) => (
-                        <option key={id} value={id} className="bg-[#161c27] text-white">
-                          {net.name} ({net.currencySymbol})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Token Target (Memecoin)</label>
-                    <input
-                      type="text"
-                      placeholder="BONK, PEPE, WIF, BROCK..."
-                      value={newBotSymbol}
-                      onChange={e => setNewBotSymbol(e.target.value.toUpperCase())}
-                      required
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white font-mono placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
-                    />
-                  </div>
+                      ×
+                    </button>
+                  )}
                 </div>
 
-                {/* Logo URL & Contract Address Input Section */}
-                <div className="p-3.5 rounded-2xl bg-[#0b1018] border border-cyan-500/30 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-white flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Input Logo & Ikon Token Memecoin</span>
-                    </label>
-                    {newBotLogoUrl && (
+                {/* Network Filter Pills */}
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+                  <Filter className="w-3.5 h-3.5 text-neutral-500 ml-1 mr-0.5 shrink-0 hidden sm:inline" />
+                  {[
+                    { id: 'all', label: isId ? 'Semua' : 'All' },
+                    { id: 'solana', label: 'Solana' },
+                    { id: 'arbitrum', label: 'Arbitrum' },
+                    { id: 'base-mainnet', label: 'Base' },
+                    { id: 'bsc', label: 'BSC' }
+                  ].map(net => {
+                    const isSelected = memeNetworkFilter === net.id;
+                    return (
                       <button
+                        key={net.id}
                         type="button"
-                        onClick={() => setNewBotLogoUrl('')}
-                        className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 hover:underline cursor-pointer"
+                        onClick={() => setMemeNetworkFilter(net.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-cyan-500 text-black font-extrabold shadow-sm'
+                            : 'bg-[#151c28] hover:bg-[#1a2332] text-neutral-400 hover:text-white border border-neutral-800'
+                        }`}
                       >
-                        Hapus Logo
+                        {net.label}
                       </button>
-                    )}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Create Bot Accordion Form */}
+              {showAddMemeForm && (
+                <form onSubmit={handleCreateMemeBot} className="p-4 sm:p-5 bg-[#0e1420] border border-cyan-500/35 rounded-2xl space-y-4 shadow-xl animate-in fade-in">
+                  <div className="flex items-center justify-between border-b border-neutral-800 pb-2.5">
+                    <div className="text-xs font-bold text-white flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#00f0ff]" />
+                      <span>{isId ? 'Konfigurasi Bot Memecoin & Grid Baru' : 'Configure New Memecoin & Grid Bot'}</span>
+                    </div>
+                    <span className="text-[10px] text-neutral-400">
+                      {isId ? 'Otomatis aktif setelah disimpan' : 'Automatically active once saved'}
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* Logo URL Input with Live Image Preview */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
-                        URL Logo Gambar (HTTPS Link)
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <div className="w-10 h-10 rounded-xl bg-[#141b27] border border-neutral-700 flex items-center justify-center overflow-hidden shrink-0 shadow-inner">
-                          {newBotLogoUrl ? (
-                            <img
-                              src={newBotLogoUrl}
-                              alt="Logo Preview"
-                              className="w-full h-full object-cover"
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                (e.currentTarget as HTMLElement).style.display = 'none';
-                              }}
-                            />
-                          ) : (
-                            <span className="text-neutral-500 text-[9px] font-bold">Logo</span>
-                          )}
-                        </div>
-                        <input
-                          type="url"
-                          placeholder="https://.../logo.png atau pilih preset di bawah"
-                          value={newBotLogoUrl}
-                          onChange={e => setNewBotLogoUrl(e.target.value)}
-                          className="flex-1 px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Contract Address Input */}
-                    <div>
-                      <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
-                        Alamat Kontrak On-Chain (Opsional)
-                      </span>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Nama Bot' : 'Bot Name'}
+                      </label>
                       <input
                         type="text"
-                        placeholder="0x... atau mint address Solana"
-                        value={newBotContractAddress}
-                        onChange={e => setNewBotContractAddress(e.target.value)}
-                        className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                        placeholder={isId ? 'misal: Solana Moonshot Sniper' : 'e.g. Solana Moonshot Sniper'}
+                        value={newBotName}
+                        onChange={e => setNewBotName(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff] transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Jaringan Eksekusi' : 'Execution Network'}
+                      </label>
+                      <select
+                        value={newBotNetwork}
+                        onChange={e => setNewBotNetwork(e.target.value as NetworkId)}
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white focus:outline-none focus:border-[#00f0ff] transition-colors"
+                      >
+                        {Object.entries(SUPPORTED_NETWORKS).map(([id, net]) => (
+                          <option key={id} value={id} className="bg-[#141b27] text-white">
+                            {net.name} ({net.currencySymbol})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Token Target (Memecoin)' : 'Target Token (Memecoin)'}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="BONK, PEPE, WIF, BRETT..."
+                        value={newBotSymbol}
+                        onChange={e => setNewBotSymbol(e.target.value.toUpperCase())}
+                        required
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white font-mono placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff] transition-colors"
                       />
                     </div>
                   </div>
 
-                  {/* 1-Click Preset Token & Logo Chips */}
-                  <div>
-                    <span className="text-[10px] font-bold text-neutral-400 block mb-1.5">
-                      Pilih Cepat Token & Logo Resmi (1-Klik Isi Otomatis):
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {POPULAR_MEME_PRESETS.map(preset => (
-                        <button
-                          key={preset.symbol}
-                          type="button"
-                          onClick={() => {
-                            setNewBotSymbol(preset.symbol);
-                            setNewBotName(`${preset.name} Sniper Bot`);
-                            setNewBotNetwork(preset.network);
-                            setNewBotLogoUrl(preset.logoUrl);
-                            setNewBotContractAddress(preset.address);
-                          }}
-                          className="px-2.5 py-1 rounded-xl bg-[#131b26] hover:bg-[#1c2738] border border-slate-700 hover:border-cyan-400 text-slate-300 hover:text-white text-xs flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
-                        >
-                          <img
-                            src={preset.logoUrl}
-                            alt={preset.symbol}
-                            className="w-4 h-4 rounded-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
-                          <span className="font-bold">${preset.symbol}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Strategi Bot</label>
-                    <select
-                      value={newBotStrategy}
-                      onChange={e => setNewBotStrategy(e.target.value as any)}
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs text-white focus:outline-none focus:border-[#00f0ff]"
-                    >
-                      <option value="sniper">⚡ Auto Sniper (Breakout)</option>
-                      <option value="grid_dca">🔄 Grid DCA Scalper (Dip Buy)</option>
-                      <option value="momentum">🛡️ Momentum & Anti-Dump</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Modal per Trade ($)</label>
-                    <input
-                      type="number"
-                      value={newBotAmount}
-                      onChange={e => setNewBotAmount(e.target.value)}
-                      min="5"
-                      step="5"
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Take Profit Target (%)</label>
-                    <input
-                      type="number"
-                      value={newBotTp}
-                      onChange={e => setNewBotTp(e.target.value)}
-                      min="5"
-                      step="5"
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-emerald-400 focus:outline-none focus:border-[#00f0ff]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">Stop Loss Proteksi (%)</label>
-                    <input
-                      type="number"
-                      value={newBotSl}
-                      onChange={e => setNewBotSl(e.target.value)}
-                      min="3"
-                      step="1"
-                      className="w-full px-3 py-2 bg-[#161c27] border border-neutral-700 rounded-xl text-xs font-mono text-[#fa3481] focus:outline-none focus:border-[#00f0ff]"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={newBotTrailing}
-                      onChange={e => setNewBotTrailing(e.target.checked)}
-                      className="rounded border-neutral-700 text-[#00f0ff] focus:ring-[#00f0ff]"
-                    />
-                    <span>Aktifkan Trailing Stop-Loss (Kunci profit saat token pump)</span>
-                  </label>
-
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-gradient-to-r from-[#00e5ff] to-[#00a3ff] text-black font-extrabold text-xs rounded-xl shadow-md hover:from-[#33ebff] transition-all cursor-pointer"
-                  >
-                    Simpan & Aktifkan Bot
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Memecoin Bot Cards List */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {memecoinBots.map(bot => {
-                const net = SUPPORTED_NETWORKS[bot.networkId];
-                return (
-                  <div
-                    key={bot.id}
-                    className={`p-4 rounded-2xl border transition-all ${
-                      bot.isRunning
-                        ? 'bg-[#121722] border-[#00f0ff]/30 shadow-md shadow-[#00f0ff]/5'
-                        : 'bg-[#0f131a] border-neutral-800 opacity-75'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between mb-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 border border-[#00f0ff]/30 flex items-center justify-center overflow-hidden shrink-0">
-                          {bot.logoUrl ? (
-                            <img
-                              src={bot.logoUrl}
-                              alt={bot.tokenSymbol}
-                              className="w-full h-full object-cover"
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                (e.currentTarget as HTMLElement).style.display = 'none';
-                              }}
-                            />
-                          ) : (
-                            <span className="font-black text-xs text-[#00f0ff]">${bot.tokenSymbol.slice(0, 3)}</span>
-                          )}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-extrabold text-white text-sm">{bot.tokenSymbol}</span>
-                            <span className="px-1.5 py-0.2 text-[9px] font-bold bg-[#1d2736] text-neutral-300 rounded border border-neutral-700">
-                              {net?.name || bot.networkId}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-neutral-400 font-medium truncate max-w-[150px]">
-                            {bot.name}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
+                  {/* Logo URL & Contract Address Input Section */}
+                  <div className="p-3.5 rounded-2xl bg-[#080d16] border border-cyan-500/25 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>{isId ? 'Ikon Logo & Kontrak Token Memecoin' : 'Token Logo & Contract Details'}</span>
+                      </label>
+                      {newBotLogoUrl && (
                         <button
                           type="button"
-                          onClick={() => handleToggleMemeBot(bot.id)}
-                          className={`p-1.5 rounded-lg font-bold text-xs transition-all ${
-                            bot.isRunning
-                              ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
-                              : 'bg-neutral-800 text-neutral-400 hover:text-white'
-                          }`}
-                          title={bot.isRunning ? 'Jeda Bot' : 'Jalankan Bot'}
+                          onClick={() => setNewBotLogoUrl('')}
+                          className="text-[10px] font-semibold text-rose-400 hover:text-rose-300 hover:underline cursor-pointer"
                         >
-                          {bot.isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                          {isId ? 'Hapus Logo' : 'Remove Logo'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMemeBot(bot.id)}
-                          className="p-1.5 text-neutral-500 hover:text-[#fa3481] rounded-lg hover:bg-neutral-800 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Bot Parameters */}
-                    <div className="grid grid-cols-2 gap-2 text-xs font-mono py-2 border-y border-neutral-800/80 mb-3">
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Modal / Trade</span>
-                        <span className="text-white font-bold">${bot.tradeAmountUsd}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Target TP / SL</span>
-                        <span className="text-emerald-400 font-bold">+{bot.takeProfitPercent}%</span>{' '}
-                        <span className="text-[#fa3481]">-{bot.stopLossPercent}%</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Profit Dihasilkan</span>
-                        <span className="text-emerald-400 font-bold">+${(bot.totalProfitUsd || 0).toFixed(2)}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-neutral-500 block">Win Rate / Trades</span>
-                        <span className="text-[#00f0ff] font-bold">{bot.winRate}%</span>{' '}
-                        <span className="text-neutral-400 text-[10px]">({bot.tradesCount}x)</span>
-                      </div>
-                    </div>
-
-                    {/* Active Position indicator & FOMO Chart Button */}
-                    <div className="pt-2 border-t border-neutral-800/80 flex items-center justify-between gap-2">
-                      {bot.activePosition ? (
-                        <div className="p-1.5 px-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center gap-1.5 text-[11px] font-mono">
-                          <span className="text-emerald-400 flex items-center gap-1">
-                            <Activity className="w-3 h-3 animate-spin" />
-                            Posisi:
-                          </span>
-                          <span className="text-white font-bold">
-                            ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="text-[10px] text-neutral-500 flex items-center gap-1 font-mono">
-                          <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
-                          <span>{bot.isRunning ? 'Memantau DEX...' : 'Dijeda'}</span>
-                        </div>
                       )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleOpenFomoChart({
-                          symbol: bot.tokenSymbol,
-                          name: bot.name,
-                          networkId: bot.networkId,
-                          contractAddress: bot.tokenAddress,
-                          logoUrl: bot.logoUrl,
-                          priceUsd: bot.activePosition?.entryPrice || 0.000084,
-                          takeProfitPercent: bot.takeProfitPercent,
-                          stopLossPercent: bot.stopLossPercent,
-                          botId: bot.id
-                        })}
-                        className="px-2.5 py-1 rounded-xl bg-[#141b27] hover:bg-[#1f2b3e] text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm shrink-0"
-                        title="Lihat Grafik FOMO Realtime untuk Koin Ini"
-                      >
-                        <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
-                        <span>📈 Grafik FOMO</span>
-                      </button>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
 
-            {/* Live Real-time Execution Logs */}
-            <div className="p-4 bg-[#10141d] border border-neutral-800 rounded-2xl space-y-2">
-              <div className="flex items-center justify-between mb-1">
-                <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-[#00f0ff]" />
-                  <span className="text-xs font-bold text-white">Live Execution Terminal (Log Transaksi Real-Time)</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={clearBotTradeLogs}
-                  className="text-[10px] text-neutral-500 hover:text-white transition-colors"
-                >
-                  Bersihkan Log
-                </button>
-              </div>
-
-              <div className="max-h-52 overflow-y-auto space-y-1.5 font-mono text-[11px] custom-scrollbar">
-                {tradeLogs.length === 0 ? (
-                  <div className="py-6 text-center text-neutral-500 text-xs font-sans">
-                    Belum ada log eksekusi perdagangan. Aktifkan salah satu bot untuk mulai eksekusi real-time!
-                  </div>
-                ) : (
-                  tradeLogs.map(log => {
-                    const isBuy = log.action === 'BUY';
-                    const net = SUPPORTED_NETWORKS[log.networkId];
-                    return (
-                      <div
-                        key={log.id}
-                        className="p-2 bg-[#141922] hover:bg-[#18202c] border border-neutral-800/80 rounded-xl flex items-center justify-between transition-colors"
-                      >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
+                          {isId ? 'URL Logo Gambar (Link HTTPS)' : 'Image Logo URL (HTTPS Link)'}
+                        </span>
                         <div className="flex items-center gap-2">
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold ${
-                              isBuy ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-emerald-500/20 text-emerald-400'
-                            }`}
-                          >
-                            {log.action}
-                          </span>
-                          <span className="text-white font-bold">{log.tokenSymbol}</span>
-                          <span className="text-neutral-500 text-[10px] hidden sm:inline">
-                            [{net?.name || log.networkId}]
-                          </span>
-                          {log.walletDeductedAmount && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                              {log.walletDeductedAmount}
-                            </span>
-                          )}
-                          {log.walletCreditedAmount && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              {log.walletCreditedAmount}
-                            </span>
-                          )}
-                          <span className="text-neutral-400 text-[10px] hidden md:inline truncate max-w-[180px]">
-                            {log.reason}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-3 text-right">
-                          <div>
-                            <div className="text-white font-bold">
-                              ${log.priceUsd < 0.01 ? log.priceUsd.toFixed(6) : log.priceUsd.toFixed(4)}
-                            </div>
-                            {log.pnlUsd !== undefined && (
-                              <div className="text-[10px] font-bold">
-                                {log.devFeeUsd && log.devFeeUsd > 0 ? (
-                                  <span className="flex items-center gap-1.5 justify-end">
-                                    <span className="text-neutral-400 line-through">${log.pnlUsd.toFixed(2)}</span>
-                                    <span className="text-amber-400/90 text-[9px]">Fee -${log.devFeeUsd.toFixed(2)}</span>
-                                    <span className="text-emerald-400 font-black">Net +${log.netPnlUsd?.toFixed(2)}</span>
-                                  </span>
-                                ) : (
-                                  <span className={log.pnlUsd >= 0 ? 'text-emerald-400' : 'text-[#fa3481]'}>
-                                    {log.pnlUsd >= 0 ? '+' : ''}${log.pnlUsd.toFixed(2)} ({log.pnlPercent?.toFixed(1)}%)
-                                  </span>
-                                )}
-                              </div>
+                          <div className="w-10 h-10 rounded-xl bg-[#141b27] border border-neutral-700 flex items-center justify-center overflow-hidden shrink-0 shadow-inner">
+                            {newBotLogoUrl ? (
+                              <img
+                                src={newBotLogoUrl}
+                                alt="Logo Preview"
+                                className="w-full h-full object-cover"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLElement).style.display = 'none';
+                                }}
+                              />
+                            ) : (
+                              <span className="text-neutral-500 text-[9px] font-bold">Logo</span>
                             )}
                           </div>
-                          {net?.blockExplorerUrl && log.txHash && (
-                            <a
-                              href={`${net.blockExplorerUrl}/tx/${log.txHash}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-neutral-500 hover:text-[#00f0ff] p-1 rounded hover:bg-neutral-800"
-                              title="Lihat On-Chain Explorer"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
+                          <input
+                            type="url"
+                            placeholder={isId ? 'https://.../logo.png atau pilih preset di bawah' : 'https://.../logo.png or select preset below'}
+                            value={newBotLogoUrl}
+                            onChange={e => setNewBotLogoUrl(e.target.value)}
+                            className="flex-1 px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
+                          {isId ? 'Alamat Kontrak On-Chain (Opsional)' : 'On-Chain Contract Address (Optional)'}
+                        </span>
+                        <input
+                          type="text"
+                          placeholder={isId ? '0x... atau mint address Solana' : '0x... or Solana mint address'}
+                          value={newBotContractAddress}
+                          onChange={e => setNewBotContractAddress(e.target.value)}
+                          className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* 1-Click Preset Token & Logo Chips */}
+                    <div>
+                      <span className="text-[10px] font-bold text-neutral-400 block mb-1.5">
+                        {isId ? 'Pilih Cepat Token & Logo Resmi (1-Klik Isi Otomatis):' : 'Quick Popular Presets (1-Click Fill):'}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {POPULAR_MEME_PRESETS.map(preset => (
+                          <button
+                            key={preset.symbol}
+                            type="button"
+                            onClick={() => {
+                              setNewBotSymbol(preset.symbol);
+                              setNewBotName(`${preset.name} Sniper Bot`);
+                              setNewBotNetwork(preset.network);
+                              setNewBotLogoUrl(preset.logoUrl);
+                              setNewBotContractAddress(preset.address);
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-[#121926] hover:bg-[#1a2538] border border-slate-700/80 hover:border-cyan-400 text-slate-300 hover:text-white text-xs flex items-center gap-1.5 transition-all shadow-sm active:scale-95 cursor-pointer"
+                          >
+                            <img
+                              src={preset.logoUrl}
+                              alt={preset.symbol}
+                              className="w-4 h-4 rounded-full object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                            <span className="font-bold">${preset.symbol}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Strategi Bot' : 'Bot Strategy'}
+                      </label>
+                      <select
+                        value={newBotStrategy}
+                        onChange={e => setNewBotStrategy(e.target.value as any)}
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                      >
+                        <option value="sniper">{isId ? '⚡ Auto-Sniper (Breakout Cepat)' : '⚡ Auto-Sniper (Fast Breakout)'}</option>
+                        <option value="grid_dca">{isId ? '🔄 Grid DCA Scalper (Akumulasi Dip)' : '🔄 Grid DCA Scalper (Dip Buy)'}</option>
+                        <option value="momentum">{isId ? '🛡️ Momentum & Anti-Dump' : '🛡️ Momentum & Anti-Dump'}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Modal per Trade ($ USD)' : 'Capital per Trade ($ USD)'}
+                      </label>
+                      <input
+                        type="number"
+                        value={newBotAmount}
+                        onChange={e => setNewBotAmount(e.target.value)}
+                        min="5"
+                        step="5"
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Target Take Profit (%)' : 'Take Profit Target (%)'}
+                      </label>
+                      <input
+                        type="number"
+                        value={newBotTp}
+                        onChange={e => setNewBotTp(e.target.value)}
+                        min="5"
+                        step="5"
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs font-mono text-emerald-400 focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                        {isId ? 'Proteksi Stop Loss (%)' : 'Stop Loss Protection (%)'}
+                      </label>
+                      <input
+                        type="number"
+                        value={newBotSl}
+                        onChange={e => setNewBotSl(e.target.value)}
+                        min="3"
+                        step="1"
+                        className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs font-mono text-[#fa3481] focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={newBotTrailing}
+                        onChange={e => setNewBotTrailing(e.target.checked)}
+                        className="rounded border-neutral-700 text-[#00f0ff] focus:ring-[#00f0ff]"
+                      />
+                      <span>
+                        {isId
+                          ? 'Aktifkan Trailing Stop-Loss (Kunci keuntungan secara dinamis saat koin melonjak)'
+                          : 'Enable Trailing Stop-Loss (Dynamically lock profit as token surges)'}
+                      </span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      className="px-5 py-2.5 bg-gradient-to-r from-[#00e5ff] to-[#00a3ff] text-black font-extrabold text-xs rounded-xl shadow-md hover:from-[#33ebff] transition-all cursor-pointer active:scale-95"
+                    >
+                      {isId ? '💾 Simpan & Luncurkan Bot' : '💾 Save & Launch Bot'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Memecoin Bot Cards Grid */}
+              {filteredMemecoinBots.length === 0 ? (
+                <div className="py-12 px-4 rounded-2xl bg-[#0c1017] border border-neutral-800 text-center space-y-3">
+                  <Bot className="w-10 h-10 text-neutral-600 mx-auto" />
+                  <div className="text-sm font-bold text-white">
+                    {isId ? 'Tidak ada bot yang sesuai dengan pencarian.' : 'No bots match your current filter.'}
+                  </div>
+                  <p className="text-xs text-neutral-400 max-w-md mx-auto">
+                    {isId
+                      ? 'Coba ganti filter jaringan atau buat bot baru menggunakan tombol di atas.'
+                      : 'Try changing your network filter or create a new bot using the button above.'}
+                  </p>
+                  {(memeSearchQuery || memeNetworkFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemeSearchQuery('');
+                        setMemeNetworkFilter('all');
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#141b27] text-cyan-400 border border-cyan-500/30 text-xs font-bold hover:bg-[#1b2434] transition-all cursor-pointer"
+                    >
+                      {isId ? 'Reset Pencarian & Filter' : 'Reset Search & Filter'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredMemecoinBots.map(bot => {
+                    const net = SUPPORTED_NETWORKS[bot.networkId];
+                    const strategyLabel = bot.strategy === 'sniper'
+                      ? (isId ? '⚡ Auto-Sniper' : '⚡ Auto-Sniper')
+                      : bot.strategy === 'grid_dca'
+                      ? (isId ? '🔄 Grid DCA' : '🔄 Grid DCA')
+                      : (isId ? '🛡️ Momentum' : '🛡️ Momentum');
+
+                    return (
+                      <div
+                        key={bot.id}
+                        className={`p-4 rounded-2xl border transition-all flex flex-col justify-between ${
+                          bot.isRunning
+                            ? 'bg-[#101622] border-cyan-500/40 shadow-lg shadow-cyan-950/20'
+                            : 'bg-[#0d121c] border-neutral-800/90 opacity-80'
+                        }`}
+                      >
+                        <div>
+                          {/* Card Header */}
+                          <div className="flex items-start justify-between mb-3 gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#00f0ff]/20 to-[#7000ff]/20 border border-[#00f0ff]/30 flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
+                                {bot.logoUrl ? (
+                                  <img
+                                    src={bot.logoUrl}
+                                    alt={bot.tokenSymbol}
+                                    className="w-full h-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      (e.currentTarget as HTMLElement).style.display = 'none';
+                                    }}
+                                  />
+                                ) : (
+                                  <span className="font-black text-xs text-[#00f0ff]">${bot.tokenSymbol.slice(0, 3)}</span>
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-extrabold text-white text-base leading-tight">${bot.tokenSymbol}</span>
+                                  <span className="px-1.5 py-0.5 text-[9px] font-bold bg-[#17202c] text-neutral-300 rounded border border-neutral-700">
+                                    {net?.name || bot.networkId}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 rounded border border-cyan-500/30">
+                                    {strategyLabel}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-neutral-400 font-medium truncate max-w-[170px] mt-0.5">
+                                  {bot.name}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Status and Action Buttons */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMemeBot(bot.id)}
+                                className={`p-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                                  bot.isRunning
+                                    ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/40'
+                                    : 'bg-neutral-800 text-neutral-400 hover:text-white border border-neutral-700'
+                                }`}
+                                title={isId ? (bot.isRunning ? 'Jeda Bot' : 'Jalankan Bot') : (bot.isRunning ? 'Pause Bot' : 'Run Bot')}
+                              >
+                                {bot.isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMemeBot(bot.id)}
+                                className="p-1.5 text-neutral-500 hover:text-rose-400 rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
+                                title={isId ? 'Hapus Bot' : 'Delete Bot'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 4-Box Metrics Grid */}
+                          <div className="grid grid-cols-2 gap-2 p-2.5 bg-[#0a0e16]/80 rounded-xl border border-neutral-800/80 text-xs mb-3 font-mono">
+                            <div>
+                              <span className="text-[10px] text-neutral-500 block font-sans">
+                                {isId ? 'Modal / Order' : 'Capital / Order'}
+                              </span>
+                              <span className="text-white font-bold">${bot.tradeAmountUsd}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-neutral-500 block font-sans">
+                                {isId ? 'Target TP / SL' : 'Target TP / SL'}
+                              </span>
+                              <span className="text-emerald-400 font-bold">+{bot.takeProfitPercent}%</span>{' '}
+                              <span className="text-rose-400">-{bot.stopLossPercent}%</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-neutral-500 block font-sans">
+                                {isId ? 'Keuntungan Bersih' : 'Net Profit'}
+                              </span>
+                              <span className="text-emerald-400 font-bold">+${(bot.totalProfitUsd || 0).toFixed(2)}</span>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-neutral-500 block font-sans">
+                                {isId ? 'Tingkat Menang' : 'Win Rate'}
+                              </span>
+                              <span className="text-[#00f0ff] font-bold">{bot.winRate}%</span>{' '}
+                              <span className="text-neutral-400 text-[10px]">({bot.tradesCount}x)</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Active Position Indicator & FOMO Chart Button */}
+                        <div className="pt-2 border-t border-neutral-800/80 flex items-center justify-between gap-2">
+                          {bot.activePosition ? (
+                            <div className="p-1.5 px-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-1.5 text-[11px] font-mono">
+                              <span className="text-emerald-400 flex items-center gap-1 font-bold">
+                                <Activity className="w-3 h-3 animate-spin" />
+                                {isId ? 'Posisi Terbuka:' : 'Open Position:'}
+                              </span>
+                              <span className="text-white font-bold">
+                                ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-neutral-400 flex items-center gap-1.5 font-medium">
+                              <span className={`w-2 h-2 rounded-full ${bot.isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-600'}`} />
+                              <span>
+                                {isId
+                                  ? (bot.isRunning ? 'Memantau Likuiditas DEX...' : 'Bot Sedang Dijeda')
+                                  : (bot.isRunning ? 'Monitoring DEX Liquidity...' : 'Bot Paused')}
+                              </span>
+                            </div>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenFomoChart({
+                              symbol: bot.tokenSymbol,
+                              name: bot.name,
+                              networkId: bot.networkId,
+                              contractAddress: bot.tokenAddress,
+                              logoUrl: bot.logoUrl,
+                              priceUsd: bot.activePosition?.entryPrice || 0.000084,
+                              takeProfitPercent: bot.takeProfitPercent,
+                              stopLossPercent: bot.stopLossPercent,
+                              botId: bot.id
+                            })}
+                            className="px-2.5 py-1.5 rounded-xl bg-[#141b27] hover:bg-[#1f2b3e] text-cyan-300 border border-cyan-500/35 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm shrink-0"
+                            title={isId ? 'Buka Grafik Real-Time & Analisis FOMO untuk token ini' : 'Open Real-Time Chart & FOMO Analysis for this token'}
+                          >
+                            <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
+                            <span>{isId ? '📈 Grafik FOMO' : '📈 FOMO Chart'}</span>
+                          </button>
                         </div>
                       </div>
                     );
-                  })
-                )}
+                  })}
+                </div>
+              )}
+
+              {/* Live Real-time Execution Logs Terminal */}
+              <div className="p-4 bg-[#0a0e16] border border-neutral-800 rounded-2xl space-y-2.5 shadow-md">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-800/80 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-[#00f0ff]" />
+                    <span className="text-xs font-bold text-white">
+                      {isId ? 'Terminal Eksekusi Langsung (Riwayat Transaksi Real-Time)' : 'Live Execution Terminal (Real-Time Trade Logs)'}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                      {filteredTradeLogs.length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {/* Log Filter Pills */}
+                    <div className="flex items-center bg-[#121824] p-0.5 rounded-xl border border-neutral-800 text-[11px]">
+                      {[
+                        { id: 'all', label: isId ? 'Semua' : 'All' },
+                        { id: 'BUY', label: isId ? 'Beli' : 'Buy' },
+                        { id: 'SELL', label: isId ? 'Jual' : 'Sell' }
+                      ].map(tab => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setTradeLogFilter(tab.id as any)}
+                          className={`px-2.5 py-0.5 rounded-lg font-bold transition-all cursor-pointer ${
+                            tradeLogFilter === tab.id
+                              ? 'bg-cyan-500 text-black shadow-sm'
+                              : 'text-neutral-400 hover:text-white'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={clearBotTradeLogs}
+                      className="text-[10px] text-neutral-400 hover:text-rose-400 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/60 cursor-pointer"
+                    >
+                      {isId ? 'Bersihkan Riwayat' : 'Clear History'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-56 overflow-y-auto space-y-1.5 font-mono text-[11px] custom-scrollbar">
+                  {filteredTradeLogs.length === 0 ? (
+                    <div className="py-8 text-center text-neutral-500 text-xs font-sans space-y-1">
+                      <p className="font-semibold text-neutral-400">
+                        {isId
+                          ? 'Belum ada riwayat transaksi.'
+                          : 'No trade logs recorded yet.'}
+                      </p>
+                      <p className="text-[11px]">
+                        {isId
+                          ? 'Aktifkan salah satu bot memecoin di atas untuk mulai mengeksekusi perdagangan otomatis secara real-time!'
+                          : 'Activate any memecoin bot above to begin real-time automated execution!'}
+                      </p>
+                    </div>
+                  ) : (
+                    filteredTradeLogs.map(log => {
+                      const isBuy = log.action === 'BUY';
+                      const net = SUPPORTED_NETWORKS[log.networkId];
+                      return (
+                        <div
+                          key={log.id}
+                          className="p-2.5 bg-[#101622] hover:bg-[#141b2a] border border-neutral-800/80 rounded-xl flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${
+                                isBuy
+                                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                                  : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              }`}
+                            >
+                              {isBuy ? (isId ? 'BELI' : 'BUY') : (isId ? 'JUAL' : 'SELL')}
+                            </span>
+                            <span className="text-white font-extrabold shrink-0">${log.tokenSymbol}</span>
+                            <span className="text-neutral-400 text-[10px] hidden sm:inline shrink-0">
+                              [{net?.name || log.networkId}]
+                            </span>
+                            {log.walletDeductedAmount && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/30 shrink-0">
+                                {log.walletDeductedAmount}
+                              </span>
+                            )}
+                            {log.walletCreditedAmount && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+                                {log.walletCreditedAmount}
+                              </span>
+                            )}
+                            <span className="text-neutral-400 text-[10px] hidden md:inline truncate max-w-[200px]">
+                              {log.reason}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-right shrink-0">
+                            <div>
+                              <div className="text-white font-bold">
+                                ${log.priceUsd < 0.01 ? log.priceUsd.toFixed(6) : log.priceUsd.toFixed(4)}
+                              </div>
+                              {log.pnlUsd !== undefined && (
+                                <div className="text-[10px] font-bold">
+                                  {log.devFeeUsd && log.devFeeUsd > 0 ? (
+                                    <span className="flex items-center gap-1.5 justify-end">
+                                      <span className="text-neutral-400 line-through">${log.pnlUsd.toFixed(2)}</span>
+                                      <span className="text-amber-400/90 text-[9px]">Fee -${log.devFeeUsd.toFixed(2)}</span>
+                                      <span className="text-emerald-400 font-black">Net +${log.netPnlUsd?.toFixed(2)}</span>
+                                    </span>
+                                  ) : (
+                                    <span className={log.pnlUsd >= 0 ? 'text-emerald-400' : 'text-[#fa3481]'}>
+                                      {log.pnlUsd >= 0 ? '+' : ''}${log.pnlUsd.toFixed(2)} ({log.pnlPercent?.toFixed(1)}%)
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            {net?.blockExplorerUrl && log.txHash && (
+                              <a
+                                href={`${net.blockExplorerUrl}/tx/${log.txHash}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-neutral-500 hover:text-[#00f0ff] p-1 rounded hover:bg-neutral-800 transition-colors"
+                                title={isId ? 'Lihat di On-Chain Explorer' : 'View on Block Explorer'}
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Footer info banner */}
-        <div className="px-5 py-2.5 bg-[#090c12] border-t border-neutral-800/60 flex items-center justify-between text-xs text-neutral-500 shrink-0">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span>Algoritma aktif di background untuk seluruh koin & jaringan</span>
+        <div className="px-4 sm:px-6 py-2.5 bg-[#090c12] border-t border-neutral-800/60 flex items-center justify-between text-xs text-neutral-400 shrink-0">
+          <div className="flex items-center gap-2 truncate">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
+            <span className="truncate">{isId ? 'Algoritma aktif di latar belakang untuk seluruh koin & jaringan' : 'Algorithm active in background across all coins & networks'}</span>
           </div>
-          <span className="font-mono text-[10px]">BaseRocky Engine v4.2</span>
+          <span className="font-mono text-[10px] text-neutral-500 shrink-0 ml-2">BaseRocky Engine v4.2</span>
         </div>
       </div>
 

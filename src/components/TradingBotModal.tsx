@@ -148,7 +148,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const [newBotLogoUrl, setNewBotLogoUrl] = useState('');
   const [newBotContractAddress, setNewBotContractAddress] = useState('');
   const [newBotStrategy, setNewBotStrategy] = useState<'sniper' | 'grid_dca' | 'momentum'>('sniper');
-  const [newBotAmount, setNewBotAmount] = useState('50');
+  const [newBotAmount, setNewBotAmount] = useState('2');
   const [newBotTp, setNewBotTp] = useState('40');
   const [newBotSl, setNewBotSl] = useState('15');
   const [newBotTrailing, setNewBotTrailing] = useState(true);
@@ -941,10 +941,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   {/* Preset Tiers */}
                   <div className="grid grid-cols-4 gap-1.5">
                     {[
-                      { tier: 'micro', label: '$10', usd: 10 },
-                      { tier: 'standard', label: '$50', usd: 50 },
-                      { tier: 'pro', label: '$250', usd: 250 },
-                      { tier: 'whale', label: '$1000', usd: 1000 }
+                      { tier: 'nano', label: '$1', usd: 1 },
+                      { tier: 'micro', label: '$2 (~0.01 SOL)', usd: 2 },
+                      { tier: 'standard', label: '$10', usd: 10 },
+                      { tier: 'pro', label: '$50', usd: 50 }
                     ].map(t => (
                       <button
                         key={t.usd}
@@ -966,11 +966,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       <span className="text-[11px] text-neutral-400 shrink-0">{isId ? 'Kustom ($):' : 'Custom ($):'}</span>
                       <input
                         type="number"
-                        min="5"
+                        min="1"
                         max="25000"
-                        step="5"
+                        step="1"
                         value={autoSniperConfig.tradeAmountUsd}
-                        onChange={e => handleUpdateSniperConfig({ tradeAmountUsd: Math.max(5, parseFloat(e.target.value) || 5) })}
+                        onChange={e => handleUpdateSniperConfig({ tradeAmountUsd: Math.max(1, parseFloat(e.target.value) || 1) })}
                         className="w-full px-2.5 py-1 bg-[#1a2230] border border-neutral-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>
@@ -1692,8 +1692,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                         type="number"
                         value={newBotAmount}
                         onChange={e => setNewBotAmount(e.target.value)}
-                        min="5"
-                        step="5"
+                        min="1"
+                        step="1"
                         className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>

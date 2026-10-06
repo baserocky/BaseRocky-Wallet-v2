@@ -583,7 +583,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   }, [signals, networkFilter, categoryFilter]);
 
   const handleSnipe = (signal: MemecoinAlphaSignal) => {
-    const capital = selectedCapital[signal.id] || 10;
+    const capital = selectedCapital[signal.id] || 2;
     setSnipedSignalIds(prev => ({ ...prev, [signal.id]: true }));
     onSnipeSignal(signal, capital);
   };
@@ -720,9 +720,9 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div>
               <div className="font-bold text-white flex items-center gap-1.5">
                 <Coins className="w-3.5 h-3.5 text-[#00f0ff]" />
-                <span>{isId ? 'Tantangan $10 ➔ $1,000' : 'Challenge $10 ➔ $1,000'}</span>
+                <span>{isId ? 'Tantangan Mikro ➔ $1,000' : 'Challenge Micro ➔ $1,000'}</span>
               </div>
-              <div className="text-[10px] text-slate-400">{isId ? 'Modal tetap $10 per sinyal' : 'Fixed $10 capital per signal'}</div>
+              <div className="text-[10px] text-slate-400">{isId ? 'Mulai dari $1 - $2 (~0.01 SOL) atau $10' : 'Starts from $1 - $2 (~0.01 SOL) or $10'}</div>
             </div>
             <button
               type="button"
@@ -1637,7 +1637,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
         ) : (
           filteredSignals.slice(0, visibleSignalsLimit).map(sig => {
             const isSniped = sig.status === 'SNIPED' || snipedSignalIds[sig.id];
-            const currentCap = selectedCapital[sig.id] || 10;
+            const currentCap = selectedCapital[sig.id] || 2;
             const targetMultiplier = (currentTpPercent / 100) + 1;
             const projectedReturn = parseFloat((currentCap * targetMultiplier).toFixed(2));
 
@@ -1792,7 +1792,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                     <div className="text-[11px] font-black text-white uppercase tracking-wider mb-2 flex items-center justify-between">
                       <span className="flex items-center gap-1 text-[#00f0ff]">
                         <Flame className="w-3 h-3" />
-                        <span>{isId ? 'Siklus Modal $10 ➔ Target TP' : 'Capital Cycle $10 ➔ Target TP'} +{currentTpPercent}%</span>
+                        <span>{isId ? `Siklus Modal $${currentCap} ➔ Target TP` : `Capital Cycle $${currentCap} ➔ Target TP`} +{currentTpPercent}%</span>
                       </span>
                       <span className="text-emerald-400 font-mono font-bold">
                         {isId ? 'Diterima' : 'Expected'}: ${projectedReturn.toLocaleString()}
@@ -1877,14 +1877,14 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                   {/* Capital selector chips */}
                   <div className="flex items-center gap-1.5 w-full sm:w-auto">
                     <span className="text-xs text-slate-400 font-bold">{t('snipeCapital')}:</span>
-                    {[10, 25, 50, 100].map(amt => (
+                    {[1, 2, 5, 10, 25].map(amt => (
                       <button
                         key={amt}
                         type="button"
                         onClick={() => setSelectedCapital(prev => ({ ...prev, [sig.id]: amt }))}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors ${
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                           currentCap === amt
-                            ? 'bg-[#00f0ff] text-black shadow'
+                            ? 'bg-[#00f0ff] text-black shadow font-black'
                             : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                         }`}
                       >

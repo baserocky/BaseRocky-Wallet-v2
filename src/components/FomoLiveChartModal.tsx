@@ -178,7 +178,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   }, [dexPairInfo?.embedUrl, token]);
 
   // Quick trade panel states
-  const [quickAmountUsd, setQuickAmountUsd] = useState<string>('25');
+  const [quickAmountUsd, setQuickAmountUsd] = useState<string>('2');
   const [slippage, setSlippage] = useState<number>(1.0);
   const [isExecutingTrade, setIsExecutingTrade] = useState<boolean>(false);
   const [activeTabMode, setActiveTabMode] = useState<'chart' | 'trades' | 'onchain_history'>('chart');
@@ -1522,7 +1522,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 <span className="text-[10px] font-mono text-cyan-300 font-bold">{isId ? 'Terpilih:' : 'Selected:'} ${quickAmountUsd}</span>
               </div>
               <div className="grid grid-cols-5 gap-1 sm:gap-1.5 w-full sm:w-auto">
-                {[10, 25, 50, 100, 250].map(amt => (
+                {[1, 2, 5, 10, 25].map(amt => (
                   <button
                     key={amt}
                     type="button"

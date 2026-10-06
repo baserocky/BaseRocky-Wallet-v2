@@ -307,8 +307,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     setTradeLogs([]);
     showToast({
       type: 'info',
-      title: 'Metrik Direset',
-      message: 'Statistik simulasi telah dibersihkan. Memulai dari 0 koin riil.'
+      title: isId ? 'Metrik Direset' : 'Metrics Reset',
+      message: isId ? 'Statistik dan data simulasi telah dibersihkan. Memulai dari 0 koin riil.' : 'Simulation data cleared. Starting from 0 real tokens baseline.'
     });
   };
 
@@ -317,7 +317,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     setTradeLogs(getBotTradeLogs());
     showToast({
       type: res.success ? 'success' : 'error',
-      title: res.success ? `🎯 Snipe Sukses: $${token.symbol}` : 'Snipe Ditolak',
+      title: res.success ? (isId ? `🎯 Snipe Berhasil: $${token.symbol}` : `🎯 Snipe Success: $${token.symbol}`) : (isId ? 'Snipe Ditolak' : 'Snipe Rejected'),
       message: res.message
     });
   };
@@ -326,7 +326,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     navigator.clipboard.writeText(addr);
     setCopiedDevAddress(addr);
     setTimeout(() => setCopiedDevAddress(null), 2000);
-    showToast({ type: 'info', title: 'Alamat Disalin', message: 'Alamat dev on-chain telah disalin ke clipboard.' });
+    showToast({
+      type: 'info',
+      title: isId ? 'Alamat Disalin' : 'Address Copied',
+      message: isId ? 'Alamat pengembang on-chain telah disalin ke papan klip.' : 'On-chain developer address copied to clipboard.'
+    });
   };
 
   const handleSnipeSignal = async (sig: MemecoinAlphaSignal, capitalUsd: number) => {
@@ -442,8 +446,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       setAlphaSignals(signals);
       showToast({
         type: 'info',
-        title: '🎯 Sinyal Real Memecoin Disinkronkan',
-        message: `Menampilkan ${signals.length} koin nyata on-chain dari DexScreener. Simulasi dinonaktifkan.`
+        title: isId ? '🎯 Sinyal Real Memecoin Disinkronkan' : '🎯 Real Memecoin Signals Synced',
+        message: isId
+          ? `Menampilkan ${signals.length} koin nyata on-chain dari DexScreener. Data live tersinkronisasi.`
+          : `Displaying ${signals.length} authentic on-chain tokens from DexScreener. Live data synced.`
       });
     } catch (e) {
       setAlphaSignals(getAlphaSignals());
@@ -1279,7 +1285,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               title={isId ? 'Buka Terminal Grafik FOMO Realtime' : 'Open Realtime FOMO Chart Terminal'}
                             >
                               <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-                              <span>{isId ? '📈 Grafik FOMO' : '📈 FOMO Chart'}</span>
+                              <span>{isId ? '📊 Grafik FOMO On-Chain' : '📊 FOMO Chart'}</span>
                             </button>
 
                             {isSafe ? (
@@ -1406,8 +1412,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     <div className="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
                       <span>
                         {isId
-                          ? `Fee Protokol Pengembang: ${devFeeConfig.feePercent}% pada Take Profit`
-                          : `Developer Protocol Fee: ${devFeeConfig.feePercent}% on Take Profit`}
+                          ? `Fee Protokol: ${devFeeConfig.feePercent}% saat Take Profit`
+                          : `Protocol Fee: ${devFeeConfig.feePercent}% on Take Profit`}
                       </span>
                       <span className="px-2 py-0.5 text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/30">
                         {isId ? 'Hanya Saat Posisi Untung (Profit)' : 'Profitable Positions Only'}
@@ -1416,13 +1422,13 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     <div className="text-[11px] text-neutral-400 mt-0.5 leading-relaxed">
                       {isId
                         ? `Setiap eksekusi take profit yang menghasilkan keuntungan secara otomatis menyalurkan fee protokol ${devFeeConfig.feePercent}% ke Kas Pengembang (${devFeeConfig.feeRecipientAddress.slice(0, 6)}...${devFeeConfig.feeRecipientAddress.slice(-4)}). Posisi rugi atau stop loss 100% bebas biaya (0% fee).`
-                        : `Each profitable take profit execution automatically routes a ${devFeeConfig.feePercent}% protocol fee to Developer Treasury (${devFeeConfig.feeRecipientAddress.slice(0, 6)}...${devFeeConfig.feeRecipientAddress.slice(-4)}). Unprofitable trades and stop losses are 100% fee-free (0% fee).`}
+                        : `Each profitable take profit trade automatically routes a ${devFeeConfig.feePercent}% protocol fee to the Developer Treasury (${devFeeConfig.feeRecipientAddress.slice(0, 6)}...${devFeeConfig.feeRecipientAddress.slice(-4)}). Stop losses and break-even trades are 100% fee-free (0% fee).`}
                     </div>
                   </div>
                 </div>
                 <div className="px-3 py-1.5 bg-[#141b27] border border-neutral-700/80 rounded-xl text-right shrink-0">
                   <div className="text-[10px] text-neutral-400 font-medium">
-                    {isId ? 'Total Fee Pengembang Terkumpul' : 'Total Dev Treasury Collected'}
+                    {isId ? 'Total Fee Terkumpul' : 'Dev Treasury Collected'}
                   </div>
                   <div className="text-xs font-mono font-bold text-emerald-400">
                     ${devFeeConfig.totalCollectedUsd?.toFixed(2) || '0.00'} USD
@@ -1434,15 +1440,15 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                 <div>
                   <div className="text-sm font-extrabold text-white flex items-center gap-2">
-                    <span>{isId ? 'Daftar Bot Memecoin & Grid DCA' : 'Active Memecoin & Grid Bots'}</span>
+                    <span>{isId ? 'Bot Memecoin & Auto-Sniper' : 'Active Memecoin & Grid Bots'}</span>
                     <span className="text-xs font-normal text-neutral-400 hidden md:inline">
-                      {isId ? '(Eksekusi Otomatis Beli/Jual di Router DEX On-Chain)' : '(Automated Buy/Sell via On-Chain DEX Routers)'}
+                      {isId ? '(Eksekusi Otomatis Beli & Jual di DEX On-Chain)' : '(Automated Buy/Sell via On-Chain DEX Routers)'}
                     </span>
                   </div>
                   <p className="text-xs text-neutral-400 mt-0.5">
                     {isId
-                      ? 'Kelola bot trading per koin, atur parameter modal, TP/SL, dan pantau eksekusi live.'
-                      : 'Manage per-token trading bots, configure trade size, TP/SL, and monitor live trades.'}
+                      ? 'Kelola bot trading per token, tentukan alokasi modal, target profit & stop loss, serta pantau eksekusi live di router DEX.'
+                      : 'Manage per-token trading bots, configure trade size, TP/SL targets, and monitor live DEX executions.'}
                   </p>
                 </div>
 
@@ -1465,7 +1471,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     type="text"
                     value={memeSearchQuery}
                     onChange={e => setMemeSearchQuery(e.target.value)}
-                    placeholder={isId ? 'Cari bot berdasarkan simbol, nama...' : 'Search bot by symbol, name...'}
+                    placeholder={isId ? 'Cari bot berdasarkan simbol token, nama koin...' : 'Search bot by symbol, name...'}
                     className="w-full pl-9 pr-3 py-1.5 bg-[#121824] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-cyan-400 transition-colors"
                   />
                   {memeSearchQuery && (
@@ -1483,7 +1489,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
                   <Filter className="w-3.5 h-3.5 text-neutral-500 ml-1 mr-0.5 shrink-0 hidden sm:inline" />
                   {[
-                    { id: 'all', label: isId ? 'Semua' : 'All' },
+                    { id: 'all', label: isId ? 'Semua Jaringan' : 'All Networks' },
                     { id: 'solana', label: 'Solana' },
                     { id: 'arbitrum', label: 'Arbitrum' },
                     { id: 'base-mainnet', label: 'Base' },
@@ -1514,10 +1520,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   <div className="flex items-center justify-between border-b border-neutral-800 pb-2.5">
                     <div className="text-xs font-bold text-white flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-[#00f0ff]" />
-                      <span>{isId ? 'Konfigurasi Bot Memecoin & Grid Baru' : 'Configure New Memecoin & Grid Bot'}</span>
+                      <span>{isId ? 'Konfigurasi Bot Memecoin & Auto-Sniper Baru' : 'Configure New Memecoin & Grid Bot'}</span>
                     </div>
                     <span className="text-[10px] text-neutral-400">
-                      {isId ? 'Otomatis aktif setelah disimpan' : 'Automatically active once saved'}
+                      {isId ? 'Langsung aktif dan memantau setelah disimpan' : 'Automatically active once saved'}
                     </span>
                   </div>
 
@@ -1528,7 +1534,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       </label>
                       <input
                         type="text"
-                        placeholder={isId ? 'misal: Solana Moonshot Sniper' : 'e.g. Solana Moonshot Sniper'}
+                        placeholder={isId ? 'Contoh: Solana Moonshot Sniper' : 'e.g. Solana Moonshot Sniper'}
                         value={newBotName}
                         onChange={e => setNewBotName(e.target.value)}
                         className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff] transition-colors"
@@ -1558,7 +1564,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       </label>
                       <input
                         type="text"
-                        placeholder="BONK, PEPE, WIF, BRETT..."
+                        placeholder={isId ? 'Simbol koin: BONK, PEPE, WIF...' : 'BONK, PEPE, WIF, BRETT...'}
                         value={newBotSymbol}
                         onChange={e => setNewBotSymbol(e.target.value.toUpperCase())}
                         required
@@ -1572,7 +1578,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-white flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>{isId ? 'Ikon Logo & Kontrak Token Memecoin' : 'Token Logo & Contract Details'}</span>
+                        <span>{isId ? 'Logo Koin & Alamat Smart Contract (CA)' : 'Token Logo & Contract Details'}</span>
                       </label>
                       {newBotLogoUrl && (
                         <button
@@ -1588,7 +1594,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
-                          {isId ? 'URL Logo Gambar (Link HTTPS)' : 'Image Logo URL (HTTPS Link)'}
+                          {isId ? 'Tautan Logo (URL HTTPS)' : 'Image Logo URL (HTTPS Link)'}
                         </span>
                         <div className="flex items-center gap-2">
                           <div className="w-10 h-10 rounded-xl bg-[#141b27] border border-neutral-700 flex items-center justify-center overflow-hidden shrink-0 shadow-inner">
@@ -1608,7 +1614,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                           </div>
                           <input
                             type="url"
-                            placeholder={isId ? 'https://.../logo.png atau pilih preset di bawah' : 'https://.../logo.png or select preset below'}
+                            placeholder={isId ? 'https://.../logo.png atau klik preset di bawah' : 'https://.../logo.png or select preset below'}
                             value={newBotLogoUrl}
                             onChange={e => setNewBotLogoUrl(e.target.value)}
                             className="flex-1 px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
@@ -1618,7 +1624,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
                       <div>
                         <span className="text-[11px] font-semibold text-neutral-300 block mb-1">
-                          {isId ? 'Alamat Kontrak On-Chain (Opsional)' : 'On-Chain Contract Address (Optional)'}
+                          {isId ? 'Alamat Smart Contract (CA On-Chain)' : 'On-Chain Contract Address (Optional)'}
                         </span>
                         <input
                           type="text"
@@ -1633,7 +1639,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     {/* 1-Click Preset Token & Logo Chips */}
                     <div>
                       <span className="text-[10px] font-bold text-neutral-400 block mb-1.5">
-                        {isId ? 'Pilih Cepat Token & Logo Resmi (1-Klik Isi Otomatis):' : 'Quick Popular Presets (1-Click Fill):'}
+                        {isId ? 'Preset Memecoin Populer (1-Klik Isi Otomatis):' : 'Quick Popular Presets (1-Click Fill):'}
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {POPULAR_MEME_PRESETS.map(preset => (
@@ -1672,15 +1678,15 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                         onChange={e => setNewBotStrategy(e.target.value as any)}
                         className="w-full px-3 py-2 bg-[#141b27] border border-neutral-700/80 rounded-xl text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                       >
-                        <option value="sniper">{isId ? '⚡ Auto-Sniper (Breakout Cepat)' : '⚡ Auto-Sniper (Fast Breakout)'}</option>
-                        <option value="grid_dca">{isId ? '🔄 Grid DCA Scalper (Akumulasi Dip)' : '🔄 Grid DCA Scalper (Dip Buy)'}</option>
-                        <option value="momentum">{isId ? '🛡️ Momentum & Anti-Dump' : '🛡️ Momentum & Anti-Dump'}</option>
+                        <option value="sniper">{isId ? '⚡ Auto-Sniper (Deteksi Breakout Cepat)' : '⚡ Auto-Sniper (Fast Breakout)'}</option>
+                        <option value="grid_dca">{isId ? '🔄 Scalper Grid DCA (Akumulasi Saat Koreksi)' : '🔄 Grid DCA Scalper (Dip Buy)'}</option>
+                        <option value="momentum">{isId ? '🛡️ Momentum & Proteksi Anti-Dump' : '🛡️ Momentum & Anti-Dump'}</option>
                       </select>
                     </div>
 
                     <div>
                       <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
-                        {isId ? 'Modal per Trade ($ USD)' : 'Capital per Trade ($ USD)'}
+                        {isId ? 'Modal per Order ($ USD)' : 'Capital per Trade ($ USD)'}
                       </label>
                       <input
                         type="number"
@@ -1694,7 +1700,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
                     <div>
                       <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
-                        {isId ? 'Target Take Profit (%)' : 'Take Profit Target (%)'}
+                        {isId ? 'Target Ambil Untung (TP %)' : 'Take Profit Target (%)'}
                       </label>
                       <input
                         type="number"
@@ -1708,7 +1714,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
                     <div>
                       <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
-                        {isId ? 'Proteksi Stop Loss (%)' : 'Stop Loss Protection (%)'}
+                        {isId ? 'Batasan Henti Rugi (SL %)' : 'Stop Loss Protection (%)'}
                       </label>
                       <input
                         type="number"
@@ -1740,7 +1746,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       type="submit"
                       className="px-5 py-2.5 bg-gradient-to-r from-[#00e5ff] to-[#00a3ff] text-black font-extrabold text-xs rounded-xl shadow-md hover:from-[#33ebff] transition-all cursor-pointer active:scale-95"
                     >
-                      {isId ? '💾 Simpan & Luncurkan Bot' : '💾 Save & Launch Bot'}
+                      {isId ? '🚀 Luncurkan & Aktifkan Bot' : '💾 Save & Launch Bot'}
                     </button>
                   </div>
                 </form>
@@ -1751,11 +1757,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                 <div className="py-12 px-4 rounded-2xl bg-[#0c1017] border border-neutral-800 text-center space-y-3">
                   <Bot className="w-10 h-10 text-neutral-600 mx-auto" />
                   <div className="text-sm font-bold text-white">
-                    {isId ? 'Tidak ada bot yang sesuai dengan pencarian.' : 'No bots match your current filter.'}
+                    {isId ? 'Tidak ada bot yang sesuai dengan pencarian atau filter.' : 'No bots match your current filter.'}
                   </div>
                   <p className="text-xs text-neutral-400 max-w-md mx-auto">
                     {isId
-                      ? 'Coba ganti filter jaringan atau buat bot baru menggunakan tombol di atas.'
+                      ? 'Gunakan tombol "+ Buat Bot Baru" di atas atau pilih preset koin populer untuk memulai.'
                       : 'Try changing your network filter or create a new bot using the button above.'}
                   </p>
                   {(memeSearchQuery || memeNetworkFilter !== 'all') && (
@@ -1778,7 +1784,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     const strategyLabel = bot.strategy === 'sniper'
                       ? (isId ? '⚡ Auto-Sniper' : '⚡ Auto-Sniper')
                       : bot.strategy === 'grid_dca'
-                      ? (isId ? '🔄 Grid DCA' : '🔄 Grid DCA')
+                      ? (isId ? '🔄 Scalper DCA' : '🔄 Grid DCA')
                       : (isId ? '🛡️ Momentum' : '🛡️ Momentum');
 
                     return (
@@ -1867,13 +1873,13 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                             </div>
                             <div>
                               <span className="text-[10px] text-neutral-500 block font-sans">
-                                {isId ? 'Keuntungan Bersih' : 'Net Profit'}
+                                {isId ? 'Total Profit Bersih' : 'Net Profit'}
                               </span>
                               <span className="text-emerald-400 font-bold">+${(bot.totalProfitUsd || 0).toFixed(2)}</span>
                             </div>
                             <div>
                               <span className="text-[10px] text-neutral-500 block font-sans">
-                                {isId ? 'Tingkat Menang' : 'Win Rate'}
+                                {isId ? 'Win Rate (Menang)' : 'Win Rate'}
                               </span>
                               <span className="text-[#00f0ff] font-bold">{bot.winRate}%</span>{' '}
                               <span className="text-neutral-400 text-[10px]">({bot.tradesCount}x)</span>
@@ -1887,7 +1893,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                             <div className="p-1.5 px-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-1.5 text-[11px] font-mono">
                               <span className="text-emerald-400 flex items-center gap-1 font-bold">
                                 <Activity className="w-3 h-3 animate-spin" />
-                                {isId ? 'Posisi Terbuka:' : 'Open Position:'}
+                                {isId ? 'Posisi Berjalan:' : 'Open Position:'}
                               </span>
                               <span className="text-white font-bold">
                                 ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
@@ -1898,8 +1904,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               <span className={`w-2 h-2 rounded-full ${bot.isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-600'}`} />
                               <span>
                                 {isId
-                                  ? (bot.isRunning ? 'Memantau Likuiditas DEX...' : 'Bot Sedang Dijeda')
-                                  : (bot.isRunning ? 'Monitoring DEX Liquidity...' : 'Bot Paused')}
+                                  ? (bot.isRunning ? 'Memindai Likuiditas On-Chain...' : 'Bot Dijeda')
+                                  : (bot.isRunning ? 'Monitoring On-Chain Liquidity...' : 'Bot Paused')}
                               </span>
                             </div>
                           )}
@@ -1918,10 +1924,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               botId: bot.id
                             })}
                             className="px-2.5 py-1.5 rounded-xl bg-[#141b27] hover:bg-[#1f2b3e] text-cyan-300 border border-cyan-500/35 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm shrink-0"
-                            title={isId ? 'Buka Grafik Real-Time & Analisis FOMO untuk token ini' : 'Open Real-Time Chart & FOMO Analysis for this token'}
+                            title={isId ? 'Buka Grafik On-Chain Real-Time & Analisis FOMO untuk koin ini' : 'Open Real-Time Chart & FOMO Analysis for this token'}
                           >
                             <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
-                            <span>{isId ? '📈 Grafik FOMO' : '📈 FOMO Chart'}</span>
+                            <span>{isId ? '📊 Grafik FOMO On-Chain' : '📊 FOMO Chart'}</span>
                           </button>
                         </div>
                       </div>
@@ -1936,7 +1942,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                   <div className="flex items-center gap-2">
                     <Activity className="w-4 h-4 text-[#00f0ff]" />
                     <span className="text-xs font-bold text-white">
-                      {isId ? 'Terminal Eksekusi Langsung (Riwayat Transaksi Real-Time)' : 'Live Execution Terminal (Real-Time Trade Logs)'}
+                      {isId ? 'Terminal Eksekusi On-Chain (Log Perdagangan Real-Time)' : 'Live Execution Terminal (Real-Time Trade Logs)'}
                     </span>
                     <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
                       {filteredTradeLogs.length}
@@ -1971,7 +1977,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                       onClick={clearBotTradeLogs}
                       className="text-[10px] text-neutral-400 hover:text-rose-400 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/60 cursor-pointer"
                     >
-                      {isId ? 'Bersihkan Riwayat' : 'Clear History'}
+                      {isId ? 'Bersihkan Log' : 'Clear History'}
                     </button>
                   </div>
                 </div>
@@ -1981,12 +1987,12 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     <div className="py-8 text-center text-neutral-500 text-xs font-sans space-y-1">
                       <p className="font-semibold text-neutral-400">
                         {isId
-                          ? 'Belum ada riwayat transaksi.'
+                          ? 'Belum ada transaksi tereksekusi.'
                           : 'No trade logs recorded yet.'}
                       </p>
                       <p className="text-[11px]">
                         {isId
-                          ? 'Aktifkan salah satu bot memecoin di atas untuk mulai mengeksekusi perdagangan otomatis secara real-time!'
+                          ? 'Aktifkan salah satu bot memecoin di atas untuk mulai mengeksekusi perdagangan otomatis di DEX secara real-time!'
                           : 'Activate any memecoin bot above to begin real-time automated execution!'}
                       </p>
                     </div>
@@ -2055,7 +2061,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-neutral-500 hover:text-[#00f0ff] p-1 rounded hover:bg-neutral-800 transition-colors"
-                                title={isId ? 'Lihat di On-Chain Explorer' : 'View on Block Explorer'}
+                                title={isId ? 'Buka di Explorer On-Chain' : 'View on Block Explorer'}
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
                               </a>

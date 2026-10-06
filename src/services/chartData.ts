@@ -345,7 +345,8 @@ export async function fetchTokenKlineData(
   change24h: number,
   timeframe: ChartTimeframe,
   pairAddress?: string,
-  networkId?: string
+  networkId?: string,
+  contractAddress?: string
 ): Promise<ChartCandle[]> {
   const cleanSym = (symbol || 'BTC').toUpperCase().trim();
 
@@ -407,7 +408,7 @@ export async function fetchTokenKlineData(
     // Try auto-resolving DEX pair via DexScreener before fallback
     try {
       const { findDexPair, fetchRealGeckoTerminalKline } = await import('./dexTradesService');
-      const foundPair = await findDexPair({ symbol: cleanSym, networkId });
+      const foundPair = await findDexPair({ symbol: cleanSym, networkId, contractAddress });
       if (foundPair?.pairAddress && foundPair?.chainId) {
         const dexCandles = await fetchRealGeckoTerminalKline(foundPair.chainId, foundPair.pairAddress, timeframe);
         if (dexCandles && dexCandles.length > 0) {

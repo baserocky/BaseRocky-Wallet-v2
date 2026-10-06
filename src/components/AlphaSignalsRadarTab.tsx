@@ -1933,7 +1933,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                         title={isId ? 'Buka Terminal Grafik FOMO Realtime (Candlestick, Ticking Price, & Quick Sniper)' : 'Open FOMO Realtime Chart Terminal'}
                       >
                         <Activity className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-                        <span>📈 Grafik FOMO</span>
+                        <span>{isId ? '📊 Grafik FOMO On-Chain' : '📊 FOMO Chart'}</span>
                       </button>
                     )}
 

@@ -56,6 +56,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   onTimeframeChange,
   pairAddress,
   networkId,
+  contractAddress,
   dexEmbedUrl,
   binaryStrikePrice = null,
   binaryPredictionSide = null,
@@ -89,7 +90,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     // Set fallback immediately so user sees chart in 0ms
     setCandles(fallback);
     
-    fetchTokenKlineData(symbol, safePrice, change24h, activeTimeframe, pairAddress, networkId).then(data => {
+    fetchTokenKlineData(symbol, safePrice, change24h, activeTimeframe, pairAddress, networkId, contractAddress).then(data => {
       if (isMounted && data && data.length > 0) {
         setCandles(data);
         setIsLoading(false);
@@ -103,7 +104,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [symbol, activeTimeframe, pairAddress, networkId]);
+  }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
 
   // Smooth live ticking price update on the latest candle (without re-fetching or reloading chart)
   useEffect(() => {

@@ -63,6 +63,9 @@ import {
 import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
 import { SUPPORTED_NETWORKS, normalizeNetworkId } from '../services/networks';
+import { deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
+import { fetchSolanaNativeBalance } from '../services/solana';
+import { fetchNativeBalance } from '../services/tokens';
 
 interface AlphaSignalsRadarTabProps {
   signals: MemecoinAlphaSignal[];
@@ -537,11 +540,72 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   const isAutoReinvest = autoSniperConfig.autoReinvestOnTp !== false;
   const isWalletIntegrated = autoSniperConfig.walletBalanceIntegration !== false;
 
-  // Calculate user wallet display
-  const primaryToken = tokens.find(t => t.symbol === 'USDT') || tokens[0] || { symbol: 'USDT', balance: '250.00' };
-  const walletAddressShort = activeAccount?.address
-    ? `${activeAccount.address.slice(0, 6)}...${activeAccount.address.slice(-4)}`
-    : '0x691B...c390';
+  // Real dynamic multi-network on-chain balance & wallet address synchronization
+  const isSolanaActive = networkFilter === 'solana' || (networkFilter === 'all' && currentNetworkId === 'solana');
+  const activeViewNetwork = networkFilter === 'all' ? (currentNetworkId || 'solana') : networkFilter;
+  const activeNetworkConfig = SUPPORTED_NETWORKS[activeViewNetwork] || (isSolanaActive ? SUPPORTED_NETWORKS['solana'] : SUPPORTED_NETWORKS['ethereum']);
+  const activeCurrencySymbol = activeNetworkConfig?.currencySymbol || (isSolanaActive ? 'SOL' : 'ETH');
+
+  const [liveOnChainBal, setLiveOnChainBal] = useState<string>('');
+
+  const displayWalletAddress = useMemo(() => {
+    if (!activeAccount?.address) return isSolanaActive ? 'Dompet Solana' : '0x...';
+    if (isSolanaActive) {
+      const sol = isValidSolanaAddress(activeAccount.address)
+        ? activeAccount.address
+        : deriveSolanaAddress(activeAccount.address);
+      return `${sol.slice(0, 4)}...${sol.slice(-4)}`;
+    }
+    return `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)}`;
+  }, [activeAccount?.address, isSolanaActive]);
+
+  // Sync real on-chain balance dynamically for active network
+  useEffect(() => {
+    let isCancelled = false;
+    const syncActiveBalance = async () => {
+      if (!activeAccount?.address) return;
+      try {
+        if (isSolanaActive) {
+          const solAddr = isValidSolanaAddress(activeAccount.address)
+            ? activeAccount.address
+            : deriveSolanaAddress(activeAccount.address);
+          const bal = await fetchSolanaNativeBalance(solAddr);
+          if (!isCancelled && bal) {
+            setLiveOnChainBal(bal);
+          }
+        } else {
+          const bal = await fetchNativeBalance(activeAccount.address, activeViewNetwork as any);
+          if (!isCancelled && bal) {
+            setLiveOnChainBal(bal);
+          }
+        }
+      } catch {}
+    };
+
+    syncActiveBalance();
+    const interval = setInterval(syncActiveBalance, 8000);
+    return () => {
+      isCancelled = true;
+      clearInterval(interval);
+    };
+  }, [activeAccount?.address, isSolanaActive, activeViewNetwork]);
+
+  // Calculate matching token from memory with fallback to on-chain RPC
+  const primaryToken = useMemo(() => {
+    if (isSolanaActive) {
+      const foundSol = tokens.find(t => t.symbol === 'SOL' && t.networkId === 'solana');
+      if (foundSol && parseFloat(foundSol.balance || '0') > 0) return foundSol;
+      return {
+        symbol: 'SOL',
+        balance: liveOnChainBal || '0.0000'
+      };
+    }
+    const matchingNative = tokens.find(t => t.networkId === activeViewNetwork && t.isNative);
+    if (matchingNative) return matchingNative;
+    const matchingUsdt = tokens.find(t => t.networkId === activeViewNetwork && t.symbol === 'USDT');
+    if (matchingUsdt) return matchingUsdt;
+    return tokens[0] || { symbol: activeCurrencySymbol, balance: '0.0000' };
+  }, [tokens, isSolanaActive, activeViewNetwork, activeCurrencySymbol, liveOnChainBal]);
 
   const filteredSignals = useMemo(() => {
     return signals
@@ -646,7 +710,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     window.dispatchEvent(new CustomEvent('alpha-signal-triggered', { detail: robinhoodSignal }));
 
     setTimeout(() => {
-      setCycleStepMsg(`2. Mengirim transaksi swap $10 on-chain (${walletAddressShort}) ke router Robinhood Chain untuk $${robinhoodSignal.tokenSymbol}...`);
+      setCycleStepMsg(`2. Mengirim transaksi swap $10 on-chain (${displayWalletAddress}) ke router Robinhood Chain untuk $${robinhoodSignal.tokenSymbol}...`);
       onSnipeSignal(robinhoodSignal, 10);
       setSnipedSignalIds(prev => ({ ...prev, [robinhoodSignal.id]: true }));
 
@@ -1282,7 +1346,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 </h5>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" />
-                  Saldo Terhubung: {walletAddressShort}
+                  Saldo Terhubung ({isSolanaActive ? 'Solana On-Chain' : (activeNetworkConfig?.name || 'On-Chain')}): {displayWalletAddress}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
@@ -1293,9 +1357,11 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
 
           <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
             <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700/80 text-right">
-              <div className="text-[10px] text-slate-400">Saldo On-Chain Aktif</div>
+              <div className="text-[10px] text-slate-400">
+                Saldo On-Chain Aktif ({isSolanaActive ? 'SOL' : activeCurrencySymbol})
+              </div>
               <div className="text-xs font-black text-emerald-400 font-mono">
-                ${primaryToken.balance} {primaryToken.symbol}
+                {liveOnChainBal ? `${liveOnChainBal} ${isSolanaActive ? 'SOL' : activeCurrencySymbol}` : `${primaryToken.balance} ${primaryToken.symbol}`}
               </div>
             </div>
           </div>

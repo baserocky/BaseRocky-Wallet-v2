@@ -51,6 +51,7 @@ import {
   toggleMemecoinBot,
   getBotTradeLogs,
   clearBotTradeLogs,
+  purgeSimulatedTradeLogsAndTransactions,
   getAllFuturesPairs,
   getBotDevFeeConfig,
   getOnChainTokens,
@@ -309,6 +310,18 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       type: 'info',
       title: isId ? 'Metrik Direset' : 'Metrics Reset',
       message: isId ? 'Statistik dan data simulasi telah dibersihkan. Memulai dari 0 koin riil.' : 'Simulation data cleared. Starting from 0 real tokens baseline.'
+    });
+  };
+
+  const handlePurgeFakeHistory = () => {
+    const res = purgeSimulatedTradeLogsAndTransactions();
+    setTradeLogs(getBotTradeLogs());
+    showToast({
+      type: 'info',
+      title: isId ? '🧹 Riwayat Palsu Dibersihkan' : '🧹 Mock History Purged',
+      message: isId
+        ? `Riwayat transaksi palsu/simulasi telah dibersihkan (${res.clearedLogsCount} log, ${res.clearedTxsCount} tx).`
+        : `Fake/simulated trade history purged (${res.clearedLogsCount} logs, ${res.clearedTxsCount} txs).`
     });
   };
 
@@ -1974,10 +1987,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={clearBotTradeLogs}
-                      className="text-[10px] text-neutral-400 hover:text-rose-400 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/60 cursor-pointer"
+                      onClick={handlePurgeFakeHistory}
+                      className="text-[10px] text-neutral-400 hover:text-rose-400 transition-colors px-2 py-1 rounded-lg hover:bg-neutral-800/60 cursor-pointer flex items-center gap-1"
+                      title={isId ? 'Bersihkan riwayat transaksi palsu & log simulasi' : 'Purge fake history & simulated logs'}
                     >
-                      {isId ? 'Bersihkan Log' : 'Clear History'}
+                      <span>🧹 {isId ? 'Bersihkan Riwayat Palsu' : 'Purge Fake History'}</span>
                     </button>
                   </div>
                 </div>

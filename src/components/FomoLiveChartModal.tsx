@@ -41,7 +41,8 @@ import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { saveMemecoinBot, executeSubVaultAutonomousTrade, getOrCreateBotSubVaultCredentials } from '../services/tradingBotService';
 import { getExplorerAccountUrl, getExplorerTxUrl } from '../services/onChainHistory';
-import { deriveSolanaAddress } from '../services/crypto';
+import { deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
+import { fetchNativeBalance, fetchTokenBalance } from '../services/tokens';
 import {
   findDexPair,
   fetchRealDexTrades,
@@ -103,7 +104,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   token,
   onBotCreated
 }) => {
-  const { showToast, activeAccount, tokens, transactions, settings, updateSettings, t } = useWallet();
+  const { showToast, activeAccount, tokens, transactions, settings, updateSettings, getTokenBalance, saveAccountTokenBalance, t } = useWallet();
   const isId = settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
@@ -526,43 +527,139 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     return Math.round((buys / liveTrades.length) * 100);
   }, [liveTrades]);
 
-  // Real on-chain balances for current connected user wallet
-  const netNative = useMemo(() => {
-    return tokens.find(t => t.isNative) || tokens[0] || null;
-  }, [tokens]);
+  const isSolana = Boolean(token?.networkId && token.networkId.toLowerCase().includes('solana'));
+  const effectiveWalletAddress = useMemo(() => {
+    if (!activeAccount?.address) return '';
+    if (isSolana) {
+      return isValidSolanaAddress(activeAccount.address)
+        ? activeAccount.address
+        : deriveSolanaAddress(activeAccount.address);
+    }
+    return activeAccount.address;
+  }, [activeAccount?.address, isSolana]);
 
-  const netUsdt = useMemo(() => {
-    return tokens.find(t => t.symbol.toUpperCase() === 'USDT' || t.symbol.toUpperCase() === 'USDC') || null;
-  }, [tokens]);
+  const netConfig = token?.networkId ? SUPPORTED_NETWORKS[token.networkId] : null;
+  const netInfo = useMemo(() => {
+    return {
+      name: netConfig?.name || token?.networkName || (isSolana ? 'Solana' : 'Ethereum'),
+      symbol: netConfig?.currencySymbol || (isSolana ? 'SOL' : 'ETH'),
+      blockExplorerUrl: netConfig?.blockExplorerUrl || (isSolana ? 'https://solscan.io' : 'https://basescan.org')
+    };
+  }, [netConfig, token?.networkName, isSolana]);
 
-  const userHoldingToken = useMemo(() => {
-    if (!token) return null;
-    return tokens.find(t =>
-      t.symbol.toUpperCase() === token.symbol.toUpperCase() ||
-      (t.contractAddress && token.contractAddress && t.contractAddress.toLowerCase() === token.contractAddress.toLowerCase())
-    ) || null;
-  }, [tokens, token]);
+  // Real on-chain balance states
+  const [liveNativeBalance, setLiveNativeBalance] = useState<string>('0.0000');
+  const [liveUsdtBalance, setLiveUsdtBalance] = useState<string>('0.00');
+  const [liveTokenBalance, setLiveTokenBalance] = useState<string>('0');
+  const [isSyncingBalances, setIsSyncingBalances] = useState<boolean>(false);
 
-  const userHoldingAmount = parseFloat(userHoldingToken?.balance || '0');
+  // Sync real on-chain balances dynamically for current token's specific network
+  const syncUserWalletOnChainBalances = useCallback(async () => {
+    if (!token || !effectiveWalletAddress) return;
+    setIsSyncingBalances(true);
+    try {
+      const netId = (token.networkId || (isSolana ? 'solana' : 'base-mainnet')) as NetworkId;
+      const nativeSym = netInfo.symbol;
 
-  // Real user wallet transactions from on-chain history
+      // 1. Initial cached / stored balance check
+      const localBal = getTokenBalance ? getTokenBalance(nativeSym, netId, effectiveWalletAddress) : 0;
+      if (localBal > 0) {
+        setLiveNativeBalance(localBal < 0.0001 ? localBal.toFixed(6) : localBal.toFixed(4));
+      }
+
+      // 2. Fetch real on-chain native balance from RPC
+      const rpcBal = await fetchNativeBalance(effectiveWalletAddress, netId);
+      if (rpcBal && rpcBal !== '0.0000') {
+        const parsedRpc = parseFloat(rpcBal);
+        const formatted = parsedRpc < 0.0001 ? parsedRpc.toFixed(6) : parsedRpc.toFixed(4);
+        setLiveNativeBalance(formatted);
+        if (saveAccountTokenBalance) {
+          saveAccountTokenBalance(effectiveWalletAddress, netId, nativeSym, formatted, false);
+        }
+      } else if (localBal > 0) {
+        setLiveNativeBalance(localBal < 0.0001 ? localBal.toFixed(6) : localBal.toFixed(4));
+      } else {
+        setLiveNativeBalance('0.0000');
+      }
+
+      // 3. Fetch USDT / USDC balance for this network
+      const usdtSym = isSolana ? 'USDC' : 'USDT';
+      const usdtBal = getTokenBalance ? getTokenBalance(usdtSym, netId, effectiveWalletAddress) : 0;
+      setLiveUsdtBalance(usdtBal > 0 ? usdtBal.toFixed(2) : '0.00');
+
+      // 4. Fetch token holding balance if contract address exists
+      if (token.contractAddress) {
+        const tokDetails = await fetchTokenBalance(token.contractAddress, effectiveWalletAddress, netId);
+        if (tokDetails && parseFloat(tokDetails.balance) > 0) {
+          setLiveTokenBalance(tokDetails.balance);
+        } else {
+          const storedTok = getTokenBalance ? getTokenBalance(token.symbol, netId, effectiveWalletAddress) : 0;
+          setLiveTokenBalance(storedTok > 0 ? String(storedTok) : '0');
+        }
+      } else {
+        const storedTok = getTokenBalance ? getTokenBalance(token.symbol, netId, effectiveWalletAddress) : 0;
+        setLiveTokenBalance(storedTok > 0 ? String(storedTok) : '0');
+      }
+    } catch (err) {
+      console.warn('Failed to sync on-chain balance in FomoLiveChartModal:', err);
+    } finally {
+      setIsSyncingBalances(false);
+    }
+  }, [token, effectiveWalletAddress, netInfo.symbol, isSolana, getTokenBalance, saveAccountTokenBalance]);
+
+  useEffect(() => {
+    if (isOpen && token && effectiveWalletAddress) {
+      syncUserWalletOnChainBalances();
+    }
+  }, [isOpen, token, effectiveWalletAddress, syncUserWalletOnChainBalances]);
+
+  // Listen to balance updates dispatched globally
+  useEffect(() => {
+    const handleBalanceUpdate = () => {
+      syncUserWalletOnChainBalances();
+    };
+    window.addEventListener('baserocky_balances_updated', handleBalanceUpdate);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', handleBalanceUpdate);
+    };
+  }, [syncUserWalletOnChainBalances]);
+
+  // Clean up legacy accidental transactions created by clicking amount chips
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('baserocky_txs_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const cleaned = parsed.filter((t: any) => {
+            if (t.id && t.id.startsWith('tx_bot_buy_')) {
+              return false;
+            }
+            return true;
+          });
+          if (cleaned.length !== parsed.length) {
+            localStorage.setItem('baserocky_txs_v2', JSON.stringify(cleaned));
+            window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+          }
+        }
+      }
+    } catch {}
+  }, []);
+
+  const userHoldingAmount = parseFloat(liveTokenBalance) || 0;
+
+  // Real user wallet transactions from on-chain history (strictly for THIS token)
   const onChainTokenTxs = useMemo(() => {
     if (!token) return [];
-    return transactions.filter(tx => 
-      (tx.symbol && tx.symbol.toUpperCase() === token.symbol.toUpperCase()) ||
-      (tx.contractAddress && token.contractAddress && tx.contractAddress.toLowerCase() === token.contractAddress.toLowerCase()) ||
-      tx.networkId === token.networkId
-    ).slice(0, 15);
+    return transactions.filter(tx => {
+      const symMatch = tx.symbol && tx.symbol.toUpperCase() === token.symbol.toUpperCase();
+      const caMatch = tx.contractAddress && token.contractAddress && tx.contractAddress.toLowerCase() === token.contractAddress.toLowerCase();
+      const noteMatch = tx.settlementNote && tx.settlementNote.toUpperCase().includes(token.symbol.toUpperCase());
+      return symMatch || caMatch || noteMatch;
+    }).slice(0, 15);
   }, [transactions, token]);
 
   if (!isOpen || !token) return null;
-
-  const netConfig = SUPPORTED_NETWORKS[token.networkId];
-  const netInfo = {
-    name: netConfig?.name || token.networkName || token.networkId,
-    symbol: netConfig?.currencySymbol || 'ETH',
-    blockExplorerUrl: netConfig?.blockExplorerUrl || 'https://basescan.org'
-  };
 
   const copyToClipboard = (text: string, type: 'ca' | 'dev' | 'wallet') => {
     navigator.clipboard.writeText(text);
@@ -643,10 +740,10 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           wallet: displayWallet,
           timestamp: Date.now(),
           isWhale: amountUsd >= 100,
-          txHash: res.txHash || `0x${Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('')}`,
+          txHash: res.txHash,
           isOnChain: true,
           isSimulated: false,
-          explorerUrl: res.explorerUrl || getVerifiedTxExplorerUrl(res.txHash || '', token.networkId)
+          explorerUrl: res.explorerUrl || (res.txHash ? getVerifiedTxExplorerUrl(res.txHash, token.networkId) : undefined)
         };
         setLiveTrades(prev => [userTradeItem, ...prev]);
       } else {
@@ -1338,14 +1435,14 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                   <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800">
                     <span className="text-[9px] text-neutral-400 block">{isId ? `Gas Native (${netInfo.symbol}):` : `Native Gas (${netInfo.symbol}):`}</span>
                     <span className="text-white font-bold truncate block">
-                      {netNative ? `${parseFloat(netNative.balance || '0').toFixed(4)} ${netNative.symbol}` : `0 ${netInfo.symbol}`}
+                      {liveNativeBalance} {netInfo.symbol}
                     </span>
                   </div>
 
                   <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800">
-                    <span className="text-[9px] text-neutral-400 block">{isId ? 'Saldo USDT/USDC:' : 'USDT/USDC Balance:'}</span>
+                    <span className="text-[9px] text-neutral-400 block">{isId ? (isSolana ? 'Saldo USDC:' : 'Saldo USDT:') : (isSolana ? 'USDC Balance:' : 'USDT Balance:')}</span>
                     <span className="text-emerald-400 font-bold truncate block">
-                      {netUsdt ? `$${parseFloat(netUsdt.balance || '0').toFixed(2)}` : '$0.00'}
+                      {parseFloat(liveUsdtBalance) > 0 ? `$${liveUsdtBalance}` : '$0.00'}
                     </span>
                   </div>
 
@@ -1490,14 +1587,17 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-[10px] text-neutral-400">
                   <span>{isId ? 'Saldo On-Chain Anda:' : 'Your On-Chain Balance:'}</span>
-                  <span className="font-bold text-neutral-300 truncate max-w-[90px] sm:max-w-none">
-                    {activeAccount?.address ? `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)}` : (isId ? 'Dompet Aktif' : 'Active Wallet')}
+                  <span className="font-bold text-neutral-300 truncate max-w-[120px] sm:max-w-none">
+                    {effectiveWalletAddress ? `${effectiveWalletAddress.slice(0, 4)}...${effectiveWalletAddress.slice(-4)}` : (isId ? 'Dompet Aktif' : 'Active Wallet')}
+                  </span>
+                  <span className="text-[9px] px-1 py-0.2 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-sans">
+                    {netInfo.name}
                   </span>
                 </div>
                 <div className="text-white font-extrabold text-[11px] sm:text-xs flex items-center gap-2">
-                  <span>{netNative ? `${parseFloat(netNative.balance || '0').toFixed(4)} ${netNative.symbol}` : `0 ${netInfo.symbol}`}</span>
-                  {netUsdt && (
-                    <span className="text-emerald-400 font-bold">• ${parseFloat(netUsdt.balance || '0').toFixed(2)} USDT</span>
+                  <span>{liveNativeBalance} {netInfo.symbol}</span>
+                  {parseFloat(liveUsdtBalance) > 0 && (
+                    <span className="text-emerald-400 font-bold">• ${liveUsdtBalance} {isSolana ? 'USDC' : 'USDT'}</span>
                   )}
                 </div>
               </div>
@@ -1512,7 +1612,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3">
-            {/* Quick Buy Preset Chips */}
+            {/* Quick Buy Preset Chips & Selector */}
             <div className="w-full sm:w-auto">
               <div className="flex items-center justify-between mb-1 sm:hidden">
                 <span className="text-[11px] font-bold text-neutral-400 flex items-center gap-1">
@@ -1521,37 +1621,67 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 </span>
                 <span className="text-[10px] font-mono text-cyan-300 font-bold">{isId ? 'Terpilih:' : 'Selected:'} ${quickAmountUsd}</span>
               </div>
-              <div className="grid grid-cols-5 gap-1 sm:gap-1.5 w-full sm:w-auto">
-                {[1, 2, 5, 10, 25].map(amt => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => {
-                      setQuickAmountUsd(String(amt));
-                      handleQuickBuy(amt);
-                    }}
-                    disabled={isExecutingTrade}
-                    className={`py-1.5 px-2 rounded-xl text-xs font-mono font-bold transition-all shadow-sm active:scale-95 disabled:opacity-50 text-center cursor-pointer ${
-                      quickAmountUsd === String(amt)
-                        ? 'bg-cyan-500 text-black border border-cyan-400 font-black'
-                        : 'bg-[#172130] text-cyan-300 hover:bg-cyan-500 hover:text-black border border-cyan-500/30'
-                    }`}
-                  >
-                    ${amt}
-                  </button>
-                ))}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
+                  {[1, 2, 5, 10, 25].map(amt => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => {
+                        setQuickAmountUsd(String(amt));
+                        NativeBridge.hapticFeedback('selection');
+                      }}
+                      className={`py-1.5 px-2.5 rounded-xl text-xs font-mono font-bold transition-all shadow-sm active:scale-95 text-center cursor-pointer ${
+                        quickAmountUsd === String(amt)
+                          ? 'bg-cyan-500 text-black border border-cyan-400 font-black'
+                          : 'bg-[#172130] text-cyan-300 hover:bg-cyan-500/20 border border-cyan-500/30'
+                      }`}
+                      title={isId ? `Pilih nominal modal $${amt}` : `Select $${amt} capital`}
+                    >
+                      ${amt}
+                    </button>
+                  ))}
+                </div>
+                {/* Custom Amount Input */}
+                <div className="flex items-center gap-1 bg-[#101724] border border-cyan-500/30 rounded-xl px-2 py-1">
+                  <span className="text-cyan-400 font-bold text-xs">$</span>
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="0.5"
+                    value={quickAmountUsd}
+                    onChange={e => setQuickAmountUsd(e.target.value)}
+                    className="w-11 bg-transparent text-white font-mono font-bold focus:outline-none text-xs text-center"
+                    placeholder="2"
+                    title={isId ? 'Ketik nominal modal kustom ($)' : 'Type custom capital amount ($)'}
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Auto-Sniper Bot 1-Click Activate Button */}
+            {/* Action Buttons: 1. Dedicated Execute Snipe Button | 2. Activate Bot */}
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
-                onClick={handleCreateAutoBotForToken}
-                className="w-full sm:w-auto px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-extrabold text-xs rounded-xl shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                onClick={() => handleQuickBuy(parseFloat(quickAmountUsd) || 1)}
+                disabled={isExecutingTrade || parseFloat(quickAmountUsd) <= 0}
+                className="flex-1 sm:flex-initial px-4 py-2 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{isId ? `Aktifkan Bot Memecoin ($${token.symbol})` : `Activate Memecoin Bot ($${token.symbol})`}</span>
+                <Zap className="w-3.5 h-3.5 fill-black" />
+                <span>
+                  {isExecutingTrade
+                    ? (isId ? 'Mengeksekusi...' : 'Executing...')
+                    : (isId ? `⚡ Snipe Sekarang ($${quickAmountUsd})` : `⚡ Snipe Now ($${quickAmountUsd})`)}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCreateAutoBotForToken}
+                className="flex-1 sm:flex-initial px-4 py-2 bg-[#121c2d] hover:bg-[#18263e] border border-cyan-500/40 text-cyan-300 hover:text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                <span>{isId ? `Aktifkan Bot ($${token.symbol})` : `Start Bot ($${token.symbol})`}</span>
               </button>
             </div>
           </div>

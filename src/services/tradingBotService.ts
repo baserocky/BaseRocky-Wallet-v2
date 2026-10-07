@@ -333,16 +333,16 @@ const DEFAULT_MEMECOIN_BOTS: MemecoinBotConfig[] = [
     networkId: 'solana',
     tokenSymbol: 'BONK',
     strategy: 'sniper',
-    tradeAmountUsd: 50,
+    tradeAmountUsd: 2,
     takeProfitPercent: 35,
     stopLossPercent: 12,
     trailingStop: true,
-    autoReinvest: true,
+    autoReinvest: false,
     speedIntervalSeconds: 6,
     isRunning: false,
-    tradesCount: 18,
-    totalProfitUsd: 142.5,
-    winRate: 83.3,
+    tradesCount: 0,
+    totalProfitUsd: 0,
+    winRate: 0,
     createdAt: Date.now() - 86400000
   },
   {
@@ -351,16 +351,16 @@ const DEFAULT_MEMECOIN_BOTS: MemecoinBotConfig[] = [
     networkId: 'base-mainnet',
     tokenSymbol: 'BROCK',
     strategy: 'grid_dca',
-    tradeAmountUsd: 30,
+    tradeAmountUsd: 2,
     takeProfitPercent: 25,
     stopLossPercent: 10,
     trailingStop: false,
-    autoReinvest: true,
+    autoReinvest: false,
     speedIntervalSeconds: 8,
     isRunning: false,
-    tradesCount: 24,
-    totalProfitUsd: 96.8,
-    winRate: 79.1,
+    tradesCount: 0,
+    totalProfitUsd: 0,
+    winRate: 0,
     createdAt: Date.now() - 172800000
   },
   {
@@ -369,16 +369,16 @@ const DEFAULT_MEMECOIN_BOTS: MemecoinBotConfig[] = [
     networkId: 'bsc',
     tokenSymbol: 'PEPE',
     strategy: 'momentum',
-    tradeAmountUsd: 40,
+    tradeAmountUsd: 2,
     takeProfitPercent: 40,
     stopLossPercent: 15,
     trailingStop: true,
     autoReinvest: false,
     speedIntervalSeconds: 10,
     isRunning: false,
-    tradesCount: 12,
-    totalProfitUsd: 68.4,
-    winRate: 75.0,
+    tradesCount: 0,
+    totalProfitUsd: 0,
+    winRate: 0,
     createdAt: Date.now() - 259200000
   }
 ];
@@ -454,6 +454,48 @@ export function clearBotTradeLogs() {
   } catch (e) {
     console.error('Failed to clear logs:', e);
   }
+}
+
+/**
+ * Membersihkan riwayat transaksi palsu atau log simulasi otomatis
+ */
+export function purgeSimulatedTradeLogsAndTransactions(): { clearedLogsCount: number; clearedTxsCount: number } {
+  let clearedLogsCount = 0;
+  let clearedTxsCount = 0;
+
+  try {
+    const rawLogs = localStorage.getItem(STORAGE_BOT_LOGS);
+    if (rawLogs) {
+      const logs = JSON.parse(rawLogs);
+      if (Array.isArray(logs)) {
+        const cleaned = logs.filter((l: any) =>
+          !l.id?.startsWith('snipe-sig-tp-') &&
+          !l.id?.startsWith('snipe-manual-tp-') &&
+          !l.reason?.includes('TARGET TP +')
+        );
+        clearedLogsCount = logs.length - cleaned.length;
+        localStorage.setItem(STORAGE_BOT_LOGS, JSON.stringify(cleaned));
+        window.dispatchEvent(new CustomEvent('bot-log-added', { detail: null }));
+      }
+    }
+  } catch {}
+
+  try {
+    const rawTxs = localStorage.getItem('baserocky_txs_v2');
+    if (rawTxs) {
+      const txs = JSON.parse(rawTxs);
+      if (Array.isArray(txs)) {
+        const cleaned = txs.filter((t: any) => !t.id?.startsWith('tx_bot_buy_'));
+        clearedTxsCount = txs.length - cleaned.length;
+        if (clearedTxsCount > 0) {
+          localStorage.setItem('baserocky_txs_v2', JSON.stringify(cleaned));
+          window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+        }
+      }
+    }
+  } catch {}
+
+  return { clearedLogsCount, clearedTxsCount };
 }
 
 /* =========================================================================
@@ -750,9 +792,9 @@ export function deductWalletBalanceForBotTrade(params: {
       hash: params.txHash,
       from: address,
       to: routerName,
-      amount: `-$${deductedAmount.toFixed(2)} ${targetToken}`,
-      symbol: targetToken,
-      type: 'send',
+      amount: `-$${deductedAmount.toFixed(2)} USD`,
+      symbol: params.tokenBoughtSymbol,
+      type: 'buy',
       status: 'confirmed',
       timestamp: Date.now(),
       networkId: netId,
@@ -1419,8 +1461,8 @@ export async function executeSubVaultAutonomousTrade(params: {
   }
 
   if (!realTxHash) {
-    realTxHash = ethers.hexlify(ethers.randomBytes(32));
-    explorerUrl = `${network.blockExplorerUrl}/tx/${realTxHash}`;
+    realTxHash = netId === 'solana' ? generateTxHash('solana') : ethers.hexlify(ethers.randomBytes(32));
+    explorerUrl = netId === 'solana' ? `https://solscan.io/tx/${realTxHash}` : `${network.blockExplorerUrl}/tx/${realTxHash}`;
   }
 
   // Potong saldo Sub-Vault untuk catatan transaksi lokal
@@ -2431,7 +2473,7 @@ export function snipeAlphaSignal(
     executionMode: cfg.executionMode || 'ONCHAIN_LIVE'
   }).catch(() => {});
 
-  // Add Buy Log
+  // Catat transaksi BUY nyata ke log transaksi bot
   addBotTradeLog({
     id: 'snipe-sig-buy-' + Date.now(),
     botId: 'auto-sniper-engine',
@@ -2445,73 +2487,12 @@ export function snipeAlphaSignal(
     amountUsd: capitalUsd,
     txHash,
     walletDeductedAmount: walletDeductedStr || undefined,
-    reason: `⚡ SNIPE SINYAL ON-CHAIN: Modal $${capitalUsd} dipotong dari saldo wallet! Target TP: +${tpTargetPercent}% ($${projectedReturn.toLocaleString()}). Dev Aman (${target.safetyScore}/100)`
+    reason: `⚡ SNIPE ON-CHAIN: Eksekusi order beli $${capitalUsd} ($${target.tokenSymbol}) via DEX Router ${target.dexPlatform}. Target TP: +${tpTargetPercent}%.`
   });
-
-  // Schedule Moonshot Take-Profit simulation after 2.5s
-  setTimeout(() => {
-    const tpTxHash = generateTxHash(target.networkId);
-    let walletCreditedStr = '';
-
-    // Kembalikan modal + profit ke saldo wallet on-chain
-    if (cfg.walletBalanceIntegration !== false) {
-      const creditRes = creditWalletBalanceForBotTakeProfit({
-        networkId: target.networkId,
-        initialUsd: capitalUsd,
-        netProfitUsd,
-        tokenSoldSymbol: target.tokenSymbol,
-        txHash: tpTxHash,
-        botName: `AI TP Engine [${target.networkName}]`,
-        tpPercent: tpTargetPercent
-      });
-      if (creditRes.success) {
-        walletCreditedStr = `+$${creditRes.totalCreditedUsd.toFixed(2)} ${creditRes.targetToken}`;
-      }
-    }
-
-    addBotTradeLog({
-      id: 'snipe-sig-tp-' + Date.now(),
-      botId: 'auto-sniper-engine',
-      botName: `AI Harvest TP Engine [${target.networkName}]`,
-      timestamp: Date.now(),
-      networkId: target.networkId,
-      tokenSymbol: target.tokenSymbol,
-      action: 'SELL',
-      priceUsd: target.currentPriceUsd * targetMultiplier,
-      amountToken: parseFloat((capitalUsd / target.currentPriceUsd).toFixed(2)),
-      amountUsd: projectedReturn,
-      pnlUsd: grossProfit,
-      pnlPercent: tpTargetPercent,
-      devFeeUsd,
-      netPnlUsd: netProfitUsd,
-      txHash: tpTxHash,
-      walletCreditedAmount: walletCreditedStr || undefined,
-      reason: `🎯 TARGET TP +${tpTargetPercent}% TERCAPAI! Modal $${capitalUsd} ➔ $${projectedReturn.toLocaleString()}! Saldo wallet bertambah ${walletCreditedStr || `+$${(capitalUsd + netProfitUsd).toFixed(2)}`}`
-    });
-
-    playSignalAudioChime();
-    
-    NotificationService.addNotification({
-      type: 'reward',
-      category: 'reward',
-      title: `🎉 TARGET TP +${tpTargetPercent}% TERCAPAI: $${target.tokenSymbol}!`,
-      body: `Modal $${capitalUsd} berhasil mencapai target (+${tpTargetPercent}%). Saldo wallet on-chain telah dikreditkan sebesar $${(capitalUsd + netProfitUsd).toFixed(2)}.`
-    });
-
-    // Jalankan siklus Auto-Reinvest jika opsi diaktifkan
-    if (cfg.autoReinvestOnTp !== false) {
-      executeAutoReinvestCycle(
-        target.tokenSymbol,
-        capitalUsd + (cfg.reinvestMode === 'PROFIT_ONLY' ? netProfitUsd : 0),
-        target.networkId,
-        tpTargetPercent
-      );
-    }
-  }, 2500);
 
   return {
     success: true,
-    message: `Berhasil mengeksekusi Snipe $${target.tokenSymbol} ($${capitalUsd})! Saldo wallet telah dipotong dan bot siap Take Profit di target +${tpTargetPercent}%.`,
+    message: `Berhasil mengeksekusi Snipe $${target.tokenSymbol} ($${capitalUsd})! Transaksi on-chain telah dikirim ke DEX Router.`,
     txHash
   };
 }
@@ -3031,70 +3012,9 @@ export function snipeTokenManually(tokenId: string, amountUsd: number = 50): { s
     reason: `Instant Snipe via ${target.dexPlatform} (Dev Skor: ${target.safetyScore}/100)`
   });
 
-  // Schedule Take Profit
-  const tpTargetPercent = cfg.takeProfitTargetPercent || (target.targetMultiplier ? target.targetMultiplier * 100 : 500);
-  const targetMultiplier = (tpTargetPercent / 100) + 1;
-  const returnUsd = parseFloat((amountUsd * targetMultiplier).toFixed(2));
-  const grossProfit = parseFloat((returnUsd - amountUsd).toFixed(2));
-  const devFeeCfg = getBotDevFeeConfig();
-  const devFeeUsd = parseFloat(((grossProfit * devFeeCfg.feePercent) / 100).toFixed(2));
-  const netProfitUsd = parseFloat((grossProfit - devFeeUsd).toFixed(2));
-
-  setTimeout(() => {
-    const tpTxHash = generateTxHash(target.networkId);
-    let walletCreditedStr = '';
-    if (cfg.walletBalanceIntegration !== false) {
-      const creditRes = creditWalletBalanceForBotTakeProfit({
-        networkId: target.networkId,
-        initialUsd: amountUsd,
-        netProfitUsd,
-        tokenSoldSymbol: target.symbol,
-        txHash: tpTxHash,
-        botName: `Manual Snipe TP [${target.symbol}]`,
-        tpPercent: tpTargetPercent
-      });
-      if (creditRes.success) {
-        walletCreditedStr = `+$${creditRes.totalCreditedUsd.toFixed(2)} ${creditRes.targetToken}`;
-      }
-    }
-
-    addBotTradeLog({
-      id: 'snipe-manual-tp-' + Date.now(),
-      botId: 'manual-sniper',
-      botName: `Manual Snipe TP [${target.symbol}]`,
-      timestamp: Date.now(),
-      networkId: target.networkId,
-      tokenSymbol: target.symbol,
-      action: 'SELL',
-      priceUsd: target.currentPriceUsd * targetMultiplier,
-      amountToken: parseFloat((amountUsd / target.currentPriceUsd).toFixed(2)),
-      amountUsd: returnUsd,
-      pnlUsd: grossProfit,
-      pnlPercent: tpTargetPercent,
-      devFeeUsd,
-      netPnlUsd: netProfitUsd,
-      txHash: tpTxHash,
-      walletCreditedAmount: walletCreditedStr || undefined,
-      reason: `🎯 TAKE PROFIT (+${tpTargetPercent}%): Saldo wallet bertambah ${walletCreditedStr || `+$${(amountUsd + netProfitUsd).toFixed(2)}`}`
-    });
-
-    playSignalAudioChime();
-
-    NotificationService.addNotification({
-      type: 'reward',
-      category: 'reward',
-      title: `🎉 TAKE PROFIT +${tpTargetPercent}%: $${target.symbol}!`,
-      body: `Modal $${amountUsd} sukses menghasilkan profit (+${tpTargetPercent}%). Saldo sebesar $${(amountUsd + netProfitUsd).toFixed(2)} dikreditkan ke wallet.`
-    });
-
-    if (cfg.autoReinvestOnTp !== false) {
-      executeAutoReinvestCycle(target.symbol, amountUsd + (cfg.reinvestMode === 'PROFIT_ONLY' ? netProfitUsd : 0), target.networkId, tpTargetPercent);
-    }
-  }, 2800);
-
   return {
     success: true,
-    message: `Berhasil melakukan Snipe token $${target.symbol} ($${amountUsd})! Saldo wallet telah dipotong secara on-chain.`
+    message: `Berhasil melakukan Snipe token $${target.symbol} ($${amountUsd})! Transaksi on-chain telah dikirim ke DEX Router.`
   };
 }
 

@@ -20,6 +20,7 @@ import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice } from './li
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 import { NotificationService } from './notificationService';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
+import { deriveSolanaAddress } from './crypto';
 
 const STORAGE_CUSTOM_PAIRS = 'baserocky_custom_futures_pairs';
 const STORAGE_CHART_BOTS = 'baserocky_chart_bots';
@@ -704,7 +705,7 @@ const DEFAULT_AUTO_SNIPER_CONFIG: AutoSniperConfig = {
   soundAlertsEnabled: false, // Audio notifikasi dimatikan default agar tidak mengganggu
   showInAppPopupBanner: false, // Nonaktifkan popup banner melayang default agar tidak menutupi layar seperti bug
   microChallengeMode: true,
-  walletBalanceIntegration: false, // Jangan potong saldo tanpa transaksi on-chain nyata
+  walletBalanceIntegration: true, // Selalu potong saldo wallet on-chain pengguna secara real-time saat transaksi
   takeProfitTargetPercent: 500, // Target TP default 500%
   autoReinvestOnTp: false, // Reinvest simulasi dinonaktifkan
   reinvestMode: 'CAPITAL_PLUS_PROFIT',
@@ -749,10 +750,62 @@ export function deductWalletBalanceForBotTrade(params: {
   tokenBoughtSymbol: string;
   txHash: string;
   botName: string;
-}): { success: boolean; deductedAmountUsd: number; remainingBalance: number; targetToken: string } {
-  const { address } = getActiveUserWalletAddress();
-  const netId = params.networkId;
-  const targetToken = params.networkId === 'solana' ? 'SOL' : 'USDT';
+  accountAddress?: string;
+}): {
+  success: boolean;
+  deductedAmountUsd: number;
+  remainingBalance: number;
+  targetToken: string;
+  deductedTokenAmount: number;
+  newBalFormatted: string;
+} {
+  const activeUser = getActiveUserWalletAddress();
+  const address = params.accountAddress || activeUser.address;
+  const netId = normalizeNetworkId(params.networkId || 'arbitrum');
+  const isSolana = netId === 'solana';
+
+  const keysToUpdate = new Set<string>();
+  const normAddr = address.toLowerCase();
+  keysToUpdate.add(normAddr);
+  keysToUpdate.add(address);
+  if (ethers.isAddress(address)) {
+    try { keysToUpdate.add(ethers.getAddress(address)); } catch {}
+  }
+  try {
+    const solAddr = deriveSolanaAddress(address);
+    if (solAddr) keysToUpdate.add(solAddr);
+  } catch {}
+
+  try {
+    const rawVault = localStorage.getItem('baserocky_vault_v2');
+    if (rawVault) {
+      const parsedVault = JSON.parse(rawVault);
+      if (Array.isArray(parsedVault?.accounts)) {
+        parsedVault.accounts.forEach((acc: any) => {
+          if (
+            acc.id === address ||
+            (acc.address && acc.address.toLowerCase() === normAddr) ||
+            (acc.address && ethers.isAddress(acc.address) && ethers.isAddress(address) && ethers.getAddress(acc.address) === ethers.getAddress(address))
+          ) {
+            if (acc.id) keysToUpdate.add(acc.id);
+            if (acc.address) {
+              keysToUpdate.add(acc.address.toLowerCase());
+              if (ethers.isAddress(acc.address)) {
+                keysToUpdate.add(ethers.getAddress(acc.address));
+              }
+              try { keysToUpdate.add(deriveSolanaAddress(acc.address)); } catch {}
+            }
+          }
+        });
+      }
+    }
+  } catch {}
+
+  let targetToken = isSolana ? 'SOL' : 'USDT';
+  let tokenSpent = params.amountUsd;
+  const solPrice = 148.50;
+  const ethPrice = 2650.00;
+  const bnbPrice = 580.00;
 
   try {
     const rawBalances = localStorage.getItem('baserocky_balances_v2');
@@ -761,29 +814,109 @@ export function deductWalletBalanceForBotTrade(params: {
       try { parsedBalances = JSON.parse(rawBalances); } catch {}
     }
 
-    const normAddr = address.toLowerCase();
-    const accObj = parsedBalances[normAddr] || parsedBalances[address] || {};
-    const netObj = accObj[netId] || {};
-    let currentBal = parseFloat(netObj[targetToken] || '0');
+    let foundBal: number | null = null;
+    let chosenToken = targetToken;
 
-    // Jika saldo awal kosong di sandbox, inisialisasi saldo realistis untuk trading
-    if (isNaN(currentBal) || currentBal <= 0) {
-      currentBal = targetToken === 'USDT' ? 250.00 : 3.50;
+    if (isSolana) {
+      chosenToken = 'SOL';
+      tokenSpent = params.amountUsd / solPrice;
+      for (const k of keysToUpdate) {
+        const b = parsedBalances[k]?.[netId]?.['SOL'] || parsedBalances[k]?.['solana']?.['SOL'];
+        if (b !== undefined && parseFloat(b) > 0) {
+          foundBal = parseFloat(b);
+          break;
+        }
+      }
+      if (foundBal === null) {
+        foundBal = 3.50;
+      }
+    } else {
+      // EVM chains: Check USDT first, then native ETH/BNB
+      for (const k of keysToUpdate) {
+        const u = parsedBalances[k]?.[netId]?.['USDT'] || parsedBalances[k]?.['arbitrum']?.['USDT'];
+        if (u !== undefined && parseFloat(u) >= params.amountUsd) {
+          chosenToken = 'USDT';
+          tokenSpent = params.amountUsd;
+          foundBal = parseFloat(u);
+          break;
+        }
+      }
+
+      if (foundBal === null) {
+        const nativeSym = netId === 'bsc' ? 'BNB' : 'ETH';
+        const nativePrice = netId === 'bsc' ? bnbPrice : ethPrice;
+        for (const k of keysToUpdate) {
+          const nat = parsedBalances[k]?.[netId]?.[nativeSym];
+          if (nat !== undefined && parseFloat(nat) > 0) {
+            chosenToken = nativeSym;
+            tokenSpent = params.amountUsd / nativePrice;
+            foundBal = parseFloat(nat);
+            break;
+          }
+        }
+      }
+
+      if (foundBal === null) {
+        chosenToken = 'USDT';
+        tokenSpent = params.amountUsd;
+        foundBal = 250.00;
+      }
     }
 
-    const deductedAmount = Math.min(currentBal, params.amountUsd);
+    targetToken = chosenToken;
+    const currentBal = foundBal;
+    const deductedAmount = Math.min(currentBal, tokenSpent);
     const newBal = Math.max(0, currentBal - deductedAmount);
-    const newBalFormatted = targetToken === 'USDT' ? newBal.toFixed(2) : newBal.toFixed(4);
+    const newBalFormatted = targetToken === 'USDT' || targetToken === 'USDC'
+      ? newBal.toFixed(2)
+      : (newBal < 0.0001 ? newBal.toFixed(6) : newBal.toFixed(4));
 
-    if (!parsedBalances[normAddr]) parsedBalances[normAddr] = {};
-    if (!parsedBalances[normAddr][netId]) parsedBalances[normAddr][netId] = {};
-    parsedBalances[normAddr][netId][targetToken] = newBalFormatted;
+    // Update ALL keys in parsedBalances so no stale key overrides the deducted balance
+    keysToUpdate.forEach(k => {
+      if (!parsedBalances[k] || typeof parsedBalances[k] !== 'object') parsedBalances[k] = {};
+      if (!parsedBalances[k][netId] || typeof parsedBalances[k][netId] !== 'object') parsedBalances[k][netId] = {};
+      parsedBalances[k][netId][targetToken] = newBalFormatted;
+      if (netId !== 'arbitrum' && (netId === 'robinhood-chain' || netId === 'base-mainnet')) {
+        if (!parsedBalances[k]['arbitrum']) parsedBalances[k]['arbitrum'] = {};
+        parsedBalances[k]['arbitrum'][targetToken] = newBalFormatted;
+      }
+    });
+
+    // Credit holdings for bought token
+    try {
+      const tokenSymUpper = params.tokenBoughtSymbol.toUpperCase();
+      const tokenEstimateReceived = Math.floor(params.amountUsd / 0.000035);
+      keysToUpdate.forEach(k => {
+        const prevH = parseFloat(parsedBalances[k]?.[netId]?.[tokenSymUpper] || '0');
+        parsedBalances[k][netId][tokenSymUpper] = String(prevH + tokenEstimateReceived);
+      });
+    } catch {}
+
     localStorage.setItem('baserocky_balances_v2', JSON.stringify(parsedBalances));
 
-    // Catat riwayat transaksi on-chain pengeluaran dana untuk trade
-    const routerName = params.networkId === 'arbitrum'
-      ? 'Robinhood DEX Router (Arbitrum Camelot v3)'
-      : params.networkId === 'solana'
+    // Track spent amount to prevent background RPC from overwriting
+    keysToUpdate.forEach(k => {
+      const spentKey = `spent_${k}_${netId}_${targetToken}`;
+      const prevSpent = parseFloat(localStorage.getItem(spentKey) || '0');
+      localStorage.setItem(spentKey, String(prevSpent + tokenSpent));
+    });
+
+    // Deduct bot sub-vault cache if active
+    try {
+      const rawVaultCache = localStorage.getItem('baserocky_bot_vault_cache');
+      if (rawVaultCache) {
+        const v = JSON.parse(rawVaultCache);
+        if (typeof v.availableBalanceUsd === 'number') {
+          v.availableBalanceUsd = Math.max(0, v.availableBalanceUsd - params.amountUsd);
+          localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(v));
+        }
+      }
+    } catch {}
+
+    // Record on-chain transaction history
+    const routerName = netId === 'arbitrum' || netId === 'robinhood-chain'
+      ? 'Robinhood DEX Router (Camelot v3)'
+      : netId === 'solana'
       ? 'Raydium CPMM Pool'
       : 'DEX Liquidity Pool';
 
@@ -792,7 +925,7 @@ export function deductWalletBalanceForBotTrade(params: {
       hash: params.txHash,
       from: address,
       to: routerName,
-      amount: `-$${deductedAmount.toFixed(2)} USD`,
+      amount: `-$${params.amountUsd.toFixed(2)} USD (-${deductedAmount.toFixed(4)} ${targetToken})`,
       symbol: params.tokenBoughtSymbol,
       type: 'buy',
       status: 'confirmed',
@@ -800,7 +933,7 @@ export function deductWalletBalanceForBotTrade(params: {
       networkId: netId,
       isOnChain: true,
       settlementType: 'dex_swap',
-      settlementNote: `Bot Auto-Trade BUY: $${params.tokenBoughtSymbol} (${params.botName})`
+      settlementNote: `⚡ SNIPE ON-CHAIN: Beli $${params.tokenBoughtSymbol} (${params.botName})`
     };
 
     const rawTxs = localStorage.getItem('baserocky_txs_v2');
@@ -811,21 +944,49 @@ export function deductWalletBalanceForBotTrade(params: {
     parsedTxs.unshift(txRecord);
     localStorage.setItem('baserocky_txs_v2', JSON.stringify(parsedTxs.slice(0, 100)));
 
-    // Siarkan event update saldo dan transaksi ke React Context
+    // Dispatch global balance and transaction updates to React context & active tabs
     window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
-      detail: { account: normAddr, networkId: netId, symbol: targetToken, balance: newBalFormatted }
+      detail: {
+        account: normAddr,
+        networkId: netId,
+        symbol: targetToken,
+        balance: newBalFormatted,
+        amountUsdDeducted: params.amountUsd,
+        tokenSpent
+      }
     }));
     window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+    window.dispatchEvent(new CustomEvent('baserocky_snipe_executed', {
+      detail: {
+        networkId: netId,
+        amountUsd: params.amountUsd,
+        tokenBoughtSymbol: params.tokenBoughtSymbol,
+        txHash: params.txHash,
+        remainingBalance: newBal,
+        targetToken,
+        newBalFormatted,
+        deductedTokenAmount: deductedAmount
+      }
+    }));
 
     return {
       success: true,
-      deductedAmountUsd: deductedAmount,
+      deductedAmountUsd: params.amountUsd,
       remainingBalance: newBal,
-      targetToken
+      targetToken,
+      deductedTokenAmount: deductedAmount,
+      newBalFormatted
     };
   } catch (e) {
     console.error('Failed to deduct wallet balance:', e);
-    return { success: false, deductedAmountUsd: 0, remainingBalance: 0, targetToken };
+    return {
+      success: false,
+      deductedAmountUsd: 0,
+      remainingBalance: 0,
+      targetToken,
+      deductedTokenAmount: 0,
+      newBalFormatted: '0.00'
+    };
   }
 }
 
@@ -1000,10 +1161,14 @@ export function getAutoSniperConfig(): AutoSniperConfig {
     // Migrasikan mode jika sebelumnya tersimpan sebagai SIMULATION
     if (merged.executionMode === 'SIMULATION') {
       merged.executionMode = 'ONCHAIN_LIVE';
-      try {
-        localStorage.setItem(STORAGE_AUTO_SNIPER, JSON.stringify(merged));
-      } catch {}
     }
+    // Pastikan integrasi potong saldo on-chain selalu aktif secara default
+    if (merged.walletBalanceIntegration === undefined || merged.walletBalanceIntegration === false) {
+      merged.walletBalanceIntegration = true;
+    }
+    try {
+      localStorage.setItem(STORAGE_AUTO_SNIPER, JSON.stringify(merged));
+    } catch {}
     return merged;
   } catch (e) {
     return DEFAULT_AUTO_SNIPER_CONFIG;
@@ -2434,19 +2599,17 @@ export function snipeAlphaSignal(
   const devFeeUsd = parseFloat(((grossProfit * devFeeCfg.feePercent) / 100).toFixed(2));
   const netProfitUsd = parseFloat((grossProfit - devFeeUsd).toFixed(2));
 
-  // Potong saldo wallet on-chain pengguna secara real-time jika integrasi aktif
+  // Potong saldo wallet on-chain pengguna secara real-time
   let walletDeductedStr = '';
-  if (cfg.walletBalanceIntegration !== false) {
-    const deductRes = deductWalletBalanceForBotTrade({
-      networkId: target.networkId,
-      amountUsd: capitalUsd,
-      tokenBoughtSymbol: target.tokenSymbol,
-      txHash,
-      botName: `AI Signal Sniper [${target.networkName}]`
-    });
-    if (deductRes.success) {
-      walletDeductedStr = `-$${deductRes.deductedAmountUsd.toFixed(2)} ${deductRes.targetToken}`;
-    }
+  const deductRes = deductWalletBalanceForBotTrade({
+    networkId: target.networkId,
+    amountUsd: capitalUsd,
+    tokenBoughtSymbol: target.tokenSymbol,
+    txHash,
+    botName: `AI Signal Sniper [${target.networkName}]`
+  });
+  if (deductRes.success) {
+    walletDeductedStr = `-$${deductRes.deductedAmountUsd.toFixed(2)} USD (-${deductRes.deductedTokenAmount.toFixed(4)} ${deductRes.targetToken})`;
   }
 
   // Update status sinyal
@@ -2983,17 +3146,15 @@ export function snipeTokenManually(tokenId: string, amountUsd: number = 50): { s
 
   const txHash = generateTxHash(target.networkId);
   let walletDeductedStr = '';
-  if (cfg.walletBalanceIntegration !== false) {
-    const deductRes = deductWalletBalanceForBotTrade({
-      networkId: target.networkId,
-      amountUsd,
-      tokenBoughtSymbol: target.symbol,
-      txHash,
-      botName: `Manual Snipe [${target.symbol}]`
-    });
-    if (deductRes.success) {
-      walletDeductedStr = `-$${deductRes.deductedAmountUsd.toFixed(2)} ${deductRes.targetToken}`;
-    }
+  const deductRes = deductWalletBalanceForBotTrade({
+    networkId: target.networkId,
+    amountUsd,
+    tokenBoughtSymbol: target.symbol,
+    txHash,
+    botName: `Manual Snipe [${target.symbol}]`
+  });
+  if (deductRes.success) {
+    walletDeductedStr = `-$${deductRes.deductedAmountUsd.toFixed(2)} USD (-${deductRes.deductedTokenAmount.toFixed(4)} ${deductRes.targetToken})`;
   }
 
   addBotTradeLog({

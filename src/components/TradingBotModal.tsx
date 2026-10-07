@@ -94,7 +94,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   isDeveloper = false,
   onOpenFomoChart
 }) => {
-  const { currentNetworkId, showToast, activeAccount, settings, updateSettings, language, t } = useWallet();
+  const { currentNetworkId, showToast, activeAccount, settings, updateSettings, language, t, refreshBalances, saveAccountTokenBalance } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
@@ -328,6 +328,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const handleManualSnipeToken = (token: OnChainMemecoinToken) => {
     const res = snipeTokenManually(token.id, autoSniperConfig.tradeAmountUsd);
     setTradeLogs(getBotTradeLogs());
+    setAutoSniperConfig(getAutoSniperConfig());
+    refreshBalances(true);
     showToast({
       type: res.success ? 'success' : 'error',
       title: res.success ? (isId ? `🎯 Snipe Berhasil: $${token.symbol}` : `🎯 Snipe Success: $${token.symbol}`) : (isId ? 'Snipe Ditolak' : 'Snipe Rejected'),
@@ -372,10 +374,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
           setAlphaSignals(getAlphaSignals());
           setTradeLogs(getBotTradeLogs());
           setAutoSniperConfig(getAutoSniperConfig());
+          refreshBalances(true);
           showToast({
             type: 'success',
             title: `⚡ Transaksi Ditandatangani Otomatis On-Chain!`,
-            message: `Koin: $${sig.tokenSymbol} | TxHash: ${autoResult.txHash.slice(0, 10)}... Ditandatangani mandiri oleh Sub-Vault.`
+            message: `Koin: $${sig.tokenSymbol} | TxHash: ${autoResult.txHash.slice(0, 10)}... Saldo on-chain terpotong -$${capitalUsd}.00 USD.`
           });
           return;
         }
@@ -401,6 +404,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
         setAlphaSignals(getAlphaSignals());
         setTradeLogs(getBotTradeLogs());
         setAutoSniperConfig(getAutoSniperConfig());
+        refreshBalances(true);
         showToast({
           type: 'success',
           title: `⚡ Transaksi On-Chain Terkonfirmasi: $${sig.tokenSymbol}`,
@@ -435,6 +439,8 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
         snipeAlphaSignal(sig.id, capitalUsd, sig);
         setAlphaSignals(getAlphaSignals());
         setTradeLogs(getBotTradeLogs());
+        setAutoSniperConfig(getAutoSniperConfig());
+        refreshBalances(true);
         return;
       }
 

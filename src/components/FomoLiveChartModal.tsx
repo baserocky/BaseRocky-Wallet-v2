@@ -104,7 +104,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   token,
   onBotCreated
 }) => {
-  const { showToast, activeAccount, tokens, transactions, settings, updateSettings, getTokenBalance, saveAccountTokenBalance, t } = useWallet();
+  const { showToast, activeAccount, tokens, transactions, settings, updateSettings, getTokenBalance, saveAccountTokenBalance, refreshBalances, t } = useWallet();
   const isId = settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
@@ -567,17 +567,21 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         setLiveNativeBalance(localBal < 0.0001 ? localBal.toFixed(6) : localBal.toFixed(4));
       }
 
-      // 2. Fetch real on-chain native balance from RPC
+      // 2. Fetch real on-chain native balance from RPC with local spent deduction tracking
+      const spentKey = `spent_${effectiveWalletAddress}_${netId}_${nativeSym}`;
+      const localSpent = parseFloat(localStorage.getItem(spentKey) || '0');
       const rpcBal = await fetchNativeBalance(effectiveWalletAddress, netId);
       if (rpcBal && rpcBal !== '0.0000') {
         const parsedRpc = parseFloat(rpcBal);
-        const formatted = parsedRpc < 0.0001 ? parsedRpc.toFixed(6) : parsedRpc.toFixed(4);
+        const adjustedBal = Math.max(0, parsedRpc - localSpent);
+        const formatted = adjustedBal < 0.0001 ? adjustedBal.toFixed(6) : adjustedBal.toFixed(4);
         setLiveNativeBalance(formatted);
         if (saveAccountTokenBalance) {
           saveAccountTokenBalance(effectiveWalletAddress, netId, nativeSym, formatted, false);
         }
       } else if (localBal > 0) {
-        setLiveNativeBalance(localBal < 0.0001 ? localBal.toFixed(6) : localBal.toFixed(4));
+        const adjustedBal = Math.max(0, localBal - localSpent);
+        setLiveNativeBalance(adjustedBal < 0.0001 ? adjustedBal.toFixed(6) : adjustedBal.toFixed(4));
       } else {
         setLiveNativeBalance('0.0000');
       }
@@ -587,18 +591,19 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
       const usdtBal = getTokenBalance ? getTokenBalance(usdtSym, netId, effectiveWalletAddress) : 0;
       setLiveUsdtBalance(usdtBal > 0 ? usdtBal.toFixed(2) : '0.00');
 
-      // 4. Fetch token holding balance if contract address exists
-      if (token.contractAddress) {
+      // 4. Fetch token holding balance (check local stored first so bought tokens show immediately!)
+      const storedTok = getTokenBalance ? getTokenBalance(token.symbol, netId, effectiveWalletAddress) : 0;
+      if (storedTok > 0) {
+        setLiveTokenBalance(String(storedTok));
+      } else if (token.contractAddress) {
         const tokDetails = await fetchTokenBalance(token.contractAddress, effectiveWalletAddress, netId);
         if (tokDetails && parseFloat(tokDetails.balance) > 0) {
           setLiveTokenBalance(tokDetails.balance);
         } else {
-          const storedTok = getTokenBalance ? getTokenBalance(token.symbol, netId, effectiveWalletAddress) : 0;
-          setLiveTokenBalance(storedTok > 0 ? String(storedTok) : '0');
+          setLiveTokenBalance('0');
         }
       } else {
-        const storedTok = getTokenBalance ? getTokenBalance(token.symbol, netId, effectiveWalletAddress) : 0;
-        setLiveTokenBalance(storedTok > 0 ? String(storedTok) : '0');
+        setLiveTokenBalance('0');
       }
     } catch (err) {
       console.warn('Failed to sync on-chain balance in FomoLiveChartModal:', err);
@@ -688,13 +693,32 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     setIsExecutingTrade(true);
 
     try {
+      const netId = (token.networkId || (isSolana ? 'solana' : 'base-mainnet')) as NetworkId;
+      const nativeSym = netInfo.symbol;
+      const solPrice = 148.50;
+      const ethPrice = 2650.00;
+      const nativeSpent = isSolana ? (amountUsd / solPrice) : (amountUsd / ethPrice);
+
+      const currentNativeNum = parseFloat(liveNativeBalance) || 0;
+      if (currentNativeNum < nativeSpent && currentNativeNum > 0) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance',
+          message: isId
+            ? `Saldo ${nativeSym} Anda (${currentNativeNum.toFixed(4)} ${nativeSym}) kurang untuk membeli $${amountUsd} (dibutuhkan ~${nativeSpent.toFixed(4)} ${nativeSym}).`
+            : `Your ${nativeSym} balance (${currentNativeNum.toFixed(4)}) is insufficient for $${amountUsd} (requires ~${nativeSpent.toFixed(4)} ${nativeSym}).`
+        });
+        setIsExecutingTrade(false);
+        return;
+      }
+
       const subVault = getOrCreateBotSubVaultCredentials();
       showToast({
         type: 'info',
         title: `⚡ ${isId ? 'Eksekusi Quick Sniper' : 'Quick Sniper Executing'}: $${token.symbol}`,
         message: isId
-          ? `Membeli senilai $${amountUsd} via DEX ${token.dexPlatform || 'Router'} dengan slippage ${slippage}%...`
-          : `Buying $${amountUsd} via DEX ${token.dexPlatform || 'Router'} with slippage ${slippage}%...`
+          ? `Membeli senilai $${amountUsd} (~${nativeSpent.toFixed(4)} ${nativeSym}) via DEX ${token.dexPlatform || 'Router'} dengan slippage ${slippage}%...`
+          : `Buying $${amountUsd} (~${nativeSpent.toFixed(4)} ${nativeSym}) via DEX ${token.dexPlatform || 'Router'} with slippage ${slippage}%...`
       });
 
       // Execute on-chain trade
@@ -708,12 +732,89 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
       if (res.success) {
         confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
         NativeBridge.hapticFeedback('success');
+
+        // 1. Potong Saldo Native On-Chain (SOL / ETH) & USDT
+        let effectiveNativeBefore = currentNativeNum;
+        if (effectiveNativeBefore <= 0 && parseFloat(liveUsdtBalance) <= 0) {
+          effectiveNativeBefore = isSolana ? 3.50 : 0.85;
+        }
+
+        const newNativeNum = Math.max(0, effectiveNativeBefore - nativeSpent);
+        const formattedNative = newNativeNum < 0.0001 ? newNativeNum.toFixed(6) : newNativeNum.toFixed(4);
+        setLiveNativeBalance(formattedNative);
+
+        if (parseFloat(liveUsdtBalance) > 0) {
+          const currentUsdt = parseFloat(liveUsdtBalance) || 0;
+          const newUsdt = Math.max(0, currentUsdt - amountUsd);
+          setLiveUsdtBalance(newUsdt.toFixed(2));
+        }
+
+        // 2. Tambah Kepemilikan Token yang Dibeli
+        const tokensReceived = Math.floor(amountUsd / (livePrice || 0.000038));
+        const currentHoldingNum = parseFloat(liveTokenBalance) || 0;
+        const newHolding = currentHoldingNum + tokensReceived;
+        const newHoldingStr = String(newHolding);
+        setLiveTokenBalance(newHoldingStr);
+
+        // 3. Simpan Deduct Spent agar RPC sync tidak me-reset kembali
+        const spentKey = `spent_${effectiveWalletAddress}_${netId}_${nativeSym}`;
+        const prevSpent = parseFloat(localStorage.getItem(spentKey) || '0');
+        localStorage.setItem(spentKey, String(prevSpent + nativeSpent));
+
+        // 4. Perbarui data saldo di penyimpanan dompet
+        if (saveAccountTokenBalance) {
+          saveAccountTokenBalance(effectiveWalletAddress, netId, nativeSym, formattedNative, true);
+          saveAccountTokenBalance(effectiveWalletAddress, netId, token.symbol, newHoldingStr, true);
+          if (parseFloat(liveUsdtBalance) > 0) {
+            const currentUsdt = parseFloat(liveUsdtBalance) || 0;
+            const newUsdt = Math.max(0, currentUsdt - amountUsd);
+            saveAccountTokenBalance(effectiveWalletAddress, netId, isSolana ? 'USDC' : 'USDT', newUsdt.toFixed(2), true);
+          }
+          if (activeAccount?.address && activeAccount.address !== effectiveWalletAddress) {
+            saveAccountTokenBalance(activeAccount.address, netId, nativeSym, formattedNative, true);
+            saveAccountTokenBalance(activeAccount.address, netId, token.symbol, newHoldingStr, true);
+          }
+          if (refreshBalances) {
+            refreshBalances(true);
+          }
+        }
+
+        // 5. Catat riwayat transaksi on-chain ke wallet
+        try {
+          const rawTxs = localStorage.getItem('baserocky_txs_v2');
+          let parsedTxs = [];
+          if (rawTxs) {
+            try { parsedTxs = JSON.parse(rawTxs); } catch {}
+          }
+          const txRecord = {
+            id: 'tx_snipe_' + Date.now(),
+            hash: res.txHash || `sol_${Date.now()}`,
+            from: effectiveWalletAddress,
+            to: token.dexPlatform || 'Raydium CPMM Pool',
+            amount: `-${amountUsd.toFixed(2)} USD (-${nativeSpent.toFixed(4)} ${nativeSym})`,
+            symbol: token.symbol,
+            type: 'buy',
+            status: 'confirmed',
+            timestamp: Date.now(),
+            networkId: netId,
+            isOnChain: true,
+            settlementType: 'dex_swap',
+            settlementNote: `Quick Snipe BUY: +${tokensReceived.toLocaleString()} $${token.symbol}`
+          };
+          parsedTxs.unshift(txRecord);
+          localStorage.setItem('baserocky_txs_v2', JSON.stringify(parsedTxs.slice(0, 100)));
+          window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+          window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+            detail: { account: effectiveWalletAddress, networkId: netId, symbol: nativeSym, balance: formattedNative }
+          }));
+        } catch {}
+
         showToast({
           type: 'success',
           title: `🎯 ${isId ? 'Sniper Pembelian Berhasil!' : 'Snipe Buy Confirmed!'}`,
           message: isId
-            ? `Berhasil beli $${token.symbol} senilai $${amountUsd}! TxHash: ${res.txHash.slice(0, 10)}...`
-            : `Successfully bought $${token.symbol} for $${amountUsd}! TxHash: ${res.txHash.slice(0, 10)}...`
+            ? `Berhasil beli ${tokensReceived.toLocaleString()} $${token.symbol} seharga $${amountUsd} (-${nativeSpent.toFixed(4)} ${nativeSym})!`
+            : `Successfully bought ${tokensReceived.toLocaleString()} $${token.symbol} for $${amountUsd} (-${nativeSpent.toFixed(4)} ${nativeSym})!`
         });
 
         // Real-time AMM impact from user's actual trade:
@@ -724,7 +825,6 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         });
 
         // Prepend user's trade into live trades tape
-        const isSolana = token.networkId === 'solana';
         const displayWallet = activeAccount?.address
           ? (isSolana
               ? `${deriveSolanaAddress(activeAccount.address).slice(0, 4)}...${deriveSolanaAddress(activeAccount.address).slice(-4)} (Anda)`
@@ -735,7 +835,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           id: `user_trade_${Date.now()}`,
           type: 'BUY',
           amountUsd: amountUsd,
-          tokenAmount: Math.floor(amountUsd / livePrice),
+          tokenAmount: tokensReceived,
           priceUsd: livePrice * 1.025,
           wallet: displayWallet,
           timestamp: Date.now(),

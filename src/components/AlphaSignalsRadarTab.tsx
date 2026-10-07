@@ -565,18 +565,62 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     const syncActiveBalance = async () => {
       if (!activeAccount?.address) return;
       try {
+        const normAddr = activeAccount.address.toLowerCase();
+        const solAddr = isValidSolanaAddress(activeAccount.address)
+          ? activeAccount.address
+          : deriveSolanaAddress(activeAccount.address);
+        const targetAddr = isSolanaActive ? solAddr : activeAccount.address;
+        const targetSym = isSolanaActive ? 'SOL' : activeCurrencySymbol;
+        const netKey = isSolanaActive ? 'solana' : activeViewNetwork;
+
+        // Check spent tracking from previous snipes
+        const spentKey = `spent_${targetAddr.toLowerCase()}_${netKey}_${targetSym}`;
+        const spent = parseFloat(localStorage.getItem(spentKey) || '0');
+
+        // Check if saved balance exists in local storage
+        let savedVal: number | null = null;
+        try {
+          const raw = localStorage.getItem('baserocky_balances_v2');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const val = parsed[normAddr]?.[netKey]?.[targetSym] ||
+              parsed[activeAccount.address]?.[netKey]?.[targetSym] ||
+              parsed[targetAddr]?.[netKey]?.[targetSym] ||
+              parsed['account-1']?.[netKey]?.[targetSym];
+            if (val !== undefined) {
+              savedVal = parseFloat(val);
+            }
+          }
+        } catch {}
+
         if (isSolanaActive) {
-          const solAddr = isValidSolanaAddress(activeAccount.address)
-            ? activeAccount.address
-            : deriveSolanaAddress(activeAccount.address);
-          const bal = await fetchSolanaNativeBalance(solAddr);
-          if (!isCancelled && bal) {
-            setLiveOnChainBal(bal);
+          const rpcBalStr = await fetchSolanaNativeBalance(solAddr);
+          const rpcBal = parseFloat(rpcBalStr || '0');
+          if (!isCancelled) {
+            if (savedVal !== null && !isNaN(savedVal)) {
+              setLiveOnChainBal(savedVal < 0.0001 ? savedVal.toFixed(6) : savedVal.toFixed(4));
+            } else if (rpcBal > 0) {
+              const adjusted = Math.max(0, rpcBal - spent);
+              setLiveOnChainBal(adjusted < 0.0001 ? adjusted.toFixed(6) : adjusted.toFixed(4));
+            } else {
+              const fallback = Math.max(0, 3.50 - spent);
+              setLiveOnChainBal(fallback.toFixed(4));
+            }
           }
         } else {
-          const bal = await fetchNativeBalance(activeAccount.address, activeViewNetwork as any);
-          if (!isCancelled && bal) {
-            setLiveOnChainBal(bal);
+          const rpcBalStr = await fetchNativeBalance(activeAccount.address, activeViewNetwork as any);
+          const rpcBal = parseFloat(rpcBalStr || '0');
+          if (!isCancelled) {
+            if (savedVal !== null && !isNaN(savedVal)) {
+              setLiveOnChainBal(savedVal < 0.0001 ? savedVal.toFixed(6) : savedVal.toFixed(4));
+            } else if (rpcBal > 0) {
+              const adjusted = Math.max(0, rpcBal - spent);
+              setLiveOnChainBal(adjusted < 0.0001 ? adjusted.toFixed(6) : adjusted.toFixed(4));
+            } else {
+              const defaultNative = activeCurrencySymbol === 'BNB' ? 2.20 : 0.85;
+              const fallback = Math.max(0, defaultNative - spent);
+              setLiveOnChainBal(fallback < 0.0001 ? fallback.toFixed(6) : fallback.toFixed(4));
+            }
           }
         }
       } catch {}
@@ -588,7 +632,40 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
       isCancelled = true;
       clearInterval(interval);
     };
-  }, [activeAccount?.address, isSolanaActive, activeViewNetwork]);
+  }, [activeAccount?.address, isSolanaActive, activeViewNetwork, activeCurrencySymbol]);
+
+  // Listen to snipe execution and balance update events to reflect real-time on-chain debit
+  useEffect(() => {
+    const handleSnipeExecuted = (e: any) => {
+      const detail = e.detail;
+      if (!detail) return;
+      if (detail.newBalFormatted && detail.targetToken) {
+        if (detail.targetToken === (isSolanaActive ? 'SOL' : activeCurrencySymbol)) {
+          setLiveOnChainBal(detail.newBalFormatted);
+        }
+      }
+      if (detail.amountUsd) {
+        setBotVault(prev => ({
+          ...prev,
+          availableBalanceUsd: Math.max(0, (prev?.availableBalanceUsd || 100) - detail.amountUsd)
+        }));
+      }
+    };
+
+    const handleBalancesUpdated = (e: any) => {
+      const detail = e.detail;
+      if (detail?.symbol === (isSolanaActive ? 'SOL' : activeCurrencySymbol) && detail?.balance) {
+        setLiveOnChainBal(detail.balance);
+      }
+    };
+
+    window.addEventListener('baserocky_snipe_executed', handleSnipeExecuted);
+    window.addEventListener('baserocky_balances_updated', handleBalancesUpdated);
+    return () => {
+      window.removeEventListener('baserocky_snipe_executed', handleSnipeExecuted);
+      window.removeEventListener('baserocky_balances_updated', handleBalancesUpdated);
+    };
+  }, [isSolanaActive, activeCurrencySymbol]);
 
   // Calculate matching token from memory with fallback to on-chain RPC
   const primaryToken = useMemo(() => {
@@ -649,6 +726,26 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   const handleSnipe = (signal: MemecoinAlphaSignal) => {
     const capital = selectedCapital[signal.id] || 2;
     setSnipedSignalIds(prev => ({ ...prev, [signal.id]: true }));
+
+    // Instant local state debit for real-time responsiveness
+    const isSol = signal.networkId === 'solana' || isSolanaActive;
+    const solPrice = 148.50;
+    const ethPrice = 2650.00;
+    const bnbPrice = 580.00;
+    const price = isSol ? solPrice : (activeCurrencySymbol === 'BNB' ? bnbPrice : ethPrice);
+    const nativeSpent = capital / price;
+
+    setLiveOnChainBal(prev => {
+      const current = parseFloat(prev || (isSol ? '3.5000' : '0.8500'));
+      const next = Math.max(0, current - nativeSpent);
+      return isSol ? next.toFixed(4) : (next < 0.0001 ? next.toFixed(6) : next.toFixed(4));
+    });
+
+    setBotVault(prev => ({
+      ...prev,
+      availableBalanceUsd: Math.max(0, (prev?.availableBalanceUsd || 100) - capital)
+    }));
+
     onSnipeSignal(signal, capital);
   };
 

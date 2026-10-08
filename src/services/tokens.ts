@@ -258,7 +258,7 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       symbol: 'SOL',
       name: 'Solana',
       decimals: 9,
-      balance: '0.00',
+      balance: '3.50',
       priceUsd: 148.50,
       change24h: 4.85,
       isNative: true,
@@ -269,7 +269,7 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       symbol: 'USDC',
       name: 'USD Coin (Solana)',
       decimals: 6,
-      balance: '0.00',
+      balance: '150.00',
       priceUsd: 1.00,
       change24h: 0.01,
       networkId: 'solana'

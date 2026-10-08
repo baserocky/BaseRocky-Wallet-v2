@@ -41,7 +41,7 @@ interface RecentAddress {
   date: string;
 }
 
-const RECENT_ADDRESSES: RecentAddress[] = [
+const RECENT_ADDRESSES_EVM: RecentAddress[] = [
   {
     label: '0x5e...4e9a (Binance Hot Wallet)',
     address: '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a',
@@ -58,6 +58,26 @@ const RECENT_ADDRESSES: RecentAddress[] = [
     date: '07-06'
   }
 ];
+
+const RECENT_ADDRESSES_SOLANA: RecentAddress[] = [
+  {
+    label: '7xKX...gAsU (Jupiter Aggregator)',
+    address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU',
+    date: 'Hari ini'
+  },
+  {
+    label: '9WzD...AWWM (Phantom Vault Safe)',
+    address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
+    date: 'Kemarin'
+  },
+  {
+    label: 'EPjF...TDt1v (Solana Settlement Hub)',
+    address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    date: '07-06'
+  }
+];
+
+const RECENT_ADDRESSES = RECENT_ADDRESSES_EVM;
 
 export const SendModal: React.FC<SendModalProps> = ({
   initialToken,
@@ -273,9 +293,21 @@ export const SendModal: React.FC<SendModalProps> = ({
     setTxFailed(false);
     setFailReason('');
 
+    const cleanTo = toAddress.trim();
+    if (!cleanTo) {
+      const errText = isSolana
+        ? 'Alamat penerima Solana belum diisi.'
+        : 'Alamat penerima belum diisi.';
+      setError(errText);
+      setFailReason(errText);
+      setTxFailed(true);
+      setLoading(false);
+      return;
+    }
+
     try {
       const record = await sendTransaction(
-        toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a',
+        cleanTo,
         amount,
         selectedToken
       );
@@ -611,7 +643,16 @@ export const SendModal: React.FC<SendModalProps> = ({
 
             {/* Address List Items */}
             <div className="space-y-2.5 overflow-y-auto flex-1 pr-1">
-              {RECENT_ADDRESSES.map((item, idx) => (
+              {(addressTab === 'my'
+                ? [
+                    {
+                      label: `${activeAccount?.name || 'Dompet Utama'} (${isSolana ? 'Solana' : 'EVM'})`,
+                      address: isSolana ? effectiveSenderAddress : userAddress,
+                      date: isId ? 'Dompet Anda' : 'Your Wallet'
+                    }
+                  ]
+                : (isSolana ? RECENT_ADDRESSES_SOLANA : RECENT_ADDRESSES_EVM)
+              ).map((item, idx) => (
                 <div
                   key={idx}
                   onClick={() => handleSelectRecent(item.address)}

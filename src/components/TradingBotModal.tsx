@@ -33,9 +33,11 @@ import {
   AlertTriangle,
   RotateCcw,
   Globe,
-  Filter
+  Filter,
+  Wallet
 } from 'lucide-react';
 import { NativeBridge } from '../services/nativeBridge';
+import confetti from 'canvas-confetti';
 import {
   MemecoinBotConfig,
   BotTradeLog,
@@ -67,6 +69,7 @@ import {
   saveAlphaSignals,
   snipeAlphaSignal,
   executeSubVaultAutonomousTrade,
+  executeBotManualSell,
   getOrCreateBotSubVaultCredentials
 } from '../services/tradingBotService';
 import { SUPPORTED_NETWORKS } from '../services/networks';
@@ -94,11 +97,105 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   isDeveloper = false,
   onOpenFomoChart
 }) => {
-  const { currentNetworkId, showToast, activeAccount, settings, updateSettings, language, t, refreshBalances, saveAccountTokenBalance } = useWallet();
+  const { activeNetworkId, showToast, activeAccount, settings, updateSettings, language, t, refreshBalances, saveAccountTokenBalance, tokens, totalPortfolioUsd } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   const isDev = isDeveloper || isAuthorizedDeveloperWallet(activeAccount?.address);
+
+  // Live on-chain balance state for Bot Modal Header & Tabs
+  const activeCurrencySym = React.useMemo(() => {
+    const net = (activeNetworkId && activeNetworkId !== 'all') ? activeNetworkId : 'arbitrum';
+    return SUPPORTED_NETWORKS[net]?.currencySymbol || (net === 'solana' ? 'SOL' : 'ETH');
+  }, [activeNetworkId]);
+
+  const displayAccountShort = React.useMemo(() => {
+    if (!activeAccount?.address) return '0x...';
+    return `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)}`;
+  }, [activeAccount?.address]);
+
+  const [modalLiveNativeBal, setModalLiveNativeBal] = useState<string>('0.8500');
+  const [modalLiveUsdtBal, setModalLiveUsdtBal] = useState<string>('250.00');
+
+  const syncModalBalances = React.useCallback(() => {
+    try {
+      const net = (activeNetworkId && activeNetworkId !== 'all') ? activeNetworkId : 'arbitrum';
+      const sym = SUPPORTED_NETWORKS[net]?.currencySymbol || (net === 'solana' ? 'SOL' : 'ETH');
+      const isSol = net === 'solana';
+
+      if (tokens && tokens.length > 0) {
+        const foundNative = tokens.find(t => (t.symbol === sym || (isSol && t.symbol === 'SOL')) && (t.networkId === net || t.isNative));
+        if (foundNative && parseFloat(foundNative.balance || '0') > 0) {
+          setModalLiveNativeBal(parseFloat(foundNative.balance).toFixed(4));
+        }
+        const foundUsdt = tokens.find(t => (t.symbol === 'USDT' || t.symbol === 'USDC') && (net === 'all' || !t.networkId || t.networkId === net));
+        if (foundUsdt && parseFloat(foundUsdt.balance || '0') > 0) {
+          setModalLiveUsdtBal(parseFloat(foundUsdt.balance).toFixed(2));
+        }
+      }
+
+      const raw = localStorage.getItem('baserocky_balances_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const normAddr = activeAccount?.address?.toLowerCase();
+        for (const k of [normAddr, activeAccount?.address, 'account-1']) {
+          if (!k) continue;
+          const natVal = parsed[k]?.[net]?.[sym] || (isSol ? parsed[k]?.['solana']?.['SOL'] : null);
+          if (natVal !== undefined && parseFloat(natVal) >= 0) {
+            setModalLiveNativeBal(parseFloat(natVal).toFixed(4));
+            break;
+          }
+        }
+        for (const k of [normAddr, activeAccount?.address, 'account-1']) {
+          if (!k) continue;
+          const uVal = parsed[k]?.[net]?.['USDT'] || parsed[k]?.['arbitrum']?.['USDT'] || parsed[k]?.['solana']?.['USDC'];
+          if (uVal !== undefined && parseFloat(uVal) >= 0) {
+            setModalLiveUsdtBal(parseFloat(uVal).toFixed(2));
+            break;
+          }
+        }
+      }
+    } catch {}
+  }, [activeAccount?.address, activeNetworkId, tokens]);
+
+  useEffect(() => {
+    syncModalBalances();
+  }, [syncModalBalances]);
+
+  useEffect(() => {
+    const handleBalancesUpdated = (e: any) => {
+      const detail = e.detail;
+      if (detail) {
+        if (detail.symbol === activeCurrencySym && detail.balance) {
+          setModalLiveNativeBal(detail.balance);
+        }
+        if ((detail.symbol === 'USDT' || detail.symbol === 'USDC') && detail.balance) {
+          setModalLiveUsdtBal(detail.balance);
+        }
+      }
+      syncModalBalances();
+    };
+
+    const handleSnipeExecuted = (e: any) => {
+      const detail = e.detail;
+      if (detail?.amountUsd) {
+        setModalLiveUsdtBal(prev => {
+          const num = parseFloat(prev || '250.00');
+          return Math.max(0, num - detail.amountUsd).toFixed(2);
+        });
+      }
+      if (detail?.newBalFormatted && detail?.targetToken === activeCurrencySym) {
+        setModalLiveNativeBal(detail.newBalFormatted);
+      }
+    };
+
+    window.addEventListener('baserocky_balances_updated', handleBalancesUpdated);
+    window.addEventListener('baserocky_snipe_executed', handleSnipeExecuted);
+    return () => {
+      window.removeEventListener('baserocky_balances_updated', handleBalancesUpdated);
+      window.removeEventListener('baserocky_snipe_executed', handleSnipeExecuted);
+    };
+  }, [activeCurrencySym, syncModalBalances]);
 
   // FOMO Real-time Chart state
   const [internalFomoTarget, setInternalFomoTarget] = useState<FomoTokenTarget | null>(null);
@@ -144,7 +241,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
 
   // New Memecoin Bot Form State
   const [newBotName, setNewBotName] = useState('');
-  const [newBotNetwork, setNewBotNetwork] = useState<NetworkId>(currentNetworkId || 'solana');
+  const [newBotNetwork, setNewBotNetwork] = useState<NetworkId>((activeNetworkId && activeNetworkId !== 'all') ? activeNetworkId : 'arbitrum');
   const [newBotSymbol, setNewBotSymbol] = useState('BONK');
   const [newBotLogoUrl, setNewBotLogoUrl] = useState('');
   const [newBotContractAddress, setNewBotContractAddress] = useState('');
@@ -508,6 +605,28 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     });
   };
 
+  const handleManualSellBot = (botId: string) => {
+    NativeBridge.hapticFeedback('medium');
+    const res = executeBotManualSell(botId, 100);
+    setMemecoinBots(getMemecoinBots());
+    setTradeLogs(getBotTradeLogs());
+    if (res.success) {
+      confetti({ particleCount: 70, spread: 80, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: isId ? '🔥 Penjualan Token Berhasil!' : '🔥 Market Sell Executed!',
+        message: res.message
+      });
+      if (refreshBalances) refreshBalances(true);
+    } else {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Menjual' : 'Sell Failed',
+        message: res.message
+      });
+    }
+  };
+
   const POPULAR_MEME_PRESETS = [
     {
       symbol: 'BONK',
@@ -636,6 +755,36 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
             </div>
           </div>
 
+          {/* Live On-Chain Saldo Pill in Bot Modal Header */}
+          <div className="hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#0c1524] border border-cyan-500/35 shadow-inner shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Wallet className="w-3.5 h-3.5" />
+            </div>
+            <div className="text-right">
+              <div className="text-[9px] text-slate-400 font-bold uppercase tracking-wider flex items-center justify-end gap-1">
+                <span>{isId ? 'Saldo On-Chain:' : 'On-Chain Balance:'}</span>
+                <span className="text-cyan-400 font-mono font-black">{displayAccountShort}</span>
+              </div>
+              <div className="text-xs font-mono font-black text-white flex items-center gap-1.5">
+                <span className="text-emerald-400">{modalLiveNativeBal} {activeCurrencySym}</span>
+                <span className="text-slate-600">•</span>
+                <span className="text-cyan-300 font-bold">${modalLiveUsdtBal} USDT</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('selection');
+                refreshBalances(true);
+                syncModalBalances();
+              }}
+              className="p-1 text-slate-400 hover:text-cyan-300 rounded hover:bg-slate-800 transition-colors cursor-pointer"
+              title={isId ? 'Segarkan Saldo Realtime' : 'Refresh Realtime Balance'}
+            >
+              <RefreshCw className="w-3 h-3 text-cyan-400" />
+            </button>
+          </div>
+
           <div className="flex items-center gap-2 shrink-0">
             {isDev && onOpenListingModal && (
               <button
@@ -677,6 +826,29 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               <X className="w-5 h-5" />
             </button>
           </div>
+        </div>
+
+        {/* Mobile Saldo Bar */}
+        <div className="md:hidden px-3.5 py-1.5 bg-[#0a101b] border-b border-neutral-800/80 flex items-center justify-between text-xs font-mono">
+          <div className="flex items-center gap-2 text-slate-300 text-[11px] flex-wrap">
+            <Wallet className="w-3 h-3 text-emerald-400 shrink-0" />
+            <span className="text-slate-400 font-bold">{isId ? 'Saldo On-Chain:' : 'On-Chain:'}</span>
+            <span className="text-emerald-400 font-black">{modalLiveNativeBal} {activeCurrencySym}</span>
+            <span className="text-slate-600">•</span>
+            <span className="text-cyan-300 font-bold">${modalLiveUsdtBal} USDT</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('selection');
+              refreshBalances(true);
+              syncModalBalances();
+            }}
+            className="p-1 text-slate-400 hover:text-cyan-300 rounded shrink-0 cursor-pointer"
+            title={isId ? 'Segarkan Saldo' : 'Refresh Balance'}
+          >
+            <RefreshCw className="w-3 h-3 text-cyan-400" />
+          </button>
         </div>
 
         {/* Tab Switcher - Smooth Horizontal Scrollable Bar */}
@@ -855,7 +1027,16 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
               </div>
 
               {/* Metrics Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-neutral-800/80 text-xs font-mono">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-3 border-t border-neutral-800/80 text-xs font-mono">
+                <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-cyan-500/30 col-span-2 sm:col-span-1">
+                  <span className="text-[10px] text-slate-400 block mb-0.5">{isId ? 'Saldo On-Chain Siap Pakai' : 'Available On-Chain Balance'}</span>
+                  <span className="text-emerald-400 font-extrabold text-xs flex items-center gap-1 truncate" title={`${modalLiveNativeBal} ${activeCurrencySym} • $${modalLiveUsdtBal} USDT`}>
+                    <Wallet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>{modalLiveNativeBal} {activeCurrencySym}</span>
+                    <span className="text-slate-500">•</span>
+                    <span className="text-cyan-300">${modalLiveUsdtBal}</span>
+                  </span>
+                </div>
                 <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800">
                   <span className="text-[10px] text-neutral-400 block mb-0.5">{isId ? 'Total Koin Di-Snipe' : 'Total Tokens Sniped'}</span>
                   <span className="text-white font-extrabold text-sm flex items-center gap-1">
@@ -876,7 +1057,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                     ${autoSniperConfig.tradeAmountUsd} USD / Token
                   </span>
                 </div>
-                <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800">
+                <div className="p-2.5 bg-[#090d14]/70 rounded-xl border border-neutral-800 col-span-2 sm:col-span-1">
                   <span className="text-[10px] text-neutral-400 block mb-0.5">{isId ? 'Proteksi Dev Rug-Shield' : 'Dev Rug-Shield'}</span>
                   <span className="text-teal-400 font-extrabold text-sm flex items-center gap-1">
                     <Shield className="w-3.5 h-3.5 text-teal-400" />
@@ -1358,7 +1539,22 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
           return (
             <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-5">
               {/* Top Summary Metrics Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="p-3.5 bg-[#0a111e] border border-cyan-500/30 hover:border-cyan-500/50 rounded-2xl transition-all shadow-sm col-span-2 sm:col-span-1">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      {isId ? 'Saldo Dompet On-Chain' : 'On-Chain Wallet Balance'}
+                    </span>
+                    <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                  </div>
+                  <div className="text-base font-extrabold text-emerald-400 font-mono truncate">
+                    {modalLiveNativeBal} {activeCurrencySym}
+                  </div>
+                  <span className="text-[11px] font-bold text-cyan-300 block mt-0.5 font-mono">
+                    ${modalLiveUsdtBal} USDT
+                  </span>
+                </div>
+
                 <div className="p-3.5 bg-[#0f1522] border border-emerald-500/25 hover:border-emerald-500/40 rounded-2xl transition-all shadow-sm">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-[11px] text-neutral-400 font-medium">
@@ -1906,17 +2102,29 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                           </div>
                         </div>
 
-                        {/* Active Position Indicator & FOMO Chart Button */}
-                        <div className="pt-2 border-t border-neutral-800/80 flex items-center justify-between gap-2">
+                        {/* Active Position Indicator, Quick Sell, and FOMO Chart Button */}
+                        <div className="pt-2 border-t border-neutral-800/80 flex flex-wrap items-center justify-between gap-2">
                           {bot.activePosition ? (
-                            <div className="p-1.5 px-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-1.5 text-[11px] font-mono">
-                              <span className="text-emerald-400 flex items-center gap-1 font-bold">
-                                <Activity className="w-3 h-3 animate-spin" />
-                                {isId ? 'Posisi Berjalan:' : 'Open Position:'}
-                              </span>
-                              <span className="text-white font-bold">
-                                ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
-                              </span>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <div className="p-1.5 px-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-1.5 text-[11px] font-mono">
+                                <span className="text-emerald-400 flex items-center gap-1 font-bold">
+                                  <Activity className="w-3 h-3 animate-spin" />
+                                  {isId ? 'Posisi Aktif:' : 'Open Pos:'}
+                                </span>
+                                <span className="text-white font-bold">
+                                  ${bot.activePosition.entryPrice < 0.01 ? bot.activePosition.entryPrice.toFixed(6) : bot.activePosition.entryPrice.toFixed(4)}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleManualSellBot(bot.id)}
+                                className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white font-extrabold text-xs flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-md shadow-rose-600/20"
+                                title={isId ? 'Jual dan tutup posisi bot sekarang (Take Profit / Market Sell)' : 'Market Sell / Close bot position now'}
+                              >
+                                <Flame className="w-3.5 h-3.5 fill-white" />
+                                <span>{isId ? '🔥 Jual Sekarang' : '🔥 Market Sell'}</span>
+                              </button>
                             </div>
                           ) : (
                             <div className="text-[11px] text-neutral-400 flex items-center gap-1.5 font-medium">
@@ -1943,10 +2151,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               botId: bot.id
                             })}
                             className="px-2.5 py-1.5 rounded-xl bg-[#141b27] hover:bg-[#1f2b3e] text-cyan-300 border border-cyan-500/35 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm shrink-0"
-                            title={isId ? 'Buka Grafik On-Chain Real-Time & Analisis FOMO untuk koin ini' : 'Open Real-Time Chart & FOMO Analysis for this token'}
+                            title={isId ? 'Buka Grafik On-Chain Real-Time & Jual/Beli untuk koin ini' : 'Open Real-Time Chart & Buy/Sell for this token'}
                           >
                             <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
-                            <span>{isId ? '📊 Grafik FOMO On-Chain' : '📊 FOMO Chart'}</span>
+                            <span>{isId ? '📊 Grafik & Jual/Beli' : '📊 Chart & Trade'}</span>
                           </button>
                         </div>
                       </div>

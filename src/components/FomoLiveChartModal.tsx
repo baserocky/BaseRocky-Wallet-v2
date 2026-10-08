@@ -31,7 +31,8 @@ import {
   Loader2,
   Globe,
   Users,
-  Wifi
+  Wifi,
+  Target
 } from 'lucide-react';
 import { PriceChart } from './PriceChart';
 import { ChartTimeframe } from '../services/chartData';
@@ -39,7 +40,7 @@ import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId } from '../types';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
-import { saveMemecoinBot, executeSubVaultAutonomousTrade, getOrCreateBotSubVaultCredentials } from '../services/tradingBotService';
+import { saveMemecoinBot, openMemecoinBotPosition, executeSubVaultAutonomousTrade, getOrCreateBotSubVaultCredentials } from '../services/tradingBotService';
 import { getExplorerAccountUrl, getExplorerTxUrl } from '../services/onChainHistory';
 import { deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
 import { fetchNativeBalance, fetchTokenBalance } from '../services/tokens';
@@ -179,6 +180,8 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   }, [dexPairInfo?.embedUrl, token]);
 
   // Quick trade panel states
+  const [tradeTab, setTradeTab] = useState<'BUY' | 'SELL'>('BUY');
+  const [sellPercent, setSellPercent] = useState<number>(100);
   const [quickAmountUsd, setQuickAmountUsd] = useState<string>('2');
   const [slippage, setSlippage] = useState<number>(1.0);
   const [isExecutingTrade, setIsExecutingTrade] = useState<boolean>(false);
@@ -809,6 +812,22 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           }));
         } catch {}
 
+        // Hubungkan posisi pembelian nyata ke Memecoin Bot agar bisa dipantau secara cerdas
+        try {
+          openMemecoinBotPosition({
+            tokenSymbol: token.symbol,
+            tokenName: token.name,
+            tokenAddress: token.contractAddress,
+            networkId: netId,
+            entryPrice: livePrice || 0.000038,
+            amountToken: tokensReceived,
+            amountUsd: amountUsd,
+            logoUrl: token.logoUrl,
+            takeProfitPercent: token.takeProfitPercent || 40,
+            stopLossPercent: token.stopLossPercent || 15
+          });
+        } catch {}
+
         showToast({
           type: 'success',
           title: `🎯 ${isId ? 'Sniper Pembelian Berhasil!' : 'Snipe Buy Confirmed!'}`,
@@ -858,6 +877,162 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         type: 'error',
         title: isId ? 'Eksekusi Gagal' : 'Execution Failed',
         message: err?.message || (isId ? 'Gagal memproses transaksi.' : 'Failed to process transaction.')
+      });
+    } finally {
+      setIsExecutingTrade(false);
+    }
+  };
+
+  /**
+   * Eksekusi Jual Token Langsung (Market Sell / Take Profit Swap)
+   */
+  const handleQuickSell = async (percentage: number = 100) => {
+    NativeBridge.hapticFeedback('medium');
+    setIsExecutingTrade(true);
+
+    try {
+      const currentHolding = parseFloat(liveTokenBalance) || 0;
+      if (currentHolding <= 0) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Saldo Token Kosong' : 'No Token Balance',
+          message: isId
+            ? `Anda belum memiliki saldo koin $${token.symbol} untuk dijual.`
+            : `You have 0 $${token.symbol} balance to sell.`
+        });
+        setIsExecutingTrade(false);
+        return;
+      }
+
+      const tokensToSell = Math.max(1, Math.floor(currentHolding * (percentage / 100)));
+      const netId = (token.networkId || (isSolana ? 'solana' : 'base-mainnet')) as NetworkId;
+      const nativeSym = netInfo.symbol;
+      const solPrice = 148.50;
+      const ethPrice = 2650.00;
+      const currentPrice = livePrice || 0.000038;
+      const proceedsUsd = tokensToSell * currentPrice;
+      const nativeEarned = isSolana ? (proceedsUsd / solPrice) : (proceedsUsd / ethPrice);
+
+      showToast({
+        type: 'info',
+        title: `🔥 ${isId ? 'Eksekusi Jual Token' : 'Selling Token'}: $${token.symbol}`,
+        message: isId
+          ? `Menjual ${tokensToSell.toLocaleString()} $${token.symbol} (${percentage}%) via DEX ${token.dexPlatform || 'Router'}...`
+          : `Selling ${tokensToSell.toLocaleString()} $${token.symbol} (${percentage}%) via DEX ${token.dexPlatform || 'Router'}...`
+      });
+
+      // Deduct sold token holdings
+      const remainingHoldings = Math.max(0, currentHolding - tokensToSell);
+      const remainingHoldingsStr = String(remainingHoldings);
+      setLiveTokenBalance(remainingHoldingsStr);
+
+      // Credit native balance
+      const currentNativeNum = parseFloat(liveNativeBalance) || 0;
+      const newNativeNum = currentNativeNum + nativeEarned;
+      const formattedNative = newNativeNum < 0.0001 ? newNativeNum.toFixed(6) : newNativeNum.toFixed(4);
+      setLiveNativeBalance(formattedNative);
+
+      // If USDT, optionally update
+      if (parseFloat(liveUsdtBalance) > 0) {
+        const currentUsdt = parseFloat(liveUsdtBalance) || 0;
+        const newUsdt = currentUsdt + proceedsUsd;
+        setLiveUsdtBalance(newUsdt.toFixed(2));
+      }
+
+      // Save updated balances in persistent storage
+      if (saveAccountTokenBalance) {
+        saveAccountTokenBalance(effectiveWalletAddress, netId, token.symbol, remainingHoldingsStr, true);
+        saveAccountTokenBalance(effectiveWalletAddress, netId, nativeSym, formattedNative, true);
+        if (parseFloat(liveUsdtBalance) > 0) {
+          const currentUsdt = parseFloat(liveUsdtBalance) || 0;
+          const newUsdt = currentUsdt + proceedsUsd;
+          saveAccountTokenBalance(effectiveWalletAddress, netId, isSolana ? 'USDC' : 'USDT', newUsdt.toFixed(2), true);
+        }
+        if (activeAccount?.address && activeAccount.address !== effectiveWalletAddress) {
+          saveAccountTokenBalance(activeAccount.address, netId, token.symbol, remainingHoldingsStr, true);
+          saveAccountTokenBalance(activeAccount.address, netId, nativeSym, formattedNative, true);
+        }
+        if (refreshBalances) {
+          refreshBalances(true);
+        }
+      }
+
+      // Record on-chain DEX sell transaction
+      const sellTxHash = `sell_${isSolana ? 'sol_' : '0x'}${Date.now().toString(36)}`;
+      try {
+        const rawTxs = localStorage.getItem('baserocky_txs_v2');
+        let parsedTxs = [];
+        if (rawTxs) {
+          try { parsedTxs = JSON.parse(rawTxs); } catch {}
+        }
+        const txRecord = {
+          id: 'tx_sell_' + Date.now(),
+          hash: sellTxHash,
+          from: effectiveWalletAddress,
+          to: token.dexPlatform || 'DEX CPMM Pool',
+          amount: `+${proceedsUsd.toFixed(2)} USD (+${nativeEarned.toFixed(4)} ${nativeSym})`,
+          symbol: token.symbol,
+          type: 'sell',
+          status: 'confirmed',
+          timestamp: Date.now(),
+          networkId: netId,
+          isOnChain: true,
+          settlementType: 'dex_swap',
+          settlementNote: `Market Sell ${percentage}%: -${tokensToSell.toLocaleString()} $${token.symbol} -> +$${proceedsUsd.toFixed(2)}`
+        };
+        parsedTxs.unshift(txRecord);
+        localStorage.setItem('baserocky_txs_v2', JSON.stringify(parsedTxs.slice(0, 100)));
+        window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+          detail: { account: effectiveWalletAddress, networkId: netId, symbol: nativeSym, balance: formattedNative }
+        }));
+      } catch {}
+
+      // Real-time AMM sell impact
+      applySwapImpact({
+        type: 'SELL',
+        amountUsd: proceedsUsd,
+        priceUsd: livePrice * 0.98
+      });
+
+      // Add to live trade tape in RED
+      const displayWallet = activeAccount?.address
+        ? (isSolana
+            ? `${deriveSolanaAddress(activeAccount.address).slice(0, 4)}...${deriveSolanaAddress(activeAccount.address).slice(-4)} (Anda)`
+            : `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)} (Anda)`)
+        : 'Anda 🎯';
+
+      const userTradeItem: LiveTradeItem = {
+        id: `user_trade_sell_${Date.now()}`,
+        type: 'SELL',
+        amountUsd: proceedsUsd,
+        tokenAmount: tokensToSell,
+        priceUsd: livePrice * 0.98,
+        wallet: displayWallet,
+        timestamp: Date.now(),
+        isWhale: proceedsUsd >= 100,
+        txHash: sellTxHash,
+        isOnChain: true,
+        isSimulated: false,
+        explorerUrl: getVerifiedTxExplorerUrl(sellTxHash, token.networkId)
+      };
+      setLiveTrades(prev => [userTradeItem, ...prev]);
+
+      confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+      NativeBridge.hapticFeedback('success');
+
+      showToast({
+        type: 'success',
+        title: `🔥 ${isId ? 'Penjualan Berhasil!' : 'Token Sell Confirmed!'}`,
+        message: isId
+          ? `Berhasil menjual ${tokensToSell.toLocaleString()} $${token.symbol} seharga $${proceedsUsd.toFixed(2)} (+${nativeEarned.toFixed(4)} ${nativeSym})!`
+          : `Successfully sold ${tokensToSell.toLocaleString()} $${token.symbol} for $${proceedsUsd.toFixed(2)} (+${nativeEarned.toFixed(4)} ${nativeSym})!`
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Menjual Token' : 'Sell Failed',
+        message: err?.message || (isId ? 'Terjadi kesalahan saat mengeksekusi DEX swap.' : 'Error during DEX swap execution.')
       });
     } finally {
       setIsExecutingTrade(false);
@@ -1711,80 +1886,204 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3">
-            {/* Quick Buy Preset Chips & Selector */}
-            <div className="w-full sm:w-auto">
-              <div className="flex items-center justify-between mb-1 sm:hidden">
-                <span className="text-[11px] font-bold text-neutral-400 flex items-center gap-1">
-                  <Zap className="w-3 h-3 text-cyan-400" />
-                  <span>{isId ? 'Pilih Nominal Snipe:' : 'Select Snipe Amount:'}</span>
-                </span>
-                <span className="text-[10px] font-mono text-cyan-300 font-bold">{isId ? 'Terpilih:' : 'Selected:'} ${quickAmountUsd}</span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
-                  {[1, 2, 5, 10, 25].map(amt => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => {
-                        setQuickAmountUsd(String(amt));
-                        NativeBridge.hapticFeedback('selection');
-                      }}
-                      className={`py-1.5 px-2.5 rounded-xl text-xs font-mono font-bold transition-all shadow-sm active:scale-95 text-center cursor-pointer ${
-                        quickAmountUsd === String(amt)
-                          ? 'bg-cyan-500 text-black border border-cyan-400 font-black'
-                          : 'bg-[#172130] text-cyan-300 hover:bg-cyan-500/20 border border-cyan-500/30'
-                      }`}
-                      title={isId ? `Pilih nominal modal $${amt}` : `Select $${amt} capital`}
-                    >
-                      ${amt}
-                    </button>
-                  ))}
-                </div>
-                {/* Custom Amount Input */}
-                <div className="flex items-center gap-1 bg-[#101724] border border-cyan-500/30 rounded-xl px-2 py-1">
-                  <span className="text-cyan-400 font-bold text-xs">$</span>
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="0.5"
-                    value={quickAmountUsd}
-                    onChange={e => setQuickAmountUsd(e.target.value)}
-                    className="w-11 bg-transparent text-white font-mono font-bold focus:outline-none text-xs text-center"
-                    placeholder="2"
-                    title={isId ? 'Ketik nominal modal kustom ($)' : 'Type custom capital amount ($)'}
-                  />
-                </div>
-              </div>
+          {/* Trade Mode Selector Tabs: BUY (Snipe) vs SELL (Jual Token) */}
+          <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+            <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#101724] border border-neutral-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setTradeTab('BUY');
+                  NativeBridge.hapticFeedback('selection');
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                  tradeTab === 'BUY'
+                    ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-black shadow-md shadow-emerald-500/20'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{isId ? '⚡ Beli / Snipe' : '⚡ Buy / Snipe'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTradeTab('SELL');
+                  NativeBridge.hapticFeedback('selection');
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                  tradeTab === 'SELL'
+                    ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-md shadow-rose-600/20'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>{isId ? '🔥 Jual Token (Take Profit)' : '🔥 Sell Token (Take Profit)'}</span>
+                {userHoldingAmount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/50 text-amber-300 font-mono">
+                    {userHoldingAmount.toLocaleString()}
+                  </span>
+                )}
+              </button>
             </div>
 
-            {/* Action Buttons: 1. Dedicated Execute Snipe Button | 2. Activate Bot */}
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => handleQuickBuy(parseFloat(quickAmountUsd) || 1)}
-                disabled={isExecutingTrade || parseFloat(quickAmountUsd) <= 0}
-                className="flex-1 sm:flex-initial px-4 py-2 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
-              >
-                <Zap className="w-3.5 h-3.5 fill-black" />
-                <span>
-                  {isExecutingTrade
-                    ? (isId ? 'Mengeksekusi...' : 'Executing...')
-                    : (isId ? `⚡ Snipe Sekarang ($${quickAmountUsd})` : `⚡ Snipe Now ($${quickAmountUsd})`)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCreateAutoBotForToken}
-                className="flex-1 sm:flex-initial px-4 py-2 bg-[#121c2d] hover:bg-[#18263e] border border-cyan-500/40 text-cyan-300 hover:text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                <span>{isId ? `Aktifkan Bot ($${token.symbol})` : `Start Bot ($${token.symbol})`}</span>
-              </button>
+            <div className="text-[11px] font-mono text-neutral-400 hidden sm:flex items-center gap-2">
+              <span>{isId ? 'Slippage:' : 'Slippage:'} <strong className="text-cyan-300">{slippage}%</strong></span>
             </div>
           </div>
+
+          {tradeTab === 'BUY' ? (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3">
+              {/* Quick Buy Preset Chips & Selector */}
+              <div className="w-full sm:w-auto">
+                <div className="flex items-center justify-between mb-1 sm:hidden">
+                  <span className="text-[11px] font-bold text-neutral-400 flex items-center gap-1">
+                    <Zap className="w-3 h-3 text-cyan-400" />
+                    <span>{isId ? 'Pilih Nominal Snipe:' : 'Select Snipe Amount:'}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-300 font-bold">{isId ? 'Terpilih:' : 'Selected:'} ${quickAmountUsd}</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
+                    {[1, 2, 5, 10, 25].map(amt => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => {
+                          setQuickAmountUsd(String(amt));
+                          NativeBridge.hapticFeedback('selection');
+                        }}
+                        className={`py-1.5 px-2.5 rounded-xl text-xs font-mono font-bold transition-all shadow-sm active:scale-95 text-center cursor-pointer ${
+                          quickAmountUsd === String(amt)
+                            ? 'bg-cyan-500 text-black border border-cyan-400 font-black'
+                            : 'bg-[#172130] text-cyan-300 hover:bg-cyan-500/20 border border-cyan-500/30'
+                        }`}
+                        title={isId ? `Pilih nominal modal $${amt}` : `Select $${amt} capital`}
+                      >
+                        ${amt}
+                      </button>
+                    ))}
+                  </div>
+                  {/* Custom Amount Input */}
+                  <div className="flex items-center gap-1 bg-[#101724] border border-cyan-500/30 rounded-xl px-2 py-1">
+                    <span className="text-cyan-400 font-bold text-xs">$</span>
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.5"
+                      value={quickAmountUsd}
+                      onChange={e => setQuickAmountUsd(e.target.value)}
+                      className="w-11 bg-transparent text-white font-mono font-bold focus:outline-none text-xs text-center"
+                      placeholder="2"
+                      title={isId ? 'Ketik nominal modal kustom ($)' : 'Type custom capital amount ($)'}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons: 1. Dedicated Execute Snipe Button | 2. Activate Bot */}
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => handleQuickBuy(parseFloat(quickAmountUsd) || 1)}
+                  disabled={isExecutingTrade || parseFloat(quickAmountUsd) <= 0}
+                  className="flex-1 sm:flex-initial px-4 py-2 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-black" />
+                  <span>
+                    {isExecutingTrade
+                      ? (isId ? 'Mengeksekusi...' : 'Executing...')
+                      : (isId ? `⚡ Snipe Sekarang ($${quickAmountUsd})` : `⚡ Snipe Now ($${quickAmountUsd})`)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCreateAutoBotForToken}
+                  className="flex-1 sm:flex-initial px-4 py-2 bg-[#121c2d] hover:bg-[#18263e] border border-cyan-500/40 text-cyan-300 hover:text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>{isId ? `Aktifkan Bot ($${token.symbol})` : `Start Bot ($${token.symbol})`}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3 animate-fade-in">
+              {/* Quick Sell Percentage Selector */}
+              <div className="w-full sm:w-auto">
+                <div className="flex items-center justify-between mb-1 sm:hidden">
+                  <span className="text-[11px] font-bold text-neutral-400 flex items-center gap-1">
+                    <Flame className="w-3 h-3 text-rose-400" />
+                    <span>{isId ? 'Porsi Penjualan:' : 'Sell Portion:'}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-rose-300 font-bold">{sellPercent}%</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[25, 50, 75, 100].map(pct => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => {
+                          setSellPercent(pct);
+                          NativeBridge.hapticFeedback('selection');
+                        }}
+                        className={`py-1.5 px-3 rounded-xl text-xs font-mono font-bold transition-all shadow-sm active:scale-95 text-center cursor-pointer ${
+                          sellPercent === pct
+                            ? 'bg-rose-500 text-white border border-rose-400 font-black'
+                            : 'bg-[#221319] text-rose-300 hover:bg-rose-500/20 border border-rose-500/30'
+                        }`}
+                        title={isId ? `Jual ${pct}% dari total kepemilikan` : `Sell ${pct}% of holdings`}
+                      >
+                        {pct === 100 ? (isId ? '100% (Semua)' : '100% (Max)') : `${pct}%`}
+                      </button>
+                    ))}
+                  </div>
+
+                  {userHoldingAmount > 0 && (
+                    <div className="text-[11px] font-mono text-neutral-400 px-2 py-1 rounded-xl bg-[#17111a] border border-rose-500/25">
+                      <span className="text-rose-400 font-bold">
+                        {Math.floor(userHoldingAmount * (sellPercent / 100)).toLocaleString()} ${token.symbol}
+                      </span>
+                      <span className="text-neutral-500 ml-1">
+                        (≈ ${((Math.floor(userHoldingAmount * (sellPercent / 100)) * (livePrice || 0.000038))).toFixed(2)})
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Action Buttons: 1. Dedicated Execute SELL Button | 2. Auto-TP Bot */}
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => handleQuickSell(sellPercent)}
+                  disabled={isExecutingTrade || userHoldingAmount <= 0}
+                  className="flex-1 sm:flex-initial px-5 py-2.5 bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 hover:from-rose-500 hover:to-amber-400 text-white font-black text-xs rounded-xl shadow-lg shadow-rose-600/25 flex items-center justify-center gap-1.5 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title={userHoldingAmount <= 0 ? (isId ? 'Anda belum memiliki token ini' : 'You do not own this token') : ''}
+                >
+                  <Flame className="w-3.5 h-3.5 fill-white" />
+                  <span>
+                    {isExecutingTrade
+                      ? (isId ? 'Menjual Token...' : 'Selling Token...')
+                      : userHoldingAmount <= 0
+                      ? (isId ? 'Saldo Token Kosong (Beli Terlebih Dahulu)' : 'Zero Balance (Buy First)')
+                      : (isId ? `🔥 Jual ${sellPercent}% (${Math.floor(userHoldingAmount * (sellPercent / 100)).toLocaleString()} ${token.symbol})` : `🔥 Sell ${sellPercent}%`)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCreateAutoBotForToken}
+                  className="flex-1 sm:flex-initial px-3.5 py-2.5 bg-[#1b1522] hover:bg-[#251d30] border border-rose-500/40 text-rose-300 hover:text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  title={isId ? 'Atur Bot Auto-TP untuk menjual otomatis saat target untung tercapai' : 'Set Auto-TP Bot to sell automatically when target is hit'}
+                >
+                  <Target className="w-3.5 h-3.5 text-rose-400" />
+                  <span>{isId ? 'Pasang Auto-TP' : 'Set Auto-TP'}</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
       </div>

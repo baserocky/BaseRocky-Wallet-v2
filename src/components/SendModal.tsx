@@ -396,6 +396,11 @@ export const SendModal: React.FC<SendModalProps> = ({
                 <div className="bg-rose-950/40 border border-rose-800/40 rounded-xl p-3 text-rose-200 text-xs font-mono leading-relaxed break-words">
                   {failReason || t('defaultFailReason')}
                 </div>
+                <div className="text-[11px] text-slate-400 pt-1 leading-normal">
+                  💡 {settings.language === 'id' 
+                    ? 'Catatan: Transaksi blockchain publik memerlukan saldo gas asli (ETH/SOL) pada alamat pengirim untuk membayar validator node.'
+                    : 'Note: Public blockchain transfers require native gas balance (ETH/SOL) to pay network validators.'}
+                </div>
               </div>
 
               <div className="space-y-1">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { TransactionRecord } from '../types';
 import {
@@ -18,13 +18,14 @@ import {
   Zap,
   Layers,
   CircleDollarSign,
-  X
+  X,
+  Globe
 } from 'lucide-react';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NativeBridge } from '../services/nativeBridge';
 import { QRCodeSVG } from 'qrcode.react';
-import { getExplorerAccountUrl } from '../services/onChainHistory';
+import { getExplorerAccountUrl, fetchLiveOnChainHistory } from '../services/onChainHistory';
 
 export const ActivityView: React.FC = () => {
   const {
@@ -48,6 +49,8 @@ export const ActivityView: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [showReceiveDrawer, setShowReceiveDrawer] = useState<boolean>(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
+  const [liveOnChainTxs, setLiveOnChainTxs] = useState<TransactionRecord[]>([]);
+  const [isLoadingOnChain, setIsLoadingOnChain] = useState<boolean>(false);
 
   // Real-time live digital clock (updates every 1000ms)
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
@@ -63,6 +66,27 @@ export const ActivityView: React.FC = () => {
   const userAddress = activeAccount?.address || '0x0000000000000000000000000000000000000000';
   const isSolana = activeNetworkId === 'solana';
   const effectiveAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+
+  // Fetch live on-chain transaction history from blockchain explorer (BaseScan, Solscan, Etherscan)
+  const loadLiveOnChainHistory = useCallback(async () => {
+    if (!userAddress || userAddress === '0x0000000000000000000000000000000000000000') return;
+    setIsLoadingOnChain(true);
+    try {
+      const addrToFetch = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+      const onChain = await fetchLiveOnChainHistory(addrToFetch, activeNetworkId);
+      if (Array.isArray(onChain) && onChain.length > 0) {
+        setLiveOnChainTxs(onChain);
+      }
+    } catch (e) {
+      console.warn('Failed to fetch on-chain history:', e);
+    } finally {
+      setIsLoadingOnChain(false);
+    }
+  }, [userAddress, activeNetworkId, isSolana]);
+
+  useEffect(() => {
+    loadLiveOnChainHistory();
+  }, [loadLiveOnChainHistory]);
 
   // Helper for dynamic relative time calculation
   const getRelativeTime = (timestamp: number) => {
@@ -85,9 +109,10 @@ export const ActivityView: React.FC = () => {
     });
   };
 
-  // Filter transactions strictly scoped to active wallet account
+  // Filter transactions strictly scoped to active wallet account (supporting both EVM and Solana addresses)
   const currentAccAddr = (activeAccount?.address || '').toLowerCase();
   const currentAccId = activeAccount?.id || '';
+  const currentSolAddr = (deriveSolanaAddress(activeAccount?.address || '') || '').toLowerCase();
 
   const accountTxs = (transactions || []).filter(tx => {
     if (!currentAccAddr) return true;
@@ -97,14 +122,39 @@ export const ActivityView: React.FC = () => {
     const txAccountId = tx.accountId || '';
 
     // If explicit account address or ID is stored, check match
-    if (txAccountAddr) return txAccountAddr === currentAccAddr;
+    if (txAccountAddr) {
+      return (
+        txAccountAddr === currentAccAddr ||
+        (currentSolAddr && txAccountAddr === currentSolAddr)
+      );
+    }
     if (txAccountId) return txAccountId === currentAccId;
 
-    // Otherwise match if current address is sender or recipient
-    return txFrom === currentAccAddr || txTo === currentAccAddr;
+    // Match if current address (EVM or Solana) is sender or recipient
+    return (
+      txFrom === currentAccAddr ||
+      txTo === currentAccAddr ||
+      (currentSolAddr && (txFrom === currentSolAddr || txTo === currentSolAddr))
+    );
   });
 
-  const filteredTxs = accountTxs.filter(tx => {
+  // Combine local wallet records with verified live on-chain explorer records
+  const combinedTxs = useMemo(() => {
+    const map = new Map<string, TransactionRecord>();
+    accountTxs.forEach(tx => {
+      const key = tx.hash || tx.id;
+      map.set(key, tx);
+    });
+    liveOnChainTxs.forEach(tx => {
+      const key = tx.hash || tx.id;
+      if (!map.has(key)) {
+        map.set(key, tx);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => b.timestamp - a.timestamp);
+  }, [accountTxs, liveOnChainTxs]);
+
+  const filteredTxs = combinedTxs.filter(tx => {
     const matchesFilter =
       filterType === 'all'
         ? true
@@ -140,6 +190,7 @@ export const ActivityView: React.FC = () => {
     setIsSyncing(true);
     try {
       await refreshBalances();
+      await loadLiveOnChainHistory();
       setSyncToast(t('syncSuccess'));
       setTimeout(() => setSyncToast(null), 3000);
     } catch {
@@ -297,6 +348,30 @@ export const ActivityView: React.FC = () => {
             <span>{t('syncBalances')}</span>
           </button>
         </div>
+
+        {/* Live Explorer Link Bar */}
+        <a
+          href={getExplorerAccountUrl(effectiveAddress, activeNetworkId)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between p-2.5 rounded-xl bg-[#0e1218]/80 hover:bg-[#131b26] border border-[#1f2633] hover:border-[#00f0ff]/30 text-xs transition-all group"
+        >
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-[11px] text-slate-300 font-medium">
+              {isSolana ? 'Solana Explorer (Solscan)' : `On-Chain Explorer (${currentNetwork.name})`}
+            </span>
+            {isLoadingOnChain && (
+              <span className="text-[10px] text-amber-400 font-mono animate-pulse">
+                • {settings.language === 'id' ? 'Memindai...' : 'Scanning...'}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 text-[#00f0ff] font-semibold text-[11px] group-hover:translate-x-0.5 transition-transform">
+            <span>{settings.language === 'id' ? 'Buka Explorer Resmi' : 'Open Explorer'}</span>
+            <ExternalLink className="w-3 h-3" />
+          </div>
+        </a>
       </div>
 
       {/* 3. Search Bar for Transactions */}
@@ -346,15 +421,50 @@ export const ActivityView: React.FC = () => {
 
       {/* 5. Real-Time Transaction List */}
       {filteredTxs.length === 0 ? (
-        <div className="py-12 text-center space-y-3 bg-[#161c24]/60 border border-[#212835] rounded-3xl p-6">
+        <div className="py-10 text-center space-y-4 bg-[#161c24]/60 border border-[#212835] rounded-3xl p-6">
           <div className="w-12 h-12 rounded-full bg-[#1c2430] flex items-center justify-center mx-auto text-slate-500">
             <CircleDollarSign className="w-6 h-6" />
           </div>
-          <div>
-            <h4 className="text-sm font-semibold text-slate-300">{t('noTransactions')}</h4>
-            <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-              {t('allTxRecordedDesc')}
+          <div className="space-y-1">
+            <h4 className="text-sm font-semibold text-slate-200">
+              {settings.language === 'id' ? 'Belum Ada Riwayat Transaksi On-Chain' : t('noTransactions')}
+            </h4>
+            <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
+              {settings.language === 'id'
+                ? `Alamat ${isSolana ? 'Solana' : 'EVM'} Anda (${formatAddress(effectiveAddress, 6, 4)}) belum memiliki riwayat transaksi di jaringan ${currentNetwork.name}.`
+                : t('allTxRecordedDesc')}
             </p>
+          </div>
+
+          <div className="p-3 bg-[#0d1218] border border-[#1f2633] rounded-2xl text-left text-xs space-y-1.5 max-w-sm mx-auto">
+            <div className="text-[11px] font-bold text-amber-400 flex items-center gap-1.5">
+              <span>💡 {settings.language === 'id' ? 'Informasi Blockchain' : 'Blockchain Notice'}</span>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-normal">
+              {settings.language === 'id'
+                ? 'Transaksi on-chain tercatat ketika dompet mengirim atau menerima koin asli dari blockchain, faucet, exchange, atau smart contract. Transaksi baru akan otomatis terdeteksi.'
+                : 'On-chain transactions appear once funds are transferred on the blockchain network.'}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
+            <a
+              href={getExplorerAccountUrl(effectiveAddress, activeNetworkId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto px-4 py-2 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-xs font-semibold text-slate-200 hover:text-white rounded-xl transition-all flex items-center justify-center gap-1.5"
+            >
+              <span>{settings.language === 'id' ? 'Cek Akun di Explorer Resmi' : 'Verify on Explorer'}</span>
+              <ExternalLink className="w-3.5 h-3.5 text-[#00f0ff]" />
+            </a>
+
+            <button
+              onClick={() => setShowReceiveDrawer(true)}
+              className="w-full sm:w-auto px-4 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-xs font-extrabold text-black rounded-xl transition-all shadow-md flex items-center justify-center gap-1.5"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>{settings.language === 'id' ? 'Terima / Salin Alamat' : 'Receive Funds'}</span>
+            </button>
           </div>
         </div>
       ) : (

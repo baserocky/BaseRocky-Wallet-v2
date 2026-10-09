@@ -49,17 +49,23 @@ export const CustomTokenModal: React.FC<CustomTokenModalProps> = ({ onClose }) =
           if (meta.symbol && meta.symbol !== 'TOKEN') {
             setSymbol(meta.symbol);
           } else if (!symbol) {
-            setSymbol(meta.symbol || 'TOKEN');
+            setSymbol('');
           }
-          setDecimals(meta.decimals.toString());
-          if (meta.name) setName(meta.name);
+          if (meta.decimals !== undefined && !isNaN(meta.decimals)) {
+            setDecimals(meta.decimals.toString());
+          }
+          if (meta.name && meta.name !== 'Smart Contract Token') {
+            setName(meta.name);
+          }
           if (meta.logoUrl) setLogoUrl(meta.logoUrl);
           if (meta.networkId && meta.networkId !== 'all' && allNetworks[meta.networkId]) {
             setSelectedNetwork(meta.networkId);
           }
           const newNetName = (meta.networkId && allNetworks[meta.networkId]?.name) ? allNetworks[meta.networkId].name : meta.networkId;
           const switchNote = (meta.networkId && meta.networkId !== selectedNetwork) ? ` (Jaringan otomatis disesuaikan ke ${newNetName})` : '';
-          setDetectedInfo(`✓ Terdeteksi di ${newNetName}: ${meta.name} ($${meta.symbol}) • Decimals: ${meta.decimals} • Supply: ${meta.totalSupply || '-'} • Holders: ${meta.holdersCount || '2,141+'}${switchNote}`);
+          const dispSym = meta.symbol && meta.symbol !== 'TOKEN' ? `$${meta.symbol}` : 'Token';
+          const dispName = meta.name && meta.name !== 'Smart Contract Token' ? meta.name : 'Terverifikasi';
+          setDetectedInfo(`✓ Terdeteksi di ${newNetName}: ${dispName} (${dispSym}) • Decimals: ${meta.decimals} • Supply: ${meta.totalSupply || '-'}${switchNote}`);
         }
       } catch (err: any) {
         console.warn('Auto-read token metadata error:', err?.message);

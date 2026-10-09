@@ -193,7 +193,7 @@ export const SendModal: React.FC<SendModalProps> = ({
       }
     } catch {
       // Fallback
-      setToAddress('0x5efffd461f579e321a17ee373e64d5aaea1e4e9a');
+      setToAddress(isSolana ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a');
     }
   };
 
@@ -596,16 +596,16 @@ export const SendModal: React.FC<SendModalProps> = ({
             {toAddress.trim() && (
               <button
                 onClick={() => {
-                  const isSol = selectedToken.networkId === 'solana' || activeNetworkId === 'solana';
+                  const isSol = selectedToken.networkId === 'solana' || activeNetworkId === 'solana' || selectedToken.symbol === 'SOL' || isValidSolanaAddress(toAddress.trim());
                   const clean = toAddress.trim();
                   if (isSol) {
                     if (!isValidSolanaAddress(clean)) {
-                      setError(t('invalidSolanaAddress'));
+                      setError(t('invalidSolanaAddress') || 'Alamat Solana (Base58) tidak valid.');
                       return;
                     }
                   } else {
                     if (!clean.startsWith('0x') || clean.length !== 42) {
-                      setError(t('invalidEvmAddress'));
+                      setError(t('invalidEvmAddress') || 'Alamat EVM (0x...) tidak valid.');
                       return;
                     }
                   }
@@ -867,10 +867,10 @@ export const SendModal: React.FC<SendModalProps> = ({
               <div className="text-xs text-slate-400 font-medium">{t('destinationAddress')}</div>
               <div className="flex items-start justify-between gap-2">
                 <div className="text-xs text-slate-200 font-mono break-all leading-snug">
-                  {toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'}
+                  {toAddress || (isSolana ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a')}
                 </div>
                 <button
-                  onClick={() => handleCopy(toAddress || '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a')}
+                  onClick={() => handleCopy(toAddress || (isSolana ? '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' : '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a'))}
                   className="text-slate-400 hover:text-white shrink-0 p-1"
                 >
                   <Copy className="w-4 h-4" />

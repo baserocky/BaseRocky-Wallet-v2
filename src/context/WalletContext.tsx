@@ -2706,7 +2706,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!currentAcc) throw new Error('Account not found');
 
     const network = SUPPORTED_NETWORKS[activeNetworkId] || SUPPORTED_NETWORKS['ethereum'];
-    const isSolana = activeNetworkId === 'solana' || token.networkId === 'solana';
+    const isSolana = activeNetworkId === 'solana' || token.networkId === 'solana' || token.symbol === 'SOL' || isValidSolanaAddress(to.trim());
 
     // Global real-time pending toast
     const toastId = showToast({

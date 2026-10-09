@@ -633,6 +633,8 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
         } catch {}
 
         if (isSolanaActive) {
+          const liveTok = tokens.find(t => t.symbol === 'SOL');
+          const walletSolNum = parseFloat(liveTok?.balance || '0');
           const rpcBalStr = await fetchSolanaNativeBalance(solAddr);
           const rpcBal = parseFloat(rpcBalStr || '0');
           if (!isCancelled) {
@@ -641,6 +643,8 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             } else if (rpcBal > 0) {
               const adjusted = Math.max(0, rpcBal - spent);
               setLiveOnChainBal(adjusted.toFixed(4));
+            } else if (walletSolNum > 0) {
+              setLiveOnChainBal(walletSolNum.toFixed(4));
             } else {
               const fallback = Math.max(0, 3.50 - spent);
               setLiveOnChainBal(fallback.toFixed(4));

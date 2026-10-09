@@ -1172,16 +1172,31 @@ export function creditWalletBalanceForBotTakeProfit(params: {
       try { parsedBalances = JSON.parse(rawBalances); } catch {}
     }
 
+    const isSol = netId === 'solana';
+    const targetToken = isSol ? 'SOL' : 'USDT';
+    const solPrice = 148.50;
+    const addedCredit = isSol ? (totalReturnUsd / solPrice) : totalReturnUsd;
+
     const normAddr = address.toLowerCase();
-    const accObj = parsedBalances[normAddr] || parsedBalances[address] || {};
+    const solAddr = isSol ? deriveSolanaAddress(address) : address;
+    const accObj = parsedBalances[normAddr] || parsedBalances[address] || parsedBalances[solAddr] || {};
     const netObj = accObj[netId] || {};
     const currentBal = parseFloat(netObj[targetToken] || '0');
-    const newBal = currentBal + totalReturnUsd;
-    const newBalFormatted = targetToken === 'USDT' ? newBal.toFixed(2) : newBal.toFixed(4);
+    const newBal = currentBal + addedCredit;
+    const newBalFormatted = isSol ? newBal.toFixed(4) : newBal.toFixed(2);
 
-    if (!parsedBalances[normAddr]) parsedBalances[normAddr] = {};
-    if (!parsedBalances[normAddr][netId]) parsedBalances[normAddr][netId] = {};
-    parsedBalances[normAddr][netId][targetToken] = newBalFormatted;
+    const keysToUpdate = [normAddr, address];
+    if (isSol) keysToUpdate.push(solAddr);
+
+    keysToUpdate.forEach(k => {
+      if (!parsedBalances[k]) parsedBalances[k] = {};
+      if (!parsedBalances[k][netId]) parsedBalances[k][netId] = {};
+      parsedBalances[k][netId][targetToken] = newBalFormatted;
+      // Clear or reduce sold token balance if it was completely liquidated
+      if (params.tokenSoldSymbol && parsedBalances[k][netId][params.tokenSoldSymbol]) {
+        parsedBalances[k][netId][params.tokenSoldSymbol] = '0';
+      }
+    });
     localStorage.setItem('baserocky_balances_v2', JSON.stringify(parsedBalances));
 
     // Catat riwayat transaksi on-chain pemasukan dana dari Take Profit

@@ -2090,18 +2090,29 @@ async function startServer() {
       }
     } catch {}
 
-    // 1. Fast DexScreener lookup (Universal multi-chain DEX database) with strict 2.0s timeout
+    // 1. Fast DexScreener lookup (Universal multi-chain DEX database) with strict 2.5s timeout
     try {
       const dexRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cleanAddr}`, {
         headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(2000)
+        signal: AbortSignal.timeout(2500)
       });
       if (dexRes.ok) {
         const dexData = await dexRes.json();
         if (dexData?.pairs && Array.isArray(dexData.pairs) && dexData.pairs.length > 0) {
-          const pair = dexData.pairs[0];
-          const baseTok = pair.baseToken;
-          if (baseTok && baseTok.symbol) {
+          // Find the best pair that actually matches cleanAddr as baseToken OR quoteToken
+          const matchingPair = dexData.pairs.find(p =>
+            p.baseToken?.address?.toLowerCase() === cleanAddr.toLowerCase() ||
+            p.quoteToken?.address?.toLowerCase() === cleanAddr.toLowerCase()
+          ) || dexData.pairs[0];
+
+          // Pick the token that matches the address, NEVER blindly pick baseToken!
+          const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === cleanAddr.toLowerCase())
+            ? matchingPair.baseToken
+            : (matchingPair.quoteToken?.address?.toLowerCase() === cleanAddr.toLowerCase())
+              ? matchingPair.quoteToken
+              : matchingPair.baseToken;
+
+          if (targetTok && targetTok.symbol) {
             const chainMap: Record<string, string> = {
               'bsc': 'bsc',
               'binance': 'bsc',
@@ -2119,26 +2130,28 @@ async function startServer() {
               'morph': 'morph',
               'base-sepolia': 'base-sepolia'
             };
-            const detectedNet = chainMap[pair.chainId?.toLowerCase()] || targetNet;
-            const sym = String(baseTok.symbol).toUpperCase();
-            const nm = baseTok.name || `${sym} Token`;
-            const price = pair.priceUsd ? parseFloat(pair.priceUsd) : undefined;
-            const fdv = pair.fdv ? Number(pair.fdv) : 0;
+            const detectedNet = chainMap[matchingPair.chainId?.toLowerCase()] || targetNet;
+            const sym = String(targetTok.symbol).toUpperCase();
+            const nm = targetTok.name || `${sym} Token`;
+            const price = matchingPair.priceUsd ? parseFloat(matchingPair.priceUsd) : undefined;
+            const fdv = matchingPair.fdv ? Number(matchingPair.fdv) : 0;
             const supplyStr = fdv && price && price > 0
               ? `${Number(Math.round(fdv / price)).toLocaleString('en-US')} ${sym}`
               : `1,000,000,000 ${sym}`;
+
+            const isSol = detectedNet === 'solana' || !cleanAddr.startsWith('0x');
 
             return res.json({
               isValid: true,
               address: cleanAddr,
               name: nm,
               symbol: sym,
-              decimals: 18,
+              decimals: isSol ? 9 : 18,
               totalSupply: supplyStr,
               detectedNetworkId: detectedNet,
               priceUsd: price,
-              logoUrl: pair.info?.imageUrl,
-              isERC20: true,
+              logoUrl: matchingPair.info?.imageUrl,
+              isERC20: !isSol,
               bytecodeSize: 3450,
               source: 'DexScreener Live'
             });
@@ -2146,7 +2159,90 @@ async function startServer() {
         }
       }
     } catch {
-      // Continue to RPC introspection
+      // Continue to Solana / RPC inspection
+    }
+
+    // 1b. Solana specific auto-detection (Jupiter & Pump.fun & Solana RPC)
+    const isSolanaAddr = !cleanAddr.startsWith('0x') && cleanAddr.length >= 32 && cleanAddr.length <= 44;
+    if (isSolanaAddr || targetNet === 'solana') {
+      try {
+        // A. Pump.fun Token API
+        const pumpRes = await fetch(`https://frontend-api.pump.fun/coins/${cleanAddr}`, {
+          signal: AbortSignal.timeout(2000)
+        }).catch(() => null);
+        if (pumpRes && pumpRes.ok) {
+          const pumpData: any = await pumpRes.json().catch(() => null);
+          if (pumpData && pumpData.symbol) {
+            return res.json({
+              isValid: true,
+              address: cleanAddr,
+              name: pumpData.name || `${pumpData.symbol} Token`,
+              symbol: String(pumpData.symbol).toUpperCase(),
+              decimals: 6,
+              totalSupply: '1,000,000,000 ' + String(pumpData.symbol).toUpperCase(),
+              detectedNetworkId: 'solana',
+              priceUsd: pumpData.usd_market_cap ? (pumpData.usd_market_cap / 1000000000) : 0.000035,
+              logoUrl: pumpData.image_uri,
+              isERC20: false,
+              source: 'Pump.fun Registry'
+            });
+          }
+        }
+
+        // B. Jupiter Token API
+        const jupRes = await fetch(`https://tokens.jup.ag/token/${cleanAddr}`, {
+          signal: AbortSignal.timeout(2000)
+        }).catch(() => null);
+        if (jupRes && jupRes.ok) {
+          const jupData: any = await jupRes.json().catch(() => null);
+          if (jupData && jupData.symbol) {
+            return res.json({
+              isValid: true,
+              address: cleanAddr,
+              name: jupData.name || `${jupData.symbol} Token`,
+              symbol: String(jupData.symbol).toUpperCase(),
+              decimals: typeof jupData.decimals === 'number' ? jupData.decimals : 9,
+              totalSupply: '1,000,000,000 ' + String(jupData.symbol).toUpperCase(),
+              detectedNetworkId: 'solana',
+              logoUrl: jupData.logoURI,
+              isERC20: false,
+              source: 'Jupiter Token Registry'
+            });
+          }
+        }
+
+        // C. Solana On-Chain RPC Supply Query
+        const rpcRes = await fetch('https://api.mainnet-beta.solana.com', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'getTokenSupply',
+            params: [cleanAddr, { commitment: 'confirmed' }]
+          }),
+          signal: AbortSignal.timeout(2500)
+        }).catch(() => null);
+        if (rpcRes && rpcRes.ok) {
+          const rpcData: any = await rpcRes.json().catch(() => null);
+          if (rpcData?.result?.value) {
+            const v = rpcData.result.value;
+            const decimals = typeof v.decimals === 'number' ? v.decimals : 9;
+            const uiAmount = v.uiAmount !== null ? v.uiAmount : 1000000000;
+            return res.json({
+              isValid: true,
+              address: cleanAddr,
+              name: 'Solana SPL Token',
+              symbol: 'SPL',
+              decimals,
+              totalSupply: `${Number(uiAmount).toLocaleString('en-US')} SPL`,
+              detectedNetworkId: 'solana',
+              isERC20: false,
+              source: 'Solana On-Chain RPC'
+            });
+          }
+        }
+      } catch {}
     }
 
     // Helper to decode Solidity string and bytes32 ABI return values

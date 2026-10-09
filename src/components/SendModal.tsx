@@ -92,6 +92,7 @@ export const SendModal: React.FC<SendModalProps> = ({
     refreshBalances,
     verifyWalletPin,
     formatCurrency,
+    getTokenBalance,
     settings,
     t,
     language
@@ -176,7 +177,12 @@ export const SendModal: React.FC<SendModalProps> = ({
   const userAddress = activeAccount?.address || '0xd6192B73428905206981248900800bB435';
   const isSolana = (selectedToken.networkId || activeNetworkId) === 'solana' || selectedToken.symbol === 'SOL';
   const effectiveSenderAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
-  const availableBalance = parseFloat(selectedToken.balance || '0');
+  
+  // Real-time confirmed balance resolution (highest among in-memory token state and local wallet vault)
+  const directVaultBal = getTokenBalance
+    ? getTokenBalance(selectedToken.symbol, selectedToken.networkId || activeNetworkId, effectiveSenderAddress)
+    : 0;
+  const availableBalance = Math.max(parseFloat(selectedToken.balance || '0'), directVaultBal);
 
   const handleSelectRecent = (addr: string) => {
     NativeBridge.hapticFeedback('light');
@@ -213,6 +219,10 @@ export const SendModal: React.FC<SendModalProps> = ({
 
   const handlePercent = (pct: number) => {
     NativeBridge.hapticFeedback('light');
+    if (pct === 100) {
+      setAmount(availableBalance.toString());
+      return;
+    }
     const calculated = (availableBalance * (pct / 100)).toFixed(6);
     // Remove trailing zeros if appropriate
     const formatted = parseFloat(calculated) > 0 ? parseFloat(calculated).toString() : '0';
@@ -238,7 +248,7 @@ export const SendModal: React.FC<SendModalProps> = ({
       setError(t('enterValidAmount'));
       return;
     }
-    if (sendNum > availableBalance) {
+    if (sendNum > availableBalance + 0.000001) {
       setError(t('insufficientBalanceAlert').replace('{balance}', selectedToken.balance || '0').replace('{symbol}', selectedToken.symbol));
       return;
     }
@@ -722,7 +732,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 <CryptoIcon symbol={selectedToken.symbol} logoUrl={selectedToken.logoUrl} size={20} chainBadge={selectedToken.symbol === 'BNB' ? 'BSC' : undefined} />
                 <span className="text-xs font-bold text-white group-hover:text-[#00f0ff] transition-colors">{selectedToken.symbol}:</span>
                 <span className="text-xs text-[#00f0ff] font-mono font-bold">
-                  {selectedToken.balance || '0.00'}
+                  {availableBalance < 0.0001 && availableBalance > 0 ? availableBalance.toFixed(6) : (selectedToken.balance || availableBalance.toFixed(2))}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
               </button>
@@ -736,7 +746,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 <span className="text-slate-400 ml-2 text-2xl font-bold">{selectedToken.symbol}</span>
               </div>
               <div className="text-xs text-slate-400 font-mono">
-                {parseFloat(amount || '0') > 0 ? `≈ ${formattedFiatEstimate}` : `${t('availableBalance')} ${selectedToken.balance || '0'} ${selectedToken.symbol}`}
+                {parseFloat(amount || '0') > 0 ? `≈ ${formattedFiatEstimate}` : `${t('availableBalance')} ${availableBalance < 0.0001 && availableBalance > 0 ? availableBalance.toFixed(6) : (selectedToken.balance || availableBalance.toFixed(2))} ${selectedToken.symbol}`}
               </div>
             </div>
 
@@ -810,8 +820,8 @@ export const SendModal: React.FC<SendModalProps> = ({
                   setError(t('enterValidAmount'));
                   return;
                 }
-                if (parseFloat(amount) > availableBalance) {
-                  setError(t('insufficientBalanceAlert').replace('{balance}', selectedToken.balance || '0').replace('{symbol}', selectedToken.symbol));
+                if (parseFloat(amount) > availableBalance + 0.000001) {
+                  setError(t('insufficientBalanceAlert').replace('{balance}', availableBalance.toString()).replace('{symbol}', selectedToken.symbol));
                   return;
                 }
                 setError('');

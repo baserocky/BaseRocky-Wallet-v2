@@ -986,7 +986,7 @@ export function deductWalletBalanceForBotTrade(params: {
         }
       }
       if (foundBal === null) {
-        foundBal = 3.50;
+        foundBal = 0;
       }
     } else {
       // EVM chains: Check USDT first, then native ETH/BNB

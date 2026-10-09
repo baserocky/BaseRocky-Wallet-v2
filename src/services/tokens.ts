@@ -258,7 +258,7 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       symbol: 'SOL',
       name: 'Solana',
       decimals: 9,
-      balance: '3.50',
+      balance: '2.50',
       priceUsd: 148.50,
       change24h: 4.85,
       isNative: true,
@@ -579,23 +579,23 @@ export async function fetchTokenMetadata(
         const matchingPair = pairs.find((p: any) =>
           p.baseToken?.address?.toLowerCase() === clean.toLowerCase() ||
           p.quoteToken?.address?.toLowerCase() === clean.toLowerCase()
-        ) || pairs[0];
+        );
 
-        const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === clean.toLowerCase())
-          ? matchingPair.baseToken
-          : (matchingPair.quoteToken?.address?.toLowerCase() === clean.toLowerCase())
-            ? matchingPair.quoteToken
-            : matchingPair.baseToken;
+        if (matchingPair) {
+          const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === clean.toLowerCase())
+            ? matchingPair.baseToken
+            : matchingPair.quoteToken;
 
-        if (targetTok) {
-          name = targetTok.name || name;
-          symbol = (targetTok.symbol || symbol).toUpperCase();
-        }
-        if (matchingPair.priceUsd) priceUsd = parseFloat(matchingPair.priceUsd);
-        if (matchingPair.priceChange?.h24) change24h = parseFloat(matchingPair.priceChange.h24);
-        if (matchingPair.info?.imageUrl && !logoUrl) logoUrl = matchingPair.info.imageUrl;
-        if (matchingPair.fdv && (!totalSupplyFormatted || totalSupplyFormatted === '0')) {
-          totalSupplyFormatted = `${Number(matchingPair.fdv).toLocaleString('en-US', { maximumFractionDigits: 0 })} ${symbol}`;
+          if (targetTok) {
+            name = targetTok.name || name;
+            symbol = (targetTok.symbol || symbol).toUpperCase();
+          }
+          if (matchingPair.priceUsd) priceUsd = parseFloat(matchingPair.priceUsd);
+          if (matchingPair.priceChange?.h24) change24h = parseFloat(matchingPair.priceChange.h24);
+          if (matchingPair.info?.imageUrl && !logoUrl) logoUrl = matchingPair.info.imageUrl;
+          if (matchingPair.fdv && (!totalSupplyFormatted || totalSupplyFormatted === '0')) {
+            totalSupplyFormatted = `${Number(matchingPair.fdv).toLocaleString('en-US', { maximumFractionDigits: 0 })} ${symbol}`;
+          }
         }
       }
     } catch {
@@ -764,26 +764,26 @@ export async function fetchTokenMetadata(
       const matchingPair = pairs.find((p: any) =>
         p.baseToken?.address?.toLowerCase() === checksumAddress.toLowerCase() ||
         p.quoteToken?.address?.toLowerCase() === checksumAddress.toLowerCase()
-      ) || pairs[0];
+      );
 
-      const detectedNet = mapDexScreenerChainToNetwork(matchingPair.chainId);
-      if (detectedNet && allNets[detectedNet]) {
-        targetNetId = detectedNet;
+      if (matchingPair) {
+        const detectedNet = mapDexScreenerChainToNetwork(matchingPair.chainId);
+        if (detectedNet && allNets[detectedNet]) {
+          targetNetId = detectedNet;
+        }
+
+        const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === checksumAddress.toLowerCase())
+          ? matchingPair.baseToken
+          : matchingPair.quoteToken;
+
+        if (targetTok) {
+          foundName = targetTok.name || foundName;
+          foundSymbol = (targetTok.symbol || foundSymbol).toUpperCase();
+        }
+        if (matchingPair.priceUsd) foundPriceUsd = parseFloat(matchingPair.priceUsd);
+        if (matchingPair.priceChange?.h24) foundChange24h = parseFloat(matchingPair.priceChange.h24);
+        if (matchingPair.info?.imageUrl && !foundLogoUrl) foundLogoUrl = matchingPair.info.imageUrl;
       }
-
-      const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === checksumAddress.toLowerCase())
-        ? matchingPair.baseToken
-        : (matchingPair.quoteToken?.address?.toLowerCase() === checksumAddress.toLowerCase())
-          ? matchingPair.quoteToken
-          : matchingPair.baseToken;
-
-      if (targetTok) {
-        foundName = targetTok.name || foundName;
-        foundSymbol = (targetTok.symbol || foundSymbol).toUpperCase();
-      }
-      if (matchingPair.priceUsd) foundPriceUsd = parseFloat(matchingPair.priceUsd);
-      if (matchingPair.priceChange?.h24) foundChange24h = parseFloat(matchingPair.priceChange.h24);
-      if (matchingPair.info?.imageUrl && !foundLogoUrl) foundLogoUrl = matchingPair.info.imageUrl;
     }
   } catch {
     // Proceed with direct on-chain RPC

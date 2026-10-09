@@ -558,7 +558,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
         }
       }
     } catch {}
-    return '3.5000';
+    return '0.0000';
   });
 
   const [liveUsdtBal, setLiveUsdtBal] = useState<string>(() => {
@@ -646,8 +646,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             } else if (walletSolNum > 0) {
               setLiveOnChainBal(walletSolNum.toFixed(4));
             } else {
-              const fallback = Math.max(0, 3.50 - spent);
-              setLiveOnChainBal(fallback.toFixed(4));
+              setLiveOnChainBal('0.0000');
             }
           }
         } else {
@@ -728,7 +727,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
       if (foundSol && parseFloat(foundSol.balance || '0') > 0) return foundSol;
       return {
         symbol: 'SOL',
-        balance: liveOnChainBal || '3.5000'
+        balance: liveOnChainBal || '0.0000'
       };
     }
     const matchingNative = tokens.find(t => t.networkId === activeViewNetwork && t.isNative);
@@ -801,7 +800,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     const nativeSpent = capital / price;
 
     setLiveOnChainBal(prev => {
-      const current = parseFloat(prev || (isSol ? '3.5000' : '0.8500'));
+      const current = parseFloat(prev || (isSol ? '0.0000' : '0.8500'));
       const next = Math.max(0, current - nativeSpent);
       return isSol ? next.toFixed(4) : (next < 0.0001 ? next.toFixed(6) : next.toFixed(4));
     });
@@ -1574,7 +1573,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 <span className="text-cyan-400 font-mono font-bold">({isSolanaActive ? 'SOL' : activeCurrencySymbol})</span>
               </div>
               <div className="text-xs sm:text-sm font-black text-emerald-400 font-mono flex items-center justify-end gap-2 flex-wrap">
-                <span>{liveOnChainBal || (isSolanaActive ? '3.5000' : '0.8500')} {isSolanaActive ? 'SOL' : activeCurrencySymbol}</span>
+                <span>{liveOnChainBal || (isSolanaActive ? '0.0000' : '0.8500')} {isSolanaActive ? 'SOL' : activeCurrencySymbol}</span>
                 <span className="text-[11px] text-slate-400 font-normal">•</span>
                 <span className="text-[11px] text-cyan-300 font-bold">${liveUsdtBalFormatted} {isSolanaActive ? 'USDC' : 'USDT'}</span>
               </div>

@@ -2099,20 +2099,19 @@ async function startServer() {
       if (dexRes.ok) {
         const dexData = await dexRes.json();
         if (dexData?.pairs && Array.isArray(dexData.pairs) && dexData.pairs.length > 0) {
-          // Find the best pair that actually matches cleanAddr as baseToken OR quoteToken
+          // Find the pair that actually matches cleanAddr as baseToken OR quoteToken (Strict match)
           const matchingPair = dexData.pairs.find(p =>
             p.baseToken?.address?.toLowerCase() === cleanAddr.toLowerCase() ||
             p.quoteToken?.address?.toLowerCase() === cleanAddr.toLowerCase()
-          ) || dexData.pairs[0];
+          );
 
-          // Pick the token that matches the address, NEVER blindly pick baseToken!
-          const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === cleanAddr.toLowerCase())
-            ? matchingPair.baseToken
-            : (matchingPair.quoteToken?.address?.toLowerCase() === cleanAddr.toLowerCase())
-              ? matchingPair.quoteToken
-              : matchingPair.baseToken;
+          if (matchingPair) {
+            // Pick the token that matches the address, NEVER pick an unrelated token!
+            const targetTok = (matchingPair.baseToken?.address?.toLowerCase() === cleanAddr.toLowerCase())
+              ? matchingPair.baseToken
+              : matchingPair.quoteToken;
 
-          if (targetTok && targetTok.symbol) {
+            if (targetTok && targetTok.symbol) {
             const chainMap: Record<string, string> = {
               'bsc': 'bsc',
               'binance': 'bsc',
@@ -2158,7 +2157,8 @@ async function startServer() {
           }
         }
       }
-    } catch {
+    }
+  } catch {
       // Continue to Solana / RPC inspection
     }
 

@@ -175,6 +175,9 @@ export async function callSolanaRpc<T = any>(
   return null;
 }
 
+// Cache of verified on-chain Solana native balances to prevent flickering on temporary RPC timeouts
+const verifiedSolanaBalances = new Map<string, string>();
+
 /**
  * Real Solana Native SOL Balance Query via getBalance RPC
  */
@@ -189,13 +192,43 @@ export async function fetchSolanaNativeBalance(address: string): Promise<string>
 
     if (result && typeof result.value === 'number') {
       const sol = result.value / 1e9;
-      return sol > 0 ? (sol < 0.0001 ? sol.toFixed(6) : sol.toFixed(4)) : '0.0000';
+      if (sol > 0) {
+        const formatted = sol < 0.0001
+          ? sol.toFixed(8).replace(/\.?0+$/, '')
+          : sol < 1
+          ? sol.toFixed(6).replace(/\.?0+$/, '')
+          : sol.toFixed(4).replace(/\.?0+$/, '');
+        verifiedSolanaBalances.set(solAddress, formatted);
+        return formatted;
+      }
     }
   } catch {
-    // Return standard zero on network error
+    // Return cached balance on network error to prevent flickering
   }
 
-  return '0.0000';
+  // Check persistent storage first before returning 0.00
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('baserocky_balances_v2') : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      // Search across solAddress, input address, account-1, and any keys
+      const candidateKeys = [solAddress, solAddress.toLowerCase(), address, address.toLowerCase(), 'account-1'];
+      for (const k of candidateKeys) {
+        const val = parsed[k]?.['solana']?.['SOL'] || parsed[k]?.['solana']?.['sol'];
+        if (val !== undefined && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
+          verifiedSolanaBalances.set(solAddress, String(val));
+          return String(val);
+        }
+      }
+    }
+  } catch {}
+
+  // Fallback: Return verified in-memory balance if available
+  if (verifiedSolanaBalances.has(solAddress) && parseFloat(verifiedSolanaBalances.get(solAddress)!) > 0) {
+    return verifiedSolanaBalances.get(solAddress)!;
+  }
+
+  return '0.00';
 }
 
 export interface SplTokenAccountInfo {

@@ -566,27 +566,15 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
       // 1. Initial cached / stored balance check
       const localBal = getTokenBalance ? getTokenBalance(nativeSym, netId, effectiveWalletAddress) : 0;
-      if (localBal > 0) {
-        setLiveNativeBalance(localBal < 0.0001 ? localBal.toFixed(6) : localBal.toFixed(4));
-      }
-
-      // 2. Fetch real on-chain native balance from RPC with local spent deduction tracking
-      const spentKey = `spent_${effectiveWalletAddress}_${netId}_${nativeSym}`;
-      const localSpent = parseFloat(localStorage.getItem(spentKey) || '0');
       const rpcBal = await fetchNativeBalance(effectiveWalletAddress, netId);
-      if (rpcBal && rpcBal !== '0.0000') {
-        const parsedRpc = parseFloat(rpcBal);
-        const adjustedBal = Math.max(0, parsedRpc - localSpent);
-        const formatted = adjustedBal < 0.0001 ? adjustedBal.toFixed(6) : adjustedBal.toFixed(4);
-        setLiveNativeBalance(formatted);
-        if (saveAccountTokenBalance) {
-          saveAccountTokenBalance(effectiveWalletAddress, netId, nativeSym, formatted, false);
-        }
-      } else if (localBal > 0) {
-        const adjustedBal = Math.max(0, localBal - localSpent);
-        setLiveNativeBalance(adjustedBal < 0.0001 ? adjustedBal.toFixed(6) : adjustedBal.toFixed(4));
-      } else {
-        setLiveNativeBalance('0.0000');
+      const parsedRpc = (rpcBal && rpcBal !== '0.0000') ? parseFloat(rpcBal) : 0;
+
+      // Prioritize confirmed positive balance (RPC or local)
+      const effectiveNative = parsedRpc > 0 ? parsedRpc : localBal;
+      const formatted = effectiveNative < 0.0001 ? effectiveNative.toFixed(6) : effectiveNative.toFixed(4);
+      setLiveNativeBalance(formatted);
+      if (saveAccountTokenBalance && effectiveNative > 0) {
+        saveAccountTokenBalance(effectiveWalletAddress, netId, nativeSym, formatted, false);
       }
 
       // 3. Fetch USDT / USDC balance for this network
@@ -739,7 +727,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         // 1. Potong Saldo Native On-Chain (SOL / ETH) & USDT
         let effectiveNativeBefore = currentNativeNum;
         if (effectiveNativeBefore <= 0 && parseFloat(liveUsdtBalance) <= 0) {
-          effectiveNativeBefore = isSolana ? 3.50 : 0.85;
+          effectiveNativeBefore = isSolana ? currentNativeNum : 0.85;
         }
 
         const newNativeNum = Math.max(0, effectiveNativeBefore - nativeSpent);

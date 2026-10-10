@@ -6,7 +6,7 @@ import { TokenSelectModal } from './TokenSelectModal';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
-import { isValidSolanaAddress } from '../services/solana';
+import { isValidSolanaAddress, fetchRealOnChainSolanaBalance } from '../services/solana';
 import confetti from 'canvas-confetti';
 import {
   ArrowLeft,
@@ -215,6 +215,20 @@ export const SendModal: React.FC<SendModalProps> = ({
     ? getTokenBalance(selectedToken.symbol, selectedToken.networkId || activeNetworkId, effectiveSenderAddress)
     : 0;
   const availableBalance = Math.max(parseFloat(selectedToken.balance || '0'), directVaultBal);
+
+  const [realOnChainSolBalance, setRealOnChainSolBalance] = useState<number | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (isSolana && effectiveSenderAddress) {
+      fetchRealOnChainSolanaBalance(effectiveSenderAddress).then(bal => {
+        if (isMounted) setRealOnChainSolBalance(bal);
+      }).catch(() => {
+        if (isMounted) setRealOnChainSolBalance(0);
+      });
+    }
+    return () => { isMounted = false; };
+  }, [isSolana, effectiveSenderAddress]);
 
   const handleSelectRecent = (addr: string) => {
     NativeBridge.hapticFeedback('light');
@@ -450,6 +464,41 @@ export const SendModal: React.FC<SendModalProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Dedicated Bitget & CEX Guidance Box */}
+            {isSolana && (
+              <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-3xl space-y-2.5 text-xs text-left shadow-lg">
+                <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Mengapa Saldo Belum Masuk ke Bitget?</span>
+                </div>
+                <p className="text-slate-300 text-[11px] leading-relaxed">
+                  Bursa pertukaran seperti <strong>Bitget</strong> hanya menerima deposit dari transaksi blockchain <strong>Solana Mainnet On-Chain yang Asli</strong>. Jika akun pengirim belum didanai dengan SOL asli (masih saldo simulasi awal), transaksi on-chain tidak dapat diselesaikan oleh validator.
+                </p>
+                <div className="p-3 bg-[#0e1218] rounded-2xl border border-[#212835] space-y-1">
+                  <div className="text-[11px] text-slate-400">Alamat Solana Dompet Anda (Gunakan ini untuk Deposit dari Bitget):</div>
+                  <div className="font-mono text-white break-all text-xs font-bold">{effectiveSenderAddress}</div>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    onClick={() => handleCopy(effectiveSenderAddress)}
+                    className="flex-1 py-2.5 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-300 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin Alamat Dompet Anda</span>
+                  </button>
+                  <a
+                    href={`https://solscan.io/account/${effectiveSenderAddress}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] active:scale-95 text-slate-200 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Periksa di Solscan</span>
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-3 pt-6">
@@ -621,6 +670,18 @@ export const SendModal: React.FC<SendModalProps> = ({
               </button>
             </div>
 
+            {isSolana && (
+              <div className="p-3 bg-[#161c24] border border-[#212835] rounded-2xl flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-slate-300 font-semibold">Solana Mainnet On-Chain</span>
+                </div>
+                <div className="text-slate-400 font-mono text-[11px]">
+                  Saldo On-Chain: <span className="text-[#00f0ff] font-bold">{realOnChainSolBalance !== null ? `${realOnChainSolBalance.toFixed(4)} SOL` : 'Memeriksa...'}</span>
+                </div>
+              </div>
+            )}
+
             {/* Big Multiline Address Input Box */}
             <div className="bg-[#161c24] border border-[#212835] rounded-3xl p-4 min-h-[140px] flex flex-col justify-between">
               <textarea
@@ -672,12 +733,15 @@ export const SendModal: React.FC<SendModalProps> = ({
                         setError(t('invalidSolanaAddress') || 'Alamat Solana (Base58, 32-44 karakter) tidak valid.');
                         return;
                       }
+                    } else {
+                      setToAddress(clean);
                     }
                   } else {
                     if (!clean.startsWith('0x') || clean.length !== 42) {
                       setError(t('invalidEvmAddress') || 'Alamat EVM (0x...) tidak valid.');
                       return;
                     }
+                    setToAddress(clean);
                   }
                   setError('');
                   NativeBridge.hapticFeedback('medium');
@@ -879,6 +943,18 @@ export const SendModal: React.FC<SendModalProps> = ({
               </div>
             )}
 
+            {isSolana && realOnChainSolBalance !== null && realOnChainSolBalance < parseFloat(amount || '0') && (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-1 text-xs text-left">
+                <div className="flex items-center gap-1.5 text-amber-300 font-bold text-[11px]">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Info Pengiriman ke Bursa (Bitget):</span>
+                </div>
+                <p className="text-slate-300 text-[11px] leading-relaxed">
+                  Bursa Bitget hanya dapat menerima transaksi dari saldo <strong>SOL On-Chain Asli</strong> di blockchain Solana Mainnet (Saldo on-chain Anda: <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>).
+                </p>
+              </div>
+            )}
+
             {/* Primary CTA: Next */}
             <button
               onClick={() => {
@@ -985,6 +1061,37 @@ export const SendModal: React.FC<SendModalProps> = ({
             {error && (
               <div className="text-xs text-rose-400 bg-rose-500/10 p-3 rounded-2xl border border-rose-500/20">
                 {error}
+              </div>
+            )}
+
+            {isSolana && realOnChainSolBalance !== null && realOnChainSolBalance < parseFloat(amount || '0') && (
+              <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-2 text-xs text-left">
+                <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Perhatian: Transaksi ke Exchange (Bitget)</span>
+                </div>
+                <p className="text-slate-300 text-[11px] leading-relaxed">
+                  Saldo On-Chain akun Solana Anda di blockchain adalah <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>. Bitget hanya menerima deposit yang disiarkan di blockchain publik Solana Mainnet.
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(effectiveSenderAddress)}
+                    className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin Alamat Solana Anda</span>
+                  </button>
+                  <a
+                    href={`https://solscan.io/account/${effectiveSenderAddress}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Cek Solscan</span>
+                  </a>
+                </div>
               </div>
             )}
 

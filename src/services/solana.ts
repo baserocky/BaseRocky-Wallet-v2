@@ -78,6 +78,66 @@ export function decodeBase58(str: string): Uint8Array {
 }
 
 /**
+ * Derives a real Solana Keypair from a 32-byte private key (hex)
+ */
+export function getSolanaKeypairFromPrivateKey(privateKeyHex: string): Keypair {
+  const cleanHex = privateKeyHex.trim().replace(/^0x/, '');
+  const seed = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    seed[i] = parseInt(cleanHex.substr(i * 2, 2), 16) || 0;
+  }
+  return Keypair.fromSeed(seed);
+}
+
+// In-memory cache of EVM address -> real Solana Ed25519 base58 address
+const KNOWN_SOLANA_ADDRESS_MAP = new Map<string, string>();
+
+if (typeof window !== 'undefined') {
+  try {
+    const saved = localStorage.getItem('baserocky_solana_addr_map_v1');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      Object.entries(parsed).forEach(([k, v]) => {
+        if (typeof v === 'string') KNOWN_SOLANA_ADDRESS_MAP.set(k.toLowerCase(), v);
+      });
+    }
+  } catch {}
+}
+
+/**
+ * Registers an account's EVM address with its authentic Solana address derived from private key
+ */
+export function registerSolanaAddressForAccount(evmAddress: string, privateKeyOrSolAddress: string): string {
+  if (!evmAddress) return '';
+  const cleanEvm = evmAddress.toLowerCase().trim();
+
+  if (isValidSolanaAddress(privateKeyOrSolAddress)) {
+    const solAddr = privateKeyOrSolAddress.trim();
+    KNOWN_SOLANA_ADDRESS_MAP.set(cleanEvm, solAddr);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('baserocky_solana_addr_map_v1', JSON.stringify(Object.fromEntries(KNOWN_SOLANA_ADDRESS_MAP)));
+      } catch {}
+    }
+    return solAddr;
+  }
+
+  try {
+    const kp = getSolanaKeypairFromPrivateKey(privateKeyOrSolAddress);
+    const solAddr = kp.publicKey.toBase58();
+    KNOWN_SOLANA_ADDRESS_MAP.set(cleanEvm, solAddr);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('baserocky_solana_addr_map_v1', JSON.stringify(Object.fromEntries(KNOWN_SOLANA_ADDRESS_MAP)));
+      } catch {}
+    }
+    return solAddr;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Validates whether a given string is a valid Solana public key (Base58, 32-44 characters)
  */
 export function isValidSolanaAddress(address: string): boolean {
@@ -85,40 +145,55 @@ export function isValidSolanaAddress(address: string): boolean {
   const clean = address.trim();
   if (clean.length < 32 || clean.length > 44) return false;
   try {
-    const bytes = decodeBase58(clean);
-    return bytes.length === 32;
+    new PublicKey(clean);
+    return true;
   } catch {
     return false;
   }
 }
 
 /**
- * Deterministically derives a 32-byte Solana public address from an EVM address or key
+ * Deterministically derives an authentic 32-byte Ed25519 Solana public address from an EVM address or key
  */
 export function deriveSolanaAddress(evmAddressOrKey: string): string {
   if (!evmAddressOrKey) return '11111111111111111111111111111111';
 
   const clean = evmAddressOrKey.trim();
+  // 1. If it's already a valid Solana base58 public address, return it as-is
   if (isValidSolanaAddress(clean)) {
     return clean;
   }
 
-  // Create a 32-byte deterministic seed from the input address using SHA-256
-  const cleanHex = clean.toLowerCase().replace(/^0x/, '');
-  const bytes = new Uint8Array(32);
-
-  // Fill initial bytes from hex representation
-  for (let i = 0; i < Math.min(cleanHex.length / 2, 32); i++) {
-    bytes[i] = parseInt(cleanHex.substr(i * 2, 2), 16) || 0;
+  const cleanLower = clean.toLowerCase();
+  // 2. Check registered accounts map
+  if (KNOWN_SOLANA_ADDRESS_MAP.has(cleanLower)) {
+    return KNOWN_SOLANA_ADDRESS_MAP.get(cleanLower)!;
   }
 
-  // Deterministic salt for Solana address derivation
-  const solanaPrefix = [83, 111, 108, 97, 110, 97, 65, 100, 100, 114, 101, 115, 115]; // "SolanaAddress"
-  for (let i = 0; i < solanaPrefix.length; i++) {
-    bytes[(i + 20) % 32] ^= solanaPrefix[i];
+  // 3. If it's a 32-byte hex private key (64 hex characters or 66 with 0x)
+  const cleanHex = clean.replace(/^0x/, '');
+  if (cleanHex.length === 64) {
+    try {
+      const kp = getSolanaKeypairFromPrivateKey(clean);
+      const solAddr = kp.publicKey.toBase58();
+      KNOWN_SOLANA_ADDRESS_MAP.set(cleanLower, solAddr);
+      return solAddr;
+    } catch {}
   }
 
-  return encodeBase58(bytes);
+  // 4. Deterministic fallback using Ed25519 Keypair from seed so it is ALWAYS an authentic Solana public key
+  try {
+    const seed = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+      seed[i] = parseInt(cleanHex.substr((i % Math.max(1, Math.floor(cleanHex.length / 2))) * 2, 2), 16) || 0;
+    }
+    const kp = Keypair.fromSeed(seed);
+    const solAddr = kp.publicKey.toBase58();
+    KNOWN_SOLANA_ADDRESS_MAP.set(cleanLower, solAddr);
+    return solAddr;
+  } catch {
+    return '11111111111111111111111111111111';
+  }
 }
 
 /**
@@ -238,6 +313,26 @@ export async function fetchSolanaNativeBalance(address: string): Promise<string>
 export function updateCachedSolanaBalance(address: string, newBalance: string): void {
   const solAddress = deriveSolanaAddress(address);
   verifiedSolanaBalances.set(solAddress, newBalance);
+}
+
+/**
+ * Directly queries real on-chain SOL balance from live Solana mainnet validator RPCs (in SOL units)
+ * Returns 0 if account has not been funded on Solana mainnet.
+ */
+export async function fetchRealOnChainSolanaBalance(address: string): Promise<number> {
+  const solAddress = deriveSolanaAddress(address);
+  try {
+    const result = await callSolanaRpc<{ value: number }>('getBalance', [
+      solAddress,
+      { commitment: 'confirmed' }
+    ]);
+    if (result && typeof result.value === 'number') {
+      return result.value / 1e9;
+    }
+  } catch (err) {
+    console.warn('Querying real on-chain Solana balance failed:', err);
+  }
+  return 0;
 }
 
 export interface SplTokenAccountInfo {
@@ -441,17 +536,6 @@ export async function testSolanaRpcLatency(rpcUrl: string): Promise<number | nul
   }
 }
 
-/**
- * Derives a real Solana Keypair from a 32-byte private key (hex)
- */
-export function getSolanaKeypairFromPrivateKey(privateKeyHex: string): Keypair {
-  const cleanHex = privateKeyHex.trim().replace(/^0x/, '');
-  const seed = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) {
-    seed[i] = parseInt(cleanHex.substr(i * 2, 2), 16) || 0;
-  }
-  return Keypair.fromSeed(seed);
-}
 
 /**
  * Broadcasts a real on-chain transaction on the Solana network via public RPCs

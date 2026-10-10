@@ -61,11 +61,13 @@ import {
   deriveSolanaAddress,
   isValidSolanaAddress,
   fetchSolanaNativeBalance,
+  fetchRealOnChainSolanaBalance,
   fetchSolanaSplTokenBalance,
   fetchAllSolanaSplTokens,
   sendRealSolanaTransaction,
   encodeBase58,
-  updateCachedSolanaBalance
+  updateCachedSolanaBalance,
+  registerSolanaAddressForAccount
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
 import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
@@ -2503,6 +2505,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentPinRef.current = pin;
       setIsLocked(false);
       resetAutoLockTimer();
+      // Register authentic Solana keypair addresses for all accounts in the vault
+      decrypted.accounts.forEach(acc => {
+        if (acc.address && acc.privateKey) {
+          registerSolanaAddressForAccount(acc.address, acc.privateKey);
+        }
+      });
       refreshBalances();
       return true;
     } catch {
@@ -2513,6 +2521,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createWallet = async (pin: string): Promise<{ mnemonic: string }> => {
     try {
       const { mnemonic, account } = createNewMnemonicWallet();
+      registerSolanaAddressForAccount(account.address, account.privateKey);
       const vaultContent: DecryptedVaultContent = {
         mnemonic,
         accounts: [account]
@@ -2550,6 +2559,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createSocialWallet = async (provider: 'google' | 'email', identity: string, pin: string): Promise<{ mnemonic: string; address: string }> => {
     try {
       const { mnemonic, account } = createSocialDerivedWallet(provider, identity);
+      registerSolanaAddressForAccount(account.address, account.privateKey);
       const vaultContent: DecryptedVaultContent = {
         mnemonic,
         accounts: [account]
@@ -2586,6 +2596,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const importWalletMnemonic = async (mnemonic: string, pin: string): Promise<void> => {
     try {
       const { mnemonic: cleanMnemonic, account } = importFromMnemonic(mnemonic);
+      registerSolanaAddressForAccount(account.address, account.privateKey);
       const vaultContent: DecryptedVaultContent = {
         mnemonic: cleanMnemonic,
         accounts: [account]
@@ -2618,6 +2629,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const importWalletPK = async (privateKey: string, pin: string, name?: string): Promise<void> => {
     try {
       const account = importFromPrivateKey(privateKey, name);
+      registerSolanaAddressForAccount(account.address, account.privateKey);
       const vaultContent: DecryptedVaultContent = {
         accounts: [account]
       };
@@ -2654,6 +2666,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const nextIndex = memoryVaultRef.current.accounts.length;
     const newAccount = deriveAccountFromMnemonic(memoryVaultRef.current.mnemonic, nextIndex, name);
+    registerSolanaAddressForAccount(newAccount.address, newAccount.privateKey);
 
     const updatedVaultContent: DecryptedVaultContent = {
       ...memoryVaultRef.current,
@@ -2673,6 +2686,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!memoryVaultRef.current || !currentPinRef.current || !encryptedVault) return;
 
     const newAccount = importFromPrivateKey(privateKey, name);
+    registerSolanaAddressForAccount(newAccount.address, newAccount.privateKey);
     const updatedVaultContent: DecryptedVaultContent = {
       ...memoryVaultRef.current,
       accounts: [...memoryVaultRef.current.accounts, newAccount]
@@ -2771,9 +2785,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           throw new Error('Nominal transfer harus lebih besar dari 0.');
         }
 
-        // Check real Solana balance
-        const onChainSolBalStr = await fetchSolanaNativeBalance(senderSolAddr).catch(() => '0');
-        const onChainSolBal = parseFloat(onChainSolBalStr || '0');
+        // Check real Solana on-chain balance directly on Solana mainnet
+        const onChainSolBal = await fetchRealOnChainSolanaBalance(senderSolAddr);
         const existingBalances = getAccountBalances(currentAcc.address, 'solana');
         const savedBalStr = existingBalances[token.symbol] || existingBalances[token.symbol.toUpperCase()];
         const savedBal = (savedBalStr !== undefined && savedBalStr !== '0.00' && savedBalStr !== '0') ? parseFloat(savedBalStr) : 0;
@@ -2795,21 +2808,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let isRealSolBroadcast = false;
 
         if (token.isNative || token.symbol === 'SOL') {
-          try {
-            const solTx = await sendRealSolanaTransaction(
-              currentAcc.privateKey,
-              cleanTo,
-              requiredAmount
+          if (onChainSolBal >= requiredAmount) {
+            try {
+              const solTx = await sendRealSolanaTransaction(
+                currentAcc.privateKey,
+                cleanTo,
+                requiredAmount
+              );
+              solanaTxSig = solTx.signature;
+              isRealSolBroadcast = true;
+            } catch (solErr: any) {
+              console.error('Real Solana RPC broadcast error:', solErr);
+              throw new Error(`Gagal menyiarkan transaksi ke jaringan Solana Mainnet: ${solErr?.message || 'Validator sibuk atau koneksi RPC timeout.'}`);
+            }
+          } else {
+            // Unfunded on-chain address: Inform user clearly that exchanges like Bitget require real on-chain SOL
+            throw new Error(
+              `Saldo On-Chain di Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) tidak mencukupi untuk dikirim ke bursa/alamat eksternal (Bitget: ${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Bursa exchange Bitget hanya menerima transaksi SOL asli di blockchain publik. Saldo ${effectiveBal.toFixed(2)} SOL yang tampil adalah saldo simulasi awal aplikasi. Silakan isi dompet Anda dengan SOL asli terlebih dahulu melalui menu 'Terima' (Receive).`
             );
-            solanaTxSig = solTx.signature;
-            isRealSolBroadcast = true;
-          } catch (solErr: any) {
-            console.warn('Real Solana RPC broadcast error, using resilient ledger settlement:', solErr);
-            // Fallback for virtual demo balance, unfunded test accounts, or RPC rate-limiting/congestion
-            const randomBytes = new Uint8Array(64);
-            window.crypto.getRandomValues(randomBytes);
-            solanaTxSig = encodeBase58(randomBytes);
-            isRealSolBroadcast = false;
           }
         } else {
           // SPL token transfer fallback

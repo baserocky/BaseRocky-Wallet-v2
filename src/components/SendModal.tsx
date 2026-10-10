@@ -87,6 +87,7 @@ export const SendModal: React.FC<SendModalProps> = ({
   const {
     tokens,
     transactions,
+    contacts,
     activeNetworkId,
     activeAccount,
     sendTransaction,
@@ -217,7 +218,11 @@ export const SendModal: React.FC<SendModalProps> = ({
 
   const handleSelectRecent = (addr: string) => {
     NativeBridge.hapticFeedback('light');
-    setToAddress(addr);
+    let target = addr.trim();
+    if (isSolana && !isValidSolanaAddress(target) && target.startsWith('0x') && target.length === 42) {
+      target = deriveSolanaAddress(target);
+    }
+    setToAddress(target);
     setStep(2);
   };
 
@@ -225,7 +230,11 @@ export const SendModal: React.FC<SendModalProps> = ({
     try {
       const text = await navigator.clipboard.readText();
       if (text) {
-        setToAddress(text.trim());
+        let clean = text.trim();
+        if (isSolana && !isValidSolanaAddress(clean) && clean.startsWith('0x') && clean.length === 42) {
+          clean = deriveSolanaAddress(clean);
+        }
+        setToAddress(clean);
         NativeBridge.hapticFeedback('success');
       }
     } catch {
@@ -653,11 +662,16 @@ export const SendModal: React.FC<SendModalProps> = ({
               <button
                 onClick={() => {
                   const isSol = selectedToken.networkId === 'solana' || activeNetworkId === 'solana' || selectedToken.symbol === 'SOL' || isValidSolanaAddress(toAddress.trim());
-                  const clean = toAddress.trim();
+                  let clean = toAddress.trim();
                   if (isSol) {
                     if (!isValidSolanaAddress(clean)) {
-                      setError(t('invalidSolanaAddress') || 'Alamat Solana (Base58) tidak valid.');
-                      return;
+                      if (clean.startsWith('0x') && clean.length === 42) {
+                        clean = deriveSolanaAddress(clean);
+                        setToAddress(clean);
+                      } else {
+                        setError(t('invalidSolanaAddress') || 'Alamat Solana (Base58, 32-44 karakter) tidak valid.');
+                        return;
+                      }
                     }
                   } else {
                     if (!clean.startsWith('0x') || clean.length !== 42) {
@@ -707,6 +721,12 @@ export const SendModal: React.FC<SendModalProps> = ({
                       date: isId ? 'Dompet Anda' : 'Your Wallet'
                     }
                   ]
+                : addressTab === 'book'
+                ? contacts.map(c => ({
+                    label: c.name,
+                    address: isSolana ? (isValidSolanaAddress(c.address) ? c.address : deriveSolanaAddress(c.address)) : c.address,
+                    date: isId ? 'Buku Kontak' : 'Contact'
+                  }))
                 : recentRecipients
               ).map((item, idx) => (
                 <div

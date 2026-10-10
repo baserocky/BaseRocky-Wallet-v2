@@ -232,6 +232,14 @@ export async function fetchSolanaNativeBalance(address: string): Promise<string>
   return '0.00';
 }
 
+/**
+ * Updates or clears the cached verified Solana balance for an address
+ */
+export function updateCachedSolanaBalance(address: string, newBalance: string): void {
+  const solAddress = deriveSolanaAddress(address);
+  verifiedSolanaBalances.set(solAddress, newBalance);
+}
+
 export interface SplTokenAccountInfo {
   mint: string;
   balance: string;
@@ -453,14 +461,22 @@ export async function sendRealSolanaTransaction(
   toSolanaAddress: string,
   amountSol: number
 ): Promise<{ signature: string; explorerUrl: string }> {
+  const cleanTo = toSolanaAddress.trim();
   const keypair = getSolanaKeypairFromPrivateKey(senderPrivateKeyHex);
-  const toPubkey = new PublicKey(toSolanaAddress);
+  const toPubkey = new PublicKey(cleanTo);
   const lamports = Math.round(amountSol * LAMPORTS_PER_SOL);
 
   let lastErr: any = null;
   for (const endpoint of SOLANA_RPC_ENDPOINTS) {
     try {
-      const connection = new Connection(endpoint, { commitment: 'confirmed' });
+      const connection = new Connection(endpoint, {
+        commitment: 'confirmed',
+        fetch: (url, options) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
+          return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+        }
+      });
       const { blockhash } = await connection.getLatestBlockhash('confirmed');
       const transaction = new Transaction({
         recentBlockhash: blockhash,

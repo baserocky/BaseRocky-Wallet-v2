@@ -294,7 +294,7 @@ export function getProviderForNetwork(networkId: NetworkId, rpcIndex: number = 0
 export async function executeWithRpcFallback<T>(
   networkId: NetworkId,
   fn: (provider: ethers.JsonRpcProvider, rpcUrl: string) => Promise<T>,
-  timeoutMs: number = 3500
+  timeoutMs: number = 12000
 ): Promise<T> {
   const allNets = getAllNetworks();
   const network = (networkId !== 'solana' && allNets[networkId]) ? allNets[networkId] : (allNets['ethereum'] || SUPPORTED_NETWORKS['ethereum']);

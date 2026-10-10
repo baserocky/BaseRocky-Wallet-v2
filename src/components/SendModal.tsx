@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NetworkId, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
@@ -86,6 +86,7 @@ export const SendModal: React.FC<SendModalProps> = ({
 }) => {
   const {
     tokens,
+    transactions,
     activeNetworkId,
     activeAccount,
     sendTransaction,
@@ -177,6 +178,36 @@ export const SendModal: React.FC<SendModalProps> = ({
   const userAddress = activeAccount?.address || '0xd6192B73428905206981248900800bB435';
   const isSolana = (selectedToken.networkId || activeNetworkId) === 'solana' || selectedToken.symbol === 'SOL';
   const effectiveSenderAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
+
+  // Dynamically resolve real recent recipient addresses from transaction history
+  const recentRecipients = useMemo(() => {
+    const list: Array<{ label: string; address: string; date: string }> = [];
+    const seen = new Set<string>();
+
+    (transactions || [])
+      .filter(tx => tx.type === 'send' && tx.to)
+      .forEach(tx => {
+        const addr = tx.to.trim();
+        if (!addr || seen.has(addr.toLowerCase())) return;
+        seen.add(addr.toLowerCase());
+
+        const isSol = isValidSolanaAddress(addr);
+        if (isSolana ? isSol : !isSol) {
+          const dt = new Date(tx.timestamp).toLocaleDateString(isId ? 'id-ID' : 'en-US', {
+            day: '2-digit',
+            month: 'short'
+          });
+          list.push({
+            label: `${formatAddress(addr, 6, 4)} (${tx.symbol || (isSolana ? 'SOL' : 'ETH')})`,
+            address: addr,
+            date: dt
+          });
+        }
+      });
+
+    if (list.length > 0) return list;
+    return isSolana ? RECENT_ADDRESSES_SOLANA : RECENT_ADDRESSES_EVM;
+  }, [transactions, isSolana, isId]);
   
   // Real-time confirmed balance resolution (highest among in-memory token state and local wallet vault)
   const directVaultBal = getTokenBalance
@@ -478,9 +509,18 @@ export const SendModal: React.FC<SendModalProps> = ({
             <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 text-left shadow-sm text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-[#212835]">
                 <span className="text-slate-400">{t('status')}</span>
-                <div className="flex items-center gap-1.5 text-emerald-400 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>{t('confirmedOnChain')}</span>
+                <div className="flex items-center gap-1.5 font-bold">
+                  {completedRecord?.isOnChain ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="text-emerald-400">{t('confirmedOnChain')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-pulse" />
+                      <span className="text-[#00f0ff]">{isId ? 'Terkonfirmasi (Internal Ledger)' : 'Confirmed (Internal Ledger)'}</span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -505,14 +545,15 @@ export const SendModal: React.FC<SendModalProps> = ({
                   <div className="flex items-center justify-between text-slate-200 font-mono break-all text-[11px] bg-[#0e1218] p-2 rounded-xl border border-[#212835]">
                     <span>{formatAddress(txHash, 10, 10)}</span>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => handleCopy(txHash)} className="p-1 hover:text-white text-slate-400">
+                      <button onClick={() => handleCopy(txHash)} className="p-1 hover:text-white text-slate-400" title={isId ? 'Salin Tx Hash' : 'Copy Tx Hash'}>
                         <Copy className="w-3.5 h-3.5" />
                       </button>
                       <a
-                        href={`${currentNetwork.blockExplorerUrl}/tx/${txHash}`}
+                        href={completedRecord?.explorerUrl || (isSolana ? `https://solscan.io/tx/${txHash}` : `${currentNetwork.blockExplorerUrl}/tx/${txHash}`)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="p-1 text-[#00f0ff] hover:text-white"
+                        title={isId ? 'Buka di Explorer Resmi' : 'Open in Official Explorer'}
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
@@ -666,7 +707,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                       date: isId ? 'Dompet Anda' : 'Your Wallet'
                     }
                   ]
-                : (isSolana ? RECENT_ADDRESSES_SOLANA : RECENT_ADDRESSES_EVM)
+                : recentRecipients
               ).map((item, idx) => (
                 <div
                   key={idx}

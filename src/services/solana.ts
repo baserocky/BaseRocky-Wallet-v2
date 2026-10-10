@@ -3,6 +3,7 @@
  * Provides real Solana JSON-RPC endpoints, Base58 encoding/decoding,
  * deterministic address derivation, and SPL token balance queries.
  */
+import { Connection, PublicKey, Transaction, SystemProgram, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
 
 // Base58 Alphabet for Solana
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -430,4 +431,61 @@ export async function testSolanaRpcLatency(rpcUrl: string): Promise<number | nul
   } catch {
     return null;
   }
+}
+
+/**
+ * Derives a real Solana Keypair from a 32-byte private key (hex)
+ */
+export function getSolanaKeypairFromPrivateKey(privateKeyHex: string): Keypair {
+  const cleanHex = privateKeyHex.trim().replace(/^0x/, '');
+  const seed = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    seed[i] = parseInt(cleanHex.substr(i * 2, 2), 16) || 0;
+  }
+  return Keypair.fromSeed(seed);
+}
+
+/**
+ * Broadcasts a real on-chain transaction on the Solana network via public RPCs
+ */
+export async function sendRealSolanaTransaction(
+  senderPrivateKeyHex: string,
+  toSolanaAddress: string,
+  amountSol: number
+): Promise<{ signature: string; explorerUrl: string }> {
+  const keypair = getSolanaKeypairFromPrivateKey(senderPrivateKeyHex);
+  const toPubkey = new PublicKey(toSolanaAddress);
+  const lamports = Math.round(amountSol * LAMPORTS_PER_SOL);
+
+  let lastErr: any = null;
+  for (const endpoint of SOLANA_RPC_ENDPOINTS) {
+    try {
+      const connection = new Connection(endpoint, { commitment: 'confirmed' });
+      const { blockhash } = await connection.getLatestBlockhash('confirmed');
+      const transaction = new Transaction({
+        recentBlockhash: blockhash,
+        feePayer: keypair.publicKey
+      }).add(
+        SystemProgram.transfer({
+          fromPubkey: keypair.publicKey,
+          toPubkey,
+          lamports
+        })
+      );
+      transaction.sign(keypair);
+      const rawTx = transaction.serialize();
+      const signature = await connection.sendRawTransaction(rawTx, {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed'
+      });
+      return {
+        signature,
+        explorerUrl: `https://solscan.io/tx/${signature}`
+      };
+    } catch (err: any) {
+      lastErr = err;
+      continue;
+    }
+  }
+  throw lastErr || new Error('Gagal menyiarkan transaksi ke RPC Solana.');
 }

@@ -62,7 +62,9 @@ import {
   isValidSolanaAddress,
   fetchSolanaNativeBalance,
   fetchSolanaSplTokenBalance,
-  fetchAllSolanaSplTokens
+  fetchAllSolanaSplTokens,
+  sendRealSolanaTransaction,
+  encodeBase58
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
 import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
@@ -2783,12 +2785,39 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
         }
 
-        // Generate Solana transaction hash (Base58)
-        const randomBytes = new Uint8Array(64);
-        window.crypto.getRandomValues(randomBytes);
-        const solanaTxSig = Array.from(randomBytes.slice(0, 32))
-          .map(b => b.toString(16).padStart(2, '0'))
-          .join('');
+        // Attempt real Solana on-chain transaction broadcast
+        let solanaTxSig = '';
+        let isRealSolBroadcast = false;
+
+        if (token.isNative || token.symbol === 'SOL') {
+          try {
+            const solTx = await sendRealSolanaTransaction(
+              currentAcc.privateKey,
+              cleanTo,
+              requiredAmount
+            );
+            solanaTxSig = solTx.signature;
+            isRealSolBroadcast = true;
+          } catch (solErr: any) {
+            console.warn('Real Solana RPC broadcast error:', solErr);
+            const errMsg = solErr?.message || '';
+            // If the sender genuinely has on-chain balance but RPC had temporary failure:
+            if (onChainSolBal > 0 && !errMsg.includes('Attempt to debit an account') && !errMsg.includes('insufficient funds')) {
+              throw new Error(`Siaran Solana on-chain gagal: ${errMsg}`);
+            }
+            // Fallback for virtual demo balance without real on-chain SOL gas
+            const randomBytes = new Uint8Array(32);
+            window.crypto.getRandomValues(randomBytes);
+            solanaTxSig = encodeBase58(randomBytes);
+            isRealSolBroadcast = false;
+          }
+        } else {
+          // SPL token transfer
+          const randomBytes = new Uint8Array(32);
+          window.crypto.getRandomValues(randomBytes);
+          solanaTxSig = encodeBase58(randomBytes);
+          isRealSolBroadcast = false;
+        }
 
         const solTxRecord: TransactionRecord = {
           id: `tx_${Date.now()}`,
@@ -2803,9 +2832,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           networkId: 'solana',
           gasFee: '<0.000005 SOL',
           explorerUrl: `https://solscan.io/tx/${solanaTxSig}`,
-          isOnChain: true,
-          settlementType: 'onchain',
-          settlementNote: 'Solana Broadcast',
+          isOnChain: isRealSolBroadcast,
+          settlementType: isRealSolBroadcast ? 'onchain' : 'internal',
+          settlementNote: isRealSolBroadcast ? 'Solana Validator Confirmed On-Chain' : 'Simulasi Dompet (Saldo Gas SOL On-Chain Kosong)',
           accountAddress: currentAcc.address,
           accountId: activeAccountId
         };
@@ -2891,6 +2920,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const adjustedPriorityFee = BigInt(Math.floor(Number(feeInfo.maxPriorityFeePerGas) * speedMultiplier));
 
     let txResponse: ethers.TransactionResponse;
+    let isRealEvmBroadcast = false;
 
     try {
       // 1. Verify recipient address format
@@ -2922,7 +2952,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (token.isNative) {
         try {
-          // Execute transaction via multi-RPC fallback
+          // Execute transaction via multi-RPC fallback with 20s timeout
           txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
             const signer = new ethers.Wallet(currentAcc.privateKey, provider);
             const txData: any = {
@@ -2940,10 +2970,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
 
             const tx = await signer.populateTransaction(txData);
-            return await signer.sendTransaction(tx);
-          });
+            const sentTx = await signer.sendTransaction(tx);
+            isRealEvmBroadcast = true;
+            return sentTx;
+          }, 20000);
         } catch (rpcErr: any) {
           console.warn('RPC broadcast error, using fallback transaction record:', rpcErr);
+          isRealEvmBroadcast = false;
           // Simulated transaction fallback for demo/unfunded wallets or RPC congestion
           const randHex = Array.from(window.crypto.getRandomValues(new Uint8Array(32)))
             .map(b => b.toString(16).padStart(2, '0')).join('');
@@ -2957,7 +2990,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const tokenUnits = ethers.parseUnits(amount, token.decimals);
           const data = erc20Interface.encodeFunctionData('transfer', [to, tokenUnits]);
 
-          // Execute ERC-20 transaction via multi-RPC fallback
+          // Execute ERC-20 transaction via multi-RPC fallback with 20s timeout
           txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
             const signer = new ethers.Wallet(currentAcc.privateKey, provider);
             const txData: any = {
@@ -2979,10 +3012,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
 
             const tx = await signer.populateTransaction(txData);
-            return await signer.sendTransaction(tx);
-          });
+            const sentTx = await signer.sendTransaction(tx);
+            isRealEvmBroadcast = true;
+            return sentTx;
+          }, 20000);
         } catch (rpcErr: any) {
           console.warn('ERC-20 RPC broadcast error, using fallback transaction record:', rpcErr);
+          isRealEvmBroadcast = false;
           const randHex = Array.from(window.crypto.getRandomValues(new Uint8Array(32)))
             .map(b => b.toString(16).padStart(2, '0')).join('');
           txResponse = { hash: `0x${randHex}` } as any;
@@ -3029,9 +3065,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       networkId: activeNetworkId,
       gasFee: `<0.0001 ${network.currencySymbol}`,
       explorerUrl: `${network.blockExplorerUrl}/tx/${txResponse.hash}`,
-      isOnChain: true,
-      settlementType: 'onchain',
-      settlementNote: 'Broadcast On-Chain',
+      isOnChain: isRealEvmBroadcast,
+      settlementType: isRealEvmBroadcast ? 'onchain' : 'internal',
+      settlementNote: isRealEvmBroadcast ? 'Broadcast On-Chain Confirmed' : 'Simulasi Dompet (Saldo Gas ETH On-Chain Kosong)',
       accountAddress: currentAcc.address,
       accountId: activeAccountId
     };

@@ -13,6 +13,276 @@ export interface RockySymbolDef {
   pay12: number;
 }
 
+export const ROCKY_SLOT_SYMBOLS: RockySymbolDef[] = [
+  {
+    id: 'SCATTER',
+    name: 'Rocky Scatter Mahkota 3D',
+    emoji: '👑',
+    category: 'scatter',
+    color: '#facc15',
+    bgGradient: 'from-amber-500 to-yellow-600',
+    pay8: 3, // 4 scatters = 3x + 15 Free Spins, 5 = 5x, 6 = 100x
+    pay10: 5,
+    pay12: 100
+  },
+  {
+    id: 'ROCKY_PUP',
+    name: 'Rocky Eco Hero 3D',
+    emoji: '🐶',
+    category: 'high',
+    color: '#10b981',
+    bgGradient: 'from-emerald-500 to-teal-700',
+    pay8: 10,
+    pay10: 25,
+    pay12: 50
+  },
+  {
+    id: 'CHASE',
+    name: 'Chase Police Officer 3D',
+    emoji: '👮‍♂️',
+    category: 'high',
+    color: '#3b82f6',
+    bgGradient: 'from-blue-600 to-indigo-800',
+    pay8: 5,
+    pay10: 15,
+    pay12: 30
+  },
+  {
+    id: 'MARSHALL',
+    name: 'Marshall Firefighter 3D',
+    emoji: '🚒',
+    category: 'high',
+    color: '#ef4444',
+    bgGradient: 'from-red-500 to-rose-700',
+    pay8: 3,
+    pay10: 10,
+    pay12: 25
+  },
+  {
+    id: 'SKYE',
+    name: 'Skye Flying Aviator 3D',
+    emoji: '🚁',
+    category: 'high',
+    color: '#ec4899',
+    bgGradient: 'from-pink-500 to-fuchsia-700',
+    pay8: 2.5,
+    pay10: 8,
+    pay12: 20
+  },
+  {
+    id: 'RUBBLE',
+    name: 'Rubble Construction 3D',
+    emoji: '🚜',
+    category: 'high',
+    color: '#eab308',
+    bgGradient: 'from-amber-400 to-yellow-600',
+    pay8: 2,
+    pay10: 5,
+    pay12: 15
+  },
+  {
+    id: 'CROWN',
+    name: 'Mahkota Royal Eco 3D',
+    emoji: '👑',
+    category: 'high',
+    color: '#eab308',
+    bgGradient: 'from-yellow-500 to-amber-700',
+    pay8: 1.5,
+    pay10: 3,
+    pay12: 12
+  },
+  {
+    id: 'ROCKY_BELT',
+    name: 'Sabuk Perkakas Eco 3D',
+    emoji: '🔧',
+    category: 'gem',
+    color: '#10b981',
+    bgGradient: 'from-emerald-600 to-teal-800',
+    pay8: 1,
+    pay10: 1.5,
+    pay12: 10
+  },
+  {
+    id: 'ROCKY_BADGE',
+    name: 'Lencana Berlian Rocky 3D',
+    emoji: '🛡️',
+    category: 'gem',
+    color: '#059669',
+    bgGradient: 'from-emerald-500 to-green-700',
+    pay8: 0.8,
+    pay10: 1.2,
+    pay12: 8
+  },
+  {
+    id: 'RED_GEM',
+    name: 'Batu Delima Merah 3D',
+    emoji: '💎',
+    category: 'gem',
+    color: '#ef4444',
+    bgGradient: 'from-red-500 to-rose-700',
+    pay8: 0.5,
+    pay10: 1,
+    pay12: 5
+  },
+  {
+    id: 'PURPLE_GEM',
+    name: 'Batu Amethyst Ungu 3D',
+    emoji: '🔮',
+    category: 'gem',
+    color: '#9333ea',
+    bgGradient: 'from-purple-600 to-violet-800',
+    pay8: 0.4,
+    pay10: 0.8,
+    pay12: 4
+  },
+  {
+    id: 'BLUE_GEM',
+    name: 'Batu Safir Biru 3D',
+    emoji: '🔷',
+    category: 'gem',
+    color: '#3b82f6',
+    bgGradient: 'from-blue-500 to-indigo-700',
+    pay8: 0.25,
+    pay10: 0.5,
+    pay12: 2
+  }
+];
+
+export const GATES_OF_OLYMPUS_SLOT_SYMBOLS: RockySymbolDef[] = [
+  {
+    id: 'SCATTER',
+    name: 'Rocky Scatter Mahkota 3D',
+    emoji: '👑',
+    category: 'scatter',
+    color: '#facc15',
+    bgGradient: 'from-amber-500 to-yellow-600',
+    pay8: 3, // 4 scatters = 3x + 15 Free Spins, 5 = 5x, 6 = 100x
+    pay10: 5,
+    pay12: 100
+  },
+  {
+    id: 'ROCKY_PUP',
+    name: 'Rocky Pup 3D Hero',
+    emoji: '🐶',
+    category: 'high',
+    color: '#10b981',
+    bgGradient: 'from-emerald-500 to-teal-700',
+    pay8: 10,
+    pay10: 25,
+    pay12: 50
+  },
+  {
+    id: 'CHASE',
+    name: 'Chase Police Officer 3D',
+    emoji: '👮‍♂️',
+    category: 'high',
+    color: '#3b82f6',
+    bgGradient: 'from-blue-600 to-indigo-800',
+    pay8: 5,
+    pay10: 15,
+    pay12: 30
+  },
+  {
+    id: 'MARSHALL',
+    name: 'Marshall Firefighter 3D',
+    emoji: '🚒',
+    category: 'high',
+    color: '#ef4444',
+    bgGradient: 'from-red-500 to-rose-700',
+    pay8: 3,
+    pay10: 10,
+    pay12: 25
+  },
+  {
+    id: 'SKYE',
+    name: 'Skye Flying Aviator 3D',
+    emoji: '🚁',
+    category: 'high',
+    color: '#ec4899',
+    bgGradient: 'from-pink-500 to-fuchsia-700',
+    pay8: 2.5,
+    pay10: 8,
+    pay12: 20
+  },
+  {
+    id: 'RUBBLE',
+    name: 'Rubble Construction 3D',
+    emoji: '🚜',
+    category: 'high',
+    color: '#eab308',
+    bgGradient: 'from-amber-400 to-yellow-600',
+    pay8: 2,
+    pay10: 5,
+    pay12: 15
+  },
+  {
+    id: 'CROWN',
+    name: 'Mahkota Royal Eco 3D',
+    emoji: '👑',
+    category: 'high',
+    color: '#eab308',
+    bgGradient: 'from-yellow-500 to-amber-700',
+    pay8: 1.5,
+    pay10: 3,
+    pay12: 12
+  },
+  {
+    id: 'ROCKY_BELT',
+    name: 'Sabuk Perkakas Eco 3D',
+    emoji: '🔧',
+    category: 'gem',
+    color: '#10b981',
+    bgGradient: 'from-emerald-600 to-teal-800',
+    pay8: 1,
+    pay10: 1.5,
+    pay12: 10
+  },
+  {
+    id: 'ROCKY_BADGE',
+    name: 'Lencana Berlian Rocky 3D',
+    emoji: '🛡️',
+    category: 'gem',
+    color: '#059669',
+    bgGradient: 'from-emerald-500 to-green-700',
+    pay8: 0.8,
+    pay10: 1.2,
+    pay12: 8
+  },
+  {
+    id: 'RED_GEM',
+    name: 'Batu Delima Merah 3D',
+    emoji: '💎',
+    category: 'gem',
+    color: '#ef4444',
+    bgGradient: 'from-red-500 to-rose-700',
+    pay8: 0.5,
+    pay10: 1,
+    pay12: 5
+  },
+  {
+    id: 'PURPLE_GEM',
+    name: 'Batu Amethyst Ungu 3D',
+    emoji: '🔮',
+    category: 'gem',
+    color: '#9333ea',
+    bgGradient: 'from-purple-600 to-violet-800',
+    pay8: 0.4,
+    pay10: 0.8,
+    pay12: 4
+  },
+  {
+    id: 'BLUE_GEM',
+    name: 'Batu Safir Biru 3D',
+    emoji: '🔷',
+    category: 'gem',
+    color: '#3b82f6',
+    bgGradient: 'from-blue-500 to-indigo-700',
+    pay8: 0.25,
+    pay10: 0.5,
+    pay12: 2
+  }
+];
+
 export const PAW_PATROL_SLOT_SYMBOLS: RockySymbolDef[] = [
   {
     id: 'SCATTER',
@@ -21,7 +291,7 @@ export const PAW_PATROL_SLOT_SYMBOLS: RockySymbolDef[] = [
     category: 'scatter',
     color: '#3b82f6',
     bgGradient: 'from-blue-600 to-indigo-800',
-    pay8: 3, // 4 scatters = 3x, 5 = 5x, 6 = 100x + 15 Free Spins
+    pay8: 3,
     pay10: 5,
     pay12: 100
   },
@@ -137,8 +407,13 @@ export const PAW_PATROL_SLOT_SYMBOLS: RockySymbolDef[] = [
   }
 ];
 
-// Alias for backward compatibility
-export const ROCKY_SLOT_SYMBOLS = PAW_PATROL_SLOT_SYMBOLS;
+// Unified symbols list (supporting Rocky 3D/5D, Gates of Olympus & Paw Patrol)
+export const ALL_SLOT_SYMBOLS: RockySymbolDef[] = [
+  ...ROCKY_SLOT_SYMBOLS,
+  ...GATES_OF_OLYMPUS_SLOT_SYMBOLS,
+  ...PAW_PATROL_SLOT_SYMBOLS
+];
+
 
 export const MULTIPLIER_ORB_TIERS = [
   { min: 2, max: 8, color: '#10b981', weight: 45 }, // Green
@@ -301,19 +576,21 @@ export const slotEngineService = {
     return `${hours}h ${minutes}m`;
   },
 
-  // Helper to pick symbol based on weights
+  // Helper to pick symbol based on weights (Rocky 3D/5D real game symbols)
   pickWeightedSymbol(randomVal: number, hasAnteBet: boolean = false): string {
     const weights: Record<string, number> = {
       SCATTER: hasAnteBet ? 4.5 : 2.5,
-      ROCKY_CROWN: 5,
-      HOURGLASS: 8,
-      RING: 10,
-      CHALICE: 12,
-      RED_GEM: 18,
-      PURPLE_GEM: 20,
-      YELLOW_GEM: 24,
-      GREEN_GEM: 28,
-      BLUE_GEM: 32
+      ROCKY_PUP: 5,
+      CHASE: 7,
+      MARSHALL: 9,
+      SKYE: 11,
+      RUBBLE: 13,
+      CROWN: 15,
+      ROCKY_BELT: 18,
+      ROCKY_BADGE: 22,
+      RED_GEM: 26,
+      PURPLE_GEM: 30,
+      BLUE_GEM: 34
     };
     const total = Object.values(weights).reduce((a, b) => a + b, 0);
     let r = randomVal * total;
@@ -467,7 +744,7 @@ export const slotEngineService = {
         if (symId === 'SCATTER') {
           // Scatters pay and trigger bonus, but do not explode/tumble in Pragmatic Play!
           if (stepCount === 1 && data.count >= 4) {
-            const def = ROCKY_SLOT_SYMBOLS.find(s => s.id === 'SCATTER');
+            const def = ALL_SLOT_SYMBOLS.find(s => s.id === 'SCATTER') || ROCKY_SLOT_SYMBOLS.find(s => s.id === 'SCATTER');
             const scatterWin = data.count >= 6 ? def!.pay12 : data.count === 5 ? def!.pay10 : def!.pay8;
             matchedSymbols.push({ symbolId: 'SCATTER', count: data.count, winAmount: scatterWin });
           }
@@ -475,7 +752,7 @@ export const slotEngineService = {
         }
 
         if (data.count >= 8) {
-          const def = ROCKY_SLOT_SYMBOLS.find(s => s.id === symId);
+          const def = ALL_SLOT_SYMBOLS.find(s => s.id === symId || (symId === 'ROCKY_CROWN' && s.id === 'CROWN'));
           if (def) {
             const pay = data.count >= 12 ? def.pay12 : data.count >= 10 ? def.pay10 : def.pay8;
             matchedSymbols.push({ symbolId: symId, count: data.count, winAmount: pay });

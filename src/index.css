@@ -211,3 +211,93 @@
   stroke-dasharray: 6 8;
   animation: transferDash 1.8s linear infinite;
 }
+
+/* Realistic Gates of Olympus Slot & Tumble Animations */
+@keyframes tumbleDrop {
+  0% {
+    transform: translateY(-130%) scale(0.9);
+    opacity: 0.1;
+  }
+  65% {
+    transform: translateY(6%) scale(1.04);
+    opacity: 1;
+  }
+  85% {
+    transform: translateY(-2%) scale(0.98);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes tumbleShatter {
+  0% {
+    transform: scale(1);
+    filter: brightness(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1.22);
+    filter: brightness(1.8) drop-shadow(0 0 12px rgba(250, 204, 21, 0.9));
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.1) rotate(15deg);
+    filter: brightness(2.5);
+    opacity: 0;
+  }
+}
+
+@keyframes zeusFloat {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(0.5deg);
+  }
+}
+
+@keyframes lightningArc {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 100;
+  }
+  15% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+  100% {
+    opacity: 0;
+    stroke-dashoffset: -100;
+  }
+}
+
+@keyframes goldGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 15px rgba(234, 179, 8, 0.3), inset 0 0 10px rgba(234, 179, 8, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(234, 179, 8, 0.65), inset 0 0 16px rgba(234, 179, 8, 0.35);
+  }
+}
+
+.animate-tumble-drop {
+  animation: tumbleDrop 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-tumble-shatter {
+  animation: tumbleShatter 0.38s ease-in-out forwards;
+}
+
+.animate-zeus-float {
+  animation: zeusFloat 3.8s ease-in-out infinite;
+}
+
+.animate-gold-pulse {
+  animation: goldGlowPulse 2.2s ease-in-out infinite;
+}
+

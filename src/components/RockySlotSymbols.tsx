@@ -172,7 +172,7 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'CHALICE':
       return (
         <div className={`relative flex items-center justify-center ${className} select-none`}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(239,68,68,0.9)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full">
             <defs>
               <linearGradient id="redGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#fecaca" />
@@ -194,7 +194,7 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'PINK_BADGE':
       return (
         <div className={`relative flex items-center justify-center ${className} select-none`}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(168,85,247,0.9)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full">
             <defs>
               <linearGradient id="purpleGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#f3e8ff" />
@@ -216,7 +216,7 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'YELLOW_BADGE':
       return (
         <div className={`relative flex items-center justify-center ${className} select-none`}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(234,179,8,0.9)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full">
             <defs>
               <linearGradient id="yellowGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#fffbeb" />
@@ -236,7 +236,7 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'GREEN_BADGE':
       return (
         <div className={`relative flex items-center justify-center ${className} select-none`}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(16,185,129,0.9)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full">
             <defs>
               <linearGradient id="greenGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#ecfdf5" />
@@ -257,7 +257,7 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     default:
       return (
         <div className={`relative flex items-center justify-center ${className} select-none`}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(59,130,246,0.9)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full">
             <defs>
               <linearGradient id="blueGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#eff6ff" />
@@ -386,7 +386,7 @@ export const PragmaticMultiplierOrb: React.FC<{
 };
 
 /**
- * Real Pragmatic Play Pecah (Shatter Explosion Particles)
+ * Real Pragmatic Play Pecah (Shatter Explosion Particles - Lightweight GPU Accelerated)
  */
 export const ShatterParticleExplosion: React.FC<{
   color?: string;
@@ -396,24 +396,23 @@ export const ShatterParticleExplosion: React.FC<{
     <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center overflow-visible">
       {/* Expanding Shockwave Ring */}
       <div
-        className="absolute w-16 h-16 rounded-full border-2 border-yellow-300 animate-shockwave"
+        className="absolute w-14 h-14 rounded-full border border-yellow-300 animate-shockwave pointer-events-none"
         style={{ borderColor: color }}
       />
 
-      {/* 8 Flying Shards Bursting Radially */}
-      {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => {
+      {/* 4 Crisp Flying Shards */}
+      {[0, 90, 180, 270].map((deg, i) => {
         const rad = (deg * Math.PI) / 180;
-        const tx = Math.cos(rad) * 28;
-        const ty = Math.sin(rad) * 28;
+        const tx = Math.round(Math.cos(rad) * 24);
+        const ty = Math.round(Math.sin(rad) * 24);
         return (
           <div
             key={i}
-            className="absolute w-2 h-2 rounded-sm shadow-md transition-all duration-300 pointer-events-none"
+            className="absolute w-1.5 h-1.5 rounded-full pointer-events-none"
             style={{
               backgroundColor: color,
-              transform: `translate(${tx}px, ${ty}px) scale(0)`,
-              animation: `realPecahShatter 0.42s cubic-bezier(0.1, 0.8, 0.3, 1) forwards`,
-              animationDelay: `${i * 12}ms`,
+              transform: `translate3d(${tx}px, ${ty}px, 0)`,
+              animation: 'realPecahShatter 0.38s ease-out forwards',
             }}
           />
         );
@@ -446,7 +445,7 @@ export const ZeusOlympusMascot: React.FC<{
     >
       {/* Thunder Flash Aura background when striking */}
       {isStriking && (
-        <div className="absolute inset-0 bg-emerald-400/40 blur-2xl rounded-full animate-ping pointer-events-none" />
+        <div className="absolute inset-0 bg-emerald-400/30 rounded-full animate-pulse pointer-events-none" />
       )}
 
       {/* Floating 3D Rocky Card & Aura */}
@@ -757,8 +756,22 @@ export const PragmaticWinCelebration: React.FC<PragmaticWinCelebrationProps> = (
             {isId ? 'TOTAL KEMENANGAN' : 'TOTAL WIN AMOUNT'}
           </span>
           <div className="text-2xl sm:text-4xl font-mono font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-emerald-300 to-yellow-400 tracking-tight">
-            +{displayAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-            <span className="text-amber-300 text-lg sm:text-2xl font-bold">{tokenSymbol}</span>
+            {tokenSymbol === 'IDR' ? (
+              <>
+                <span className="text-amber-300 text-lg sm:text-2xl font-bold mr-1">Rp</span>
+                +{Math.round(displayAmount).toLocaleString('id-ID')}
+              </>
+            ) : tokenSymbol === 'USDT' ? (
+              <>
+                <span className="text-amber-300 text-lg sm:text-2xl font-bold mr-1">$</span>
+                +{displayAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </>
+            ) : (
+              <>
+                +{displayAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}{' '}
+                <span className="text-amber-300 text-lg sm:text-2xl font-bold">{tokenSymbol}</span>
+              </>
+            )}
           </div>
           <div className="text-[11px] font-mono text-emerald-400 font-bold flex items-center justify-center gap-1">
             <Zap className="w-3.5 h-3.5" />

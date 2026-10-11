@@ -1015,13 +1015,15 @@ export interface SlotEngineConfig {
   anteBetMultiplier: number; // 1.25x bet for double chance of free spins
   dailyFreeSpinsLimit: number; // e.g. 3 spins per day per wallet
   freeSpinRewardBrock: number; // e.g. 100 BROCK
-  supportedTokens: string[]; // ['BROCK', 'ETH', 'USDT']
-  minBetBrock: number; // e.g. 50
-  maxBetBrock: number; // e.g. 5000
-  minBetEth: number; // e.g. 0.0005
+  supportedTokens: string[]; // ['IDR', 'USDT', 'BROCK', 'ETH']
+  minBetIdr?: number; // e.g. 200 (Rp 200)
+  maxBetIdr?: number; // e.g. 1000000 (Rp 1.000.000)
+  minBetBrock: number; // e.g. 1
+  maxBetBrock: number; // e.g. 10000
+  minBetEth: number; // e.g. 0.000005
   maxBetEth: number; // e.g. 0.05
-  minBetUsdt: number; // e.g. 1
-  maxBetUsdt: number; // e.g. 50
+  minBetUsdt: number; // e.g. 0.01
+  maxBetUsdt: number; // e.g. 100
   burnPercent: number; // e.g. 2% of wagers burned
   devFeePercent: number; // e.g. 1% to developer treasury
   serverSeed: string; // Provably fair secret seed

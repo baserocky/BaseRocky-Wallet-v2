@@ -437,7 +437,9 @@ export const DEFAULT_SLOT_CONFIG: SlotEngineConfig = {
   anteBetMultiplier: 1.25, // 1.25x bet for double chance
   dailyFreeSpinsLimit: 3,
   freeSpinRewardBrock: 100,
-  supportedTokens: ['BROCK', 'ETH', 'USDT'],
+  supportedTokens: ['IDR', 'USDT', 'BROCK', 'ETH'],
+  minBetIdr: 200,
+  maxBetIdr: 1000000,
   minBetBrock: 1,
   maxBetBrock: 10000,
   minBetEth: 0.000005,
@@ -480,9 +482,15 @@ export const slotEngineService = {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const supported = Array.isArray(parsed.supportedTokens) && parsed.supportedTokens.includes('IDR')
+          ? parsed.supportedTokens
+          : ['IDR', 'USDT', 'BROCK', 'ETH'];
         return {
           ...DEFAULT_SLOT_CONFIG,
           ...parsed,
+          supportedTokens: supported,
+          minBetIdr: parsed.minBetIdr || 200,
+          maxBetIdr: parsed.maxBetIdr || 1000000,
           minBetUsdt: parsed.minBetUsdt ? Math.min(parsed.minBetUsdt, 0.01) : 0.01,
           minBetBrock: parsed.minBetBrock ? Math.min(parsed.minBetBrock, 1) : 1
         };

@@ -199,6 +199,16 @@ export const DEFAULT_TOKENS: Record<NetworkId, Token[]> = {
       networkId: 'base-mainnet'
     },
     {
+      address: '0x0000000000000000000000000000000000000049',
+      symbol: 'IDR',
+      name: 'Indonesian Rupiah',
+      decimals: 0,
+      balance: '0',
+      priceUsd: 1 / 16350,
+      change24h: 0.00,
+      networkId: 'base-mainnet'
+    },
+    {
       address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
       symbol: 'BROCK',
       name: 'BaseRocky Token',

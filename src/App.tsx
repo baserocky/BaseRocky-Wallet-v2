@@ -572,6 +572,7 @@ const WalletAppContent: React.FC = () => {
       <SlotMachineModal
         isOpen={showSlotModal}
         onClose={() => setShowSlotModal(false)}
+        onOpenDeposit={() => setShowDepositModal(true)}
       />
 
       {/* Real-Time 100x Alpha Signal Interactive Floating Alert Banner */}

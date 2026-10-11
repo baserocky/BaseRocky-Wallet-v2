@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import {
@@ -52,6 +52,7 @@ import {
 interface SlotMachineModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenDeposit?: () => void;
 }
 
 // Realistic Casino Engine Loading Sequence
@@ -65,10 +66,14 @@ const CASINO_LOADING_STEPS = [
   { pct: 100, tag: 'READY', msg: 'GATES OF ROCKY ARENA ONLINE • 100% READY FOR SPINS' }
 ];
 
-export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose }) => {
+export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose, onOpenDeposit }) => {
   const {
     activeAccount,
     activeNetworkId,
+    tokens,
+    totalPortfolioUsd,
+    convertCurrency,
+    refreshBalances,
     getTokenBalance,
     getAccountBalances,
     manualAdjustUserBalance,
@@ -93,12 +98,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   // Game Mode: 'free' | 'wager'
   const [activeTab, setActiveTab] = useState<'free' | 'wager'>('wager');
-  const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string>('USDT');
-  const [baseBetAmount, setBaseBetAmount] = useState<number>(0.01);
+  const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string>(() => (isId ? 'IDR' : 'USDT'));
+  const [baseBetAmount, setBaseBetAmount] = useState<number>(() => (isId ? 200 : 0.01));
+  const [idrBalanceVersion, setIdrBalanceVersion] = useState<number>(0);
 
   // Ante Bet (Taruhan Ganda +25%)
   const [hasAnteBet, setHasAnteBet] = useState<boolean>(false);
-  const effectiveBetAmount = hasAnteBet ? baseBetAmount * (config.anteBetMultiplier || 1.25) : baseBetAmount;
+  const effectiveBetAmount = hasAnteBet
+    ? selectedTokenSymbol === 'IDR'
+      ? Math.round(baseBetAmount * (config.anteBetMultiplier || 1.25))
+      : baseBetAmount * (config.anteBetMultiplier || 1.25)
+    : baseBetAmount;
 
   // Spin Settings
   const [isTurbo, setIsTurbo] = useState<boolean>(false);
@@ -168,6 +178,34 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const [isCascadeFalling, setIsCascadeFalling] = useState<boolean>(false);
   const [droppingOrbIds, setDroppingOrbIds] = useState<Set<string>>(new Set());
   const [collectingOrbs, setCollectingOrbs] = useState<boolean>(false);
+
+  // Fast precomputed O(1) lookups for buttery smooth 60fps grid rendering
+  const explodingSet = useMemo(() => {
+    const set = new Set<string>();
+    for (let i = 0; i < explodingCoords.length; i++) {
+      set.add(`${explodingCoords[i].col}-${explodingCoords[i].row}`);
+    }
+    return set;
+  }, [explodingCoords]);
+
+  const shatterSet = useMemo(() => {
+    const set = new Set<string>();
+    if (shatterDetails?.coords) {
+      for (let i = 0; i < shatterDetails.coords.length; i++) {
+        set.add(`${shatterDetails.coords[i].col}-${shatterDetails.coords[i].row}`);
+      }
+    }
+    return set;
+  }, [shatterDetails]);
+
+  const orbsMap = useMemo(() => {
+    const map = new Map<string, MultiplierOrb>();
+    for (let i = 0; i < activeOrbs.length; i++) {
+      const o = activeOrbs[i];
+      map.set(`${o.col}-${o.row}`, o);
+    }
+    return map;
+  }, [activeOrbs]);
   const [isGridShaking, setIsGridShaking] = useState<boolean>(false);
   const [activeComboCount, setActiveComboCount] = useState<number>(0);
   const [activeComboWin, setActiveComboWin] = useState<number>(0);
@@ -280,243 +318,86 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
       const now = ctx.currentTime;
 
+      // Safe tone synthesizer with auto-disconnection & zero node leakage
+      const playTone = (
+        type: OscillatorType,
+        fStart: number,
+        fEnd: number,
+        startAt: number,
+        duration: number,
+        gainVal: number
+      ) => {
+        try {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.frequency.setValueAtTime(fStart, startAt);
+          if (fEnd > 0) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(1, fEnd), startAt + duration);
+          }
+          gain.gain.setValueAtTime(gainVal, startAt);
+          gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+          osc.start(startAt);
+          osc.stop(startAt + duration);
+          osc.onended = () => {
+            try {
+              osc.disconnect();
+              gain.disconnect();
+            } catch {}
+          };
+        } catch {}
+      };
+
       if (type === 'click') {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(800, now);
-        osc.frequency.exponentialRampToValueAtTime(300, now + 0.03);
-        gain.gain.setValueAtTime(0.08, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
-        osc.start(now);
-        osc.stop(now + 0.03);
+        playTone('sine', 800, 300, now, 0.03, 0.08);
       } else if (type === 'gameBoot') {
         [329.63, 440.0, 554.37, 659.25, 880.0].forEach((freq, idx) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.frequency.setValueAtTime(freq, now + idx * 0.07);
-          gain.gain.setValueAtTime(0.14, now + idx * 0.07);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.35);
-          osc.start(now + idx * 0.07);
-          osc.stop(now + idx * 0.07 + 0.35);
+          playTone('triangle', freq, 0, now + idx * 0.06, 0.25, 0.12);
         });
       } else if (type === 'whoosh') {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(350, now);
-        osc.frequency.exponentialRampToValueAtTime(80, now + 0.12);
-        gain.gain.setValueAtTime(0.08, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-        osc.start(now);
-        osc.stop(now + 0.12);
+        playTone('sawtooth', 350, 80, now, 0.1, 0.06);
       } else if (type === 'spin') {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(260, now);
-        osc.frequency.linearRampToValueAtTime(140, now + 0.22);
-        gain.gain.setValueAtTime(0.07, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-        osc.start(now);
-        osc.stop(now + 0.22);
+        playTone('sawtooth', 260, 140, now, 0.18, 0.06);
       } else if (type === 'reelStop') {
-        // Authentic Pragmatic Play mechanical reel stop clack per column
         const colFreqs = [290, 330, 380, 440, 510, 590];
         const colFreq = colFreqs[Math.min(5, Math.max(0, comboStep))] || 350;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(colFreq, now);
-        osc.frequency.exponentialRampToValueAtTime(85, now + 0.07);
-        gain.gain.setValueAtTime(0.24, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-        osc.start(now);
-        osc.stop(now + 0.07);
-
-        // Crisp metallic latch click
-        const clickOsc = ctx.createOscillator();
-        const clickGain = ctx.createGain();
-        clickOsc.type = 'square';
-        clickOsc.connect(clickGain);
-        clickGain.connect(ctx.destination);
-        clickOsc.frequency.setValueAtTime(1400, now);
-        clickOsc.frequency.exponentialRampToValueAtTime(400, now + 0.02);
-        clickGain.gain.setValueAtTime(0.09, now);
-        clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
-        clickOsc.start(now);
-        clickOsc.stop(now + 0.02);
+        playTone('triangle', colFreq, 85, now, 0.06, 0.2);
+        playTone('square', 1400, 400, now, 0.02, 0.06);
       } else if (type === 'drop' || type === 'cascadeDrop') {
-        // Crisp physical drop thump of tumbling symbols landing
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(380, now);
-        osc.frequency.exponentialRampToValueAtTime(110, now + 0.08);
-        gain.gain.setValueAtTime(0.18, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-        osc.start(now);
-        osc.stop(now + 0.08);
+        playTone('triangle', 380, 110, now, 0.07, 0.16);
       } else if (type === 'pecah' || type === 'explode') {
-        // High-impact crystal glass shatter + electric bass boom
-        const osc1 = ctx.createOscillator();
-        const gain1 = ctx.createGain();
-        osc1.type = 'sawtooth';
-        osc1.connect(gain1);
-        gain1.connect(ctx.destination);
-        osc1.frequency.setValueAtTime(2400, now);
-        osc1.frequency.exponentialRampToValueAtTime(120, now + 0.2);
-        gain1.gain.setValueAtTime(0.3, now);
-        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-        osc1.start(now);
-        osc1.stop(now + 0.2);
-
-        // Sub-kick punch
-        const osc2 = ctx.createOscillator();
-        const gain2 = ctx.createGain();
-        osc2.type = 'sine';
-        osc2.connect(gain2);
-        gain2.connect(ctx.destination);
-        osc2.frequency.setValueAtTime(170, now);
-        osc2.frequency.exponentialRampToValueAtTime(40, now + 0.22);
-        gain2.gain.setValueAtTime(0.38, now);
-        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-        osc2.start(now);
-        osc2.stop(now + 0.22);
+        playTone('sawtooth', 2200, 120, now, 0.15, 0.25);
+        playTone('sine', 160, 40, now, 0.18, 0.3);
       } else if (type === 'multiplierSlam') {
-        // Thunder bolt + Metallic golden gong impact
-        const oscThunder = ctx.createOscillator();
-        const gainThunder = ctx.createGain();
-        oscThunder.type = 'sawtooth';
-        oscThunder.connect(gainThunder);
-        gainThunder.connect(ctx.destination);
-        oscThunder.frequency.setValueAtTime(1200, now);
-        oscThunder.frequency.exponentialRampToValueAtTime(45, now + 0.45);
-        gainThunder.gain.setValueAtTime(0.42, now);
-        gainThunder.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-        oscThunder.start(now);
-        oscThunder.stop(now + 0.45);
-
-        // Metallic chime overtones
+        playTone('sawtooth', 1200, 45, now, 0.35, 0.35);
         [880, 1320, 1760].forEach((freq, idx) => {
-          const bell = ctx.createOscillator();
-          const bGain = ctx.createGain();
-          bell.type = 'sine';
-          bell.connect(bGain);
-          bGain.connect(ctx.destination);
-          bell.frequency.setValueAtTime(freq, now + 0.04);
-          bGain.gain.setValueAtTime(0.14 / (idx + 1), now + 0.04);
-          bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-          bell.start(now + 0.04);
-          bell.stop(now + 0.5);
+          playTone('sine', freq, 0, now + 0.04, 0.35, 0.1 / (idx + 1));
         });
       } else if (type === 'multiplierCollect') {
-        // Ascending power charge & total multiplier accumulation
         [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.frequency.setValueAtTime(freq, now + idx * 0.06);
-          gain.gain.setValueAtTime(0.22, now + idx * 0.06);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.3);
-          osc.start(now + idx * 0.06);
-          osc.stop(now + idx * 0.06 + 0.3);
+          playTone('sine', freq, 0, now + idx * 0.05, 0.22, 0.18);
         });
       } else if (type === 'combo') {
-        // Consecutive combo pitch step (rises on every tumble)
         const baseFreq = 440 * Math.pow(1.15, Math.min(8, comboStep));
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(baseFreq, now);
-        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.5, now + 0.15);
-        gain.gain.setValueAtTime(0.2, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
-        osc.start(now);
-        osc.stop(now + 0.25);
+        playTone('sine', baseFreq, baseFreq * 1.4, now, 0.18, 0.18);
       } else if (type === 'lightning') {
-        // Powerful Zeus thunder crackle
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(980, now);
-        osc.frequency.exponentialRampToValueAtTime(45, now + 0.5);
-        gain.gain.setValueAtTime(0.35, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-        osc.start(now);
-        osc.stop(now + 0.5);
+        playTone('sawtooth', 980, 45, now, 0.35, 0.25);
       } else if (type === 'scatter') {
-        // Triumphant Zeus Scatter fanfare
         [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.frequency.setValueAtTime(freq, now + idx * 0.1);
-          gain.gain.setValueAtTime(0.25, now + idx * 0.1);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.4);
-          osc.start(now + idx * 0.1);
-          osc.stop(now + idx * 0.1 + 0.4);
+          playTone('triangle', freq, 0, now + idx * 0.08, 0.3, 0.2);
         });
       } else if (type === 'retrigger') {
         [659.25, 880.0, 1046.5, 1318.5].forEach((freq, idx) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sawtooth';
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-          gain.gain.setValueAtTime(0.22, now + idx * 0.08);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.35);
-          osc.start(now + idx * 0.08);
-          osc.stop(now + idx * 0.08 + 0.35);
+          playTone('sawtooth', freq, 0, now + idx * 0.06, 0.25, 0.18);
         });
       } else if (type === 'win') {
         [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-          gain.gain.setValueAtTime(0.15, now + idx * 0.08);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.3);
-          osc.start(now + idx * 0.08);
-          osc.stop(now + idx * 0.08 + 0.3);
+          playTone('triangle', freq, 0, now + idx * 0.06, 0.22, 0.14);
         });
       } else if (type === 'maxwin') {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(440, now);
-        osc.frequency.linearRampToValueAtTime(1200, now + 0.4);
-        osc.frequency.linearRampToValueAtTime(600, now + 0.8);
-        osc.frequency.linearRampToValueAtTime(1600, now + 1.3);
-        gain.gain.setValueAtTime(0.35, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
-        osc.start(now);
-        osc.stop(now + 1.8);
+        playTone('sawtooth', 440, 1400, now, 1.2, 0.3);
       }
     } catch {
       // Audio fallback
@@ -535,10 +416,45 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoadingScreen, isSpinning, isOpen, inFreeSpinsRound]);
 
-  // Safely retrieve token balance
+  // Safely retrieve REAL token balance directly connected to user wallet
   const currentTokenBalance: number = useMemo(() => {
     if (!activeAccount) return 0;
     try {
+      if (selectedTokenSymbol === 'IDR') {
+        // Clean up legacy mock balance key if present
+        try {
+          localStorage.removeItem(`rocky_slot_idr_balance_${activeAccount.address}`);
+        } catch {}
+
+        // 1. Check real IDR balance in wallet accounts storage
+        if (typeof getAccountBalances === 'function') {
+          const userBalances = getAccountBalances(
+            activeAccount.address,
+            activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet')
+          );
+          const val = userBalances?.['IDR'] || userBalances?.['idr'];
+          const parsedVal = typeof val === 'number' ? val : parseFloat(String(val || '0'));
+          if (!isNaN(parsedVal) && parsedVal > 0) return parsedVal;
+        }
+
+        // 2. Check token in wallet tokens state
+        const idrToken = tokens?.find(t => t.symbol.toUpperCase() === 'IDR');
+        if (idrToken && idrToken.balance) {
+          const parsedIdrTok = parseFloat(String(idrToken.balance).replace(/,/g, ''));
+          if (!isNaN(parsedIdrTok) && parsedIdrTok > 0) return parsedIdrTok;
+        }
+
+        // 3. Check real converted portfolio balance from user wallet (USDT / ETH / other tokens)
+        if (totalPortfolioUsd && totalPortfolioUsd > 0) {
+          const convertedVal = typeof convertCurrency === 'function'
+            ? Math.floor(convertCurrency(totalPortfolioUsd))
+            : Math.floor(totalPortfolioUsd * 16350);
+          if (!isNaN(convertedVal) && convertedVal > 0) return convertedVal;
+        }
+
+        return 0; // Honest real wallet balance
+      }
+
       if (typeof getTokenBalance === 'function') {
         const bal = getTokenBalance(selectedTokenSymbol, activeNetworkId, activeAccount.address);
         if (typeof bal === 'number' && !isNaN(bal)) return bal;
@@ -555,7 +471,58 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       return 0;
     }
     return 0;
-  }, [activeAccount, getTokenBalance, getAccountBalances, selectedTokenSymbol, activeNetworkId]);
+  }, [activeAccount, getTokenBalance, getAccountBalances, tokens, totalPortfolioUsd, convertCurrency, selectedTokenSymbol, activeNetworkId, idrBalanceVersion]);
+
+  // Universal Money & Currency Formatter for Slot (IDR, USDT, BROCK, ETH)
+  const formatMoney = useCallback((amount: number, symbol: string = selectedTokenSymbol) => {
+    if (symbol === 'IDR') {
+      return `Rp ${Math.round(amount).toLocaleString('id-ID')}`;
+    }
+    if (symbol === 'USDT') {
+      return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    if (symbol === 'ETH') {
+      return `${amount.toFixed(6)} ETH`;
+    }
+    return `${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${symbol}`;
+  }, [selectedTokenSymbol]);
+
+  // Balance adjuster for bets & wins - directly adjusts REAL user wallet balance
+  const adjustBalance = async (symbol: string, delta: number, reason?: string) => {
+    if (!activeAccount) return;
+    try {
+      const netId = activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet');
+      await manualAdjustUserBalance(
+        activeAccount.address,
+        netId,
+        symbol,
+        delta,
+        reason
+      );
+      if (typeof refreshBalances === 'function') {
+        refreshBalances();
+      }
+      setIdrBalanceVersion(v => v + 1);
+    } catch (e) {
+      console.warn('Real balance adjustment error:', e);
+    }
+  };
+
+  // Open Deposit / Top Up QRIS Modal
+  const handleOpenDepositModal = () => {
+    playSound('click');
+    if (onOpenDeposit) {
+      onClose();
+      onOpenDeposit();
+    } else {
+      showToast(
+        isId
+          ? 'Silakan buka menu Deposit di halaman utama untuk top-up IDR via QRIS'
+          : 'Please open Deposit on the home screen to top up IDR via QRIS',
+        'info'
+      );
+    }
+  };
 
   // Stop Autoplay / Exit Handler
   const handleStopAutoRoll = () => {
@@ -580,10 +547,22 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     onClose();
   };
 
-  // Stepper for Bet amount (Min bet 0.01$ for USDT)
+  // Stepper for Bet amount (Min bet Rp 200 for IDR, 0.01$ for USDT)
   const stepBet = (direction: 'up' | 'down') => {
     playSound('click');
-    if (selectedTokenSymbol === 'USDT') {
+    if (selectedTokenSymbol === 'IDR') {
+      const steps = [
+        200, 400, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 5000,
+        7500, 10000, 15000, 20000, 25000, 50000, 75000, 100000, 200000, 500000, 1000000
+      ];
+      if (direction === 'up') {
+        const next = steps.find(s => s > baseBetAmount + 0.1);
+        setBaseBetAmount(next !== undefined ? next : 1000000);
+      } else {
+        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.1);
+        setBaseBetAmount(prev !== undefined ? prev : 200);
+      }
+    } else if (selectedTokenSymbol === 'USDT') {
       const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
       if (direction === 'up') {
         const next = steps.find(s => s > baseBetAmount + 0.001);
@@ -616,7 +595,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   // Quick Bet presets
   const quickBetChips =
-    selectedTokenSymbol === 'USDT'
+    selectedTokenSymbol === 'IDR'
+      ? [200, 400, 1000, 2000, 5000, 10000, 50000, 100000]
+      : selectedTokenSymbol === 'USDT'
       ? [0.01, 0.05, 0.1, 0.5, 1.0, 5.0]
       : selectedTokenSymbol === 'ETH'
       ? [0.000005, 0.00005, 0.0005, 0.001, 0.01]
@@ -654,8 +635,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       if (currentTokenBalance < betCostToDeduct) {
         showToast(
           isId
-            ? `Saldo ${selectedTokenSymbol} tidak cukup! Diperlukan: ${betCostToDeduct.toFixed(2)} ${selectedTokenSymbol}`
-            : `Insufficient ${selectedTokenSymbol} balance! Required: ${betCostToDeduct.toFixed(2)} ${selectedTokenSymbol}`,
+            ? `Saldo ${selectedTokenSymbol} tidak cukup! Diperlukan: ${formatMoney(betCostToDeduct)}`
+            : `Insufficient ${selectedTokenSymbol} balance! Required: ${formatMoney(betCostToDeduct)}`,
           'error'
         );
         setAutoSpinsLeft(0);
@@ -663,14 +644,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       }
 
       // Deduct bet amount
-      manualAdjustUserBalance(
-        activeAccount.address,
-        activeNetworkId || 'base-mainnet',
+      adjustBalance(
         selectedTokenSymbol,
         -betCostToDeduct,
         isBonusBuy
-          ? `Beli 15 Free Spins Gates of Rocky (${buyCost.toFixed(2)} ${selectedTokenSymbol})`
-          : `Taruhan Gates of Rocky (${effectiveBetAmount.toFixed(2)} ${selectedTokenSymbol})`
+          ? `Beli 15 Free Spins Gates of Rocky (${formatMoney(buyCost)})`
+          : `Taruhan Gates of Rocky (${formatMoney(effectiveBetAmount)})`
       );
     }
 
@@ -700,7 +679,14 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         isFreeSpin: isFree,
         tokenSymbol: selectedTokenSymbol,
         betAmount: baseBetAmount,
-        tokenPriceUsd: selectedTokenSymbol === 'USDT' ? 1 : selectedTokenSymbol === 'ETH' ? 3000 : 0.05,
+        tokenPriceUsd:
+          selectedTokenSymbol === 'IDR'
+            ? 1 / 16350
+            : selectedTokenSymbol === 'USDT'
+            ? 1
+            : selectedTokenSymbol === 'ETH'
+            ? 3000
+            : 0.05,
         nonce: Date.now() % 100000,
         isBonusBuy,
         hasAnteBet,
@@ -877,14 +863,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       if (spinResult.isWin && spinResult.payoutAmount > 0) {
         setRoundWinAmount(spinResult.payoutAmount);
         const rewardSymbol = isFree ? 'BROCK' : selectedTokenSymbol;
-        manualAdjustUserBalance(
-          activeAccount.address,
-          activeNetworkId || 'base-mainnet',
+        adjustBalance(
           rewardSymbol,
           spinResult.payoutAmount,
           spinResult.isMaxWin
-            ? `⚡ GATES OF ROCKY MAXWIN 10.000x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
-            : `⚡ Gates of Rocky Win ${spinResult.multiplier}x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
+            ? `⚡ GATES OF ROCKY MAXWIN 10.000x (${formatMoney(spinResult.payoutAmount, rewardSymbol)})`
+            : `⚡ Gates of Rocky Win ${spinResult.multiplier}x (${formatMoney(spinResult.payoutAmount, rewardSymbol)})`
         );
       }
 
@@ -1225,7 +1209,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="border-l border-amber-400/40 pl-3">
                 <span className="text-[9px] text-amber-300 font-mono block">TOTAL MENANG</span>
                 <span className="text-xs sm:text-sm font-black font-mono text-emerald-400">
-                  {accumulatedBonusWin.toFixed(2)} {selectedTokenSymbol}
+                  {formatMoney(accumulatedBonusWin)}
                 </span>
               </div>
             </div>
@@ -1263,7 +1247,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 <span>{isId ? 'BELI SPIN' : 'BUY FREE SPINS'}</span>
               </span>
               <span className="text-xs sm:text-sm font-black font-mono text-white">
-                {(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toFixed(2)} {selectedTokenSymbol}
+                {formatMoney(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100))}
               </span>
               <span className="text-[8px] text-amber-400 font-bold bg-amber-950/80 px-1.5 py-0.2 rounded border border-amber-500/40">
                 15 PUTARAN
@@ -1351,7 +1335,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               {Array.from({ length: 6 }).map((_, colIdx) => (
                 <div
                   key={colIdx}
-                  className={`flex flex-col gap-1 sm:gap-1.5 transition-all ${
+                  className={`flex flex-col gap-1 sm:gap-1.5 ${
                     droppingColumns[colIdx]
                       ? 'animate-real-reel-drop'
                       : isCascadeFalling
@@ -1359,24 +1343,27 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                       : ''
                   } ${anticipationCols[colIdx] ? 'animate-anticipation-glow rounded-xl p-0.5' : ''}`}
                   style={{
-                    animationDelay: droppingColumns[colIdx] ? `${colIdx * 45}ms` : '0ms'
+                    transform: 'translateZ(0)',
+                    animationDelay: droppingColumns[colIdx] ? `${colIdx * 35}ms` : '0ms'
                   }}
                 >
                   {Array.from({ length: 5 }).map((_, rowIdx) => {
+                    const cellKey = `${colIdx}-${rowIdx}`;
                     const symbolId = grid[colIdx]?.[rowIdx] || 'BLUE_GEM';
-                    const isExploding = explodingCoords.some(c => c.col === colIdx && c.row === rowIdx);
-                    const isShattering = shatterDetails?.coords.some(c => c.col === colIdx && c.row === rowIdx);
-                    const orb = activeOrbs.find(o => o.col === colIdx && o.row === rowIdx);
-                    const isDroppingOrb = orb ? droppingOrbIds.has(`${orb.col}-${orb.row}`) : false;
+                    const isExploding = explodingSet.has(cellKey);
+                    const isShattering = shatterSet.has(cellKey);
+                    const orb = orbsMap.get(cellKey);
+                    const isDroppingOrb = orb ? droppingOrbIds.has(cellKey) : false;
 
                     return (
                       <div
-                        key={`${colIdx}-${rowIdx}`}
-                        className={`relative aspect-square rounded-xl flex items-center justify-center p-0.5 sm:p-1 transition-all duration-150 select-none overflow-hidden ${
+                        key={cellKey}
+                        className={`relative aspect-square rounded-xl flex items-center justify-center p-0.5 sm:p-1 select-none overflow-hidden ${
                           isExploding
-                            ? 'scale-110 bg-amber-400/40 border-2 border-amber-300 shadow-xl shadow-amber-400/80 ring-2 ring-yellow-300 animate-real-pecah'
-                            : 'bg-[#10172a]/95 border border-[#243048] hover:border-amber-400/40 shadow-sm'
+                            ? 'scale-110 bg-amber-400/40 border-2 border-amber-300 ring-2 ring-yellow-300 animate-real-pecah'
+                            : 'bg-[#10172a]/95 border border-[#243048] hover:border-amber-400/40'
                         }`}
+                        style={{ transform: 'translateZ(0)' }}
                       >
                         {/* Authentic Symbol Icon */}
                         <RockySlotIcon
@@ -1412,7 +1399,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="absolute inset-x-4 bottom-3 p-2 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-black font-black text-xs sm:text-sm text-center shadow-2xl border-2 border-white/80 animate-bounce flex items-center justify-center gap-2 z-30">
                 <span>🎉 {isId ? 'MENANG' : 'WIN'}:</span>
                 <span className="font-mono">
-                  {roundWinAmount.toFixed(2)} {selectedTokenSymbol}
+                  {formatMoney(roundWinAmount)}
                 </span>
                 {roundMultiplier > 1 && (
                   <span className="bg-black/20 px-2 py-0.5 rounded text-xs font-mono font-black">
@@ -1459,14 +1446,27 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   : 'bg-[#10172a] text-slate-300 border-[#243048] hover:border-amber-400/50'
               }`}
             >
-              {selectedTokenSymbol === 'USDT' ? `$${chip.toFixed(2)}` : chip}
+              {selectedTokenSymbol === 'IDR'
+                ? chip >= 1000
+                  ? `${chip / 1000}k`
+                  : chip
+                : selectedTokenSymbol === 'USDT'
+                ? `$${chip.toFixed(2)}`
+                : chip}
             </button>
           ))}
           <button
             disabled={isSpinning || inFreeSpinsRound}
             onClick={() => {
               playSound('click');
-              const max = selectedTokenSymbol === 'USDT' ? 100 : selectedTokenSymbol === 'ETH' ? 0.05 : 10000;
+              const max =
+                selectedTokenSymbol === 'IDR'
+                  ? 1000000
+                  : selectedTokenSymbol === 'USDT'
+                  ? 100
+                  : selectedTokenSymbol === 'ETH'
+                  ? 0.05
+                  : 10000;
               setBaseBetAmount(max);
             }}
             className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 shrink-0 uppercase cursor-pointer"
@@ -1497,17 +1497,19 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                     onClick={() => {
                       playSound('click');
                       setSelectedTokenSymbol(sym);
-                      if (sym === 'BROCK') setBaseBetAmount(1);
+                      if (sym === 'IDR') setBaseBetAmount(200);
+                      else if (sym === 'BROCK') setBaseBetAmount(1);
                       else if (sym === 'ETH') setBaseBetAmount(0.000005);
                       else setBaseBetAmount(0.01);
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer flex items-center gap-1 ${
                       selectedTokenSymbol === sym
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50 shadow-sm'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    {sym}
+                    {sym === 'IDR' && <span>🇮🇩</span>}
+                    <span>{sym === 'IDR' ? 'IDR' : sym}</span>
                   </button>
                 ))}
               </div>
@@ -1521,13 +1523,23 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           {/* Center: Credit, Bet & Win Displays */}
           <div className="flex items-center gap-3 sm:gap-6 text-center font-mono">
             <div>
-              <span className="text-[9px] text-slate-400 uppercase tracking-wider block">
-                {isId ? 'KREDIT' : 'CREDIT'}
-              </span>
+              <div className="flex items-center justify-center gap-1">
+                <span className="text-[9px] text-slate-400 uppercase tracking-wider block">
+                  {selectedTokenSymbol === 'IDR' ? (isId ? 'SALDO ASLI' : 'REAL WALLET') : (isId ? 'KREDIT' : 'CREDIT')}
+                </span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" title="Saldo Dompet Asli" />
+                {selectedTokenSymbol === 'IDR' && (
+                  <button
+                    onClick={handleOpenDepositModal}
+                    title={isId ? 'Isi Saldo QRIS / Deposit Dompet' : 'Deposit QRIS / Top Up'}
+                    className="text-[8px] bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 px-1.5 py-0.5 rounded border border-emerald-500/40 cursor-pointer font-bold tracking-wider"
+                  >
+                    +DEPOSIT
+                  </button>
+                )}
+              </div>
               <span className="text-xs font-black text-white">
-                {selectedTokenSymbol === 'USDT'
-                  ? `$${Number(currentTokenBalance || 0).toFixed(2)}`
-                  : `${Number(currentTokenBalance || 0).toLocaleString('en-US', { maximumFractionDigits: 4 })} ${selectedTokenSymbol}`}
+                {formatMoney(currentTokenBalance)}
               </span>
             </div>
 
@@ -1536,9 +1548,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 {isId ? 'TARUHAN' : 'BET'}
               </span>
               <span className="text-xs font-black text-amber-300">
-                {selectedTokenSymbol === 'USDT'
-                  ? `$${effectiveBetAmount.toFixed(2)}`
-                  : `${effectiveBetAmount} ${selectedTokenSymbol}`}
+                {formatMoney(effectiveBetAmount)}
               </span>
             </div>
 
@@ -1547,9 +1557,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 {isId ? 'MENANG' : 'WIN'}
               </span>
               <span className="text-xs font-black text-emerald-400">
-                {selectedTokenSymbol === 'USDT'
-                  ? `$${roundWinAmount.toFixed(2)}`
-                  : roundWinAmount.toLocaleString()}
+                {formatMoney(roundWinAmount)}
               </span>
             </div>
           </div>
@@ -1773,7 +1781,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               </h3>
               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-2">
                 <div className="text-2xl font-black font-mono text-emerald-400">
-                  {finalBonusWinRecorded.toFixed(2)} {selectedTokenSymbol}
+                  {formatMoney(finalBonusWinRecorded)}
                 </div>
                 <div className="text-xs font-mono text-amber-300 font-bold">
                   ⚡ PENGALI AKHIR: {totalMultiplier}x
@@ -1803,8 +1811,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </h3>
                 <p className="text-xs text-slate-300 mt-1">
                   {isId
-                    ? `Beli 15 Putaran Gratis seharga ${(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toFixed(2)} ${selectedTokenSymbol}?`
-                    : `Buy 15 Free Spins for ${(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100)).toFixed(2)} ${selectedTokenSymbol}?`}
+                    ? `Beli 15 Putaran Gratis seharga ${formatMoney(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100))}?`
+                    : `Buy 15 Free Spins for ${formatMoney(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100))}?`}
                 </p>
               </div>
 
@@ -1912,7 +1920,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                         setCelebrationData({
                           isOpen: true,
                           tier: 'SENSASIONAL',
-                          payoutAmount: 2580.0,
+                          payoutAmount: selectedTokenSymbol === 'IDR' ? 2500000 : 2580.0,
                           multiplier: 250
                         });
                       }}
@@ -2011,6 +2019,28 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                     className="accent-amber-400 w-4 h-4 cursor-pointer"
                   />
                 </div>
+
+                {/* IDR Rupiah Real Balance Management */}
+                <div className="pt-2 border-t border-[#243048] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-200 font-bold block">🇮🇩 Saldo Asli Dompet (IDR)</span>
+                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-black border border-emerald-500/30">REAL WALLET</span>
+                      </div>
+                      <span className="text-[11px] text-emerald-400 font-mono font-bold block mt-0.5">
+                        {formatMoney(currentTokenBalance, 'IDR')}
+                      </span>
+                    </div>
+                    <button
+                      onClick={handleOpenDepositModal}
+                      className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 text-black font-black text-[10px] uppercase cursor-pointer hover:brightness-110 shadow flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>{isId ? 'Top-Up QRIS' : 'Deposit'}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2055,12 +2085,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                         {h.isWin ? `WIN ${h.multiplier}x` : 'LOSS'}
                       </span>
                       <span className="text-slate-400">
-                        Taruhan: {h.betAmount.toFixed(2)} {h.tokenSymbol}
+                        Taruhan: {formatMoney(h.betAmount, h.tokenSymbol)}
                       </span>
                     </div>
                     <div className="text-right">
                       <span className="font-bold text-white">
-                        +{h.payoutAmount.toFixed(2)} {h.tokenSymbol}
+                        +{formatMoney(h.payoutAmount, h.tokenSymbol)}
                       </span>
                     </div>
                   </div>
@@ -2125,7 +2155,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   MAX WIN 10.000x!
                 </h2>
                 <div className="text-sm font-mono text-emerald-400 font-bold">
-                  TOTAL KEMENANGAN: {roundWinAmount.toFixed(2)} {selectedTokenSymbol}
+                  TOTAL KEMENANGAN: {formatMoney(roundWinAmount)}
                 </div>
                 <p className="text-xs text-slate-300">
                   {isId

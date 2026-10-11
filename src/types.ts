@@ -1041,7 +1041,8 @@ export interface MultiplierOrb {
 
 export interface TumbleWinStep {
   step: number;
-  grid: string[][]; // 6 columns x 5 rows
+  grid: string[][]; // 6 columns x 5 rows (before explode)
+  nextGrid?: string[][]; // 6 columns x 5 rows (after explode & tumble fall)
   explodingCoords: { col: number; row: number }[];
   matchedSymbols: { symbolId: string; count: number; winAmount: number }[];
   stepWin: number;
@@ -1056,7 +1057,8 @@ export interface SlotSpinResult {
   tokenSymbol: string;
   betAmount: number;
   reels: [string, string, string];
-  grid?: string[][]; // 6x5 grid (6 cols, 5 rows)
+  grid?: string[][]; // 6x5 grid final (6 cols, 5 rows)
+  initialGrid?: string[][]; // 6x5 initial grid before tumbles
   multiplier: number;
   totalMultiplierSum?: number;
   payoutAmount: number;

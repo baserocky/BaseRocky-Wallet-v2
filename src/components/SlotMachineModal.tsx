@@ -10,7 +10,15 @@ import {
   MULTIPLIER_ORB_TIERS
 } from '../services/slotEngineService';
 import { SlotEngineConfig, SlotSpinResult, MultiplierOrb, TumbleWinStep } from '../types';
-import { RockySlotIcon, PragmaticMultiplierOrb, ZeusOlympusMascot } from './RockySlotSymbols';
+import {
+  RockySlotIcon,
+  PragmaticMultiplierOrb,
+  ZeusOlympusMascot,
+  RockyHeroFullSplash,
+  PragmaticWinCelebration,
+  WinCelebrationTier,
+  ShatterParticleExplosion
+} from './RockySlotSymbols';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -51,10 +59,10 @@ const CASINO_LOADING_STEPS = [
   { pct: 15, tag: 'CORE:BOOT', msg: 'INITIALIZING PRAGMATIC TUMBLE ENGINE & 60FPS SHADERS...' },
   { pct: 32, tag: 'NET:BASE_L2', msg: 'CONNECTING SECURE RPC TO BASE L2 • SMART CONTRACT VERIFIED' },
   { pct: 50, tag: 'CRYPTO:RNG', msg: 'COMPUTING SHA-256 PROVABLY FAIR SEED HASHES & SECURE ENTROPY...' },
-  { pct: 70, tag: 'ZEUS:4K', msg: 'STREAMING GATES OF OLYMPUS ASSETS (ZEUS, CROWN, HOURGLASS, GEMS)...' },
+  { pct: 70, tag: 'ROCKY:3D', msg: 'STREAMING GATES OF ROCKY 3D ASSETS (ROCKY, CROWN, SCATTER, GEMS)...' },
   { pct: 85, tag: 'AUDIO:3D', msg: 'SYNTHESIZING THUNDERBOLT & TUMBLE CASCADE SOUND ENGINE...' },
   { pct: 97, tag: 'CONFIG:BET', msg: 'CALIBRATING MIN BET $0.01 & 10.000x MAXWIN THRESHOLD...' },
-  { pct: 100, tag: 'READY', msg: 'OLYMPUS ARENA ONLINE • 100% READY FOR SPINS' }
+  { pct: 100, tag: 'READY', msg: 'GATES OF ROCKY ARENA ONLINE • 100% READY FOR SPINS' }
 ];
 
 export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose }) => {
@@ -137,8 +145,33 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const [roundWinAmount, setRoundWinAmount] = useState<number>(0);
   const [roundMultiplier, setRoundMultiplier] = useState<number>(0);
   const [isMaxWinScreen, setIsMaxWinScreen] = useState<boolean>(false);
+  const [celebrationData, setCelebrationData] = useState<{
+    isOpen: boolean;
+    tier: WinCelebrationTier;
+    payoutAmount: number;
+    multiplier: number;
+  }>({
+    isOpen: false,
+    tier: 'SENSASIONAL',
+    payoutAmount: 0,
+    multiplier: 1
+  });
   const [zeusStriking, setZeusStriking] = useState<boolean>(false);
   const [zeusWinning, setZeusWinning] = useState<boolean>(false);
+
+  // Real Game Roll, Pecah & Tumble States
+  const [shatterDetails, setShatterDetails] = useState<{
+    coords: { col: number; row: number }[];
+    winAmount?: number;
+    color?: string;
+  } | null>(null);
+  const [isCascadeFalling, setIsCascadeFalling] = useState<boolean>(false);
+  const [droppingOrbIds, setDroppingOrbIds] = useState<Set<string>>(new Set());
+  const [collectingOrbs, setCollectingOrbs] = useState<boolean>(false);
+  const [isGridShaking, setIsGridShaking] = useState<boolean>(false);
+  const [activeComboCount, setActiveComboCount] = useState<number>(0);
+  const [activeComboWin, setActiveComboWin] = useState<number>(0);
+  const [anticipationCols, setAnticipationCols] = useState<boolean[]>([false, false, false, false, false, false]);
 
   // Free Daily spins
   const [remainingFreeSpins, setRemainingFreeSpins] = useState<number>(0);
@@ -227,7 +260,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       | 'gameBoot'
       | 'whoosh'
       | 'combo'
-      | 'retrigger',
+      | 'retrigger'
+      | 'reelStop'
+      | 'pecah'
+      | 'cascadeDrop'
+      | 'multiplierSlam'
+      | 'multiplierCollect',
     comboStep: number = 1
   ) => {
     if (!soundEnabled) return;
@@ -290,7 +328,35 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
         osc.start(now);
         osc.stop(now + 0.22);
-      } else if (type === 'drop') {
+      } else if (type === 'reelStop') {
+        // Authentic Pragmatic Play mechanical reel stop clack per column
+        const colFreqs = [290, 330, 380, 440, 510, 590];
+        const colFreq = colFreqs[Math.min(5, Math.max(0, comboStep))] || 350;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.setValueAtTime(colFreq, now);
+        osc.frequency.exponentialRampToValueAtTime(85, now + 0.07);
+        gain.gain.setValueAtTime(0.24, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+        osc.start(now);
+        osc.stop(now + 0.07);
+
+        // Crisp metallic latch click
+        const clickOsc = ctx.createOscillator();
+        const clickGain = ctx.createGain();
+        clickOsc.type = 'square';
+        clickOsc.connect(clickGain);
+        clickGain.connect(ctx.destination);
+        clickOsc.frequency.setValueAtTime(1400, now);
+        clickOsc.frequency.exponentialRampToValueAtTime(400, now + 0.02);
+        clickGain.gain.setValueAtTime(0.09, now);
+        clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+        clickOsc.start(now);
+        clickOsc.stop(now + 0.02);
+      } else if (type === 'drop' || type === 'cascadeDrop') {
         // Crisp physical drop thump of tumbling symbols landing
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -299,23 +365,77 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         gain.connect(ctx.destination);
         osc.frequency.setValueAtTime(380, now);
         osc.frequency.exponentialRampToValueAtTime(110, now + 0.08);
-        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.setValueAtTime(0.18, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
         osc.start(now);
         osc.stop(now + 0.08);
-      } else if (type === 'explode') {
-        // Symbol explosion shatter sound
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.frequency.setValueAtTime(420, now);
-        osc.frequency.exponentialRampToValueAtTime(70, now + 0.2);
-        gain.gain.setValueAtTime(0.24, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-        osc.start(now);
-        osc.stop(now + 0.2);
+      } else if (type === 'pecah' || type === 'explode') {
+        // High-impact crystal glass shatter + electric bass boom
+        const osc1 = ctx.createOscillator();
+        const gain1 = ctx.createGain();
+        osc1.type = 'sawtooth';
+        osc1.connect(gain1);
+        gain1.connect(ctx.destination);
+        osc1.frequency.setValueAtTime(2400, now);
+        osc1.frequency.exponentialRampToValueAtTime(120, now + 0.2);
+        gain1.gain.setValueAtTime(0.3, now);
+        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+        osc1.start(now);
+        osc1.stop(now + 0.2);
+
+        // Sub-kick punch
+        const osc2 = ctx.createOscillator();
+        const gain2 = ctx.createGain();
+        osc2.type = 'sine';
+        osc2.connect(gain2);
+        gain2.connect(ctx.destination);
+        osc2.frequency.setValueAtTime(170, now);
+        osc2.frequency.exponentialRampToValueAtTime(40, now + 0.22);
+        gain2.gain.setValueAtTime(0.38, now);
+        gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc2.start(now);
+        osc2.stop(now + 0.22);
+      } else if (type === 'multiplierSlam') {
+        // Thunder bolt + Metallic golden gong impact
+        const oscThunder = ctx.createOscillator();
+        const gainThunder = ctx.createGain();
+        oscThunder.type = 'sawtooth';
+        oscThunder.connect(gainThunder);
+        gainThunder.connect(ctx.destination);
+        oscThunder.frequency.setValueAtTime(1200, now);
+        oscThunder.frequency.exponentialRampToValueAtTime(45, now + 0.45);
+        gainThunder.gain.setValueAtTime(0.42, now);
+        gainThunder.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+        oscThunder.start(now);
+        oscThunder.stop(now + 0.45);
+
+        // Metallic chime overtones
+        [880, 1320, 1760].forEach((freq, idx) => {
+          const bell = ctx.createOscillator();
+          const bGain = ctx.createGain();
+          bell.type = 'sine';
+          bell.connect(bGain);
+          bGain.connect(ctx.destination);
+          bell.frequency.setValueAtTime(freq, now + 0.04);
+          bGain.gain.setValueAtTime(0.14 / (idx + 1), now + 0.04);
+          bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+          bell.start(now + 0.04);
+          bell.stop(now + 0.5);
+        });
+      } else if (type === 'multiplierCollect') {
+        // Ascending power charge & total multiplier accumulation
+        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+          gain.gain.setValueAtTime(0.22, now + idx * 0.06);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.3);
+          osc.start(now + idx * 0.06);
+          osc.stop(now + idx * 0.06 + 0.3);
+        });
       } else if (type === 'combo') {
         // Consecutive combo pitch step (rises on every tumble)
         const baseFreq = 440 * Math.pow(1.15, Math.min(8, comboStep));
@@ -549,8 +669,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         selectedTokenSymbol,
         -betCostToDeduct,
         isBonusBuy
-          ? `Beli 15 Free Spins Gates of Olympus (${buyCost.toFixed(2)} ${selectedTokenSymbol})`
-          : `Taruhan Gates of Olympus (${effectiveBetAmount.toFixed(2)} ${selectedTokenSymbol})`
+          ? `Beli 15 Free Spins Gates of Rocky (${buyCost.toFixed(2)} ${selectedTokenSymbol})`
+          : `Taruhan Gates of Rocky (${effectiveBetAmount.toFixed(2)} ${selectedTokenSymbol})`
       );
     }
 
@@ -560,12 +680,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     setRoundMultiplier(0);
     setActiveOrbs([]);
     setExplodingCoords([]);
+    setShatterDetails(null);
+    setCollectingOrbs(false);
+    setActiveComboCount(0);
+    setActiveComboWin(0);
+    setAnticipationCols([false, false, false, false, false, false]);
     setZeusWinning(false);
     playSound('spin');
 
     // Trigger falling tumble drop animation across columns sequentially
     setDroppingColumns([true, true, true, true, true, true]);
-    const reelSpinTime = isTurbo ? 100 : isQuickSpin ? 220 : 380;
+    const reelSpinTime = isTurbo ? 90 : isQuickSpin ? 180 : 300;
     await new Promise(r => setTimeout(r, reelSpinTime));
 
     try {
@@ -583,61 +708,126 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         currentGlobalMultiplier: totalMultiplier
       });
 
+      const initialGrid = spinResult.initialGrid || spinResult.grid || [];
+      const currentBuildingGrid: string[][] = Array.from({ length: 6 }, () => Array(5).fill(''));
+
       // Stop column dropping staggered column-by-column with authentic physical tumble drop sound
+      let scattersLandedSoFar = 0;
       for (let c = 0; c < 6; c++) {
-        await new Promise(r => setTimeout(r, isTurbo ? 20 : 50));
+        // Tension anticipation if 3+ scatters already locked on previous columns
+        const hasAnticipation = scattersLandedSoFar >= 3 && c >= 3;
+        if (hasAnticipation) {
+          setAnticipationCols(prev => {
+            const next = [...prev];
+            next[c] = true;
+            return next;
+          });
+          playSound('whoosh');
+        }
+
+        const colWait = hasAnticipation
+          ? (isTurbo ? 90 : 320)
+          : (isTurbo ? 25 : isQuickSpin ? 55 : 110);
+        await new Promise(r => setTimeout(r, colWait));
+
+        // Update column c in grid with newly landed symbols
+        if (initialGrid[c]) {
+          currentBuildingGrid[c] = [...initialGrid[c]];
+          setGrid(currentBuildingGrid.map(col => [...col]));
+
+          const colScatters = initialGrid[c].filter(s => s === 'SCATTER').length;
+          if (colScatters > 0) {
+            scattersLandedSoFar += colScatters;
+            playSound('scatter');
+          }
+        }
+
         setDroppingColumns(prev => {
           const next = [...prev];
           next[c] = false;
           return next;
         });
-        playSound('drop');
+
+        playSound('reelStop', c);
+        NativeBridge.hapticFeedback('selection');
       }
 
-      // Populate initial grid
-      setGrid(spinResult.grid || []);
+      setAnticipationCols([false, false, false, false, false, false]);
 
-      // If initial spin has Zeus multiplier orbs
+      // If initial spin has Zeus multiplier orbs (Petir dari Rocky)
       if (spinResult.multipliers && spinResult.multipliers.length > 0) {
         setZeusStriking(true);
-        playSound('lightning');
+        playSound('multiplierSlam');
+        const orbIds = new Set(spinResult.multipliers.map(o => `${o.col}-${o.row}`));
+        setDroppingOrbIds(orbIds);
+        setIsGridShaking(true);
+        setTimeout(() => setIsGridShaking(false), 300);
         setActiveOrbs(spinResult.multipliers);
-        setTimeout(() => setZeusStriking(false), 800);
+        await new Promise(r => setTimeout(r, isTurbo ? 240 : 480));
+        setDroppingOrbIds(new Set());
+        setZeusStriking(false);
       }
 
-      // Authentic Gates of Olympus Tumble Sequencing
-      const delay = isTurbo ? 140 : isQuickSpin ? 240 : 380;
+      // Authentic Gates of Olympus Tumble Sequencing (Pecah & Cascade)
       const tumbles = spinResult.tumbles || [];
-
       for (let i = 0; i < tumbles.length; i++) {
         const step = tumbles[i];
+        setActiveComboCount(i + 1);
+        setActiveComboWin(prev => prev + step.stepWin);
 
-        // 1. Highlight and explode winning symbols
+        // 1. Highlight & pulse winning symbols
         setExplodingCoords(step.explodingCoords);
-        playSound('explode');
+        setShatterDetails({
+          coords: step.explodingCoords,
+          winAmount: step.stepWin
+        });
         playSound('combo', i + 1);
         NativeBridge.hapticFeedback('selection');
+        await new Promise(r => setTimeout(r, isTurbo ? 160 : isQuickSpin ? 280 : 420));
 
-        await new Promise(r => setTimeout(r, delay));
+        // 2. PECAH (Shatter explosion)
+        playSound('pecah');
+        setIsGridShaking(true);
+        setTimeout(() => setIsGridShaking(false), 240);
+        NativeBridge.hapticFeedback('medium');
+        await new Promise(r => setTimeout(r, isTurbo ? 180 : isQuickSpin ? 280 : 380));
 
-        // 2. Clear exploding symbols & drop new tumbling symbols from above!
-        setGrid(step.grid);
+        // 3. Clear exploded symbols & cascade refill
+        setGrid(step.nextGrid ? step.nextGrid.map(col => [...col]) : step.grid.map(col => [...col]));
         setExplodingCoords([]);
-        playSound('drop');
+        setShatterDetails(null);
+        setIsCascadeFalling(true);
+        playSound('cascadeDrop');
+        await new Promise(r => setTimeout(r, isTurbo ? 140 : isQuickSpin ? 220 : 320));
+        setIsCascadeFalling(false);
 
-        // 3. If new multiplier orbs strike from Zeus's hand!
+        // 4. If new multiplier orbs strike from Zeus's hand!
         if (step.newMultipliers && step.newMultipliers.length > 0) {
           setZeusStriking(true);
-          playSound('lightning');
+          playSound('multiplierSlam');
+          const newOrbIds = new Set(step.newMultipliers.map(o => `${o.col}-${o.row}`));
+          setDroppingOrbIds(newOrbIds);
+          setIsGridShaking(true);
+          setTimeout(() => setIsGridShaking(false), 300);
           setActiveOrbs(prev => [...prev, ...step.newMultipliers]);
-          await new Promise(r => setTimeout(r, delay));
+          await new Promise(r => setTimeout(r, isTurbo ? 250 : 500));
+          setDroppingOrbIds(new Set());
           setZeusStriking(false);
         }
 
-        await new Promise(r => setTimeout(r, delay / 2));
+        await new Promise(r => setTimeout(r, isTurbo ? 60 : 120));
       }
 
-      // Tumbles Completed
+      // If there was a win and active multiplier orbs, activate Multiplier Collection
+      if (spinResult.isWin && spinResult.multipliers && spinResult.multipliers.length > 0) {
+        setCollectingOrbs(true);
+        playSound('multiplierCollect');
+        await new Promise(r => setTimeout(r, isTurbo ? 350 : 650));
+        setCollectingOrbs(false);
+      }
+
+      // Ensure rested grid state
+      setGrid(spinResult.grid || []);
       setIsSpinning(false);
       setDroppingColumns([false, false, false, false, false, false]);
       refreshUserData();
@@ -656,10 +846,28 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       } else if (spinResult.isWin) {
         setZeusWinning(true);
         playSound('win');
-        if (spinResult.multiplier >= 20) {
+
+        // Trigger Pragmatic Play Win Celebrations (BIG WIN / MEGA WIN / SUPER WIN / SENSASIONAL)
+        if (spinResult.multiplier >= 15) {
+          const tier: WinCelebrationTier =
+            spinResult.multiplier >= 150
+              ? 'SENSASIONAL'
+              : spinResult.multiplier >= 80
+              ? 'SUPER_WIN'
+              : spinResult.multiplier >= 35
+              ? 'MEGA_WIN'
+              : 'BIG_WIN';
+
+          setCelebrationData({
+            isOpen: true,
+            tier,
+            payoutAmount: spinResult.payoutAmount,
+            multiplier: spinResult.multiplier
+          });
+        } else if (spinResult.multiplier >= 5) {
           confetti({
-            particleCount: 80,
-            spread: 80,
+            particleCount: 60,
+            spread: 70,
             origin: { y: 0.6 }
           });
         }
@@ -675,8 +883,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           rewardSymbol,
           spinResult.payoutAmount,
           spinResult.isMaxWin
-            ? `⚡ GATES OF OLYMPUS MAXWIN 10.000x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
-            : `⚡ Olympus Win ${spinResult.multiplier}x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
+            ? `⚡ GATES OF ROCKY MAXWIN 10.000x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
+            : `⚡ Gates of Rocky Win ${spinResult.multiplier}x (${spinResult.payoutAmount.toFixed(2)} ${rewardSymbol})`
         );
       }
 
@@ -793,8 +1001,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           <div className="space-y-1">
             <div className="flex items-center justify-center gap-2">
               <span className="text-3xl filter drop-shadow-[0_0_15px_#facc15] animate-bounce">⚡</span>
-              <h1 className="text-3xl sm:text-4xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-amber-200 to-yellow-400 filter drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
-                GATES OF OLYMPUS
+              <h1 className="text-3xl sm:text-4xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-emerald-300 to-yellow-400 filter drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
+                GATES OF ROCKY
               </h1>
               <span className="text-3xl filter drop-shadow-[0_0_15px_#facc15] animate-bounce">⚡</span>
             </div>
@@ -803,9 +1011,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </p>
           </div>
 
-          {/* Zeus Preview */}
-          <div className="py-2 transform hover:scale-105 transition-transform">
-            <ZeusOlympusMascot isStriking={false} isWinning={false} />
+          {/* Full Size Rocky 3D Hero */}
+          <div className="py-1">
+            <RockyHeroFullSplash />
           </div>
 
           {/* Telemetry Box */}
@@ -854,12 +1062,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               className="w-full py-4 rounded-2xl bg-gradient-to-r from-yellow-500 via-amber-400 to-yellow-500 text-black font-black text-sm uppercase tracking-widest shadow-2xl hover:scale-105 active:scale-95 transition-all border-2 border-yellow-200 animate-pulse flex items-center justify-center gap-2 shadow-amber-500/40 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-black" />
-              <span>{isId ? 'MASUK KE OLYMPUS (START)' : 'ENTER OLYMPUS (START)'}</span>
+              <span>{isId ? 'MASUK KE GATES OF ROCKY (START)' : 'ENTER GATES OF ROCKY (START)'}</span>
             </button>
           ) : (
             <div className="w-full py-3.5 rounded-2xl bg-[#0b0e18] border border-amber-500/30 text-slate-400 text-xs font-mono font-bold flex items-center justify-center gap-2">
               <RotateCw className="w-4 h-4 animate-spin text-amber-400" />
-              <span>{isId ? 'MEMUAT GATES OF OLYMPUS...' : 'LOADING GATES OF OLYMPUS...'}</span>
+              <span>{isId ? 'MEMUAT GATES OF ROCKY...' : 'LOADING GATES OF ROCKY...'}</span>
             </div>
           )}
 
@@ -995,7 +1203,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-black uppercase text-amber-300 tracking-wider">
-                    {isId ? 'PUTARAN GRATIS OLYMPUS (AUTO SPIN)' : 'OLYMPUS FREE SPINS (AUTO SPIN)'}
+                    {isId ? 'PUTARAN GRATIS GATES OF ROCKY (AUTO SPIN)' : 'GATES OF ROCKY FREE SPINS (AUTO SPIN)'}
                   </span>
                   <span className="px-1.5 py-0.2 rounded bg-amber-400 text-black text-[9px] font-black animate-pulse">
                     AUTO
@@ -1008,9 +1216,11 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </div>
 
             <div className="text-right flex items-center gap-3">
-              <div>
+              <div className={`transition-all duration-300 ${collectingOrbs ? 'scale-110 animate-pulse' : ''}`}>
                 <span className="text-[9px] text-amber-300 font-mono block">PENGALI TOTAL</span>
-                <span className="text-base font-black font-mono text-yellow-300">⚡ {totalMultiplier}x</span>
+                <span className={`text-base font-black font-mono transition-all ${collectingOrbs ? 'text-white drop-shadow-[0_0_12px_rgba(250,204,21,1)]' : 'text-yellow-300'}`}>
+                  ⚡ {totalMultiplier}x
+                </span>
               </div>
               <div className="border-l border-amber-400/40 pl-3">
                 <span className="text-[9px] text-amber-300 font-mono block">TOTAL MENANG</span>
@@ -1086,11 +1296,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </button>
 
             {/* Global Multiplier Indicator */}
-            <div className="hidden md:flex flex-col items-center p-2 rounded-2xl bg-[#10172a] border border-amber-500/40 text-center shadow-md">
+            <div className={`hidden md:flex flex-col items-center p-2 rounded-2xl bg-[#10172a] border transition-all duration-300 text-center shadow-md ${
+              collectingOrbs
+                ? 'border-yellow-400 bg-yellow-500/25 shadow-xl shadow-yellow-400/50 scale-105 animate-pulse'
+                : 'border-amber-500/40'
+            }`}>
               <span className="text-[8px] font-black text-amber-300 uppercase block">
                 {isId ? 'PENGALI TOTAL' : 'TOTAL MULTIPLIER'}
               </span>
-              <div className="text-lg font-black font-mono text-yellow-300 flex items-center gap-1">
+              <div className={`text-lg font-black font-mono flex items-center gap-1 transition-all ${
+                collectingOrbs ? 'text-white scale-110 drop-shadow-[0_0_12px_rgba(250,204,21,1)]' : 'text-yellow-300'
+              }`}>
                 <span>⚡</span>
                 <span>{inFreeSpinsRound ? totalMultiplier : roundMultiplier > 1 ? roundMultiplier : 1}x</span>
               </div>
@@ -1098,9 +1314,37 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           </div>
 
           {/* Center: The 6 Columns x 5 Rows Grid with Physical Tumble Drop */}
-          <div className="md:col-span-8 bg-gradient-to-b from-[#090e1a] via-[#0d1424] to-[#060810] border-2 border-amber-500/50 rounded-2xl p-1.5 sm:p-2.5 shadow-2xl relative overflow-hidden">
+          <div className={`md:col-span-8 bg-gradient-to-b from-[#090e1a] via-[#0d1424] to-[#060810] border-2 border-amber-500/50 rounded-2xl p-1.5 sm:p-2.5 shadow-2xl relative overflow-hidden transition-transform duration-100 ${isGridShaking ? 'animate-grid-shake' : ''}`}>
             {/* Background Zeus Cloud & Electric Aura */}
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-yellow-500/10 via-blue-500/5 to-transparent pointer-events-none" />
+
+            {/* Lightning Flash Beam when Rocky Strikes */}
+            {zeusStriking && (
+              <div className="absolute inset-0 pointer-events-none z-30 bg-amber-400/15 animate-pulse flex items-center justify-center">
+                <svg className="w-full h-full opacity-85" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <path
+                    d="M95 15 L55 48 L68 50 L25 88"
+                    stroke="#fde047"
+                    strokeWidth="3"
+                    fill="none"
+                    className="animate-lightning-beam drop-shadow-[0_0_10px_rgba(250,204,21,1)]"
+                  />
+                </svg>
+              </div>
+            )}
+
+            {/* Tumble Combo Counter Badge */}
+            {activeComboCount > 0 && (
+              <div className="absolute top-2 left-3 z-30 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/85 border border-yellow-400/90 shadow-xl text-[10px] sm:text-xs font-black text-amber-300 animate-pulse">
+                <Zap className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400 animate-bounce" />
+                <span>TUMBLE #{activeComboCount}</span>
+                {activeComboWin > 0 && (
+                  <span className="font-mono text-emerald-400 font-bold ml-1">
+                    +{activeComboWin.toFixed(2)}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* 6x5 Grid */}
             <div className="grid grid-cols-6 gap-1 sm:gap-1.5 relative z-10">
@@ -1108,23 +1352,29 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 <div
                   key={colIdx}
                   className={`flex flex-col gap-1 sm:gap-1.5 transition-all ${
-                    droppingColumns[colIdx] ? 'animate-tumble-drop' : ''
-                  }`}
+                    droppingColumns[colIdx]
+                      ? 'animate-real-reel-drop'
+                      : isCascadeFalling
+                      ? 'animate-real-cascade-drop'
+                      : ''
+                  } ${anticipationCols[colIdx] ? 'animate-anticipation-glow rounded-xl p-0.5' : ''}`}
                   style={{
-                    animationDelay: `${colIdx * 40}ms`
+                    animationDelay: droppingColumns[colIdx] ? `${colIdx * 45}ms` : '0ms'
                   }}
                 >
                   {Array.from({ length: 5 }).map((_, rowIdx) => {
                     const symbolId = grid[colIdx]?.[rowIdx] || 'BLUE_GEM';
                     const isExploding = explodingCoords.some(c => c.col === colIdx && c.row === rowIdx);
+                    const isShattering = shatterDetails?.coords.some(c => c.col === colIdx && c.row === rowIdx);
                     const orb = activeOrbs.find(o => o.col === colIdx && o.row === rowIdx);
+                    const isDroppingOrb = orb ? droppingOrbIds.has(`${orb.col}-${orb.row}`) : false;
 
                     return (
                       <div
                         key={`${colIdx}-${rowIdx}`}
                         className={`relative aspect-square rounded-xl flex items-center justify-center p-0.5 sm:p-1 transition-all duration-150 select-none overflow-hidden ${
                           isExploding
-                            ? 'scale-110 bg-amber-400/40 border-2 border-amber-300 shadow-xl shadow-amber-400/60 ring-2 ring-yellow-300 animate-tumble-shatter'
+                            ? 'scale-110 bg-amber-400/40 border-2 border-amber-300 shadow-xl shadow-amber-400/80 ring-2 ring-yellow-300 animate-real-pecah'
                             : 'bg-[#10172a]/95 border border-[#243048] hover:border-amber-400/40 shadow-sm'
                         }`}
                       >
@@ -1135,8 +1385,21 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                           isScatter={symbolId === 'SCATTER' || symbolId === 'ZEUS_SCATTER'}
                         />
 
+                        {/* Pecah / Shatter Particles Burst */}
+                        {isShattering && (
+                          <ShatterParticleExplosion
+                            winAmount={shatterDetails?.winAmount}
+                          />
+                        )}
+
                         {/* Multiplier Orb Falling on Cell */}
-                        {orb && <PragmaticMultiplierOrb orb={orb} />}
+                        {orb && (
+                          <PragmaticMultiplierOrb
+                            orb={orb}
+                            isDropping={isDroppingOrb}
+                            isCollecting={collectingOrbs}
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -1626,8 +1889,38 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
                     <span className="font-bold text-amber-300 uppercase block">15 PUTARAN GRATIS OTOMATIS</span>
                     <p className="text-[11px] leading-relaxed">
-                      4 atau lebih Scatter Zeus memicu 15 Putaran Gratis otomatis. Setiap kali bola perkalian mendarat pada kemenangan, nilainya ditambahkan ke Pengali Total permanen! 3+ Scatter tambahan saat free spin menambah +5 putaran!
+                      4 atau lebih Scatter Rocky memicu 15 Putaran Gratis otomatis. Setiap kali bola perkalian mendarat pada kemenangan, nilainya ditambahkan ke Pengali Total permanen! 3+ Scatter tambahan saat free spin menambah +5 putaran!
                     </p>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-950/60 via-yellow-950/40 to-amber-950/60 border border-amber-400/50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-amber-200 to-yellow-400 uppercase text-xs">
+                        🏆 VISUAL BIG WIN & SENSASIONAL
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-400 text-black text-[9px] font-black">
+                        PRAGMATIC
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed">
+                      Kemenangan beruntun memicu visual spektakuler: <b>BIG WIN</b> (15x+), <b>MEGA WIN</b> (35x+), <b>SUPER WIN</b> (80x+), dan <b>SENSASIONAL!</b> (150x+ ke atas) dengan hitungan koin emas bergulir dan efek koin hujan.
+                    </p>
+                    <button
+                      onClick={() => {
+                        setShowPaytableModal(false);
+                        playSound('win');
+                        setCelebrationData({
+                          isOpen: true,
+                          tier: 'SENSASIONAL',
+                          payoutAmount: 2580.0,
+                          multiplier: 250
+                        });
+                      }}
+                      className="w-full py-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-black font-black text-[11px] uppercase tracking-wider hover:brightness-110 shadow-md cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>UJI COBA VISUAL SENSASIONAL (DEMO)</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -1676,7 +1969,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                           : 'bg-[#131b2e] text-slate-400'
                       }`}
                     >
-                      Olympus
+                      Gates of Rocky
                     </button>
                     <button
                       onClick={() => setActiveTheme('pawpatrol')}
@@ -1798,8 +2091,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                       ? `Putaran otomatis masih tersisa ${autoSpinsLeft} putaran. Yakin ingin keluar sekarang?`
                       : `Auto-spins still has ${autoSpinsLeft} spins left. Are you sure you want to exit now?`
                     : isId
-                    ? 'Apakah Anda yakin ingin keluar dari game Gates of Olympus?'
-                    : 'Are you sure you want to exit Gates of Olympus?'}
+                    ? 'Apakah Anda yakin ingin keluar dari game Gates of Rocky?'
+                    : 'Are you sure you want to exit Gates of Rocky?'}
                 </p>
               </div>
 
@@ -1836,8 +2129,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </div>
                 <p className="text-xs text-slate-300">
                   {isId
-                    ? 'Luar biasa! Anda telah mencapai batas kemenangan maksimal 10.000x Gates of Olympus!'
-                    : 'Incredible! You reached the 10,000x Maximum Win cap of Gates of Olympus!'}
+                    ? 'Luar biasa! Anda telah mencapai batas kemenangan maksimal 10.000x Gates of Rocky!'
+                    : 'Incredible! You reached the 10,000x Maximum Win cap of Gates of Rocky!'}
                 </p>
                 <button
                   onClick={() => setIsMaxWinScreen(false)}
@@ -1849,6 +2142,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </div>
           </div>
         )}
+
+        {/* Pragmatic Play Big Win / Mega Win / Super Win / SENSASIONAL Celebration */}
+        <PragmaticWinCelebration
+          isOpen={celebrationData.isOpen}
+          tier={celebrationData.tier}
+          payoutAmount={celebrationData.payoutAmount}
+          multiplier={celebrationData.multiplier}
+          tokenSymbol={selectedTokenSymbol}
+          isId={isId}
+          onClose={() => setCelebrationData(prev => ({ ...prev, isOpen: false }))}
+        />
       </div>
     </div>
   );

@@ -780,15 +780,6 @@ export const slotEngineService = {
         newOrbsThisStep.push(newOrb);
       }
 
-      tumbles.push({
-        step: stepCount,
-        grid: currentGrid.map(col => [...col]),
-        explodingCoords,
-        matchedSymbols,
-        stepWin,
-        newMultipliers: newOrbsThisStep
-      });
-
       // Apply tumble fall: remove exploding coordinates
       const nextGrid: string[][] = Array.from({ length: COLS }, () => Array(ROWS).fill(''));
       for (let c = 0; c < COLS; c++) {
@@ -805,6 +796,17 @@ export const slotEngineService = {
         }
         nextGrid[c] = surviving;
       }
+
+      tumbles.push({
+        step: stepCount,
+        grid: currentGrid.map(col => [...col]),
+        nextGrid: nextGrid.map(col => [...col]),
+        explodingCoords,
+        matchedSymbols,
+        stepWin,
+        newMultipliers: newOrbsThisStep
+      });
+
       currentGrid = nextGrid;
     }
 
@@ -865,7 +867,8 @@ export const slotEngineService = {
       tokenSymbol,
       betAmount,
       reels: selectedReels,
-      grid,
+      grid: currentGrid,
+      initialGrid: grid,
       multiplier: finalMultiplier,
       totalMultiplierSum: totalOrbMultiplier,
       payoutAmount,

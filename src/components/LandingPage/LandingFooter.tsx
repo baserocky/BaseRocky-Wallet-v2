@@ -5,7 +5,8 @@ import {
   Shield,
   Globe,
   Github,
-  Layers
+  Layers,
+  FileText
 } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { NativeBridge } from '../../services/nativeBridge';
@@ -15,11 +16,13 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 interface LandingFooterProps {
   onOpenDownloadModal: () => void;
   onLaunchWallet: () => void;
+  onOpenWhitepaper?: () => void;
 }
 
 export const LandingFooter: React.FC<LandingFooterProps> = ({
   onOpenDownloadModal,
-  onLaunchWallet
+  onLaunchWallet,
+  onOpenWhitepaper
 }) => {
   const { t } = useLandingLanguage();
   const currentYear = new Date().getFullYear();
@@ -154,6 +157,18 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
               {t.footer.resourcesTitle}
             </h4>
             <ul className="space-y-2 font-medium">
+              <li>
+                <button
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('medium');
+                    onOpenWhitepaper?.();
+                  }}
+                  className="hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 cursor-pointer text-emerald-400 font-bold"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Whitepaper v2.0</span>
+                </button>
+              </li>
               <li>
                 <a
                   href="https://basescan.org"

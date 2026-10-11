@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, ExternalLink, ChevronRight, ShieldCheck, Download, Zap, CreditCard, Send, Percent } from 'lucide-react';
+import { X, ExternalLink, ChevronRight, ShieldCheck, Download, Zap, CreditCard, Send, Percent, FileText } from 'lucide-react';
 import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { useLandingLanguage } from '../../context/LandingLanguageContext';
@@ -8,12 +8,14 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 interface MetaMaskNavbarProps {
   onOpenDownloadModal: () => void;
   onLaunchWallet: () => void;
+  onOpenWhitepaper?: () => void;
   brandName?: string;
 }
 
 export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
   onOpenDownloadModal,
   onLaunchWallet,
+  onOpenWhitepaper,
   brandName = 'BaseRocky'
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -81,6 +83,16 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
               className="hover:text-white transition-colors cursor-pointer"
             >
               {t.nav.security}
+            </button>
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                onOpenWhitepaper?.();
+              }}
+              className="hover:text-[#5eead4] transition-colors cursor-pointer flex items-center gap-1 font-bold text-emerald-300 bg-emerald-950/60 px-2.5 py-1 rounded-full border border-emerald-800/80"
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Whitepaper</span>
             </button>
           </nav>
 

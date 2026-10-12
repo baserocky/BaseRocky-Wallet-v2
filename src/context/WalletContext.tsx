@@ -67,7 +67,8 @@ import {
   sendRealSolanaTransaction,
   encodeBase58,
   updateCachedSolanaBalance,
-  registerSolanaAddressForAccount
+  registerSolanaAddressForAccount,
+  purgeFakeSolanaBalance
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
 import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
@@ -1369,6 +1370,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       });
 
+      // Clean up any stale simulated Solana balances (such as 2.50 SOL) on startup
+      purgeFakeSolanaBalance();
+
       // Sync server Global Gateway settings, systemFeatures & protocol fee (multi-endpoint with APK support)
       const initialFetchConfig = async () => {
         const isMobileOrigin = typeof window !== 'undefined' && (
@@ -2371,14 +2375,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const customBalNum = customBal !== undefined ? parseFloat(customBal) : -1;
 
         let effectiveBalance: string;
-        if (customBalNum > 0) {
+        const isSol = tokenNetId === 'solana' || tok.networkId === 'solana';
+        const isSimulatedSol = isSol && (
+          (sym === 'SOL' && (customBal === '2.50' || prevBal === '2.50' || tok.balance === '2.50')) ||
+          (sym === 'USDC' && (customBal === '150.00' || prevBal === '150.00' || tok.balance === '150.00'))
+        );
+
+        if (isSimulatedSol) {
+          effectiveBalance = '0.00';
+        } else if (customBalNum > 0) {
           effectiveBalance = customBal!;
-        } else if (prevBalNum > 0) {
+        } else if (prevBalNum > 0 && !isSol) {
           // Keep previously confirmed positive balance so it doesn't flicker on price updates
           effectiveBalance = prevBal!;
-        } else if (customBal !== undefined && customBal !== '0.00' && customBal !== '0') {
+        } else if (customBal !== undefined && customBal !== '0.00' && customBal !== '0' && !isSimulatedSol) {
           effectiveBalance = customBal;
-        } else if (tok.balance && parseFloat(tok.balance) > 0) {
+        } else if (tok.balance && parseFloat(tok.balance) > 0 && !isSimulatedSol) {
           effectiveBalance = tok.balance;
         } else if (isSecondaryAccount) {
           // Multi-wallet isolation: User B (secondary accounts) start with clean 0.00 balance
@@ -6531,21 +6543,33 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const rpcNum = rpcBalStr !== undefined ? parseFloat(rpcBalStr) : -1;
           const savedNum = savedBalStr !== undefined ? parseFloat(savedBalStr) : -1;
           const currentTokNum = parseFloat(tok.balance || '0');
+          const isSolanaToken = tokNet === 'solana';
 
-          if (rpcNum > 0) {
-            effectiveBal = rpcBalStr!;
-          } else if (savedNum > 0) {
-            // Live on-chain balance or verified saved balance takes precedence over temporary 0.00 RPC timeouts
-            effectiveBal = savedBalStr!;
-          } else if (currentTokNum > 0) {
-            // Retain positive in-memory balance to prevent fluctuating / flickering
-            effectiveBal = tok.balance;
-          } else if (savedBalStr !== undefined && savedBalStr !== '0.00' && savedBalStr !== '0') {
-            effectiveBal = savedBalStr;
-          } else if (rpcBalStr !== undefined && balanceResponse?.success && rpcNum > 0) {
-            effectiveBal = rpcBalStr;
+          if (isSolanaToken) {
+            // For Solana tokens: strictly use live verified on-chain RPC result
+            if (rpcNum >= 0) {
+              effectiveBal = rpcBalStr!;
+            } else if (savedNum >= 0 && savedBalStr !== '2.50' && savedBalStr !== '150.00') {
+              effectiveBal = savedBalStr!;
+            } else {
+              effectiveBal = '0.00';
+            }
           } else {
-            effectiveBal = isSecondary ? '0.00' : (tok.balance || '0.00');
+            if (rpcNum > 0) {
+              effectiveBal = rpcBalStr!;
+            } else if (savedNum > 0) {
+              // Live on-chain balance or verified saved balance takes precedence over temporary 0.00 RPC timeouts
+              effectiveBal = savedBalStr!;
+            } else if (currentTokNum > 0) {
+              // Retain positive in-memory balance to prevent fluctuating / flickering
+              effectiveBal = tok.balance;
+            } else if (savedBalStr !== undefined && savedBalStr !== '0.00' && savedBalStr !== '0') {
+              effectiveBal = savedBalStr;
+            } else if (rpcBalStr !== undefined && balanceResponse?.success && rpcNum > 0) {
+              effectiveBal = rpcBalStr;
+            } else {
+              effectiveBal = isSecondary ? '0.00' : (tok.balance || '0.00');
+            }
           }
 
           const currentNum = parseFloat(effectiveBal || '0');

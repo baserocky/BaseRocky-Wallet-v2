@@ -757,8 +757,16 @@ const DEX_ROUTERS: Record<string, {
   }
 };
 
-// RPC Nodes for Server-side Contract Introspection
+// RPC Nodes for Server-side Contract Introspection & High-Speed Solana Failover
 const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
+  'solana': [
+    'https://api.mainnet-beta.solana.com',
+    'https://api.mainnet.solana.com',
+    'https://solana-rpc.publicnode.com',
+    'https://solana.publicnode.com',
+    'https://rpc.ankr.com/solana',
+    'https://1rpc.io/sol'
+  ],
   'base-mainnet': ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
   'bsc': ['https://bsc-dataseed.binance.org', 'https://bsc-dataseed1.binance.org', 'https://1rpc.io/bnb', 'https://bsc-rpc.publicnode.com'],
   'ethereum': ['https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth', 'https://rpc.ankr.com/eth', 'https://cloudflare-eth.com'],
@@ -1908,6 +1916,90 @@ async function startServer() {
       saveDatabase();
     }
     res.json({ success: true, overrides: serverPriceOverrides });
+  });
+
+  // Solana High-Performance Resilient JSON-RPC Proxy & Node Health Registry
+  app.get('/api/solana/nodes', async (_req, res) => {
+    const solanaNodes = [
+      { id: 'solana-labs-beta', name: 'Solana Labs Official Beta', url: 'https://api.mainnet-beta.solana.com', tier: 'Primary Core Validator', badge: 'Official', description: 'Validator RPC utama dari tim inti Solana Labs' },
+      { id: 'solana-official-global', name: 'Solana Mainnet Global', url: 'https://api.mainnet.solana.com', tier: 'Primary Validator Edge', badge: 'Official', description: 'Kluster global terdistribusi untuk query saldo & slot cepat' },
+      { id: 'publicnode-allnodes', name: 'PublicNode High-Speed (Allnodes)', url: 'https://solana-rpc.publicnode.com', tier: 'Enterprise No Rate-Limit', badge: 'Rekomendasi', description: 'Infrastruktur Allnodes tanpa batas rate-limit' },
+      { id: 'publicnode-edge', name: 'PublicNode Global Load-Balancer', url: 'https://solana.publicnode.com', tier: 'Multi-Region CDN', badge: 'Cepat', description: 'Load balancer global berlatensi rendah 99.9% uptime' },
+      { id: 'ankr-solana', name: 'Ankr Multi-Region Solana', url: 'https://rpc.ankr.com/solana', tier: 'Global Web3 Mesh', badge: 'Ankr Network', description: 'Jaringan node desentralisasi Ankr tersebar global' },
+      { id: '1rpc-automata', name: '1RPC Privacy Preserving (Automata)', url: 'https://1rpc.io/sol', tier: 'Privacy Anti-Tracking', badge: 'Zero-Telemetry', description: 'Proteksi privasi bebas pelacakan IP & proteksi MEV' }
+    ];
+
+    const results = await Promise.all(solanaNodes.map(async (node) => {
+      const start = Date.now();
+      try {
+        const pingRes = await fetch(node.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSlot' }),
+          signal: AbortSignal.timeout(2500)
+        });
+        const data: any = await pingRes.json().catch(() => null);
+        const latencyMs = Date.now() - start;
+        return {
+          ...node,
+          status: pingRes.ok && data?.result ? 'ONLINE' : 'DEGRADED',
+          slot: data?.result || null,
+          latencyMs
+        };
+      } catch {
+        return {
+          ...node,
+          status: 'OFFLINE',
+          slot: null,
+          latencyMs: null
+        };
+      }
+    }));
+
+    res.json({
+      success: true,
+      nodes: results,
+      recommendedNode: results.find(n => n.status === 'ONLINE' && n.latencyMs && n.latencyMs < 300) || results.find(n => n.status === 'ONLINE') || results[0]
+    });
+  });
+
+  app.post(['/api/solana-rpc', '/api/solana/rpc'], async (req, res) => {
+    const { jsonrpc = '2.0', id = Date.now(), method, params = [] } = req.body;
+    if (!method) {
+      return res.status(400).json({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request: method is required' } });
+    }
+
+    const solanaNodes = SERVER_RPC_ENDPOINTS['solana'] || [
+      'https://api.mainnet-beta.solana.com',
+      'https://api.mainnet.solana.com',
+      'https://solana-rpc.publicnode.com',
+      'https://solana.publicnode.com'
+    ];
+
+    for (const nodeUrl of solanaNodes) {
+      try {
+        const response = await fetch(nodeUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc, id, method, params }),
+          signal: AbortSignal.timeout(4000)
+        });
+        if (response.ok) {
+          const json = await response.json();
+          if (json && (json.result !== undefined || json.error !== undefined)) {
+            return res.json(json);
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return res.status(502).json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32603, message: 'Semua node RPC Solana mengalami timeout atau sibuk. Coba lagi dalam beberapa saat.' }
+    });
   });
 
   // DApps Registry API

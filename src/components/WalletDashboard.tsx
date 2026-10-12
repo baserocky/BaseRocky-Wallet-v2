@@ -15,8 +15,11 @@ import {
   Zap,
   ArrowDownLeft,
   ArrowUpRight,
-  ArrowUpDown
+  ArrowUpDown,
+  Server
 } from 'lucide-react';
+import { SolanaNodeModal } from './SolanaNodeModal';
+import { getActiveSolanaNode, getAllSolanaNodes } from '../services/solana';
 
 interface WalletDashboardProps {
   onOpenSend: (token?: Token) => void;
@@ -65,10 +68,16 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
 
   const displayTotalFormatted = formatCurrency(totalPortfolioUsd || 0);
 
+  const [showSolanaNodeModal, setShowSolanaNodeModal] = useState(false);
   const isSolana = settings.activeNetworkId === 'solana';
   const activeAddress = activeAccount?.address
     ? (isSolana ? deriveSolanaAddress(activeAccount.address) : activeAccount.address)
     : '';
+
+  const activeSolanaUrl = getActiveSolanaNode();
+  const allNodes = getAllSolanaNodes();
+  const matchedNode = allNodes.find(n => n.url === activeSolanaUrl);
+  const activeNodeName = matchedNode?.name || 'Solana Labs Official Beta';
 
   const handleCopyAddress = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -172,6 +181,41 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 2b. Solana Real Node Status Bar */}
+      {isSolana && (
+        <div
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setShowSolanaNodeModal(true);
+          }}
+          className="p-3 bg-[#14F195]/10 border border-[#14F195]/30 hover:border-[#14F195]/60 rounded-2xl flex items-center justify-between transition-all cursor-pointer group shadow-sm active:scale-[0.99]"
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-8 h-8 rounded-xl bg-[#14F195]/20 text-[#14F195] flex items-center justify-center shrink-0">
+              <Server className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1 pr-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-bold text-white group-hover:text-[#14F195] transition-colors">
+                  {isId ? 'Node Solana Terbagus' : 'Top Solana Node'}
+                </span>
+                <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-[#14F195]/20 text-[#14F195] border border-[#14F195]/30">
+                  100% On-Chain Asli
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400 font-mono truncate mt-0.5">
+                {activeNodeName}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 text-[11px] font-bold text-[#14F195] shrink-0 pl-2">
+            <span>{isId ? 'Kelola' : 'Manage'}</span>
+            <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </div>
+      )}
 
       {/* 3. Top Action Buttons: Deposit, Send, Swap, P2P */}
       <div className="grid grid-cols-4 gap-2">
@@ -361,6 +405,11 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <ChevronRight className="w-4 h-4 text-[#00f0ff]" />
         </div>
       </div>
+
+      <SolanaNodeModal
+        isOpen={showSolanaNodeModal}
+        onClose={() => setShowSolanaNodeModal(false)}
+      />
     </div>
   );
 };

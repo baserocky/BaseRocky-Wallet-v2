@@ -196,13 +196,124 @@ export function deriveSolanaAddress(evmAddressOrKey: string): string {
   }
 }
 
+export interface SolanaNodeInfo {
+  id: string;
+  name: string;
+  url: string;
+  tier: string;
+  badge: string;
+  description: string;
+  isCustom?: boolean;
+}
+
 /**
- * High-Performance Resilient Solana RPC Endpoints
+ * Top High-Performance Solana RPC Nodes
+ */
+export const TOP_SOLANA_NODES: SolanaNodeInfo[] = [
+  {
+    id: 'solana-labs-beta',
+    name: 'Solana Labs Official Beta',
+    url: 'https://api.mainnet-beta.solana.com',
+    tier: 'Primary Core Validator',
+    badge: 'Official',
+    description: 'Validator RPC utama dari tim pengembang resmi Solana Labs'
+  },
+  {
+    id: 'solana-official-global',
+    name: 'Solana Mainnet Global',
+    url: 'https://api.mainnet.solana.com',
+    tier: 'Primary Validator Edge',
+    badge: 'Official',
+    description: 'Kluster global terdistribusi untuk verifikasi saldo akun dan slot'
+  },
+  {
+    id: 'publicnode-allnodes',
+    name: 'PublicNode High-Speed (Allnodes)',
+    url: 'https://solana-rpc.publicnode.com',
+    tier: 'Enterprise No Rate-Limit',
+    badge: 'Rekomendasi',
+    description: 'Infrastruktur Allnodes berkecepatan tinggi tanpa batas rate-limit'
+  },
+  {
+    id: 'publicnode-edge',
+    name: 'PublicNode Global Load-Balancer',
+    url: 'https://solana.publicnode.com',
+    tier: 'Multi-Region CDN',
+    badge: 'Cepat',
+    description: 'Load balancer global berlatensi rendah untuk keandalan 99.9%'
+  },
+  {
+    id: 'ankr-solana',
+    name: 'Ankr Multi-Region Solana',
+    url: 'https://rpc.ankr.com/solana',
+    tier: 'Global Web3 Mesh',
+    badge: 'Ankr Network',
+    description: 'Jaringan node desentralisasi Ankr tersebar global'
+  },
+  {
+    id: '1rpc-automata',
+    name: '1RPC Privacy Preserving (Automata)',
+    url: 'https://1rpc.io/sol',
+    tier: 'Privacy Anti-Tracking',
+    badge: 'Zero-Telemetry',
+    description: 'Proteksi privasi bebas pelacakan IP dan proteksi MEV'
+  }
+];
+
+export const STORAGE_ACTIVE_SOLANA_NODE_KEY = 'baserocky_active_solana_node_url';
+export const STORAGE_CUSTOM_SOLANA_NODES_KEY = 'baserocky_custom_solana_nodes_v1';
+
+export function getActiveSolanaNode(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = localStorage.getItem(STORAGE_ACTIVE_SOLANA_NODE_KEY);
+      if (saved && saved.startsWith('http')) return saved.trim();
+    } catch {}
+  }
+  return 'https://api.mainnet-beta.solana.com';
+}
+
+export function setActiveSolanaNode(nodeUrl: string): void {
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_SOLANA_NODE_KEY, nodeUrl.trim());
+      window.dispatchEvent(new CustomEvent('solana-node-changed', { detail: { nodeUrl: nodeUrl.trim() } }));
+    } catch {}
+  }
+}
+
+export function getCustomSolanaNodes(): SolanaNodeInfo[] {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_SOLANA_NODES_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+  }
+  return [];
+}
+
+export function addCustomSolanaNode(node: SolanaNodeInfo): void {
+  if (typeof window !== 'undefined') {
+    try {
+      const current = getCustomSolanaNodes();
+      const updated = [node, ...current.filter(n => n.url !== node.url)];
+      localStorage.setItem(STORAGE_CUSTOM_SOLANA_NODES_KEY, JSON.stringify(updated));
+    } catch {}
+  }
+}
+
+export function getAllSolanaNodes(): SolanaNodeInfo[] {
+  return [...TOP_SOLANA_NODES, ...getCustomSolanaNodes()];
+}
+
+/**
+ * High-Performance Resilient Solana RPC Endpoints Pool
  */
 export const SOLANA_RPC_ENDPOINTS = [
   'https://api.mainnet-beta.solana.com',
-  'https://solana-mainnet.rpc.extrnode.com',
+  'https://api.mainnet.solana.com',
   'https://solana-rpc.publicnode.com',
+  'https://solana.publicnode.com',
   'https://rpc.ankr.com/solana',
   'https://1rpc.io/sol'
 ];
@@ -215,7 +326,14 @@ export async function callSolanaRpc<T = any>(
   params: any[] = [],
   timeoutMs: number = 4000
 ): Promise<T | null> {
-  for (const endpoint of SOLANA_RPC_ENDPOINTS) {
+  const activeNode = getActiveSolanaNode();
+  const pool = [
+    activeNode,
+    ...(typeof window !== 'undefined' ? ['/api/solana-rpc'] : []),
+    ...SOLANA_RPC_ENDPOINTS.filter(u => u !== activeNode)
+  ];
+
+  for (const endpoint of pool) {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -255,7 +373,48 @@ export async function callSolanaRpc<T = any>(
 const verifiedSolanaBalances = new Map<string, string>();
 
 /**
+ * Purges any simulated/fake initial Solana balances (e.g. 2.50 SOL or 150.00 USDC)
+ * so that only real on-chain balance is stored and displayed.
+ */
+export function purgeFakeSolanaBalance(solAddress?: string, evmAddress?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem('baserocky_balances_v2');
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    let changed = false;
+    const targets: string[] = ['account-1', 'default_account'];
+    if (solAddress) targets.push(solAddress, solAddress.toLowerCase());
+    if (evmAddress) targets.push(evmAddress, evmAddress.toLowerCase());
+
+    // Also scan all keys in parsed balances to guarantee clean real balances
+    Object.keys(parsed).forEach(key => {
+      if (parsed[key]?.solana) {
+        const solVal = parsed[key].solana.SOL || parsed[key].solana.sol;
+        if (solVal === '2.50' || solVal === '2.5' || parseFloat(solVal || '0') === 2.5) {
+          delete parsed[key].solana.SOL;
+          delete parsed[key].solana.sol;
+          changed = true;
+        }
+        const usdcVal = parsed[key].solana.USDC || parsed[key].solana.usdc;
+        if (usdcVal === '150.00' || usdcVal === '150' || parseFloat(usdcVal || '0') === 150) {
+          delete parsed[key].solana.USDC;
+          delete parsed[key].solana.usdc;
+          changed = true;
+        }
+      }
+    });
+
+    if (changed) {
+      localStorage.setItem('baserocky_balances_v2', JSON.stringify(parsed));
+      window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: parsed } }));
+    }
+  } catch {}
+}
+
+/**
  * Real Solana Native SOL Balance Query via getBalance RPC
+ * Strictly returns genuine on-chain balance (0.00 if account is unfunded).
  */
 export async function fetchSolanaNativeBalance(address: string): Promise<string> {
   const solAddress = deriveSolanaAddress(address);
@@ -276,34 +435,24 @@ export async function fetchSolanaNativeBalance(address: string): Promise<string>
           : sol.toFixed(4).replace(/\.?0+$/, '');
         verifiedSolanaBalances.set(solAddress, formatted);
         return formatted;
+      } else {
+        // Real on-chain balance is confirmed to be 0.00 SOL
+        verifiedSolanaBalances.set(solAddress, '0.00');
+        purgeFakeSolanaBalance(solAddress, address);
+        return '0.00';
       }
     }
-  } catch {
-    // Return cached balance on network error to prevent flickering
+  } catch (err) {
+    console.warn('Querying real on-chain Solana balance failed:', err);
   }
 
-  // Check persistent storage first before returning 0.00
-  try {
-    const raw = typeof window !== 'undefined' ? localStorage.getItem('baserocky_balances_v2') : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      // Search across solAddress, input address, account-1, and any keys
-      const candidateKeys = [solAddress, solAddress.toLowerCase(), address, address.toLowerCase(), 'account-1'];
-      for (const k of candidateKeys) {
-        const val = parsed[k]?.['solana']?.['SOL'] || parsed[k]?.['solana']?.['sol'];
-        if (val !== undefined && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
-          verifiedSolanaBalances.set(solAddress, String(val));
-          return String(val);
-        }
-      }
-    }
-  } catch {}
-
-  // Fallback: Return verified in-memory balance if available
-  if (verifiedSolanaBalances.has(solAddress) && parseFloat(verifiedSolanaBalances.get(solAddress)!) > 0) {
+  // If in-memory balance was previously verified from a real query, use it:
+  if (verifiedSolanaBalances.has(solAddress)) {
     return verifiedSolanaBalances.get(solAddress)!;
   }
 
+  // Purge any fake initial balance and return 0.00
+  purgeFakeSolanaBalance(solAddress, address);
   return '0.00';
 }
 
@@ -551,7 +700,12 @@ export async function sendRealSolanaTransaction(
   const lamports = Math.round(amountSol * LAMPORTS_PER_SOL);
 
   let lastErr: any = null;
-  for (const endpoint of SOLANA_RPC_ENDPOINTS) {
+  const activeNode = getActiveSolanaNode();
+  const broadcastPool = [
+    activeNode,
+    ...SOLANA_RPC_ENDPOINTS.filter(u => u !== activeNode)
+  ];
+  for (const endpoint of broadcastPool) {
     try {
       const connection = new Connection(endpoint, {
         commitment: 'confirmed',

@@ -214,9 +214,11 @@ export const SendModal: React.FC<SendModalProps> = ({
   const directVaultBal = getTokenBalance
     ? getTokenBalance(selectedToken.symbol, selectedToken.networkId || activeNetworkId, effectiveSenderAddress)
     : 0;
-  const availableBalance = Math.max(parseFloat(selectedToken.balance || '0'), directVaultBal);
-
   const [realOnChainSolBalance, setRealOnChainSolBalance] = useState<number | null>(null);
+
+  const availableBalance = isSolana
+    ? (realOnChainSolBalance !== null ? realOnChainSolBalance : (parseFloat(selectedToken.balance || '0') > 0 ? parseFloat(selectedToken.balance || '0') : 0))
+    : Math.max(parseFloat(selectedToken.balance || '0'), directVaultBal);
 
   useEffect(() => {
     let isMounted = true;

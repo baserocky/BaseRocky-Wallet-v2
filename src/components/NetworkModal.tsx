@@ -15,8 +15,10 @@ import {
   Radio,
   Trash2,
   ExternalLink,
-  Layers
+  Layers,
+  Server
 } from 'lucide-react';
+import { SolanaNodeModal } from './SolanaNodeModal';
 
 interface NetworkModalProps {
   onClose: () => void;
@@ -119,6 +121,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
   const [formColor, setFormColor] = useState('#00f0ff');
   const [isTestingRpc, setIsTestingRpc] = useState(false);
   const [rpcStatus, setRpcStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [showSolanaNodeModal, setShowSolanaNodeModal] = useState<boolean>(false);
 
   // Assemble dynamic list
   const allNets = getAllNetworks();
@@ -358,6 +361,20 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
+                      {item.networkId === 'solana' && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            NativeBridge.hapticFeedback('light');
+                            setShowSolanaNodeModal(true);
+                          }}
+                          className="py-1 px-2.5 rounded-lg bg-[#14F195]/20 hover:bg-[#14F195]/30 text-[#14F195] text-[10px] font-bold flex items-center gap-1 border border-[#14F195]/40 transition-colors shadow-sm"
+                          title="Kelola & Uji Node Solana"
+                        >
+                          <Server className="w-3 h-3" />
+                          <span>Node</span>
+                        </button>
+                      )}
                       {isSelected && (
                         <Check className="w-5 h-5 text-[#00f0ff]" />
                       )}
@@ -520,6 +537,11 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
           </div>
         )}
       </div>
+
+      <SolanaNodeModal
+        isOpen={showSolanaNodeModal}
+        onClose={() => setShowSolanaNodeModal(false)}
+      />
     </div>
   );
 };

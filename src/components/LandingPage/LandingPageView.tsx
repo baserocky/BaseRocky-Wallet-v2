@@ -9,6 +9,7 @@ import { FaqSection } from './FaqSection';
 import { LandingFooter } from './LandingFooter';
 import { ApkDownloadModal } from './ApkDownloadModal';
 import { FloatingAppBanner } from './FloatingAppBanner';
+import { WhitepaperModal } from '../WhitepaperModal';
 import { LandingLanguageProvider } from '../../context/LandingLanguageContext';
 import { useAppRouter } from '../../context/RouterContext';
 import { NativeBridge } from '../../services/nativeBridge';
@@ -18,15 +19,29 @@ export const LandingPageViewContent: React.FC = () => {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [autoDownloadActive, setAutoDownloadActive] = useState(false);
   const [wasRedirectedFromWallet, setWasRedirectedFromWallet] = useState(false);
+  const [showWhitepaperModal, setShowWhitepaperModal] = useState(false);
 
-  // Automatically trigger APK download modal if user requested download=apk
+  // Automatically intercept /wallet or ?download=apk on web browser:
   useEffect(() => {
     if (typeof window !== 'undefined') {
+      const isNative = NativeBridge.isNativeApp();
+      const path = window.location.pathname.toLowerCase().replace(/\/+$/, '');
       const search = window.location.search || '';
-      if (search.includes('download=apk')) {
+
+      // If user attempted to visit /wallet in web browser, privatize access and redirect to download:
+      if (!isNative && (path === '/wallet' || search.includes('page=wallet') || search.includes('app=wallet'))) {
+        try {
+          window.history.replaceState({}, '', '/');
+        } catch {
+          // ignore
+        }
+        setWasRedirectedFromWallet(true);
+        setShowDownloadModal(true);
+        setAutoDownloadActive(true);
+      } else if (search.includes('download=apk') || search.includes('download=android')) {
         setWasRedirectedFromWallet(false);
         setShowDownloadModal(true);
-        setAutoDownloadActive(false);
+        setAutoDownloadActive(true);
       }
     }
   }, []);
@@ -36,17 +51,19 @@ export const LandingPageViewContent: React.FC = () => {
     setShowDownloadModal(true);
   };
 
+  // Privatized: Direct APK download instead of opening wallet through web browser
   const handleLaunchWebWallet = () => {
     NativeBridge.hapticFeedback('medium');
-    navigate('wallet');
+    handleOpenDownload(true);
   };
 
   return (
     <div className="min-h-screen text-slate-100 flex flex-col justify-between selection:bg-[#10b981] selection:text-black font-sans bg-[#072b27]">
-      {/* 1. Header Navigation - BaseRocky Pro Navbar with Language Switcher */}
+      {/* 1. Header Navigation - BaseRocky Pro Navbar with Language Switcher & Whitepaper */}
       <MetaMaskNavbar
         onOpenDownloadModal={() => handleOpenDownload(true)}
         onLaunchWallet={handleLaunchWebWallet}
+        onOpenWhitepaper={() => setShowWhitepaperModal(true)}
       />
 
       <main className="flex-1">
@@ -105,6 +122,12 @@ export const LandingPageViewContent: React.FC = () => {
           setAutoDownloadActive(false);
           setWasRedirectedFromWallet(false);
         }}
+      />
+
+      {/* 11. Interactive Whitepaper Modal v2.0 */}
+      <WhitepaperModal
+        isOpen={showWhitepaperModal}
+        onClose={() => setShowWhitepaperModal(false)}
       />
     </div>
   );

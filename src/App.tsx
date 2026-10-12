@@ -607,18 +607,20 @@ const GlobalToastManager: React.FC = () => {
 const MainAppRouter: React.FC = () => {
   const { currentRoute } = useAppRouter();
   const isNative = NativeBridge.isNativeApp();
+  const isDevWallet = typeof window !== 'undefined' && window.location.search.includes('dev_wallet=true');
 
   // Developer portal is accessible if route is developer
   if (currentRoute === 'developer') {
     return <DeveloperPortalView />;
   }
 
-  // In native Android APK or when route is wallet:
-  if (isNative || currentRoute === 'wallet') {
+  // Wallet is ONLY accessible inside Native Android APK (or explicit dev_wallet parameter):
+  // Privatized on Web Browser: Web visitors cannot open the wallet in browser and must download the official APK
+  if (isNative || (currentRoute === 'wallet' && isDevWallet)) {
     return <WalletAppContent />;
   }
 
-  // Web visitors see the Landing Page
+  // Web visitors see the Landing Page & Direct APK Download Modal
   return <LandingPageView />;
 };
 

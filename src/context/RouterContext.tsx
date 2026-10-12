@@ -33,12 +33,13 @@ function resolveRouteFromPath(pathname: string, search: string): AppRoute {
     return 'developer';
   }
 
-  // If visitor opens /wallet or ?page=wallet / ?app=wallet:
-  if (cleanPath === '/wallet' || explicitRoute === 'wallet') {
+  // Developer preview mode override if needed for testing in browser:
+  if (params.get('dev_wallet') === 'true') {
     return 'wallet';
   }
 
-  // Default web visitors see the Landing Page
+  // Privatized on Web Browser: Web visitors cannot open the wallet directly via browser.
+  // The wallet is strictly reserved for the official Android APK.
   return 'home';
 }
 
@@ -69,8 +70,14 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       nextRoute = 'developer';
       targetPath = '/developer';
     } else if (target === 'wallet' || target === '/wallet') {
-      nextRoute = 'wallet';
-      targetPath = '/wallet';
+      if (isNative) {
+        nextRoute = 'wallet';
+        targetPath = '/wallet';
+      } else {
+        // Privatized on Web: Web visitors remain on home
+        nextRoute = 'home';
+        targetPath = '/';
+      }
     } else if (target === 'home' || target === '/home' || target === '/') {
       if (isNative) {
         nextRoute = 'wallet';

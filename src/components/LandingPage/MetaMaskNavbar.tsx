@@ -101,16 +101,17 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
             {/* Language Switcher Pill */}
             <LanguageSwitcher compact={true} />
 
-            {/* Launch Web Wallet Button */}
+            {/* Direct APK Download Button (Privatized: No browser wallet opening) */}
             <button
               onClick={() => {
                 NativeBridge.hapticFeedback('medium');
-                onLaunchWallet();
+                onOpenDownloadModal();
               }}
               className="py-1.5 px-3 sm:py-2 sm:px-4 rounded-full bg-[#10b981] hover:bg-[#059669] text-black font-black text-[11px] sm:text-xs tracking-wide transition-all shadow-md active:scale-95 cursor-pointer uppercase font-sans flex items-center gap-1.5"
-              title="Launch Web3 Wallet"
+              title="Download APK Android"
             >
-              <span>{t.nav.openWallet}</span>
+              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>{t.nav.downloadApk}</span>
             </button>
 
             {/* Pill Button: "GET BASEROCKY" */}

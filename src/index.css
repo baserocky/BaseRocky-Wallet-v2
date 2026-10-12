@@ -456,12 +456,40 @@
   animation: realCascadeDrop 0.38s cubic-bezier(0.2, 0.85, 0.35, 1.1) forwards;
 }
 
+.animate-real-symbol-drop {
+  animation: realSymbolDrop 0.52s cubic-bezier(0.18, 1, 0.32, 1.18) forwards;
+}
+
+.animate-real-cascade-symbol-drop {
+  animation: realCascadeSymbolDrop 0.42s cubic-bezier(0.18, 0.95, 0.35, 1.14) forwards;
+}
+
 .animate-real-pecah {
   animation: realPecahShatter 0.42s cubic-bezier(0.3, 0, 0.7, 1) forwards;
 }
 
 .animate-grid-shake {
   animation: gridShakeImpact 0.28s ease-in-out;
+}
+
+.animate-thunder-shake {
+  animation: thunderViolentShake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-thunder-flash {
+  animation: thunderScreenFlash 0.35s ease-out forwards;
+}
+
+.animate-plasma-crater {
+  animation: plasmaCraterBlast 0.55s cubic-bezier(0.1, 0.9, 0.2, 1) forwards;
+}
+
+.animate-symbol-gleam {
+  animation: symbolGleamSweep 3.2s ease-in-out infinite;
+}
+
+.animate-symbol-breathe {
+  animation: symbolBreathing 3.6s ease-in-out infinite;
 }
 
 .animate-shockwave {
@@ -483,5 +511,220 @@
 .animate-lightning-beam {
   animation: lightningBeamZap 0.5s linear forwards;
 }
+
+/* Individual Symbol Living Elastic Drop */
+@keyframes realSymbolDrop {
+  0% {
+    transform: translate3d(0, -180%, 0) scaleY(1.25) scaleX(0.85);
+    opacity: 0;
+  }
+  58% {
+    transform: translate3d(0, 10px, 0) scaleY(0.92) scaleX(1.09);
+    opacity: 1;
+  }
+  78% {
+    transform: translate3d(0, -4px, 0) scaleY(1.04) scaleX(0.97);
+  }
+  90% {
+    transform: translate3d(0, 1.5px, 0) scaleY(0.99) scaleX(1.01);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes realCascadeSymbolDrop {
+  0% {
+    transform: translate3d(0, -140%, 0) scaleY(1.18) scaleX(0.9);
+    opacity: 0.2;
+  }
+  62% {
+    transform: translate3d(0, 8px, 0) scaleY(0.93) scaleX(1.07);
+    opacity: 1;
+  }
+  80% {
+    transform: translate3d(0, -3px, 0) scaleY(1.03) scaleX(0.98);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+/* High-Voltage Thunder Flash across Screen */
+@keyframes thunderScreenFlash {
+  0% {
+    opacity: 0.95;
+    background-color: rgba(255, 255, 255, 0.85);
+  }
+  20% {
+    opacity: 0.8;
+    background-color: rgba(20, 241, 149, 0.55);
+  }
+  40% {
+    opacity: 0.9;
+    background-color: rgba(0, 240, 255, 0.65);
+  }
+  70% {
+    opacity: 0.35;
+    background-color: rgba(250, 204, 21, 0.25);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Violent Realistic Screen Shake */
+@keyframes thunderViolentShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  10%, 30%, 50%, 70%, 90% { transform: translate3d(-4px, 3px, 0); }
+  20%, 40%, 60%, 80% { transform: translate3d(4px, -3px, 0); }
+}
+
+/* Plasma Blast Crater on Multiplier Land */
+@keyframes plasmaCraterBlast {
+  0% {
+    transform: scale(0.2);
+    opacity: 1;
+    filter: brightness(2.5);
+  }
+  50% {
+    transform: scale(1.6);
+    opacity: 0.85;
+    filter: brightness(1.8);
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+    filter: brightness(1);
+  }
+}
+
+/* Living Symbol Ambient Specular Gleam Sweep */
+@keyframes symbolGleamSweep {
+  0%, 60% {
+    transform: translateX(-150%) rotate(25deg);
+    opacity: 0;
+  }
+  70% {
+    opacity: 0.8;
+  }
+  85% {
+    transform: translateX(180%) rotate(25deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(180%) rotate(25deg);
+    opacity: 0;
+  }
+}
+
+/* Living Symbol Micro Breathing */
+@keyframes symbolBreathing {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.028);
+  }
+}
+
+/* Realistic Multi-Stroke Lightning Rapid Flicker */
+@keyframes lightningFlickerZap {
+  0% { opacity: 0; }
+  4% { opacity: 1; }
+  8% { opacity: 0.15; }
+  14% { opacity: 1; }
+  19% { opacity: 0.3; }
+  25% { opacity: 1; }
+  35% { opacity: 0.85; }
+  55% { opacity: 0.95; }
+  75% { opacity: 0.4; }
+  100% { opacity: 0; }
+}
+
+.animate-lightning-flicker {
+  animation: lightningFlickerZap 0.55s ease-out forwards;
+}
+
+/* Multiplier Orb Divine Wings Flap */
+@keyframes divineWingFlap {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.08, 0.94) rotate(2.5deg);
+  }
+}
+
+.animate-orb-wings {
+  animation: divineWingFlap 1.6s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Multiplier Total Meter Shockwave Blast */
+@keyframes meterPowerSurge {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(250, 204, 21, 0);
+  }
+  30% {
+    transform: scale(1.32);
+    box-shadow: 0 0 35px rgba(250, 204, 21, 0.9), 0 0 60px rgba(239, 68, 68, 0.6);
+  }
+  60% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 15px rgba(250, 204, 21, 0.5);
+  }
+}
+
+.animate-meter-surge {
+  animation: meterPowerSurge 0.6s cubic-bezier(0.17, 0.89, 0.32, 1.25) forwards;
+}
+
+/* Symbol Win Electric Ring Glow */
+@keyframes symbolWinPulse {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(250, 204, 21, 0.8), inset 0 0 8px rgba(250, 204, 21, 0.5);
+    border-color: #fde047;
+    transform: scale(1.05);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(250, 204, 21, 1), inset 0 0 16px rgba(255, 255, 255, 0.8);
+    border-color: #ffffff;
+    transform: scale(1.12);
+  }
+}
+
+.animate-symbol-win-pulse {
+  animation: symbolWinPulse 0.45s ease-in-out infinite;
+}
+
+/* Electric Beam Connecting Orb to Multiplier Meter */
+@keyframes electricBeamFlow {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.3;
+  }
+  50% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -100;
+    opacity: 0.2;
+  }
+}
+
+.animate-electric-beam {
+  stroke-dasharray: 12 6;
+  animation: electricBeamFlow 0.4s linear infinite;
+}
+
+
 
 

@@ -17,7 +17,9 @@ import {
   RockyHeroFullSplash,
   PragmaticWinCelebration,
   WinCelebrationTier,
-  ShatterParticleExplosion
+  ShatterParticleExplosion,
+  PragmaticRealisticLightning,
+  LightningTarget
 } from './RockySlotSymbols';
 import confetti from 'canvas-confetti';
 import {
@@ -168,6 +170,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   });
   const [zeusStriking, setZeusStriking] = useState<boolean>(false);
   const [zeusWinning, setZeusWinning] = useState<boolean>(false);
+  const [lightningTargets, setLightningTargets] = useState<LightningTarget[]>([]);
 
   // Real Game Roll, Pecah & Tumble States
   const [shatterDetails, setShatterDetails] = useState<{
@@ -371,19 +374,56 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         playTone('sawtooth', 2200, 120, now, 0.15, 0.25);
         playTone('sine', 160, 40, now, 0.18, 0.3);
       } else if (type === 'multiplierSlam') {
-        playTone('sawtooth', 1200, 45, now, 0.35, 0.35);
-        [880, 1320, 1760].forEach((freq, idx) => {
-          playTone('sine', freq, 0, now + 0.04, 0.35, 0.1 / (idx + 1));
+        // Deep divine slam + metallic ring and plasma whoosh
+        playTone('sawtooth', 800, 32, now, 0.45, 0.45);
+        playTone('sine', 120, 36, now, 0.55, 0.5);
+        [880, 1320, 1760, 2640].forEach((freq, idx) => {
+          playTone('triangle', freq, 0, now + 0.02, 0.38, 0.14 / (idx + 1));
         });
       } else if (type === 'multiplierCollect') {
-        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
-          playTone('sine', freq, 0, now + idx * 0.05, 0.22, 0.18);
+        // Celestial rising power surge scale + sub energy pulse
+        [440, 554.37, 659.25, 880, 1108.73, 1318.51, 1760].forEach((freq, idx) => {
+          playTone('triangle', freq, 0, now + idx * 0.04, 0.28, 0.2);
         });
+        playTone('sine', 160, 480, now + 0.08, 0.35, 0.22);
       } else if (type === 'combo') {
         const baseFreq = 440 * Math.pow(1.15, Math.min(8, comboStep));
         playTone('sine', baseFreq, baseFreq * 1.4, now, 0.18, 0.18);
       } else if (type === 'lightning') {
-        playTone('sawtooth', 980, 45, now, 0.35, 0.25);
+        // Authentic Multi-Layered Cinematic Thunderclap:
+        // 1. Supersonic electrostatic air snap (white noise burst through bandpass filter)
+        try {
+          const bufferSize = Math.floor(ctx.sampleRate * 0.4);
+          const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+          const output = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            output[i] = Math.random() * 2 - 1;
+          }
+          const whiteNoise = ctx.createBufferSource();
+          whiteNoise.buffer = noiseBuffer;
+
+          const filter = ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(1600, now);
+          filter.frequency.exponentialRampToValueAtTime(140, now + 0.3);
+          filter.Q.setValueAtTime(2.5, now);
+
+          const noiseGain = ctx.createGain();
+          noiseGain.gain.setValueAtTime(0.5, now);
+          noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+          whiteNoise.connect(filter);
+          filter.connect(noiseGain);
+          noiseGain.connect(ctx.destination);
+          whiteNoise.start(now);
+        } catch {}
+
+        // 2. Heavy Sub-Bass Thunder Shockwave (85Hz -> 22Hz boom)
+        playTone('sawtooth', 85, 22, now, 0.65, 0.55);
+        playTone('sine', 55, 26, now + 0.03, 0.75, 0.6);
+
+        // 3. Reverberating sky roll
+        playTone('triangle', 48, 20, now + 0.12, 0.6, 0.25);
       } else if (type === 'scatter') {
         [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
           playTone('triangle', freq, 0, now + idx * 0.08, 0.3, 0.2);
@@ -740,16 +780,25 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
       setAnticipationCols([false, false, false, false, false, false]);
 
-      // If initial spin has Zeus multiplier orbs (Petir dari Rocky)
+      // If initial spin has Zeus multiplier orbs (Petir dari Rocky / Zeus)
       if (spinResult.multipliers && spinResult.multipliers.length > 0) {
+        const targets: LightningTarget[] = spinResult.multipliers.map(o => ({
+          col: o.col,
+          row: o.row,
+          multiplierValue: o.value,
+          color: o.value >= 250 ? '#ef4444' : o.value >= 50 ? '#c084fc' : o.value >= 10 ? '#00f0ff' : '#10b981'
+        }));
+        setLightningTargets(targets);
         setZeusStriking(true);
+        playSound('lightning');
         playSound('multiplierSlam');
+        NativeBridge.hapticFeedback('medium');
         const orbIds = new Set(spinResult.multipliers.map(o => `${o.col}-${o.row}`));
         setDroppingOrbIds(orbIds);
         setIsGridShaking(true);
-        setTimeout(() => setIsGridShaking(false), 300);
+        setTimeout(() => setIsGridShaking(false), 450);
         setActiveOrbs(spinResult.multipliers);
-        await new Promise(r => setTimeout(r, isTurbo ? 240 : 480));
+        await new Promise(r => setTimeout(r, isTurbo ? 320 : 620));
         setDroppingOrbIds(new Set());
         setZeusStriking(false);
       }
@@ -789,14 +838,23 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
         // 4. If new multiplier orbs strike from Zeus's hand!
         if (step.newMultipliers && step.newMultipliers.length > 0) {
+          const newTargets: LightningTarget[] = step.newMultipliers.map(o => ({
+            col: o.col,
+            row: o.row,
+            multiplierValue: o.value,
+            color: o.value >= 250 ? '#ef4444' : o.value >= 50 ? '#c084fc' : o.value >= 10 ? '#00f0ff' : '#10b981'
+          }));
+          setLightningTargets(newTargets);
           setZeusStriking(true);
+          playSound('lightning');
           playSound('multiplierSlam');
+          NativeBridge.hapticFeedback('medium');
           const newOrbIds = new Set(step.newMultipliers.map(o => `${o.col}-${o.row}`));
           setDroppingOrbIds(newOrbIds);
           setIsGridShaking(true);
-          setTimeout(() => setIsGridShaking(false), 300);
+          setTimeout(() => setIsGridShaking(false), 450);
           setActiveOrbs(prev => [...prev, ...step.newMultipliers]);
-          await new Promise(r => setTimeout(r, isTurbo ? 250 : 500));
+          await new Promise(r => setTimeout(r, isTurbo ? 320 : 620));
           setDroppingOrbIds(new Set());
           setZeusStriking(false);
         }
@@ -1282,14 +1340,14 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             {/* Global Multiplier Indicator */}
             <div className={`hidden md:flex flex-col items-center p-2 rounded-2xl bg-[#10172a] border transition-all duration-300 text-center shadow-md ${
               collectingOrbs
-                ? 'border-yellow-400 bg-yellow-500/25 shadow-xl shadow-yellow-400/50 scale-105 animate-pulse'
+                ? 'border-yellow-300 bg-yellow-500/30 shadow-2xl shadow-yellow-400/80 scale-125 animate-meter-surge ring-4 ring-yellow-400/60'
                 : 'border-amber-500/40'
             }`}>
               <span className="text-[8px] font-black text-amber-300 uppercase block">
                 {isId ? 'PENGALI TOTAL' : 'TOTAL MULTIPLIER'}
               </span>
               <div className={`text-lg font-black font-mono flex items-center gap-1 transition-all ${
-                collectingOrbs ? 'text-white scale-110 drop-shadow-[0_0_12px_rgba(250,204,21,1)]' : 'text-yellow-300'
+                collectingOrbs ? 'text-white scale-110 drop-shadow-[0_0_16px_rgba(250,204,21,1)]' : 'text-yellow-300'
               }`}>
                 <span>⚡</span>
                 <span>{inFreeSpinsRound ? totalMultiplier : roundMultiplier > 1 ? roundMultiplier : 1}x</span>
@@ -1302,20 +1360,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             {/* Background Zeus Cloud & Electric Aura */}
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-yellow-500/10 via-blue-500/5 to-transparent pointer-events-none" />
 
-            {/* Lightning Flash Beam when Rocky Strikes */}
-            {zeusStriking && (
-              <div className="absolute inset-0 pointer-events-none z-30 bg-amber-400/15 animate-pulse flex items-center justify-center">
-                <svg className="w-full h-full opacity-85" viewBox="0 0 100 100" preserveAspectRatio="none">
-                  <path
-                    d="M95 15 L55 48 L68 50 L25 88"
-                    stroke="#fde047"
-                    strokeWidth="3"
-                    fill="none"
-                    className="animate-lightning-beam drop-shadow-[0_0_10px_rgba(250,204,21,1)]"
-                  />
-                </svg>
-              </div>
-            )}
+            {/* Authentic Pragmatic Realistic Multi-Branch Lightning Strike System */}
+            <PragmaticRealisticLightning targets={lightningTargets} isActive={zeusStriking} />
 
             {/* Tumble Combo Counter Badge */}
             {activeComboCount > 0 && (
@@ -1330,22 +1376,15 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               </div>
             )}
 
-            {/* 6x5 Grid */}
+            {/* 6x5 Grid with Living Smooth Individual Symbol Drops */}
             <div className="grid grid-cols-6 gap-1 sm:gap-1.5 relative z-10">
               {Array.from({ length: 6 }).map((_, colIdx) => (
                 <div
                   key={colIdx}
                   className={`flex flex-col gap-1 sm:gap-1.5 ${
-                    droppingColumns[colIdx]
-                      ? 'animate-real-reel-drop'
-                      : isCascadeFalling
-                      ? 'animate-real-cascade-drop'
-                      : ''
-                  } ${anticipationCols[colIdx] ? 'animate-anticipation-glow rounded-xl p-0.5' : ''}`}
-                  style={{
-                    transform: 'translateZ(0)',
-                    animationDelay: droppingColumns[colIdx] ? `${colIdx * 35}ms` : '0ms'
-                  }}
+                    anticipationCols[colIdx] ? 'animate-anticipation-glow rounded-xl p-0.5' : ''
+                  }`}
+                  style={{ transform: 'translateZ(0)' }}
                 >
                   {Array.from({ length: 5 }).map((_, rowIdx) => {
                     const cellKey = `${colIdx}-${rowIdx}`;
@@ -1358,14 +1397,27 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                     return (
                       <div
                         key={cellKey}
-                        className={`relative aspect-square rounded-xl flex items-center justify-center p-0.5 sm:p-1 select-none overflow-hidden ${
+                        className={`relative aspect-square rounded-xl flex items-center justify-center p-0.5 sm:p-1 select-none overflow-hidden transition-all duration-200 ${
+                          droppingColumns[colIdx]
+                            ? 'animate-real-symbol-drop'
+                            : isCascadeFalling
+                            ? 'animate-real-cascade-symbol-drop'
+                            : ''
+                        } ${
                           isExploding
-                            ? 'scale-110 bg-amber-400/40 border-2 border-amber-300 ring-2 ring-yellow-300 animate-real-pecah'
-                            : 'bg-[#10172a]/95 border border-[#243048] hover:border-amber-400/40'
+                            ? 'scale-110 bg-amber-400/40 border-2 border-yellow-300 ring-4 ring-yellow-300/80 animate-symbol-win-pulse z-20 shadow-[0_0_22px_#facc15]'
+                            : 'bg-[#10172a]/95 border border-[#243048] hover:border-amber-400/60 hover:scale-[1.03] shadow-md'
                         }`}
-                        style={{ transform: 'translateZ(0)' }}
+                        style={{
+                          transform: 'translateZ(0)',
+                          animationDelay: droppingColumns[colIdx]
+                            ? `${colIdx * 35 + rowIdx * 18}ms`
+                            : isCascadeFalling
+                            ? `${colIdx * 20 + rowIdx * 15}ms`
+                            : '0ms'
+                        }}
                       >
-                        {/* Authentic Symbol Icon */}
+                        {/* Authentic Living Symbol Icon */}
                         <RockySlotIcon
                           id={symbolId}
                           className="w-full h-full p-0.5"
@@ -1403,7 +1455,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </span>
                 {roundMultiplier > 1 && (
                   <span className="bg-black/20 px-2 py-0.5 rounded text-xs font-mono font-black">
-                    ({roundMultiplier}x)
+                    ⚡ ({roundMultiplier}x Perkalian)
                   </span>
                 )}
               </div>
@@ -1416,9 +1468,28 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               isStriking={zeusStriking}
               isWinning={zeusWinning}
               onPoseClick={() => {
+                const randomTargets: LightningTarget[] = [
+                  {
+                    col: Math.floor(Math.random() * 6),
+                    row: Math.floor(Math.random() * 5),
+                    multiplierValue: 50,
+                    color: '#facc15'
+                  },
+                  {
+                    col: Math.floor(Math.random() * 6),
+                    row: Math.floor(Math.random() * 5),
+                    multiplierValue: 25,
+                    color: '#00f0ff'
+                  }
+                ];
+                setLightningTargets(randomTargets);
                 setZeusStriking(true);
                 playSound('lightning');
-                setTimeout(() => setZeusStriking(false), 800);
+                playSound('multiplierSlam');
+                setIsGridShaking(true);
+                NativeBridge.hapticFeedback('medium');
+                setTimeout(() => setIsGridShaking(false), 450);
+                setTimeout(() => setZeusStriking(false), 850);
               }}
             />
             <span className="text-[10px] font-black text-amber-300 uppercase tracking-widest mt-1 text-center">

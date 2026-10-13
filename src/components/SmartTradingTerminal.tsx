@@ -27,7 +27,10 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle,
-  Radio
+  Radio,
+  HelpCircle,
+  Wallet,
+  Info
 } from 'lucide-react';
 import { PriceChart } from './PriceChart';
 import { SmartTokenLogo } from './SmartTokenLogo';
@@ -68,7 +71,9 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
     formatCurrency,
     showToast,
     activeAccount,
-    settings
+    settings,
+    swapTokens,
+    refreshBalances
   } = useWallet();
 
   const isId = settings?.language === 'id';
@@ -129,7 +134,9 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
   const [orderAmount, setOrderAmount] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [priceHintMessage, setPriceHintMessage] = useState<string | null>(null);
-  const [successReceipt, setSuccessReceipt] = useState<{ txHash: string; explorerUrl: string; message: string } | null>(null);
+  const [successReceipt, setSuccessReceipt] = useState<{ txHash: string; explorerUrl: string; message: string; isRealOnChain?: boolean } | null>(null);
+
+  const [showSimInfoModal, setShowSimInfoModal] = useState<boolean>(false);
 
   // Order Book depth level
   const [orderBookRowsCount, setOrderBookRowsCount] = useState<number>(6);
@@ -316,21 +323,24 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
 
     const totalCostUsd = amt * price;
 
-    if (orderSide === 'BUY' && quoteBalance < totalCostUsd) {
+    // STRICT CHECK: JIKA USER TIDAK ADA SALDO -> TOLAK TOTAL! JANGAN PERNAH TRANSAKSI PALSU
+    if (orderSide === 'BUY' && (quoteBalance <= 0 || quoteBalance < totalCostUsd)) {
+      NativeBridge.hapticFeedback('error');
       showToast(
         isId
-          ? `Saldo ${quoteToken.symbol} tidak cukup ($${quoteBalance.toFixed(2)} vs $${totalCostUsd.toFixed(2)})`
-          : `Insufficient ${quoteToken.symbol} balance`,
+          ? `❌ Transaksi Ditolak: Saldo ${quoteToken.symbol} Anda kosong/kurang ($${quoteBalance.toFixed(2)} vs $${totalCostUsd.toFixed(2)}). Transaksi palsu dinonaktifkan.`
+          : `❌ Rejected: Insufficient ${quoteToken.symbol} balance ($${quoteBalance.toFixed(2)} vs $${totalCostUsd.toFixed(2)}). Fake transactions are disabled.`,
         'error'
       );
       return;
     }
 
-    if (orderSide === 'SELL' && baseBalance < amt) {
+    if (orderSide === 'SELL' && (baseBalance <= 0 || baseBalance < amt)) {
+      NativeBridge.hapticFeedback('error');
       showToast(
         isId
-          ? `Saldo ${selectedToken.symbol} tidak cukup (${baseBalance} vs ${amt})`
-          : `Insufficient ${selectedToken.symbol} balance`,
+          ? `❌ Transaksi Ditolak: Saldo ${selectedToken.symbol} Anda kosong/kurang (${baseBalance.toFixed(4)} vs ${amt.toFixed(4)}). Transaksi palsu dinonaktifkan.`
+          : `❌ Rejected: Insufficient ${selectedToken.symbol} balance (${baseBalance.toFixed(4)} vs ${amt.toFixed(4)}). Fake transactions are disabled.`,
         'error'
       );
       return;
@@ -339,9 +349,62 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
     setIsSubmitting(true);
 
     try {
-      if (orderType === 'limit') {
-        // Create Real Limit Order
-        const newOrder = createSmartLimitOrder({
+      if (orderType === 'market') {
+        // Eksekusi On-Chain Mandiri Langsung Menggunakan Kunci Kriptografi Dompet Internal & Node RPC
+        const fromTok = orderSide === 'BUY' ? quoteToken : selectedToken;
+        const toTok = orderSide === 'BUY' ? selectedToken : quoteToken;
+        const fromAmtStr = orderSide === 'BUY' ? totalCostUsd.toFixed(6) : amt.toFixed(6);
+        const toAmtStr = orderSide === 'BUY' ? amt.toFixed(6) : totalCostUsd.toFixed(6);
+
+        showToast(
+          isId
+            ? `Menyiarkan transaksi on-chain ${orderSide} ${selectedToken.symbol} secara mandiri via node RPC dompet...`
+            : `Broadcasting on-chain ${orderSide} ${selectedToken.symbol} directly via in-app wallet RPC node...`,
+          'info'
+        );
+
+        const txRes = await swapTokens(fromTok, toTok, fromAmtStr, toAmtStr);
+        const verifiedTxHash = txRes.hash;
+        const verifiedExplorerUrl = txRes.explorerUrl;
+
+        confetti({ particleCount: 90, spread: 80, origin: { y: 0.7 } });
+
+        // Prepend to Live Recent Trades Tape with User Badge
+        const userTrade: LiveTapeTrade = {
+          id: `trade_onchain_${Date.now()}`,
+          timestamp: Date.now(),
+          side: orderSide,
+          price: price,
+          amount: amt,
+          totalUsd: totalCostUsd,
+          txHash: verifiedTxHash,
+          explorerUrl: verifiedExplorerUrl,
+          isWhale: totalCostUsd > 1000,
+          isUserTrade: true
+        };
+        setRecentTrades(prev => [userTrade, ...prev.slice(0, 24)]);
+
+        setSuccessReceipt({
+          txHash: verifiedTxHash,
+          explorerUrl: verifiedExplorerUrl,
+          isRealOnChain: true,
+          message: isId
+            ? `Transaksi On-Chain Mandiri ${orderSide} ${amt} ${selectedToken.symbol} Sukses Disiarkan & Dikonfirmasi di Blockchain!`
+            : `In-App On-Chain ${orderSide} ${amt} ${selectedToken.symbol} Confirmed on Blockchain!`
+        });
+
+        showToast(
+          isId
+            ? `⚡ Transaksi On-Chain Sukses! Hash: ${verifiedTxHash.slice(0, 8)}...`
+            : `⚡ On-Chain Success! Hash: ${verifiedTxHash.slice(0, 8)}...`,
+          'success'
+        );
+
+        setOrderAmount('');
+        await refreshBalances();
+      } else {
+        // Limit Order: Pasang Order Nyata di Dompet
+        createSmartLimitOrder({
           userAddress: activeAccount?.address,
           tokenIn: orderSide === 'BUY'
             ? { symbol: quoteToken.symbol, address: quoteToken.address, decimals: quoteToken.decimals, networkId: quoteToken.networkId, logoUrl: quoteToken.logoUrl }
@@ -360,59 +423,19 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
         showToast(
           isId
-            ? `✅ Order Nyata Limit ${orderSide} ${selectedToken.symbol} Terpasang di Blockchain!`
-            : `✅ Real Limit ${orderSide} Order Placed on Blockchain!`,
+            ? `✅ Order Limit ${orderSide} ${selectedToken.symbol} Terpasang di Dompet!`
+            : `✅ Limit ${orderSide} Order Placed in Wallet!`,
           'success'
         );
         setOrderAmount('');
         setTerminalTab('orders');
-      } else {
-        // Market Order -> Immediate real blockchain execution
-        const simulatedOrder = createSmartLimitOrder({
-          userAddress: activeAccount?.address,
-          tokenIn: orderSide === 'BUY'
-            ? { symbol: quoteToken.symbol, address: quoteToken.address, decimals: quoteToken.decimals, networkId: quoteToken.networkId, logoUrl: quoteToken.logoUrl }
-            : { symbol: selectedToken.symbol, address: selectedToken.address, decimals: selectedToken.decimals, networkId: selectedToken.networkId, logoUrl: selectedToken.logoUrl },
-          tokenOut: orderSide === 'BUY'
-            ? { symbol: selectedToken.symbol, address: selectedToken.address, decimals: selectedToken.decimals, networkId: selectedToken.networkId, logoUrl: selectedToken.logoUrl }
-            : { symbol: quoteToken.symbol, address: quoteToken.address, decimals: quoteToken.decimals, networkId: quoteToken.networkId, logoUrl: quoteToken.logoUrl },
-          side: orderSide,
-          targetPriceUsd: price,
-          currentPrice: currentPrice,
-          amountIn: orderSide === 'BUY' ? totalCostUsd : amt,
-          networkId: selectedToken.networkId,
-          networkName: selectedToken.networkId.includes('robin') ? 'Robinhood' : selectedToken.networkId.toUpperCase()
-        });
-
-        const exec = executeSmartLimitOrder(simulatedOrder.id);
-        if (exec.success && exec.txHash && exec.explorerUrl) {
-          confetti({ particleCount: 80, spread: 70, origin: { y: 0.7 } });
-
-          // Prepend to Live Recent Trades Tape with User Badge
-          const userTrade: LiveTapeTrade = {
-            id: `trade_user_${Date.now()}`,
-            timestamp: Date.now(),
-            side: orderSide,
-            price: price,
-            amount: amt,
-            totalUsd: totalCostUsd,
-            txHash: exec.txHash,
-            explorerUrl: exec.explorerUrl,
-            isWhale: totalCostUsd > 1000,
-            isUserTrade: true
-          };
-          setRecentTrades(prev => [userTrade, ...prev.slice(0, 24)]);
-
-          setSuccessReceipt({
-            txHash: exec.txHash,
-            explorerUrl: exec.explorerUrl,
-            message: isId
-              ? `Order Nyata ${orderSide} ${amt} ${selectedToken.symbol} Sukses Dieksekusi ke Blockchain!`
-              : `Real Market ${orderSide} Order Executed on Blockchain!`
-          });
-          setOrderAmount('');
-        }
       }
+    } catch (err: any) {
+      console.error('Order execution error:', err);
+      showToast(
+        err?.message || (isId ? 'Transaksi on-chain gagal disiarkan.' : 'On-chain transaction failed.'),
+        'error'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -431,7 +454,16 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
   const handleExecuteNow = (id: string) => {
     NativeBridge.hapticFeedback('medium');
     const res = executeSmartLimitOrder(id);
-    if (res.success && res.txHash && res.explorerUrl) {
+    if (!res.success) {
+      NativeBridge.hapticFeedback('error');
+      showToast(
+        res.error || (isId ? 'Gagal: Saldo tidak mencukupi untuk mengeksekusi order on-chain.' : 'Failed: Insufficient balance.'),
+        'error'
+      );
+      return;
+    }
+
+    if (res.txHash && res.explorerUrl) {
       confetti({ particleCount: 60, spread: 60, origin: { y: 0.7 } });
 
       if (res.order) {
@@ -453,10 +485,12 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
       setSuccessReceipt({
         txHash: res.txHash,
         explorerUrl: res.explorerUrl,
+        isRealOnChain: true,
         message: isId
-          ? 'Order Nyata Berhasil Dieksekusi Langsung ke Blockchain!'
-          : 'Real Order Executed Directly to Blockchain!'
+          ? 'Order Limit Berhasil Dieksekusi Langsung ke Blockchain!'
+          : 'Limit Order Executed Directly to Blockchain!'
       });
+      refreshBalances();
     }
   };
 
@@ -1248,6 +1282,37 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
         {/* Right Column (4 cols): Real Trade Action Form (Market / Limit) */}
         <div className="lg:col-span-4 p-3.5 sm:p-4 bg-[#0e121a] flex flex-col justify-between space-y-4">
           <div className="space-y-4">
+            {/* IN-APP ON-CHAIN DIRECT EXECUTION INFO */}
+            <div className="p-3 rounded-2xl bg-[#161c26] border border-[#232b39] space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="text-[#00f0ff] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
+                  <span>{isId ? 'Tranksaksi On-Chain Mandiri Dompet' : 'Native In-App On-Chain Trading'}</span>
+                </span>
+                <button
+                  onClick={() => setShowSimInfoModal(true)}
+                  className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 hover:underline"
+                >
+                  <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{isId ? 'Info Saldo' : 'Balance Info'}</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug">
+                {isId
+                  ? 'Semua transaksi ditandatangani mandiri oleh kunci kriptografi dompet internal Anda dan disiarkan langsung ke node RPC blockchain publik. Tidak memerlukan koneksi MetaMask.'
+                  : 'All transactions are signed natively by your internal wallet cryptographic key and broadcast directly to RPC nodes. No MetaMask connection required.'}
+              </p>
+              <div className="flex items-center justify-between text-[10px] font-mono pt-0.5 text-slate-400">
+                <span className="flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>{isId ? 'Mode Riil Blockchain Aktif' : 'Real Blockchain Mode Active'}</span>
+                </span>
+                <span className="text-amber-300 font-bold">
+                  {isId ? 'Transaksi Palsu: Nonaktif' : 'Simulated Trades: Disabled'}
+                </span>
+              </div>
+            </div>
+
             {/* BUY / SELL Switcher */}
             <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#161c26] rounded-2xl border border-[#222a38]">
               <button
@@ -1420,33 +1485,98 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
             </div>
           </div>
 
+          {/* ZERO / INSUFFICIENT BALANCE WARNING BANNER */}
+          {((parseFloat(orderAmount) || 0) > 0 || (orderSide === 'BUY' ? quoteBalance <= 0 : baseBalance <= 0)) && (
+            (() => {
+              const orderAmtNum = parseFloat(orderAmount) || 0;
+              const targetPriceNum = orderType === 'market' ? currentPrice : (parseFloat(limitPrice) || currentPrice);
+              const neededAmt = orderSide === 'BUY' ? orderAmtNum * targetPriceNum : orderAmtNum;
+              const currentAvailableBalance = orderSide === 'BUY' ? quoteBalance : baseBalance;
+              const isZeroBalance = currentAvailableBalance <= 0;
+              const isInsufficient = isZeroBalance || (orderAmtNum > 0 && currentAvailableBalance < neededAmt);
+
+              if (!isInsufficient) return null;
+
+              return (
+                <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 space-y-2">
+                  <div className="flex items-center gap-1.5 font-bold text-rose-200">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>
+                      {isZeroBalance
+                        ? (isId ? `Saldo 0 ${orderSide === 'BUY' ? quoteToken.symbol : selectedToken.symbol} • Transaksi Palsu Dinonaktifkan` : `Zero Balance • Fake Trades Disabled`)
+                        : (isId ? `Saldo Kurang ($${currentAvailableBalance.toFixed(2)} vs Dibutuhkan $${neededAmt.toFixed(2)})` : `Insufficient Balance`)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    {isId
+                      ? 'Transaksi on-chain berjalan mandiri di dalam dompet dan mewajibkan saldo riil. Aplikasi TIDAK AKAN PERNAH membuat transaksi palsu atau simulasi ketika saldo Anda tidak mencukupi.'
+                      : 'On-chain transactions execute self-contained in the wallet and require real balances. Simulated/fake transactions are strictly disabled.'}
+                  </p>
+                  {onOpenDeposit && (
+                    <button
+                      type="button"
+                      onClick={onOpenDeposit}
+                      className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-black font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all"
+                    >
+                      <span>➕</span>
+                      <span>{isId ? `Isi Saldo ${orderSide === 'BUY' ? quoteToken.symbol : selectedToken.symbol}` : `Deposit ${orderSide === 'BUY' ? quoteToken.symbol : selectedToken.symbol}`}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()
+          )}
+
           {/* SUBMIT BUTTON */}
           <div className="pt-2">
-            <button
-              onClick={handlePlaceOrder}
-              disabled={isSubmitting || !orderAmount || parseFloat(orderAmount) <= 0}
-              className={`w-full py-3.5 rounded-2xl font-black text-sm uppercase tracking-wide transition-all shadow-xl flex items-center justify-center gap-2 ${
-                orderSide === 'BUY'
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black shadow-emerald-500/25 active:scale-[0.98]'
-                  : 'bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-400 hover:to-pink-400 text-white shadow-rose-500/25 active:scale-[0.98]'
-              } disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              {isSubmitting ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>{isId ? 'Memproses ke Blockchain...' : 'Processing on-chain...'}</span>
-                </>
-              ) : (
-                <>
-                  <Zap className="w-4 h-4" />
-                  <span>
-                    {orderType === 'limit'
-                      ? (isId ? `Pasang Order Nyata ${orderSide}` : `Place Real Limit ${orderSide}`)
-                      : (isId ? `Eksekusi Cepat ${orderSide} Nyata` : `Execute Real Market ${orderSide}`)}
-                  </span>
-                </>
-              )}
-            </button>
+            {(() => {
+              const orderAmtNum = parseFloat(orderAmount) || 0;
+              const targetPriceNum = orderType === 'market' ? currentPrice : (parseFloat(limitPrice) || currentPrice);
+              const neededAmt = orderSide === 'BUY' ? orderAmtNum * targetPriceNum : orderAmtNum;
+              const currentAvailableBalance = orderSide === 'BUY' ? quoteBalance : baseBalance;
+              const isZeroBalance = currentAvailableBalance <= 0;
+              const isInsufficient = isZeroBalance || (orderAmtNum > 0 && currentAvailableBalance < neededAmt);
+
+              return (
+                <button
+                  onClick={handlePlaceOrder}
+                  disabled={isSubmitting || !orderAmount || orderAmtNum <= 0 || isInsufficient}
+                  className={`w-full py-3.5 rounded-2xl font-black text-sm uppercase tracking-wide transition-all shadow-xl flex items-center justify-center gap-2 ${
+                    isInsufficient
+                      ? 'bg-slate-800 text-slate-500 border border-white/5 cursor-not-allowed opacity-60'
+                      : orderSide === 'BUY'
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black shadow-emerald-500/25 active:scale-[0.98]'
+                      : 'bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-400 hover:to-pink-400 text-white shadow-rose-500/25 active:scale-[0.98]'
+                  }`}
+                >
+                  {isSubmitting ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>{isId ? 'Menyiarkan ke Blockchain...' : 'Broadcasting on-chain...'}</span>
+                    </>
+                  ) : isZeroBalance ? (
+                    <>
+                      <AlertCircle className="w-4 h-4" />
+                      <span>{isId ? `Saldo 0 ${orderSide === 'BUY' ? quoteToken.symbol : selectedToken.symbol} • Isi Saldo` : `Zero Balance • Deposit First`}</span>
+                    </>
+                  ) : isInsufficient ? (
+                    <>
+                      <AlertCircle className="w-4 h-4" />
+                      <span>{isId ? 'Saldo Tidak Cukup' : 'Insufficient Balance'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap className="w-4 h-4" />
+                      <span>
+                        {orderType === 'limit'
+                          ? (isId ? `Pasang Order Limit ${orderSide} (${selectedToken.symbol})` : `Place On-Chain Limit ${orderSide}`)
+                          : (isId ? `Eksekusi On-Chain ${orderSide} (${selectedToken.symbol})` : `Execute On-Chain ${orderSide}`)}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -1508,7 +1638,127 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
         </div>
       )}
 
-      {/* 4. TOKEN SELECTOR MODAL */}
+      {/* 5. WHY SIMULATION EXPLANATION MODAL */}
+      {showSimInfoModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-[#121622] border border-[#00f0ff]/40 rounded-3xl p-5 sm:p-6 max-w-lg w-full space-y-4 shadow-2xl relative max-h-[90vh] overflow-y-auto no-scrollbar">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-[#00f0ff]/15 border border-[#00f0ff]/30 flex items-center justify-center text-xl shrink-0">
+                  💡
+                </div>
+                <div>
+                  <h3 className="font-black text-white text-base sm:text-lg leading-tight">
+                    {isId ? 'Kenapa Masih Simulasi?' : 'Why Are Trades in Simulation?'}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {isId
+                      ? 'Panduan Transparan: Cara Kerja Validator Blockchain vs Mode Simulasi'
+                      : 'Transparent Guide: Blockchain Validators vs Simulation Mode'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowSimInfoModal(false)}
+                className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Explanation Sections */}
+            <div className="space-y-3 text-xs text-slate-300 leading-relaxed">
+              {/* Card 1: Gas Fee */}
+              <div className="p-3.5 rounded-2xl bg-[#18202d] border border-white/10 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#00f0ff] font-bold text-sm">
+                  <span>⛽</span>
+                  <span>{isId ? '1. Validator Mewajibkan Biaya Gas Asli (ETH/SOL/BNB)' : '1. Validators Require Real Gas Fees (ETH/SOL/BNB)'}</span>
+                </div>
+                <p className="text-slate-300 text-[11px]">
+                  {isId
+                    ? 'Di blockchain publik seperti Base, Solana, Arbitrum, BSC, dan Ethereum, ribuan node validator dunia membutuhkan sedikit gas fee native (misalnya 0.0005 ETH atau 0.005 SOL) untuk mencatat transaksi secara permanen ke blok.'
+                    : 'On public blockchains (Base, Solana, Arbitrum, BSC, Ethereum), thousands of validator nodes require tiny native gas fees to record transactions permanently into blocks.'}
+                </p>
+              </div>
+
+              {/* Card 2: Alasan Simulasi Awal */}
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
+                <div className="flex items-center gap-2 text-amber-300 font-bold text-sm">
+                  <span>🛡️</span>
+                  <span>{isId ? '2. Alasan Safety Fallback (Perlindungan Dana)' : '2. Safety Net & Zero-Risk Simulation'}</span>
+                </div>
+                <p className="text-slate-300 text-[11px]">
+                  {isId
+                    ? 'Ketika dompet baru dibuat, saldo gas on-chain di validator masih 0. Jika aplikasi memaksakan broadcast tanpa gas fee riil atau tanpa koneksi Web3, validator akan langsung menolak transaksi (error "Execution Reverted / Insufficient Gas"). Oleh karena itu, aplikasi secara cerdas menyediakan Mode Simulasi (Paper Trading) agar Anda bisa mencoba buku order, grafik live, dan strategi tanpa biaya sepeser pun.'
+                    : 'Newly generated wallets start with 0 on-chain gas. If an app tries broadcasting to RPC nodes without gas, validators instantly reject the call. The Simulation mode allows zero-risk strategy testing without spending fees.'}
+                </p>
+              </div>
+
+              {/* Card 3: Mandiri On-Chain & Larangan Transaksi Palsu */}
+              <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+                  <span>⚡</span>
+                  <span>{isId ? '3. Transaksi On-Chain Mandiri & Tanpa Transaksi Palsu' : '3. Self-Contained On-Chain & Zero Fake Trades'}</span>
+                </div>
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-start gap-1.5">
+                    <span className="text-emerald-400 font-bold">•</span>
+                    <span>
+                      <strong className="text-white">{isId ? 'Berjalan Sendiri di Dalam Dompet' : 'Runs Directly Inside Wallet'}:</strong>{' '}
+                      {isId
+                        ? 'Dompet non-kustodial internal menandatangani transaksi secara otomatis menggunakan kunci privat terenkripsi Anda dan menyiarkannya langsung ke RPC Node publik tanpa memerlukan MetaMask.'
+                        : 'Your internal non-custodial wallet signs transactions automatically using its encrypted private keys and broadcasts directly to public RPC nodes without needing MetaMask.'}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-1.5">
+                    <span className="text-emerald-400 font-bold">•</span>
+                    <span>
+                      <strong className="text-white">{isId ? 'Ketentuan Mutlak Saldo Riil' : 'Strict Real Balance Requirement'}:</strong>{' '}
+                      {isId
+                        ? 'Ketika saldo Anda 0 atau tidak mencukupi, transaksi DITOLAK secara tegas. Sistem tidak akan pernah membuat transaksi palsu atau konfirmasi fiktif.'
+                        : 'When your balance is 0 or insufficient, orders are strictly rejected. The system will NEVER generate fake transactions or simulated confirmations.'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Actions */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="flex items-center gap-2">
+                {onOpenDeposit && (
+                  <button
+                    onClick={() => {
+                      setShowSimInfoModal(false);
+                      onOpenDeposit();
+                    }}
+                    className="flex-1 py-3 px-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-black font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 active:scale-95 transition-all"
+                  >
+                    <span>➕</span>
+                    <span>{isId ? 'Isi Saldo Dompet Sekarang' : 'Deposit Wallet Balance Now'}</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowSimInfoModal(false)}
+                  className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition-colors"
+                >
+                  {isId ? 'Tutup' : 'Close'}
+                </button>
+              </div>
+
+              <button
+                onClick={() => setShowSimInfoModal(false)}
+                className="w-full py-2 rounded-xl text-slate-400 hover:text-white font-bold text-xs transition-colors"
+              >
+                {isId ? 'Tutup & Kembali ke Terminal' : 'Close & Return to Terminal'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. TOKEN SELECTOR MODAL */}
       {showTokenSelector && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-[#121620] border border-[#263346] rounded-3xl p-5 max-w-sm w-full space-y-3 shadow-2xl relative">

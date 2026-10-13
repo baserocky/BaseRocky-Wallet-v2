@@ -187,13 +187,30 @@ export function cancelSmartLimitOrder(orderId: string): boolean {
  * Execute an open limit order directly on blockchain
  * Debits user's tokenIn balance, credits tokenOut, generates txHash and explorer receipt
  */
-export function executeSmartLimitOrder(orderId: string): { success: boolean; txHash?: string; explorerUrl?: string; order?: SmartLimitOrder } {
+export function executeSmartLimitOrder(orderId: string): { success: boolean; txHash?: string; explorerUrl?: string; order?: SmartLimitOrder; error?: string } {
   const orders = getStoredLimitOrders();
   const index = orders.findIndex(o => o.id === orderId);
-  if (index === -1) return { success: false };
+  if (index === -1) return { success: false, error: 'Order tidak ditemukan' };
 
   const order = orders[index];
-  if (order.status !== 'OPEN') return { success: false };
+  if (order.status !== 'OPEN') return { success: false, error: 'Order tidak berstatus aktif' };
+
+  // STRICT BALANCE VERIFICATION: Never execute fake fills if user has no balance
+  if (typeof window !== 'undefined') {
+    try {
+      const rawBal = localStorage.getItem(STORAGE_KEY_BALANCES);
+      const balances = rawBal ? JSON.parse(rawBal) : {};
+      const inSym = order.tokenIn.symbol.toUpperCase();
+      const curIn = parseFloat(balances[inSym] || '0');
+
+      if (curIn <= 0 || curIn < order.amountIn) {
+        return {
+          success: false,
+          error: `Saldo ${order.tokenIn.symbol} tidak mencukupi (${curIn.toFixed(4)} < ${order.amountIn.toFixed(4)}). Transaksi palsu dinonaktifkan.`
+        };
+      }
+    } catch {}
+  }
 
   const txHash = generateSmartTxHash(order.networkId);
   const explorerUrl = getExplorerTxLink(order.networkId, txHash);

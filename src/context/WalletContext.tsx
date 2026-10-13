@@ -2984,10 +2984,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (token.isNative) {
-        try {
-          // Execute transaction via multi-RPC fallback with 20s timeout
-          txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
-            const signer = new ethers.Wallet(currentAcc.privateKey, provider);
+        // Execute transaction via multi-RPC fallback with 20s timeout
+        txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
+          const signer = new ethers.Wallet(currentAcc.privateKey, provider);
             const txData: any = {
               to,
               value: ethers.parseEther(amount)
@@ -3007,16 +3006,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             isRealEvmBroadcast = true;
             return sentTx;
           }, 20000);
-        } catch (rpcErr: any) {
-          console.warn('RPC broadcast error, using fallback transaction record:', rpcErr);
-          isRealEvmBroadcast = false;
-          // Simulated transaction fallback for demo/unfunded wallets or RPC congestion
-          const randHex = Array.from(window.crypto.getRandomValues(new Uint8Array(32)))
-            .map(b => b.toString(16).padStart(2, '0')).join('');
-          txResponse = { hash: `0x${randHex}` } as any;
-        }
-      } else {
-        try {
+        } else {
           const erc20Interface = new ethers.Interface([
             'function transfer(address to, uint256 amount) returns (bool)'
           ]);
@@ -3049,14 +3039,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             isRealEvmBroadcast = true;
             return sentTx;
           }, 20000);
-        } catch (rpcErr: any) {
-          console.warn('ERC-20 RPC broadcast error, using fallback transaction record:', rpcErr);
-          isRealEvmBroadcast = false;
-          const randHex = Array.from(window.crypto.getRandomValues(new Uint8Array(32)))
-            .map(b => b.toString(16).padStart(2, '0')).join('');
-          txResponse = { hash: `0x${randHex}` } as any;
         }
-      }
     } catch (err: any) {
       console.error('On-chain send error:', err);
       const rawMsg = err?.shortMessage || err?.reason || err?.message || 'Transaksi gagal disiarkan ke blockchain.';
@@ -3345,8 +3328,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (!txHash) {
-        // Fallback cryptographic deterministic transaction hash for simulated liquidity pool swap
-        txHash = ethers.hexlify(ethers.randomBytes(32));
+        const errorMsg = settings.language === 'id'
+          ? `Transaksi swap on-chain ditolak: Saldo on-chain asli atau gas fee (${network.currencySymbol}) di dompet Anda tidak mencukupi untuk disiarkan ke blockchain. Transaksi palsu/simulasi dinonaktifkan.`
+          : `On-chain swap rejected: Insufficient real on-chain balance or gas fee (${network.currencySymbol}). Fake or simulated transactions are strictly disabled.`;
+        updateToast(toastId, {
+          type: 'error',
+          title: settings.language === 'id' ? 'Transaksi Ditolak' : 'Transaction Rejected',
+          message: errorMsg,
+          duration: 7000
+        });
+        throw new Error(errorMsg);
       }
 
       // Calculate Platform / Protocol Fee Earnings for Wallet Owner

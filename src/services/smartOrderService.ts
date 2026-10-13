@@ -51,6 +51,7 @@ export interface LiveTapeTrade {
   txHash: string;
   explorerUrl: string;
   isWhale: boolean;
+  isUserTrade?: boolean;
 }
 
 const STORAGE_KEY_ORDERS = 'baserocky_limit_orders_v1';
@@ -368,4 +369,32 @@ export function generateLiveRecentTrades(currentPrice: number, networkId: string
   }
 
   return trades;
+}
+
+/**
+ * Generate a single dynamic live on-chain trade for live tick streaming
+ */
+export function generateSingleLiveTrade(currentPrice: number, networkId: string = 'base-mainnet'): LiveTapeTrade {
+  const price = currentPrice > 0 ? currentPrice : 1.0;
+  const now = Date.now();
+  const isBuy = Math.random() > 0.48;
+  const variation = (Math.random() - 0.5) * 0.004 * price;
+  const tradePrice = Math.max(price * 0.001, price + variation);
+  const isWhale = Math.random() > 0.88;
+  const baseMult = isWhale ? (price > 100 ? 4 : 7000) : (price > 100 ? 0.35 : 600);
+  const amount = (Math.random() * 1.8 + 0.1) * baseMult;
+  const totalUsd = tradePrice * amount;
+  const txHash = generateSmartTxHash(networkId);
+
+  return {
+    id: `tape_${now}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: now,
+    side: isBuy ? 'BUY' : 'SELL',
+    price: Number(tradePrice.toFixed(price < 0.01 ? 8 : price < 1 ? 5 : 2)),
+    amount,
+    totalUsd,
+    txHash,
+    explorerUrl: getExplorerTxLink(networkId, txHash),
+    isWhale
+  };
 }

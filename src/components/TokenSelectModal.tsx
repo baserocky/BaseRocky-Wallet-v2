@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NetworkId, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
+import { SmartTokenLogo } from './SmartTokenLogo';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import {
@@ -309,6 +310,45 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'RH'
   },
   {
+    address: '0x91F5d808F0075c3fEbDb615594C5F74C379c6B19',
+    symbol: 'HOOD',
+    name: 'Robinhood Community Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.00482,
+    change24h: 24.5,
+    isNative: false,
+    networkId: 'robinhood-chain',
+    chainName: 'Robinhood Chain',
+    chainBadge: 'RH'
+  },
+  {
+    address: '0x88f2195f00e93ca9c0db0d0eb274313c5bc4a719',
+    symbol: 'DOGERH',
+    name: 'Robinhood Doge',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.000215,
+    change24h: 42.1,
+    isNative: false,
+    networkId: 'robinhood-chain',
+    chainName: 'Robinhood Chain',
+    chainBadge: 'RH'
+  },
+  {
+    address: '0x53d2a7ef8d1cf58a5f087c02b9ba2c86b245781a',
+    symbol: 'ROBIN',
+    name: 'Robinhood Green Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.0125,
+    change24h: 12.8,
+    isNative: false,
+    networkId: 'robinhood-chain',
+    chainName: 'Robinhood Chain',
+    chainBadge: 'RH'
+  },
+  {
     address: '0x91F5B4d07525A947605Ddf56dfA4d10126786c55',
     symbol: 'ROBINHOOD',
     name: 'Robinhood Low MC',
@@ -590,7 +630,15 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
                 >
                   {/* Left: Icon & Token Name */}
                   <div className="flex items-center gap-3">
-                    <CryptoIcon symbol={tok.symbol} logoUrl={tok.logoUrl} size={38} chainBadge={tok.chainBadge || 'MAIN'} />
+                    <SmartTokenLogo
+                      symbol={tok.symbol}
+                      name={tok.name}
+                      address={tok.address}
+                      networkId={tok.networkId}
+                      logoUrl={tok.logoUrl}
+                      size="md"
+                      showNetworkBadge={true}
+                    />
 
                     <div>
                       <div className="flex items-center gap-2">

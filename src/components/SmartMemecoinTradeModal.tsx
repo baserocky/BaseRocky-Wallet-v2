@@ -26,13 +26,16 @@ import {
   Percent,
   Play,
   Trash2,
-  Lock
+  Lock,
+  BarChart2
 } from 'lucide-react';
 import {
   DexListedMemecoin,
   executeSmartMemecoinTrade,
   SmartMemecoinTradeResult
 } from '../services/smartDexListingService';
+import { SmartTokenLogo } from './SmartTokenLogo';
+import { SmartTradingTerminal } from './SmartTradingTerminal';
 import {
   AutoBuySmartRule,
   AutoSellSmartRule,
@@ -51,7 +54,7 @@ interface SmartMemecoinTradeModalProps {
   token: DexListedMemecoin | null;
   isOpen: boolean;
   onClose: () => void;
-  initialTab?: 'swap' | 'auto_buy' | 'auto_sell' | 'futures' | 'bot';
+  initialTab?: 'swap' | 'chart_order' | 'auto_buy' | 'auto_sell' | 'futures' | 'bot';
   onOpenFutures?: (pairSymbol: string) => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'signals') => void;
   onOpenFomoChart?: (token: any) => void;
@@ -79,7 +82,7 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
 
   const isId = language === 'id' || settings?.language === 'id';
 
-  const [activeTradeMode, setActiveTradeMode] = useState<'swap' | 'auto_buy' | 'auto_sell' | 'futures' | 'bot'>(initialTab);
+  const [activeTradeMode, setActiveTradeMode] = useState<'swap' | 'chart_order' | 'auto_buy' | 'auto_sell' | 'futures' | 'bot'>(initialTab);
   const [swapDirection, setSwapDirection] = useState<'buy' | 'sell'>('buy');
   const [paySymbol, setPaySymbol] = useState<string>('SOL');
   const [payAmount, setPayAmount] = useState<string>('0.1');
@@ -501,21 +504,16 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
         {/* Header: Token Info & Close */}
         <div className="flex items-start justify-between gap-3 border-b border-[#212b3d] pb-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-12 h-12 rounded-2xl overflow-hidden bg-gradient-to-tr from-cyan-600 to-purple-600 border border-white/20 shrink-0 flex items-center justify-center text-xl shadow-lg relative">
-              {token.logoUrl ? (
-                <img
-                  src={token.logoUrl}
-                  alt={token.symbol}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <span>🚀</span>
-              )}
-              <span className="absolute bottom-0 right-0 text-[10px] bg-black/80 rounded-full px-1">
-                {token.networkLogo || '⚡'}
-              </span>
-            </div>
+            <SmartTokenLogo
+              symbol={token.symbol}
+              name={token.name}
+              address={token.address}
+              networkId={token.chainId}
+              logoUrl={token.logoUrl}
+              size="lg"
+              rounded="xl"
+              showNetworkBadge={true}
+            />
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -614,6 +612,18 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
           </button>
 
           <button
+            onClick={() => setActiveTradeMode('chart_order')}
+            className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+              activeTradeMode === 'chart_order'
+                ? 'bg-[#00f0ff] text-black shadow-md'
+                : 'text-slate-400 hover:text-[#00f0ff]'
+            }`}
+          >
+            <BarChart2 className="w-3.5 h-3.5" />
+            <span>Smart Chart & Order</span>
+          </button>
+
+          <button
             onClick={() => setActiveTradeMode('auto_buy')}
             className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
               activeTradeMode === 'auto_buy'
@@ -655,6 +665,27 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
             <span>Futures 50x</span>
           </button>
         </div>
+
+        {/* =========================================================================
+            TAB 0: SMART CHART & REAL ORDERBOOK
+            ========================================================================= */}
+        {activeTradeMode === 'chart_order' && (
+          <div className="space-y-3 animate-fade-in">
+            <SmartTradingTerminal
+              initialToken={{
+                address: token.address,
+                symbol: token.symbol,
+                name: token.name,
+                decimals: 9,
+                balance: '0.00',
+                priceUsd: token.priceUsd,
+                change24h: token.change24h || 0,
+                networkId: (token.chainId || 'base') as any,
+                logoUrl: token.logoUrl
+              }}
+            />
+          </div>
+        )}
 
         {/* =========================================================================
             TAB 1: INSTANT SWAP (BUY OR SELL)

@@ -29,6 +29,7 @@ import {
   getCachedDexListings,
   FALLBACK_NEW_LISTINGS
 } from '../services/smartDexListingService';
+import { SmartTokenLogo } from './SmartTokenLogo';
 import {
   evaluateSmartAutoRules,
   getAutoBuySmartRules,
@@ -396,21 +397,17 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                 {/* Top Row: Token Logo, Symbol, Network, DEX badge & Price */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-10 h-10 rounded-xl overflow-hidden bg-gradient-to-tr from-cyan-600 to-purple-600 border border-white/10 shrink-0 flex items-center justify-center text-lg relative shadow-md">
-                      {item.logoUrl ? (
-                        <img
-                          src={item.logoUrl}
-                          alt={item.symbol}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span>🚀</span>
-                      )}
-                      <span className="absolute bottom-0 right-0 text-[9px] bg-black/80 rounded-full px-1">
-                        {item.networkLogo || '⚡'}
-                      </span>
-                    </div>
+                    <SmartTokenLogo
+                      symbol={item.symbol}
+                      name={item.name}
+                      address={item.address}
+                      networkId={item.chainId || item.networkId}
+                      logoUrl={item.logoUrl}
+                      size="md"
+                      rounded="xl"
+                      showNetworkBadge={true}
+                      glowOnHover={true}
+                    />
 
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">

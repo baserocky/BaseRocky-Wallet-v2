@@ -2002,6 +2002,89 @@ async function startServer() {
     });
   });
 
+  // Real-Time Smart DEX New Listings API Cache & Proxy
+  let cachedDexListings: any[] = [];
+  let lastDexFetchTime = 0;
+
+  app.get('/api/dex/new-listings', async (_req, res) => {
+    const now = Date.now();
+    // Cache for 12 seconds to prevent rate-limiting while providing near real-time updates
+    if (cachedDexListings.length > 0 && now - lastDexFetchTime < 12000) {
+      return res.json({ success: true, count: cachedDexListings.length, items: cachedDexListings, cached: true });
+    }
+
+    try {
+      const candidateAddresses: string[] = [];
+      const profileMap: Record<string, any> = {};
+
+      const [profRes, boostRes] = await Promise.allSettled([
+        fetch('https://api.dexscreener.com/token-profiles/latest/v1', { signal: AbortSignal.timeout(4000) }).then(r => r.json()),
+        fetch('https://api.dexscreener.com/token-boosts/latest/v1', { signal: AbortSignal.timeout(4000) }).then(r => r.json())
+      ]);
+
+      if (profRes.status === 'fulfilled' && Array.isArray(profRes.value)) {
+        profRes.value.forEach((p: any) => {
+          if (p?.tokenAddress && p.tokenAddress.length >= 20) {
+            candidateAddresses.push(p.tokenAddress);
+            profileMap[p.tokenAddress.toLowerCase()] = p;
+          }
+        });
+      }
+
+      if (boostRes.status === 'fulfilled' && Array.isArray(boostRes.value)) {
+        boostRes.value.forEach((b: any) => {
+          if (b?.tokenAddress && b.tokenAddress.length >= 20) {
+            candidateAddresses.push(b.tokenAddress);
+            if (!profileMap[b.tokenAddress.toLowerCase()]) {
+              profileMap[b.tokenAddress.toLowerCase()] = b;
+            }
+          }
+        });
+      }
+
+      const uniqueAddrs = Array.from(new Set(candidateAddresses)).slice(0, 15);
+      if (uniqueAddrs.length > 0) {
+        const pairsRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${uniqueAddrs.join(',')}`, {
+          signal: AbortSignal.timeout(4500)
+        });
+        if (pairsRes.ok) {
+          const pairsJson = await pairsRes.json();
+          const pairs = pairsJson.pairs || [];
+          if (Array.isArray(pairs) && pairs.length > 0) {
+            // Deduplicate pairs by chainId and baseToken address, keeping highest liquidity pool
+            const bestPairMap = new Map<string, any>();
+            for (const p of pairs) {
+              const chainId = (p.chainId || '').toLowerCase();
+              const addr = (p.baseToken?.address || '').toLowerCase();
+              if (!addr) continue;
+              const uniqueKey = `${chainId}-${addr}`;
+              const existing = bestPairMap.get(uniqueKey);
+              const pLiq = parseFloat(p.liquidity?.usd || '0');
+              const existLiq = parseFloat(existing?.liquidity?.usd || '0');
+              if (!existing || pLiq > existLiq) {
+                bestPairMap.set(uniqueKey, p);
+              }
+            }
+
+            cachedDexListings = Array.from(bestPairMap.values()).map((p: any) => {
+              const prof = profileMap[p.baseToken?.address?.toLowerCase()] || {};
+              return {
+                ...p,
+                profile: prof
+              };
+            });
+            lastDexFetchTime = now;
+            return res.json({ success: true, count: cachedDexListings.length, items: cachedDexListings, cached: false });
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn('Backend DEX listings fetch warning:', err?.message || err);
+    }
+
+    return res.json({ success: true, count: cachedDexListings.length, items: cachedDexListings, cached: true });
+  });
+
   // DApps Registry API
   app.get('/api/dapps/registry', (_req, res) => {
     res.json({ success: true, dapps: serverDapps });

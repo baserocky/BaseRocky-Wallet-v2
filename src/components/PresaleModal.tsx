@@ -31,7 +31,8 @@ import {
   Users,
   Star,
   Headphones,
-  PhoneCall
+  PhoneCall,
+  ChevronRight
 } from 'lucide-react';
 import { TelegramIcon } from './CustomerSupportModal';
 
@@ -41,9 +42,10 @@ export const BASEROCKY_PRESALE_CONTRACT = '0xd6192B52cFdFD3774027f88F2dd6a729800
 interface PresaleModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: 'presale' | 'airdrop' | 'monitor';
 }
 
-export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) => {
+export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, initialTab = 'presale' }) => {
   const {
     activeAccount,
     activeNetworkId,
@@ -55,6 +57,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     activeCampaign,
     setActiveCampaignId,
     executePresaleBuy,
+    claimPresaleAirdropOnChain,
+    isAirdropClaimed,
+    getAirdropClaimRecord,
     switchNetwork,
     contractMonitorState,
     scanBlockchainForContracts,
@@ -103,8 +108,14 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
     isVerifiedOnChain: true
   };
 
-  // Active View Tab inside modal
-  const [activeTab, setActiveTab] = useState<'presale' | 'monitor'>('presale');
+  // Active View Tab inside modal: presale | airdrop | monitor
+  const [activeTab, setActiveTab] = useState<'presale' | 'airdrop' | 'monitor'>(initialTab);
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   // Language synchronization (ID / EN)
   const [modalLang, setModalLang] = useState<Language>(() => (settings?.language as Language) || getStoredAppLanguage() || 'id');
@@ -167,6 +178,15 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
   const [isPayingDevFee, setIsPayingDevFee] = useState<boolean>(false);
   const [devFeeSuccessTx, setDevFeeSuccessTx] = useState<any | null>(null);
   const [showDevFeeSuccess, setShowDevFeeSuccess] = useState<boolean>(false);
+
+  // Airdrop Claim State
+  const [isClaimingAirdrop, setIsClaimingAirdrop] = useState<boolean>(false);
+  const [airdropPinInput, setAirdropPinInput] = useState<string>('');
+  const [airdropPinError, setAirdropPinError] = useState<string>('');
+  const [showAirdropPinModal, setShowAirdropPinModal] = useState<boolean>(false);
+  const [airdropSuccessTx, setAirdropSuccessTx] = useState<any | null>(null);
+  const [showAirdropSuccessModal, setShowAirdropSuccessModal] = useState<boolean>(false);
+  const [airdropCopied, setAirdropCopied] = useState<boolean>(false);
 
   // Contract Monitor View State
   const [customContractInput, setCustomContractInput] = useState<string>('');
@@ -239,6 +259,76 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
   const progressPercent = Math.min(100, (currentRaised / hardCap) * 100);
 
   const networkObj = SUPPORTED_NETWORKS[campaign.networkId || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
+
+  // =================== AIRDROP ON-CHAIN CLAIM CALCULATIONS ===================
+
+  const airdropFeeEth = campaign.airdropFeeEth || 0.0002;
+  const airdropAmount = campaign.airdropAmount || 5000;
+  const isClaimed = isAirdropClaimed ? isAirdropClaimed(campaign.id, activeAccount?.address) : false;
+  const claimRecord = getAirdropClaimRecord ? getAirdropClaimRecord(campaign.id, activeAccount?.address) : null;
+
+  // Native token balance for gas fee check
+  const nativeCurrency = networkObj.currencySymbol || 'ETH';
+  const nativeToken = tokens.find(t => t.symbol.toUpperCase() === nativeCurrency.toUpperCase() || t.isNative);
+  const userNativeBalance = parseFloat(nativeToken?.balance || '0');
+  const hasEnoughFee = userNativeBalance >= airdropFeeEth;
+
+  const handleStartAirdropClaim = () => {
+    NativeBridge.hapticFeedback('medium');
+    if (isClaimed) {
+      showToast({
+        type: 'info',
+        title: isId ? 'Airdrop Sudah Diklaim' : 'Airdrop Already Claimed',
+        message: isId
+          ? `Alamat dompet ini sudah pernah mengklaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}.`
+          : `This wallet address has already claimed ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}.`
+      });
+      return;
+    }
+
+    // STRICT BALANCE VERIFICATION - NEVER PERMIT FAKE TRANSACTION
+    if (!hasEnoughFee) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: isId ? 'Saldo Fee Tidak Mencukupi' : 'Insufficient Network Fee',
+        message: isId
+          ? `Saldo ${nativeCurrency} Anda (${userNativeBalance.toFixed(5)} ${nativeCurrency}) tidak mencukupi untuk biaya gas fee on-chain ${airdropFeeEth} ${nativeCurrency}. Transaksi palsu dinonaktifkan.`
+          : `Insufficient ${nativeCurrency} balance (${userNativeBalance.toFixed(5)}) for on-chain gas fee ${airdropFeeEth} ${nativeCurrency}. Fake transactions are disabled.`
+      });
+      return;
+    }
+
+    setShowAirdropPinModal(true);
+    setAirdropPinInput('');
+    setAirdropPinError('');
+  };
+
+  const handleExecuteAirdropClaim = async (pinValue?: string) => {
+    setIsClaimingAirdrop(true);
+    setAirdropPinError('');
+
+    try {
+      if (pinValue) {
+        const isPinValid = await verifyWalletPin(pinValue);
+        if (!isPinValid) {
+          setAirdropPinError(isId ? 'PIN salah. Silakan coba lagi.' : 'Incorrect PIN. Please try again.');
+          setIsClaimingAirdrop(false);
+          return;
+        }
+      }
+
+      setShowAirdropPinModal(false);
+
+      const res = await claimPresaleAirdropOnChain(campaign, airdropFeeEth.toString(), pinValue);
+      setAirdropSuccessTx(res);
+      setShowAirdropSuccessModal(true);
+    } catch (err: any) {
+      console.error('Airdrop claim error:', err);
+    } finally {
+      setIsClaimingAirdrop(false);
+    }
+  };
 
   const handleCopy = (text: string, type: 'token' | 'presale' | 'address') => {
     NativeBridge.copyToClipboard(text);
@@ -377,7 +467,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
   // Find user's native coin balance for selected contract's network
   const selectedNetworkObj = SUPPORTED_NETWORKS[selectedContractForDevFee?.networkId || monitorFilterNetwork || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
   const nativeTokenForNetwork = tokens.find(t => t.symbol.toUpperCase() === selectedNetworkObj.currencySymbol.toUpperCase() || t.isNative);
-  const userNativeBalance = parseFloat(nativeTokenForNetwork?.balance || '0');
+  const devFeeUserNativeBal = parseFloat(nativeTokenForNetwork?.balance || '0');
 
   // Validation: Only on-chain balance can be used for presale listing/activation
   const hasSufficientOnChainBal = liveOnChainBal !== null ? liveOnChainBal >= devFeeEth : false;
@@ -512,21 +602,37 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
           </div>
         </div>
 
-        {/* Tab Switcher: Presale Alokasi vs Contract Monitor */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0b1017] border border-[#1e293b] rounded-2xl shrink-0">
+        {/* Tab Switcher: Presale Alokasi vs Airdrop On-Chain vs Contract Monitor */}
+        <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#0b1017] border border-[#1e293b] rounded-2xl shrink-0">
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');
               setActiveTab('presale');
             }}
-            className={`py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+            className={`py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
               activeTab === 'presale'
                 ? 'bg-gradient-to-r from-[#00b4d8] to-[#00f0ff] text-black font-extrabold shadow-md shadow-[#00f0ff]/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Rocket className="w-3.5 h-3.5" />
-            <span>{isId ? 'Presale & Beli Token' : 'Presale & Buy Token'}</span>
+            <span className="truncate">{isId ? 'Presale Token' : 'Presale Token'}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveTab('airdrop');
+            }}
+            className={`py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 relative ${
+              activeTab === 'airdrop'
+                ? 'bg-gradient-to-r from-amber-400 via-emerald-400 to-[#00f0ff] text-black font-extrabold shadow-md shadow-emerald-400/20'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span className="truncate">{isId ? '🎁 Airdrop Fee' : '🎁 Airdrop Fee'}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping absolute right-1.5 top-1.5" />
           </button>
 
           <button
@@ -534,15 +640,14 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
               NativeBridge.hapticFeedback('light');
               setActiveTab('monitor');
             }}
-            className={`py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 relative ${
+            className={`py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all flex items-center justify-center gap-1.5 relative ${
               activeTab === 'monitor'
                 ? 'bg-gradient-to-r from-[#00f0ff] to-emerald-400 text-black font-extrabold shadow-md shadow-emerald-400/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-400" />
-            <span>{isId ? 'Monitor Kontrak' : 'Contract Monitor'}</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping absolute right-2 top-2" />
+            <span className="truncate">{isId ? 'Monitor' : 'Monitor'}</span>
           </button>
         </div>
 
@@ -570,6 +675,43 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
           {activeTab === 'presale' ? (
             /* =================== TAB 1: PRESALE BUY & CALCULATOR =================== */
             <>
+              {/* Promotional Airdrop Banner Teaser */}
+              <div
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  setActiveTab('airdrop');
+                }}
+                className="p-3 bg-gradient-to-r from-emerald-950/60 via-[#0d2229] to-[#122235] border border-emerald-500/40 hover:border-emerald-400 rounded-2xl flex items-center justify-between gap-3 shadow-lg cursor-pointer transition-all group"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-[#00f0ff] p-0.5 shrink-0 flex items-center justify-center">
+                    <div className="w-full h-full bg-[#081820] rounded-[10px] flex items-center justify-center">
+                      <Gift className="w-4 h-4 text-emerald-300 animate-bounce" />
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-black text-white group-hover:text-emerald-300 transition-colors">
+                        {isId ? `🎁 Klaim Airdrop 5,000 $${campaign.tokenSymbol}` : `🎁 Claim 5,000 $${campaign.tokenSymbol} Airdrop`}
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[9px] font-extrabold border border-emerald-500/30">
+                        Fee: {airdropFeeEth} {nativeCurrency}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-300 truncate">
+                      {isClaimed
+                        ? (isId ? '✅ Airdrop telah diklaim ke dompet Anda' : '✅ Airdrop claimed to your wallet')
+                        : (isId ? 'Disiarkan ke validator node • Non-custodial key signer' : 'Direct on-chain broadcast • In-app non-custodial key')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="shrink-0 flex items-center gap-1 text-[11px] font-extrabold text-emerald-300">
+                  <span>{isClaimed ? (isId ? 'Lihat Status' : 'View Status') : (isId ? 'Klaim' : 'Claim')}</span>
+                  <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </div>
+              </div>
+
               {/* Campaign Switcher if multiple coins exist */}
               {(presaleCampaigns?.length || 0) > 1 && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none shrink-0">
@@ -1126,8 +1268,252 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 </div>
               </div>
             </>
+          ) : activeTab === 'airdrop' ? (
+            /* =================== TAB 2: AIRDROP ON-CHAIN CLAIM (WITH FEE) =================== */
+            <div className="space-y-4">
+              {/* Campaign Switcher if multiple coins exist */}
+              {(presaleCampaigns?.length || 0) > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none shrink-0">
+                  <span className="text-[11px] text-slate-400 shrink-0">{isId ? 'Pilih Koin Airdrop:' : 'Select Airdrop Token:'}</span>
+                  {(presaleCampaigns || []).map(c => (
+                    <button
+                      key={c.id}
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setSelectedCampaignId(c.id);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold shrink-0 transition-all flex items-center gap-1.5 ${
+                        c.id === campaign.id
+                          ? 'bg-gradient-to-r from-emerald-400 to-[#00f0ff] text-black shadow-md shadow-emerald-400/20'
+                          : 'bg-[#161f2c] text-slate-300 hover:bg-[#1f2a3a] border border-[#243144]'
+                      }`}
+                    >
+                      <CryptoIcon symbol={c.tokenSymbol} logoUrl={c.logoUrl} size={16} />
+                      <span>${c.tokenSymbol}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Main Airdrop Hero Card */}
+              <div className="relative overflow-hidden rounded-3xl border border-emerald-500/40 bg-gradient-to-br from-[#071d22] via-[#0d1c2b] to-[#16122a] p-4 sm:p-5 shadow-2xl space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+                      <Gift className="w-3 h-3 text-emerald-400" />
+                      AIRDROP RESMI ON-CHAIN
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#00f0ff]/20 text-[#00f0ff] text-[10px] font-mono font-bold uppercase">
+                      {networkObj.name}
+                    </span>
+                  </div>
+
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[10px] font-extrabold border border-amber-500/30">
+                    Network Fee: {airdropFeeEth} {nativeCurrency}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="w-14 h-14 rounded-2xl bg-[#09262c] border border-emerald-400/40 p-2 shrink-0 flex items-center justify-center shadow-xl">
+                    {campaign.logoUrl ? (
+                      <img src={campaign.logoUrl} alt={campaign.tokenSymbol} className="w-full h-full object-contain rounded-xl" />
+                    ) : (
+                      <CryptoIcon symbol={campaign.tokenSymbol} size={36} />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-black text-white truncate">
+                      {airdropAmount.toLocaleString()} ${campaign.tokenSymbol}
+                    </h3>
+                    <p className="text-xs text-slate-300 line-clamp-1">
+                      {campaign.tokenName} • {isId ? 'Alokasi Pengguna Dompet' : 'Wallet User Allocation'}
+                    </p>
+                    <div className="text-[11px] font-mono text-emerald-400 font-bold mt-0.5">
+                      {isId ? 'Estimasi Nilai Listing:' : 'Estimated Listing Value:'} ~${(airdropAmount * (campaign.listingPriceUsd || (campaign.presalePriceUsd * 2.8))).toFixed(2)} USD
+                    </div>
+                  </div>
+                </div>
+
+                <p className="text-xs text-slate-300 leading-relaxed bg-[#061219]/70 p-3 rounded-2xl border border-emerald-500/20">
+                  {isId
+                    ? `Hadiah alokasi token ${campaign.tokenName} ($${campaign.tokenSymbol}) dapat diklaim langsung menggunakan dompet non-kustodial Anda. Transaksi klaim menyiarkan network fee ${airdropFeeEth} ${nativeCurrency} langsung ke validator node blockchain untuk verifikasi anti-sybil on-chain.`
+                    : `Claim official ${campaign.tokenName} ($${campaign.tokenSymbol}) allocation directly using your non-custodial in-app wallet. Broadcasting the ${airdropFeeEth} ${nativeCurrency} network fee verifies your address anti-sybil on-chain.`}
+                </p>
+              </div>
+
+              {/* On-Chain Wallet Balance & Fee Validation Card (STRICT REAL BALANCE) */}
+              <div className="bg-[#0e141c] border border-[#212e3e] rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs font-mono pb-2 border-b border-[#1b2533]">
+                  <span className="text-slate-400">{isId ? 'Alamat Penerima:' : 'Recipient Address:'}</span>
+                  <span className="text-white font-bold">{formatAddress(activeAccount?.address || '0x0000000000000000000000000000000000000000', 8, 6)}</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                  <div className="bg-[#121924] p-2.5 rounded-xl border border-[#1d2737]">
+                    <span className="text-slate-400 text-[10px] block">{isId ? 'Saldo Native Anda:' : 'Your Native Balance:'}</span>
+                    <span className={`text-sm font-bold ${hasEnoughFee ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {userNativeBalance.toFixed(5)} {nativeCurrency}
+                    </span>
+                  </div>
+
+                  <div className="bg-[#121924] p-2.5 rounded-xl border border-[#1d2737]">
+                    <span className="text-slate-400 text-[10px] block">{isId ? 'Network Fee Klaim:' : 'Required Claim Fee:'}</span>
+                    <span className="text-sm font-bold text-amber-400">
+                      {airdropFeeEth} {nativeCurrency}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Status Notice depending on isClaimed and hasEnoughFee */}
+                {isClaimed ? (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      <span>{isId ? 'Airdrop Sudah Berhasil Diklaim!' : 'Airdrop Already Claimed!'}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-snug">
+                      {isId
+                        ? `Alamat dompet ini telah menerima ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}. Token sudah masuk ke saldo dompet Anda dan siap digunakan untuk trading di DEX!`
+                        : `This wallet address has claimed ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}. Tokens have been credited to your balance.`}
+                    </p>
+                    {claimRecord?.txHash && (
+                      <div className="flex items-center justify-between text-[10px] font-mono pt-1 text-slate-400">
+                        <span>Tx Hash:</span>
+                        <a
+                          href={claimRecord.explorerUrl || `${networkObj.blockExplorerUrl}/tx/${claimRecord.txHash}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[#00f0ff] hover:underline flex items-center gap-1"
+                        >
+                          <span>{formatAddress(claimRecord.txHash, 6, 4)}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                ) : !hasEnoughFee ? (
+                  /* STRICT VALIDATION WARNING: NO FAKE TRANSACTIONS */
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-rose-400">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{isId ? 'Saldo Native Tidak Cukup • Transaksi Palsu Dinonaktifkan' : 'Insufficient Native Balance • Fake Trades Disabled'}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {isId
+                        ? `Saldo ${nativeCurrency} Anda saat ini adalah ${userNativeBalance.toFixed(5)} ${nativeCurrency} (dibutuhkan ${airdropFeeEth} ${nativeCurrency}). Dompet non-kustodial ini TIDAK AKAN PERNAH memproses transaksi klaim palsu atau simulasi jika saldo kosong. Silakan isi saldo ${nativeCurrency} terlebih dahulu untuk membayar network fee on-chain.`
+                        : `Your ${nativeCurrency} balance is ${userNativeBalance.toFixed(5)} ${nativeCurrency} (needed ${airdropFeeEth} ${nativeCurrency}). Simulated/fake claims are strictly disabled. Please fund your wallet with ${nativeCurrency} to pay on-chain fees.`}
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeAccount?.address) {
+                            NativeBridge.copyToClipboard(activeAccount.address);
+                            NativeBridge.hapticFeedback('success');
+                            setAirdropCopied(true);
+                            showToast({
+                              type: 'success',
+                              title: isId ? 'Alamat Disalin!' : 'Address Copied!',
+                              message: activeAccount.address
+                            });
+                            setTimeout(() => setAirdropCopied(false), 2000);
+                          }
+                        }}
+                        className="flex-1 py-2 px-3 rounded-xl bg-[#1b2533] hover:bg-[#253245] border border-[#2b3a4e] text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+                      >
+                        {airdropCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{airdropCopied ? (isId ? 'Tersalin!' : 'Copied!') : (isId ? 'Salin Alamat Dompet' : 'Copy Wallet Address')}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-[11px] leading-snug">
+                      {isId
+                        ? `Saldo ${nativeCurrency} Anda mencukupi (${userNativeBalance.toFixed(5)} ${nativeCurrency}). Dompet mandiri siap menandatangani transaksi on-chain tanpa memerlukan MetaMask.`
+                        : `Your ${nativeCurrency} balance is sufficient. In-app wallet is ready to broadcast on-chain without MetaMask.`}
+                    </span>
+                  </div>
+                )}
+
+                {/* Primary Action Button */}
+                <div className="pt-2">
+                  {isClaimed ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setActiveTab('presale');
+                      }}
+                      className="w-full py-3.5 rounded-2xl bg-[#1b2533] hover:bg-[#243245] text-white font-extrabold text-sm flex items-center justify-center gap-2 transition-all shadow-md"
+                    >
+                      <Rocket className="w-4 h-4 text-[#00f0ff]" />
+                      <span>{isId ? 'Beli Token Tambahan di Presale' : 'Buy More in Presale'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStartAirdropClaim}
+                      disabled={isClaimingAirdrop || !hasEnoughFee}
+                      className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 via-teal-400 to-[#00f0ff] hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed text-black font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 active:scale-95 transition-all cursor-pointer"
+                    >
+                      {isClaimingAirdrop ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin text-black" />
+                          <span>{isId ? 'Menyiarkan Klaim ke Blockchain...' : 'Broadcasting Claim On-Chain...'}</span>
+                        </>
+                      ) : !hasEnoughFee ? (
+                        <span>{isId ? `Saldo Kurang untuk Fee (${airdropFeeEth} ${nativeCurrency})` : `Insufficient Balance for Fee (${airdropFeeEth} ${nativeCurrency})`}</span>
+                      ) : (
+                        <>
+                          <Sparkles className="w-4 h-4 text-black" />
+                          <span>{isId ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} On-Chain (Fee: ${airdropFeeEth} ${nativeCurrency})` : `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} (Fee: ${airdropFeeEth} ${nativeCurrency})`}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* On-Chain Security & Technical Specs */}
+              <div className="bg-[#0b1017] border border-[#1e293b] rounded-2xl p-3.5 space-y-2 text-xs font-mono">
+                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{isId ? 'Transparansi Smart Contract & Jaringan' : 'Smart Contract & Network Specs'}</span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Distributor Contract:</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-300 font-mono text-[11px]">{formatAddress(campaign.presaleContractAddress || BASEROCKY_PRESALE_CONTRACT, 6, 4)}</span>
+                    <button
+                      onClick={() => handleCopy(campaign.presaleContractAddress || BASEROCKY_PRESALE_CONTRACT, 'presale')}
+                      className="p-1 hover:text-white"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Kunci Transaksi:</span>
+                  <span className="text-emerald-400 font-bold">Dompet Mandiri (No MetaMask)</span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Alokasi Per Wallet:</span>
+                  <span className="text-white font-bold">{airdropAmount.toLocaleString()} ${campaign.tokenSymbol}</span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>Gas Fee Validator:</span>
+                  <span className="text-amber-400 font-bold">{airdropFeeEth} {nativeCurrency}</span>
+                </div>
+              </div>
+            </div>
           ) : (
-            /* =================== TAB 2: CONTRACT MONITOR SERVICE & SCANNER =================== */
+            /* =================== TAB 3: CONTRACT MONITOR SERVICE & SCANNER =================== */
             <div className="space-y-4">
               {/* Radar Scanner Dashboard */}
               <div className="bg-gradient-to-br from-[#0c1e2b] via-[#111c2a] to-[#141b25] border border-[#00f0ff]/40 rounded-2xl p-4 space-y-3">
@@ -1543,7 +1929,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                 <div className="flex items-center justify-between border-t border-[#1b2533] pt-2 text-[11px]">
                   <span className="text-slate-500">{isId ? 'Saldo Off-Chain / Dompet:' : 'Off-Chain / Wallet Balance:'}</span>
                   <span className="text-slate-400 font-mono">
-                    {userNativeBalance.toFixed(4)} {selectedNetworkObj.currencySymbol}
+                    {devFeeUserNativeBal.toFixed(4)} {selectedNetworkObj.currencySymbol}
                   </span>
                 </div>
 
@@ -1689,6 +2075,163 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose }) =
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full shadow-lg shadow-[#00f0ff]/20"
                 >
                   {isId ? 'Lihat Daftar Presale' : 'View Presale List'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Airdrop PIN Authorization Modal */}
+        {showAirdropPinModal && (
+          <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#161c24] border border-[#212c3d] rounded-3xl p-5 space-y-4 shadow-2xl text-center animate-fade-in text-white">
+              <div className="w-13 h-13 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto shadow-inner p-3">
+                <Gift className="w-7 h-7" />
+              </div>
+
+              <div>
+                <h3 className="text-sm font-extrabold text-white">
+                  {isId ? 'Konfirmasi Klaim Airdrop On-Chain' : 'Confirm On-Chain Airdrop Claim'}
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  {isId
+                    ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} dengan memotong network fee ${airdropFeeEth} ${nativeCurrency} langsung dari saldo dompet Anda.`
+                    : `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} with ${airdropFeeEth} ${nativeCurrency} on-chain gas fee deducted from your wallet balance.`}
+                </p>
+              </div>
+
+              {/* Fee summary card */}
+              <div className="bg-[#0e131a] border border-[#212c3d] rounded-2xl p-3 text-left text-xs font-mono space-y-2">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{isId ? 'Token Diterima:' : 'Tokens Received:'}</span>
+                  <span className="text-emerald-400 font-bold">+{airdropAmount.toLocaleString()} ${campaign.tokenSymbol}</span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{isId ? 'Gas Fee Jaringan:' : 'Network Gas Fee:'}</span>
+                  <span className="text-amber-400 font-bold">-{airdropFeeEth} {nativeCurrency}</span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{isId ? 'Metode Eksekusi:' : 'Execution Method:'}</span>
+                  <span className="text-[#00f0ff] font-bold">Dompet Mandiri (On-Chain)</span>
+                </div>
+              </div>
+
+              {/* PIN Input */}
+              <div className="space-y-1.5 text-left">
+                <label className="text-[11px] font-semibold text-slate-300">
+                  {isId ? 'Masukkan PIN Dompet (6-Digit):' : 'Enter Wallet PIN (6-Digit):'}
+                </label>
+                <input
+                  type="password"
+                  maxLength={6}
+                  value={airdropPinInput}
+                  onChange={e => setAirdropPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••••"
+                  className="w-full text-center tracking-[0.6em] text-xl font-mono py-2 bg-[#0e1218] border border-[#212c3d] rounded-xl text-white focus:outline-none focus:border-emerald-400"
+                />
+                {airdropPinError && (
+                  <div className="text-[11px] text-[#ff3b69] font-medium">{airdropPinError}</div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAirdropPinModal(false)}
+                  disabled={isClaimingAirdrop}
+                  className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-semibold text-xs rounded-xl transition-all"
+                >
+                  {isId ? 'Batal' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExecuteAirdropClaim(airdropPinInput)}
+                  disabled={isClaimingAirdrop || airdropPinInput.length < 6}
+                  className="w-1/2 py-2.5 bg-gradient-to-r from-emerald-400 to-[#00f0ff] hover:opacity-90 disabled:opacity-40 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {isClaimingAirdrop ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>{isId ? 'Memproses...' : 'Processing...'}</span>
+                    </>
+                  ) : (
+                    <span>{isId ? 'Klaim Sekarang' : 'Claim Now'}</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Airdrop Success Modal */}
+        {showAirdropSuccessModal && (
+          <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-[#161c24] border border-emerald-500/40 rounded-3xl p-5 space-y-4 shadow-2xl text-center animate-fade-in text-white">
+              <div className="w-14 h-14 rounded-3xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center mx-auto shadow-inner">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  {isId ? 'Klaim Airdrop On-Chain Berhasil!' : 'On-Chain Airdrop Claimed!'}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1">
+                  {isId
+                    ? `Selamat! Alokasi ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} telah disiarkan ke blockchain dan masuk ke saldo dompet Anda.`
+                    : `Congratulations! Allocation of ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} has been broadcast to blockchain and credited to your wallet.`}
+                </p>
+              </div>
+
+              <div className="bg-[#0e1218] border border-[#212c3d] rounded-2xl p-3.5 space-y-2 text-left text-xs font-mono">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{isId ? 'Jumlah Diterima:' : 'Received Tokens:'}</span>
+                  <span className="text-emerald-400 font-bold font-mono text-sm">
+                    +{airdropAmount.toLocaleString()} ${campaign.tokenSymbol}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{isId ? 'Fee Jaringan Dipotong:' : 'Network Fee Deducted:'}</span>
+                  <span className="text-amber-400 font-bold font-mono">
+                    -{airdropFeeEth} {nativeCurrency}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-slate-400">
+                  <span>{isId ? 'Jaringan:' : 'Network:'}</span>
+                  <span className="text-[#00f0ff] font-bold">{networkObj.name}</span>
+                </div>
+
+                {airdropSuccessTx?.hash && (
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Tx Hash:</span>
+                    <span className="text-slate-300">{formatAddress(airdropSuccessTx.hash, 6, 4)}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 pt-1">
+                {airdropSuccessTx?.explorerUrl && (
+                  <a
+                    href={airdropSuccessTx.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-2.5 bg-[#1a2330] hover:bg-[#222e40] border border-[#2c3d52] text-[#00f0ff] font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all font-mono"
+                  >
+                    <span>{isId ? 'Lihat di Block Explorer' : 'View on Block Explorer'}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAirdropSuccessModal(false);
+                    setActiveTab('presale');
+                  }}
+                  className="w-full py-3 bg-gradient-to-r from-emerald-400 to-[#00f0ff] hover:opacity-95 text-black font-extrabold text-xs rounded-full shadow-lg shadow-emerald-500/20 cursor-pointer"
+                >
+                  {isId ? 'Lihat Launchpad Presale' : 'View Presale Launchpad'}
                 </button>
               </div>
             </div>

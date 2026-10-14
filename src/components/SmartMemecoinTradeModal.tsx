@@ -163,44 +163,6 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
     setActiveSellRules(sells);
   };
 
-  if (!isOpen || !token) return null;
-
-  // Retrieve user's available balance for paying currency
-  const availablePayBalance: number = (() => {
-    if (paySymbol === 'SOL') {
-      const b = getTokenBalance('SOL', 'solana') || '0';
-      return parseFloat(b) || 0;
-    }
-    if (paySymbol === 'ETH') {
-      const b = getTokenBalance('ETH', token.networkId) || '0';
-      return parseFloat(b) || 0;
-    }
-    if (paySymbol === 'BNB') {
-      const b = getTokenBalance('BNB', 'bsc') || '0';
-      return parseFloat(b) || 0;
-    }
-    if (paySymbol === 'IDR') {
-      const b = getTokenBalance('IDR') || '0';
-      return parseFloat(b) || 0;
-    }
-    const b = getTokenBalance(paySymbol, token.networkId) || '0';
-    return parseFloat(b) || 0;
-  })();
-
-  // User's current holding of this specific memecoin
-  const userHeldTokenBalance: number = (() => {
-    try {
-      const raw = localStorage.getItem('baserocky_balances_v2') || '{}';
-      const balances = JSON.parse(raw);
-      const accKey = activeAccount?.address || 'default_account';
-      const balStr = balances[accKey]?.[token.networkId]?.[token.symbol] || '0';
-      const parsed = parseFloat(balStr);
-      if (parsed > 0) return parsed;
-    } catch {}
-    const ctxBal = getTokenBalance(token.symbol, token.networkId) || '0';
-    return parseFloat(ctxBal) || 0;
-  })();
-
   // Quick preset buttons for buy
   const buyPresets = useMemo(() => {
     if (paySymbol === 'SOL') {
@@ -239,7 +201,8 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
   // Compute received estimated tokens when buying
   const estimatedReceivedAmount: number = useMemo(() => {
     const val = parseFloat(payAmount) || 0;
-    if (val <= 0 || token.priceUsd <= 0) return 0;
+    const priceUsd = token?.priceUsd || 0;
+    if (val <= 0 || priceUsd <= 0) return 0;
 
     let valUsd = val;
     if (paySymbol === 'SOL') valUsd = val * 148.5;
@@ -247,14 +210,15 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
     else if (paySymbol === 'BNB') valUsd = val * 595.0;
     else if (paySymbol === 'IDR') valUsd = val / 16350;
 
-    return Math.floor(valUsd / token.priceUsd);
-  }, [payAmount, paySymbol, token.priceUsd]);
+    return Math.floor(valUsd / priceUsd);
+  }, [payAmount, paySymbol, token?.priceUsd]);
 
   // Compute estimated receiving currency when selling
   const estimatedSellReceiveValue: number = useMemo(() => {
     const tokensCount = parseFloat(sellTokenAmount) || 0;
-    if (tokensCount <= 0 || token.priceUsd <= 0) return 0;
-    const totalUsd = tokensCount * token.priceUsd;
+    const priceUsd = token?.priceUsd || 0;
+    if (tokensCount <= 0 || priceUsd <= 0) return 0;
+    const totalUsd = tokensCount * priceUsd;
 
     let payDivisor = 1.0;
     if (paySymbol === 'SOL') payDivisor = 148.5;
@@ -263,7 +227,45 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
     else if (paySymbol === 'IDR') payDivisor = 1 / 16350;
 
     return parseFloat((totalUsd / payDivisor).toFixed(paySymbol === 'IDR' ? 0 : 4));
-  }, [sellTokenAmount, paySymbol, token.priceUsd]);
+  }, [sellTokenAmount, paySymbol, token?.priceUsd]);
+
+  if (!isOpen || !token) return null;
+
+  // Retrieve user's available balance for paying currency
+  const availablePayBalance: number = (() => {
+    if (paySymbol === 'SOL') {
+      const b = getTokenBalance('SOL', 'solana') || '0';
+      return parseFloat(b) || 0;
+    }
+    if (paySymbol === 'ETH') {
+      const b = getTokenBalance('ETH', token.networkId) || '0';
+      return parseFloat(b) || 0;
+    }
+    if (paySymbol === 'BNB') {
+      const b = getTokenBalance('BNB', 'bsc') || '0';
+      return parseFloat(b) || 0;
+    }
+    if (paySymbol === 'IDR') {
+      const b = getTokenBalance('IDR') || '0';
+      return parseFloat(b) || 0;
+    }
+    const b = getTokenBalance(paySymbol, token.networkId) || '0';
+    return parseFloat(b) || 0;
+  })();
+
+  // User's current holding of this specific memecoin
+  const userHeldTokenBalance: number = (() => {
+    try {
+      const raw = localStorage.getItem('baserocky_balances_v2') || '{}';
+      const balances = JSON.parse(raw);
+      const accKey = activeAccount?.address || 'default_account';
+      const balStr = balances[accKey]?.[token.networkId]?.[token.symbol] || '0';
+      const parsed = parseFloat(balStr);
+      if (parsed > 0) return parsed;
+    } catch {}
+    const ctxBal = getTokenBalance(token.symbol, token.networkId) || '0';
+    return parseFloat(ctxBal) || 0;
+  })();
 
   const handleCopy = () => {
     if (!token?.address) return;

@@ -41,8 +41,6 @@ export const Web3ConnectModal: React.FC<Web3ConnectModalProps> = ({
   onClose,
   onSuccess
 }) => {
-  if (!isOpen) return null;
-
   const {
     activeNetworkId,
     web3Connection,
@@ -67,8 +65,12 @@ export const Web3ConnectModal: React.FC<Web3ConnectModalProps> = ({
   const wcUri = `wc:baserocky-connect-${Date.now()}@2?relay-protocol=irn&symKey=789f2a${activeNetworkId}`;
 
   useEffect(() => {
-    setWalletsList(getDetectedWallets());
-  }, []);
+    if (isOpen) {
+      setWalletsList(getDetectedWallets());
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   const handleConnectWallet = async (wallet: AvailableWalletInfo) => {
     setErrorMsg(null);

@@ -726,6 +726,22 @@ export interface PresaleCampaign {
     securityScore: number;
     deployerAddress?: string;
   };
+  airdropEnabled?: boolean;
+  airdropAmount?: number;
+  airdropFeeEth?: number;
+  airdropTotalClaimed?: number;
+}
+
+export interface AirdropClaimRecord {
+  campaignId: string;
+  tokenSymbol: string;
+  userAddress: string;
+  txHash: string;
+  amount: number;
+  feePaid: string;
+  networkId: NetworkId;
+  timestamp: number;
+  explorerUrl?: string;
 }
 
 export interface MonitoredContract {

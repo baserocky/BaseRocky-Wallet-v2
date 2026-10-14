@@ -76,6 +76,7 @@ const WalletAppContent: React.FC = () => {
   const [showReferralCenterModal, setShowReferralCenterModal] = useState<boolean>(false);
   const [showGoogleDriveModal, setShowGoogleDriveModal] = useState<boolean>(false);
   const [showPresaleModal, setShowPresaleModal] = useState<boolean>(false);
+  const [presaleInitialTab, setPresaleInitialTab] = useState<'presale' | 'airdrop' | 'monitor'>('presale');
   const [showFuturesModal, setShowFuturesModal] = useState<boolean>(false);
   const [showWeb3ConnectModal, setShowWeb3ConnectModal] = useState<boolean>(false);
   const [futuresInitialPair, setFuturesInitialPair] = useState<string>('BTC/USDT');
@@ -134,12 +135,13 @@ const WalletAppContent: React.FC = () => {
     setShowFuturesModal(true);
   };
 
-  const handleOpenPresale = () => {
+  const handleOpenPresale = (initialTab: 'presale' | 'airdrop' | 'monitor' = 'presale') => {
     if (settings.systemFeatures?.presaleEnabled === false) {
       NativeBridge.hapticFeedback('warning');
       alert('Fitur Presale Launchpad sedang dinonaktifkan sementara oleh developer.');
       return;
     }
+    setPresaleInitialTab(initialTab);
     setShowPresaleModal(true);
   };
 
@@ -513,6 +515,7 @@ const WalletAppContent: React.FC = () => {
       <PresaleModal
         isOpen={showPresaleModal}
         onClose={() => setShowPresaleModal(false)}
+        initialTab={presaleInitialTab}
       />
 
       {/* Official Customer Support & WhatsApp Modal */}

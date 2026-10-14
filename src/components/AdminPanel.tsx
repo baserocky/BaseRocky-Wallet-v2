@@ -1001,6 +1001,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   // --- Presale Campaign Management State ---
   const [isEditingCampaign, setIsEditingCampaign] = useState<boolean>(false);
   const [isSavingCampaign, setIsSavingCampaign] = useState<boolean>(false);
+  const [isUploadingBanner, setIsUploadingBanner] = useState<boolean>(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState<boolean>(false);
   const [campaignFormErrors, setCampaignFormErrors] = useState<{ [key: string]: string }>({});
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
   const [campaignPriceInputs, setCampaignPriceInputs] = useState({
@@ -1560,9 +1562,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setContractInspectionResult(null);
     setIsEditingCampaign(true);
   };
-
-  const [isUploadingBanner, setIsUploadingBanner] = useState(false);
-  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
 
   const handleBannerFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

@@ -26,7 +26,7 @@ interface HomeViewProps {
   onOpenQRPay: () => void;
   onOpenRewards: () => void;
   onOpenDApps?: () => void;
-  onOpenPresale?: () => void;
+  onOpenPresale?: (tab?: 'presale' | 'airdrop' | 'monitor') => void;
   onOpenFutures?: (pairSymbol?: string) => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
   onOpenAddFuturesPair?: () => void;
@@ -47,7 +47,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenP2P,
   onOpenSlot
 }) => {
-  const { totalPortfolioUsd, livePrices, formatCurrency, convertCurrency, currencySymbol, t, activeCampaign, settings, language, referralProfile, showToast } = useWallet();
+  const { totalPortfolioUsd, livePrices, formatCurrency, convertCurrency, currencySymbol, t, activeCampaign, settings, language, referralProfile, showToast, isAirdropClaimed, activeAccount } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
   const [showPromo, setShowPromo] = useState(true);
   const [showRockyPromo, setShowRockyPromo] = useState(true);
@@ -57,6 +57,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const currentPresale = (activeCampaign && activeCampaign.approvalStatus !== 'rejected' && activeCampaign.status !== 'rejected')
     ? activeCampaign
     : null;
+  const isClaimed = currentPresale ? isAirdropClaimed?.(currentPresale.id, activeAccount?.address) : false;
 
   const solLive = livePrices['SOL'] || { priceUsd: 168.80, change24h: 4.12 };
 
@@ -126,6 +127,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span className="flex items-center gap-1">
             <span>Presale ${currentPresale?.tokenSymbol || 'TOKEN'}</span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+          </span>
+        </button>
+
+        {/* Dynamic Airdrop Pill */}
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenPresale?.('airdrop');
+          }}
+          className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-[#00f0ff]/20 hover:from-emerald-500/30 hover:to-[#00f0ff]/30 active:scale-95 border border-emerald-400/50 rounded-full text-xs font-extrabold text-emerald-300 transition-all shrink-0 shadow-lg shadow-emerald-500/15 group cursor-pointer"
+        >
+          <span className="text-sm">🎁</span>
+          <span className="flex items-center gap-1">
+            <span>{isId ? 'Klaim Airdrop' : 'Claim Airdrop'}</span>
+            <span className="text-[9px] bg-emerald-400 text-black px-1.5 py-0.2 rounded font-black font-mono">FEE</span>
           </span>
         </button>
 
@@ -329,6 +345,61 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   />
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Interactive On-Chain Airdrop Claim in Banner */}
+          <div
+            onClick={(e) => {
+              e.stopPropagation();
+              NativeBridge.hapticFeedback('medium');
+              onOpenPresale?.('airdrop');
+            }}
+            className="relative z-10 p-3 bg-gradient-to-r from-emerald-950/70 via-[#0d2229]/80 to-[#101f33] border border-emerald-500/40 hover:border-emerald-400 rounded-2xl flex items-center justify-between gap-3 shadow-lg cursor-pointer group/airdrop transition-all"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-[#00f0ff] p-0.5 shrink-0 flex items-center justify-center shadow-md group-hover/airdrop:scale-105 transition-transform">
+                <div className="w-full h-full bg-[#07171d] rounded-[10px] flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-emerald-300 animate-pulse" />
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-black text-white group-hover/airdrop:text-emerald-300 transition-colors">
+                    {isId ? `🎁 Klaim Airdrop 5,000 $${currentPresale.tokenSymbol}` : `🎁 Claim 5,000 $${currentPresale.tokenSymbol} Airdrop`}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[9px] font-extrabold border border-emerald-500/30">
+                    Fee: 0.0002 ETH
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-300 truncate">
+                  {isClaimed
+                    ? (isId ? '✅ Airdrop telah berhasil diklaim ke dompet Anda!' : '✅ Airdrop successfully claimed to your wallet!')
+                    : (isId ? 'Terhubung on-chain ke dompet mandiri (Real gas fee • No fake tx)' : 'Connected on-chain to in-app wallet (Real gas fee • No fake tx)')}
+                </p>
+              </div>
+            </div>
+
+            <div className="shrink-0">
+              {isClaimed ? (
+                <span className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black flex items-center gap-1">
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  <span>{isId ? 'Sudah Diklaim' : 'Claimed'}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    NativeBridge.hapticFeedback('medium');
+                    onOpenPresale?.('airdrop');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-[#00f0ff] hover:from-emerald-300 hover:to-[#33f3ff] text-black font-black text-[11px] flex items-center gap-1 shadow-md shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer"
+                >
+                  <span>{isId ? 'Klaim Sekarang' : 'Claim Now'}</span>
+                  <ChevronRight className="w-3 h-3" />
+                </button>
+              )}
             </div>
           </div>
 

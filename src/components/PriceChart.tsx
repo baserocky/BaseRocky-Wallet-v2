@@ -1,21 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  TrendingUp,
-  TrendingDown,
   BarChart2,
   LineChart as LineChartIcon,
-  Maximize2,
-  Minimize2,
   Activity,
-  Layers,
-  Sparkles,
-  Target,
-  Flame,
-  Crown,
-  Eye,
-  EyeOff,
-  Zap,
-  RefreshCw,
   ExternalLink
 } from 'lucide-react';
 import {
@@ -91,63 +78,26 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
   // View modes
   const [chartType, setChartType] = useState<'line' | 'candle'>('candle');
-  const [priceMode, setPriceMode] = useState<'price' | 'mcap'>('price'); // Pump.fun signature feature: MCAP vs Price
-  const [showVolume, setShowVolume] = useState<boolean>(true);
+  const [priceMode] = useState<'price' | 'mcap'>('price');
+  const [showVolume] = useState<boolean>(true);
   const [showBubbles, setShowBubbles] = useState<boolean>(true); // Pump.fun signature Buy/Sell bubbles
-  const [showBondingCurve, setShowBondingCurve] = useState<boolean>(true);
   const [activeIndicator, setActiveIndicator] = useState<'none' | 'MA' | 'EMA' | 'BOLL' | 'RSI'>('MA');
   const [showDexEmbed, setShowDexEmbed] = useState<boolean>(false);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFullscreen] = useState<boolean>(false);
   
   // Interactive scrubber state
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-  const [lastTickDirection, setLastTickDirection] = useState<'up' | 'down' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Standard Pump.fun supply is 1,000,000,000 (1 Billion) tokens
-  const estimatedSupply = 1_000_000_000;
+  // Standard token price fallback
   const currentTokenPrice = (currentPrice && currentPrice > 0) ? currentPrice : 0.00001;
   const computedMarketCap = externalMarketCap && externalMarketCap > 0 
     ? externalMarketCap 
-    : currentTokenPrice * estimatedSupply;
+    : currentTokenPrice * 1_000_000_000;
 
-  // Market Cap multiplier
   const mcapMultiplier = computedMarketCap > 0 && currentTokenPrice > 0 
     ? computedMarketCap / currentTokenPrice 
-    : estimatedSupply;
-
-  // Bonding Curve Calculation (Raydium graduation target ~$69,000 MCAP on pump.fun)
-  const bondingProgress = useMemo(() => {
-    if (externalBondingCurve !== undefined && externalBondingCurve !== null) {
-      return Math.min(100, Math.max(0, externalBondingCurve));
-    }
-    const graduationTarget = 69000;
-    const progress = Math.min(100, Math.max(12, Math.round((computedMarketCap / graduationTarget) * 100)));
-    return progress;
-  }, [externalBondingCurve, computedMarketCap]);
-
-  // Procedural buy/sell volume ratio
-  const { buyPercent, sellPercent, buyVolFormatted, sellVolFormatted } = useMemo(() => {
-    const totalVol = volume24hUsd || Math.max(15000, computedMarketCap * 0.45);
-    const bias = change24h >= 0 ? 0.55 + Math.min(0.25, change24h / 100) : 0.45 - Math.min(0.25, Math.abs(change24h) / 100);
-    const clampedBuy = Math.min(85, Math.max(15, Math.round(bias * 100)));
-    const clampedSell = 100 - clampedBuy;
-    const bVol = totalVol * (clampedBuy / 100);
-    const sVol = totalVol * (clampedSell / 100);
-
-    const fmt = (v: number) => {
-      if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
-      if (v >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
-      return `$${Math.round(v)}`;
-    };
-
-    return {
-      buyPercent: clampedBuy,
-      sellPercent: clampedSell,
-      buyVolFormatted: fmt(bVol),
-      sellVolFormatted: fmt(sVol)
-    };
-  }, [volume24hUsd, computedMarketCap, change24h]);
+    : 1_000_000_000;
 
   // Initialize with immediate deterministic candles
   const [candles, setCandles] = useState<ChartCandle[]>(() => 
@@ -180,9 +130,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
       if (last.close === currentPrice) return prev;
-
-      setLastTickDirection(currentPrice >= last.close ? 'up' : 'down');
-      const timer = setTimeout(() => setLastTickDirection(null), 800);
 
       const ratio = last.close > 0 ? currentPrice / last.close : 1;
       if (ratio > 2.5 || ratio < 0.4) {
@@ -533,268 +480,103 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   return (
     <div className={`w-full select-none relative font-sans transition-all ${
       compact 
-        ? 'bg-[#090d15] border border-[#1a2333] rounded-2xl p-2.5 sm:p-3 space-y-2' 
-        : 'bg-[#080c14] border border-[#1a2333] rounded-2xl sm:rounded-3xl p-3 sm:p-4 space-y-3 shadow-xl'
+        ? 'bg-transparent p-0 space-y-1.5' 
+        : 'bg-[#080c14] border border-[#1a2333] rounded-2xl p-2 sm:p-2.5 space-y-2 shadow-lg'
     }`}>
       
-      {/* 1. Pump.fun Signature Header: Token Branding, Market Cap vs Price, King of the Hill & Ticker */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2 border-b border-[#162030]">
-        
-        {/* Token Info & Live Price / MCAP */}
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500/20 via-cyan-500/10 to-purple-500/20 border border-emerald-500/30 flex items-center justify-center font-black text-white text-base shadow-inner">
-              {symbol ? symbol.slice(0, 3) : 'TOK'}
-            </div>
-            {isPumpToken && (
-              <span className="absolute -top-1 -right-1 px-1 py-0.2 rounded-full bg-amber-400 text-black text-[9px] font-black flex items-center shadow">
-                <Crown className="w-2.5 h-2.5" />
-              </span>
-            )}
-          </div>
-
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-white text-base tracking-wide flex items-center gap-1.5">
-                {symbol || 'TOKEN'}
-                <span className="text-[10px] text-slate-400 font-mono font-normal">/USD</span>
-              </span>
-              
-              {/* Pump.fun Verified Badge */}
-              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-bold flex items-center gap-1">
-                <Zap className="w-2.5 h-2.5 fill-current" />
-                <span>PUMP</span>
-              </span>
-
-              {/* 24h Delta Badge */}
-              <span
-                className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-xs font-black font-mono shadow-sm transition-all ${
-                  isPositive 
-                    ? 'bg-emerald-500/15 text-[#00ffa3] border border-emerald-500/30' 
-                    : 'bg-rose-500/15 text-[#ff3b69] border border-rose-500/30'
+      {/* Sleek Toolbar (Timeframes & Controls) - Only when showControls is true */}
+      {showControls && (
+        <div className="flex items-center justify-between gap-2 overflow-x-auto custom-scrollbar pb-0.5">
+          <div className="flex items-center gap-1 shrink-0">
+            {(['1s', '5s', '1m', '5m', '15m', '1H', '4H', '1D'] as const).map(tf => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => handleTimeframeSelect(tf)}
+                className={`px-2 py-0.8 rounded-lg text-[10px] font-black font-mono transition-all cursor-pointer ${
+                  activeTimeframe === tf
+                    ? 'bg-amber-400 text-black shadow-sm font-black'
+                    : 'text-slate-400 hover:text-white hover:bg-[#151d2a]'
                 }`}
               >
-                {isPositive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                {periodChange >= 0 ? '+' : ''}{periodChange}%
-              </span>
-            </div>
-
-            {/* Current Active Value with Tick Direction Glow */}
-            <div className="flex items-baseline gap-2">
-              <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight transition-colors duration-300 ${
-                lastTickDirection === 'up' ? 'text-emerald-400' : lastTickDirection === 'down' ? 'text-rose-400' : 'text-white'
-              }`}>
-                {formatPrice(activeDisplayValue)}
-              </span>
-
-              {priceMode === 'mcap' ? (
-                <span className="text-[11px] font-mono text-amber-300/90 font-bold bg-amber-400/10 px-1.5 py-0.5 rounded border border-amber-400/20">
-                  MCAP
-                </span>
-              ) : (
-                <span className="text-[11px] font-mono text-slate-400">
-                  ≈ ${(computedMarketCap / 1000).toFixed(1)}k MC
-                </span>
-              )}
-            </div>
+                {tf}
+              </button>
+            ))}
           </div>
-        </div>
 
-        {/* Action Controls & Mode Switchers */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Market Cap ($MCAP) vs Token Price ($PRICE) Switcher */}
-          <div className="flex items-center p-0.5 rounded-xl bg-[#0f1622] border border-[#1e2a3c]">
+          <div className="flex items-center gap-1 shrink-0">
+            {dexEmbedUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('medium');
+                  setShowDexEmbed(!showDexEmbed);
+                }}
+                className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+                  showDexEmbed
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'text-purple-300 bg-purple-500/15 border border-purple-500/30 hover:bg-purple-500/25'
+                }`}
+                title="Buka live chart DexScreener"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>{showDexEmbed ? 'Native' : 'DexScreener'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
-                setPriceMode('price');
+                setChartType(chartType === 'candle' ? 'line' : 'candle');
               }}
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-black font-mono transition-all cursor-pointer ${
-                priceMode === 'price'
-                  ? 'bg-emerald-500 text-black shadow-sm font-black'
+              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+                chartType === 'candle'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-white'
               }`}
-              title="Tampilkan harga satuan token dalam USD"
+              title="Ganti tipe grafik: Candle vs Line"
             >
-              $ PRICE
+              {chartType === 'candle' ? <BarChart2 className="w-3.5 h-3.5" /> : <LineChartIcon className="w-3.5 h-3.5" />}
+              <span>{chartType === 'candle' ? 'Candles' : 'Line'}</span>
             </button>
+
             <button
               type="button"
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
-                setPriceMode('mcap');
+                setShowBubbles(!showBubbles);
               }}
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-black font-mono flex items-center gap-1 transition-all cursor-pointer ${
-                priceMode === 'mcap'
-                  ? 'bg-amber-400 text-black shadow-sm font-black'
-                  : 'text-slate-400 hover:text-white'
+              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+                showBubbles
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-500 hover:text-white'
               }`}
-              title="Tampilkan valuasi Market Cap seperti Pump.fun & FOMO"
+              title="Toggle live trade bubbles"
             >
-              <Crown className="w-3 h-3" />
-              <span>MCAP</span>
+              <span>🫧</span>
+              <span>Bubbles</span>
             </button>
-          </div>
 
-          {/* DexScreener Live Official Embed Option */}
-          {dexEmbedUrl && (
             <button
               type="button"
               onClick={() => {
-                NativeBridge.hapticFeedback('medium');
-                setShowDexEmbed(!showDexEmbed);
+                NativeBridge.hapticFeedback('light');
+                setActiveIndicator(prev => (prev === 'MA' ? 'EMA' : prev === 'EMA' ? 'BOLL' : prev === 'BOLL' ? 'RSI' : prev === 'RSI' ? 'none' : 'MA'));
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-[10px] font-bold font-mono flex items-center gap-1.5 transition-all cursor-pointer ${
-                showDexEmbed
-                  ? 'bg-purple-600 text-white shadow-md border border-purple-400'
-                  : 'bg-purple-500/15 text-purple-300 border border-purple-500/30 hover:bg-purple-500/25'
+              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+                activeIndicator !== 'none'
+                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                  : 'text-slate-400 hover:text-white'
               }`}
-              title="Buka live chart resmi DexScreener"
+              title="Pilih indikator teknikal"
             >
-              <ExternalLink className="w-3 h-3" />
-              <span>{showDexEmbed ? 'Pump Chart' : 'DexScreener'}</span>
+              <Activity className="w-3 h-3" />
+              <span>{activeIndicator === 'none' ? 'No Ind' : activeIndicator}</span>
             </button>
-          )}
-
-          {/* Fullscreen Expansion Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              NativeBridge.hapticFeedback('light');
-              setIsFullscreen(!isFullscreen);
-            }}
-            className="p-1.5 rounded-xl bg-[#0f1622] border border-[#1e2a3c] text-slate-400 hover:text-white transition-all cursor-pointer"
-            title={isFullscreen ? 'Kecilkan' : 'Perbesar chart'}
-          >
-            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-          </button>
-        </div>
-      </div>
-
-      {/* 2. Pump.fun Signature Bonding Curve & Buy/Sell Ratio Banner */}
-      {showBondingCurve && (
-        <div className="p-2 sm:p-2.5 rounded-xl bg-[#0c121c] border border-[#1a2536] space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono">
-            <div className="flex items-center gap-1.5 font-bold">
-              <Crown className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-              <span className="text-white">King of the Hill / Bonding Curve:</span>
-              <span className={`font-black ${bondingProgress >= 100 ? 'text-emerald-400' : 'text-amber-300'}`}>
-                {bondingProgress}%
-              </span>
-            </div>
-
-            <div className="text-[10px] text-slate-400 flex items-center gap-2">
-              <span className="hidden sm:inline">Target Migrasi: <strong className="text-slate-200">$69,000 MCAP</strong></span>
-              <span className="px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 font-bold">
-                {bondingProgress >= 100 ? 'GRADUATED 🚀' : 'RAYDIUM / DEX'}
-              </span>
-            </div>
-          </div>
-
-          {/* Animated Neon Gradient Bonding Curve Bar */}
-          <div className="relative w-full h-2 rounded-full bg-[#141b27] overflow-hidden border border-[#1e2a3c]">
-            <div
-              className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-emerald-500 via-cyan-400 to-amber-400 shadow-[0_0_10px_rgba(0,255,163,0.5)]"
-              style={{ width: `${bondingProgress}%` }}
-            />
-          </div>
-
-          {/* Buy vs Sell Volume Pressure Strip */}
-          <div className="flex items-center justify-between text-[10px] font-mono pt-0.5 text-slate-400">
-            <div className="flex items-center gap-1 text-emerald-400 font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span>Buy: {buyPercent}% ({buyVolFormatted})</span>
-            </div>
-
-            {/* Visual ratio bar */}
-            <div className="w-24 sm:w-36 h-1.5 rounded-full bg-rose-500/30 overflow-hidden flex">
-              <div className="h-full bg-emerald-400" style={{ width: `${buyPercent}%` }} />
-            </div>
-
-            <div className="flex items-center gap-1 text-rose-400 font-bold">
-              <span>Sell: {sellPercent}% ({sellVolFormatted})</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-            </div>
           </div>
         </div>
       )}
-
-      {/* 3. Timeframes & Quick Toolbar (1s, 5s, 1m, 5m, 15m, 1H, 4H, 1D) */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto custom-scrollbar pb-0.5">
-        <div className="flex items-center gap-1 shrink-0">
-          {(['1s', '5s', '1m', '5m', '15m', '1H', '4H', '1D'] as const).map(tf => (
-            <button
-              key={tf}
-              type="button"
-              onClick={() => handleTimeframeSelect(tf)}
-              className={`px-2 py-0.8 rounded-lg text-[10px] font-black font-mono transition-all cursor-pointer ${
-                activeTimeframe === tf
-                  ? 'bg-amber-400 text-black shadow-sm font-black'
-                  : 'text-slate-400 hover:text-white hover:bg-[#151d2a]'
-              }`}
-            >
-              {tf}
-            </button>
-          ))}
-        </div>
-
-        {/* Toolbar: Candle/Line, Indicators, Bubbles Toggle */}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              NativeBridge.hapticFeedback('light');
-              setChartType(chartType === 'candle' ? 'line' : 'candle');
-            }}
-            className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
-              chartType === 'candle'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                : 'text-slate-400 hover:text-white'
-            }`}
-            title="Ganti tipe grafik: Candle vs Line"
-          >
-            {chartType === 'candle' ? <BarChart2 className="w-3.5 h-3.5" /> : <LineChartIcon className="w-3.5 h-3.5" />}
-            <span>{chartType === 'candle' ? 'Candles' : 'Line'}</span>
-          </button>
-
-          {/* Pump.fun Live Trade Bubbles Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              NativeBridge.hapticFeedback('light');
-              setShowBubbles(!showBubbles);
-            }}
-            className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
-              showBubbles
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                : 'text-slate-500 hover:text-white'
-            }`}
-            title="Tampilkan bubble trade beli/jual langsung di chart seperti Pump.fun"
-          >
-            <span>🫧</span>
-            <span>Bubbles</span>
-          </button>
-
-          {/* Indicator Selector */}
-          <button
-            type="button"
-            onClick={() => {
-              NativeBridge.hapticFeedback('light');
-              setActiveIndicator(prev => (prev === 'MA' ? 'EMA' : prev === 'EMA' ? 'BOLL' : prev === 'BOLL' ? 'RSI' : prev === 'RSI' ? 'none' : 'MA'));
-            }}
-            className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
-              activeIndicator !== 'none'
-                ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                : 'text-slate-400 hover:text-white'
-            }`}
-            title="Pilih indikator teknikal (MA, EMA, Bollinger, RSI)"
-          >
-            <Activity className="w-3 h-3" />
-            <span>{activeIndicator === 'none' ? 'Ind: Off' : activeIndicator}</span>
-          </button>
-        </div>
-      </div>
 
       {/* 4. Binary Live Prediction Overlay (if active) */}
       {binaryStrikePrice && binaryPredictionSide && (

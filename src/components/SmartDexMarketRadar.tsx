@@ -41,7 +41,7 @@ import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
 
 interface SmartDexMarketRadarProps {
-  onSelectTokenForTrade: (token: DexListedMemecoin, initialTab?: 'swap' | 'auto_buy' | 'auto_sell') => void;
+  onSelectTokenForTrade: (token: DexListedMemecoin, initialTab?: 'swap' | 'chart_order' | 'auto_buy' | 'auto_sell' | 'futures') => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'signals') => void;
   onOpenFutures?: (pairSymbol: string) => void;
   searchQuery?: string;
@@ -446,6 +446,20 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
 
                     {/* Quick Smart Trade Buttons */}
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          NativeBridge.hapticFeedback('medium');
+                          onSelectTokenForTrade(item, 'futures');
+                        }}
+                        className="h-8 px-2 flex items-center justify-center bg-amber-500/15 hover:bg-amber-400 text-amber-300 hover:text-black font-extrabold text-[10px] rounded-xl border border-amber-500/30 transition-all cursor-pointer shadow-sm"
+                        title="Futures 50x Perpetual Trade"
+                      >
+                        <Flame className="w-3 h-3 mr-0.5 text-amber-400 fill-current" />
+                        <span>50x</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={(e) => {

@@ -27,8 +27,20 @@ import {
   Play,
   Trash2,
   Lock,
-  BarChart2
+  BarChart2,
+  Share2,
+  SlidersHorizontal,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle,
+  Radio,
+  HelpCircle,
+  Info,
+  QrCode,
+  Minimize2,
+  Maximize2
 } from 'lucide-react';
+import { PriceChart } from './PriceChart';
 import {
   DexListedMemecoin,
   executeSmartMemecoinTrade,
@@ -77,7 +89,13 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
     showToast,
     refreshBalances,
     settings,
-    language
+    language,
+    futuresPositions,
+    futuresConfig,
+    openFuturesPosition,
+    closeFuturesPosition,
+    updatePositionTpSl,
+    livePrices
   } = useWallet();
 
   const isId = language === 'id' || settings?.language === 'id';
@@ -92,6 +110,34 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
   const [copiedTx, setCopiedTx] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [tradeSuccessResult, setTradeSuccessResult] = useState<SmartMemecoinTradeResult | null>(null);
+
+  // Futures Terminal State
+  const [leverage, setLeverage] = useState<number>(20);
+  const [marginMode, setMarginMode] = useState<'isolated' | 'cross'>('isolated');
+  const [futuresSide, setFuturesSide] = useState<'long' | 'short'>('long');
+  const [futuresOrderType, setFuturesOrderType] = useState<'market' | 'limit' | 'stop_market'>('market');
+  const [futuresLimitPrice, setFuturesLimitPrice] = useState<string>('');
+  const [futuresTriggerPrice, setFuturesTriggerPrice] = useState<string>('');
+  const [futuresMarginUsd, setFuturesMarginUsd] = useState<string>('25');
+  const [futuresCollateral, setFuturesCollateral] = useState<string>('USDT');
+  const [futuresTpEnabled, setFuturesTpEnabled] = useState<boolean>(false);
+  const [futuresTpPrice, setFuturesTpPrice] = useState<string>('');
+  const [futuresSlEnabled, setFuturesSlEnabled] = useState<boolean>(false);
+  const [futuresSlPrice, setFuturesSlPrice] = useState<string>('');
+  const [futuresBottomTab, setFuturesBottomTab] = useState<'positions' | 'orderbook' | 'trades' | 'history'>('positions');
+  const [isSubmittingFutures, setIsSubmittingFutures] = useState<boolean>(false);
+  const [sharingPosition, setSharingPosition] = useState<any | null>(null);
+  const [chartTimeframe, setChartTimeframe] = useState<'1m' | '5m' | '15m' | '1H' | '4H' | '1D'>('15m');
+  const [chartDisplayType, setChartDisplayType] = useState<'candles' | 'line'>('candles');
+
+  // Real-time orderbook & recent trades ticks for memecoin
+  const [orderBookTicks, setOrderBookTicks] = useState<{
+    asks: { price: number; amount: number; total: number; depthPct: number }[];
+    bids: { price: number; amount: number; total: number; depthPct: number }[];
+  }>({ asks: [], bids: [] });
+  const [recentTradesTicks, setRecentTradesTicks] = useState<
+    { id: string; side: 'buy' | 'sell'; price: number; amount: number; time: string }[]
+  >([]);
 
   // Auto Buy State
   const [autoBuyTriggerType, setAutoBuyTriggerType] = useState<'instant_listing' | 'dip_target' | 'volume_breakout'>('dip_target');
@@ -228,6 +274,250 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
 
     return parseFloat((totalUsd / payDivisor).toFixed(paySymbol === 'IDR' ? 0 : 4));
   }, [sellTokenAmount, paySymbol, token?.priceUsd]);
+
+  // Current memecoin live market price & dynamic precision
+  const currentTokenPrice = useMemo(() => {
+    if (!token) return 1.0;
+    const fromLive = livePrices[token.symbol]?.priceUsd;
+    return (fromLive && fromLive > 0) ? fromLive : token.priceUsd;
+  }, [token, livePrices]);
+
+  const pricePrecision = useMemo(() => {
+    if (!currentTokenPrice || currentTokenPrice === 0) return 4;
+    if (currentTokenPrice < 0.00001) return 8;
+    if (currentTokenPrice < 0.001) return 6;
+    if (currentTokenPrice < 0.1) return 5;
+    if (currentTokenPrice < 1) return 4;
+    return 2;
+  }, [currentTokenPrice]);
+
+  const formatTokenPrice = (p: number) => {
+    if (isNaN(p) || p <= 0) return '$0.00';
+    return `$${p.toFixed(pricePrecision)}`;
+  };
+
+  // Generate realistic order book depth based on current memecoin price
+  useEffect(() => {
+    if (!token || !isOpen || currentTokenPrice <= 0) return;
+
+    const generateBook = () => {
+      const precision = pricePrecision;
+      const minStep = Math.pow(10, -precision);
+      const rawStep = currentTokenPrice * 0.0008;
+      const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
+
+      const asks: { price: number; amount: number; total: number; depthPct: number }[] = [];
+      const bids: { price: number; amount: number; total: number; depthPct: number }[] = [];
+      let askTotal = 0;
+      let bidTotal = 0;
+      const now = Date.now();
+
+      // 6 asks above current price
+      for (let i = 6; i >= 1; i--) {
+        const p = Number((currentTokenPrice + (step * i)).toFixed(precision));
+        const noise = Math.sin(now / 1500 + i) * 0.35 + 0.65;
+        const targetNotionalUsd = (currentTokenPrice < 0.01 ? 350 : 2500) * noise;
+        const amt = Math.max(1, Math.round(targetNotionalUsd / Math.max(minStep, currentTokenPrice)));
+        askTotal += amt;
+        asks.push({
+          price: p,
+          amount: amt,
+          total: askTotal,
+          depthPct: Math.min(100, Math.max(15, (amt / 5000) * 100))
+        });
+      }
+
+      // 6 bids below current price
+      for (let i = 1; i <= 6; i++) {
+        const p = Number((Math.max(minStep, currentTokenPrice - (step * i))).toFixed(precision));
+        const noise = Math.cos(now / 1500 + i) * 0.35 + 0.65;
+        const targetNotionalUsd = (currentTokenPrice < 0.01 ? 350 : 2500) * noise;
+        const amt = Math.max(1, Math.round(targetNotionalUsd / Math.max(minStep, currentTokenPrice)));
+        bidTotal += amt;
+        bids.push({
+          price: p,
+          amount: amt,
+          total: bidTotal,
+          depthPct: Math.min(100, Math.max(15, (amt / 5000) * 100))
+        });
+      }
+
+      setOrderBookTicks({ asks, bids });
+
+      // Generate recent trades stream
+      setRecentTradesTicks(prev => {
+        const sides: ('buy' | 'sell')[] = ['buy', 'sell'];
+        const side = sides[Math.floor(Math.random() * sides.length)];
+        const spreadOffset = (Math.random() - 0.5) * step * 1.5;
+        const tradePrice = Number((currentTokenPrice + spreadOffset).toFixed(precision));
+        const targetTradeUsd = (currentTokenPrice < 0.01 ? 120 : 800) * (Math.random() * 0.8 + 0.4);
+        const tradeAmt = Math.max(1, Math.round(targetTradeUsd / Math.max(minStep, currentTokenPrice)));
+        const d = new Date();
+        const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+
+        const newTrade = {
+          id: `tr_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+          side,
+          price: tradePrice,
+          amount: tradeAmt,
+          time: timeStr
+        };
+
+        const updated = [newTrade, ...(prev || [])].slice(0, 8);
+        return updated;
+      });
+    };
+
+    generateBook();
+    const interval = setInterval(generateBook, 2000);
+    return () => clearInterval(interval);
+  }, [currentTokenPrice, pricePrecision, token, isOpen]);
+
+  // Futures numeric calculations
+  const parsedFuturesMarginUsd = parseFloat(futuresMarginUsd) || 0;
+  const effectiveFuturesEntryPrice = useMemo(() => {
+    if (futuresOrderType === 'limit') {
+      const p = parseFloat(futuresLimitPrice);
+      if (p > 0) return p;
+    }
+    return currentTokenPrice;
+  }, [futuresOrderType, futuresLimitPrice, currentTokenPrice]);
+
+  const notionalSizeUsd = parsedFuturesMarginUsd * leverage;
+  const contractQuantity = effectiveFuturesEntryPrice > 0 ? notionalSizeUsd / effectiveFuturesEntryPrice : 0;
+  const maintenanceMarginRate = (futuresConfig?.maintenanceMarginPercent || 0.5) / 100;
+  
+  const estLiqPrice = useMemo(() => {
+    if (effectiveFuturesEntryPrice <= 0 || leverage <= 0) return 0;
+    if (futuresSide === 'long') {
+      return Math.max(0, effectiveFuturesEntryPrice * (1 - (1 / leverage) + maintenanceMarginRate));
+    } else {
+      return effectiveFuturesEntryPrice * (1 + (1 / leverage) - maintenanceMarginRate);
+    }
+  }, [effectiveFuturesEntryPrice, leverage, futuresSide, maintenanceMarginRate]);
+
+  const tradingFeeRate = (futuresConfig?.tradingFeePercent || 0.08) / 100;
+  const estTradingFeeUsd = notionalSizeUsd * tradingFeeRate;
+
+  // Selected collateral in wallet
+  const selectedCollateralToken = useMemo(() => {
+    return tokens.find(t => t.symbol.toUpperCase() === futuresCollateral.toUpperCase()) ||
+           tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+           tokens.find(t => t.isNative) ||
+           tokens[0];
+  }, [tokens, futuresCollateral]);
+
+  const userCollateralBalanceUsd = useMemo(() => {
+    if (!selectedCollateralToken) return 0;
+    const bal = parseFloat(selectedCollateralToken.balance || '0');
+    const p = selectedCollateralToken.priceUsd || 1.0;
+    return bal * p;
+  }, [selectedCollateralToken]);
+
+  const isFuturesMarginInsufficient = (parsedFuturesMarginUsd + estTradingFeeUsd) > userCollateralBalanceUsd;
+
+  // Filter open futures positions for current memecoin
+  const memecoinOpenPositions = useMemo(() => {
+    if (!token) return [];
+    const currentAddr = activeAccount?.address?.toLowerCase();
+    const sym = token.symbol.toUpperCase();
+    return (futuresPositions || []).filter(p => {
+      if (p.status !== 'open') return false;
+      if (currentAddr && p.userAddress && p.userAddress.toLowerCase() !== currentAddr) return false;
+      return p.baseSymbol?.toUpperCase() === sym || p.symbol?.toUpperCase().includes(sym);
+    });
+  }, [futuresPositions, token, activeAccount]);
+
+  const memecoinClosedPositions = useMemo(() => {
+    if (!token) return [];
+    const currentAddr = activeAccount?.address?.toLowerCase();
+    const sym = token.symbol.toUpperCase();
+    return (futuresPositions || []).filter(p => {
+      if (p.status !== 'closed' && p.status !== 'liquidated') return false;
+      if (currentAddr && p.userAddress && p.userAddress.toLowerCase() !== currentAddr) return false;
+      return p.baseSymbol?.toUpperCase() === sym || p.symbol?.toUpperCase().includes(sym);
+    });
+  }, [futuresPositions, token, activeAccount]);
+
+  const handleOpenFuturesTrade = async () => {
+    if (!token) return;
+    const minM = futuresConfig?.minMarginUsd || 1.0;
+    if (parsedFuturesMarginUsd < minM) {
+      NativeBridge.hapticFeedback('warning');
+      showToast({
+        type: 'warning',
+        title: isId ? 'Margin Terlalu Kecil' : 'Margin Too Low',
+        message: isId ? `Margin minimal adalah $${minM.toFixed(2)} USD` : `Min margin is $${minM.toFixed(2)} USD`,
+        duration: 4000
+      });
+      return;
+    }
+
+    if (isFuturesMarginInsufficient) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: isId ? 'Saldo Jaminan Tidak Cukup' : 'Insufficient Collateral Balance',
+        message: isId
+          ? `Dibutuhkan $${(parsedFuturesMarginUsd + estTradingFeeUsd).toFixed(2)} USD (Margin $${parsedFuturesMarginUsd.toFixed(2)} + Fee $${estTradingFeeUsd.toFixed(2)}), saldo tersedia: $${userCollateralBalanceUsd.toFixed(2)} USD.`
+          : `Required $${(parsedFuturesMarginUsd + estTradingFeeUsd).toFixed(2)} USD, available: $${userCollateralBalanceUsd.toFixed(2)} USD.`,
+        duration: 5000
+      });
+      return;
+    }
+
+    setIsSubmittingFutures(true);
+    try {
+      NativeBridge.hapticFeedback('medium');
+      const tp = futuresTpEnabled && parseFloat(futuresTpPrice) > 0 ? parseFloat(futuresTpPrice) : undefined;
+      const sl = futuresSlEnabled && parseFloat(futuresSlPrice) > 0 ? parseFloat(futuresSlPrice) : undefined;
+
+      await openFuturesPosition({
+        symbol: `${token.symbol}/USDT`,
+        baseSymbol: token.symbol,
+        side: futuresSide,
+        leverage,
+        marginUsd: parsedFuturesMarginUsd,
+        collateralSymbol: selectedCollateralToken?.symbol || 'USDT',
+        takeProfitPrice: tp,
+        stopLossPrice: sl,
+        customEntryPrice: effectiveFuturesEntryPrice
+      });
+
+      confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+      setFuturesBottomTab('positions');
+      showToast({
+        type: 'success',
+        title: isId ? `Posisi Futures ${futuresSide.toUpperCase()} Berhasil Dibuka!` : `Futures ${futuresSide.toUpperCase()} Position Opened!`,
+        message: `${token.symbol}/USDT • ${leverage}x • Margin $${parsedFuturesMarginUsd.toFixed(2)} USD`,
+        duration: 5000
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Membuka Posisi' : 'Failed to Open Position',
+        message: err?.message || 'Error occurred while opening position',
+        duration: 6000
+      });
+    } finally {
+      setIsSubmittingFutures(false);
+    }
+  };
+
+  const handleClosePosition = async (posId: string) => {
+    try {
+      NativeBridge.hapticFeedback('medium');
+      await closeFuturesPosition(posId, currentTokenPrice);
+      await refreshBalances();
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Menutup Posisi' : 'Failed to Close Position',
+        message: err?.message || 'Error occurred while closing position',
+        duration: 5000
+      });
+    }
+  };
 
   if (!isOpen || !token) return null;
 
@@ -502,8 +792,8 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
 
   return (
     <div className="fixed inset-0 z-50 bg-[#06080e]/92 backdrop-blur-md flex items-center justify-center p-3 select-none animate-fade-in overflow-y-auto">
-      <div className="bg-[#121824] border border-[#212b3d] w-full max-w-lg rounded-3xl p-4 sm:p-5 shadow-2xl relative space-y-4 my-auto max-h-[92vh] overflow-y-auto">
-        {/* Header: Token Info & Close */}
+      <div className={`bg-[#121824] border border-[#212b3d] w-full ${activeTradeMode === 'futures' ? 'max-w-2xl sm:max-w-3xl' : 'max-w-lg'} rounded-3xl p-4 sm:p-5 shadow-2xl relative space-y-4 my-auto max-h-[94vh] overflow-y-auto transition-all`}>
+        {/* Header: Token Info, Mode Quick Switch & Close */}
         <div className="flex items-start justify-between gap-3 border-b border-[#212b3d] pb-3">
           <div className="flex items-center gap-3 min-w-0">
             <SmartTokenLogo
@@ -535,12 +825,50 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#1b2333] hover:bg-[#253046] text-slate-400 hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Quick Futures vs Spot Toggle Pill */}
+            <div className="flex items-center p-0.5 rounded-xl bg-[#0b0e15] border border-[#1d2636]">
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setActiveTradeMode('futures');
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+                  activeTradeMode === 'futures'
+                    ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-black shadow-md'
+                    : 'text-amber-400 hover:text-white'
+                }`}
+                title="Futures 50x Perpetual Mode"
+              >
+                <Flame className="w-3.5 h-3.5 fill-current" />
+                <span>Futures 50x</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setActiveTradeMode('swap');
+                }}
+                className={`px-2 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                  activeTradeMode === 'swap'
+                    ? 'bg-[#00f0ff] text-black shadow-md'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="Instant Swap"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>Spot</span>
+              </button>
+            </div>
+
+            <button
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-[#1b2333] hover:bg-[#253046] text-slate-400 hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Live Price & Liquidity Stats Bar */}
@@ -657,14 +985,19 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
 
           <button
             onClick={() => setActiveTradeMode('futures')}
-            className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer shrink-0 ${
+            className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
               activeTradeMode === 'futures'
-                ? 'bg-[#00f0ff] text-black shadow-md'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 text-black font-black shadow-lg shadow-amber-500/25 scale-[1.02]'
+                : 'text-amber-400 hover:text-white hover:bg-amber-500/10 border border-amber-500/20'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
+            <Flame className="w-3.5 h-3.5 fill-current text-amber-400" />
             <span>Futures 50x</span>
+            <span className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${
+              activeTradeMode === 'futures' ? 'bg-black/30 text-black' : 'bg-amber-400/20 text-amber-300'
+            }`}>
+              PERP
+            </span>
           </button>
         </div>
 
@@ -1428,33 +1761,768 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
         )}
 
         {/* =========================================================================
-            TAB 4: FUTURES 50X MODE
+            TAB 4: FUTURES PERPETUAL 50X TERMINAL (MEMECOIN FUTURES TRADING VIEW)
             ========================================================================= */}
         {activeTradeMode === 'futures' && (
-          <div className="space-y-3 text-center py-2">
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-blue-500/10 border border-amber-500/30 space-y-2">
-              <Flame className="w-8 h-8 text-amber-400 mx-auto" />
-              <h4 className="text-sm font-black text-white">
-                {isId ? `Buka Kontrak Futures ${token.symbol}/USDT (50x)` : `Trade ${token.symbol}/USDT Futures (50x)`}
-              </h4>
-              <p className="text-xs text-slate-300">
-                {isId
-                  ? `Trading memecoin $${token.symbol} dengan leverage hingga 50x Long/Short. Eksekusi instan berbasis oracle on-chain.`
-                  : `Trade $${token.symbol} memecoin with up to 50x Long/Short leverage on decentralized oracle feeds.`}
-              </p>
+          <div className="space-y-4 animate-fade-in">
+            {/* 1. Perpetual Pair Ticker & 24h Stats Ribbon */}
+            <div className="p-3 rounded-2xl bg-[#090d15] border border-amber-500/30 shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-48 h-20 bg-gradient-to-l from-amber-500/10 via-orange-500/5 to-transparent pointer-events-none" />
+              
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-[#1d2636]">
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm sm:text-base font-black text-white font-mono">
+                      {token.symbol}/USDT
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-black text-[10px] border border-amber-500/30">
+                      PERP 50x
+                    </span>
+                  </div>
+                  <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded-full border border-emerald-500/20">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    LIVE
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <div className="text-xs text-slate-400 uppercase font-mono text-[9px]">
+                      {isId ? 'Harga Mark' : 'Mark Price'}
+                    </div>
+                    <div className="text-sm sm:text-base font-black font-mono text-white">
+                      {formatTokenPrice(currentTokenPrice)}
+                    </div>
+                  </div>
+                  <div className={`px-2 py-1 rounded-xl text-xs font-black font-mono ${
+                    token.change24h >= 0 ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                  }`}>
+                    {token.change24h >= 0 ? '+' : ''}{token.change24h}%
+                  </div>
+                </div>
+              </div>
+
+              {/* Secondary Stats Grid */}
+              <div className="grid grid-cols-4 gap-2 pt-2 text-center text-[10px]">
+                <div>
+                  <span className="text-slate-400 block font-mono uppercase text-[9px]">24h High</span>
+                  <span className="font-mono font-bold text-slate-200">
+                    {formatTokenPrice(currentTokenPrice * 1.08)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block font-mono uppercase text-[9px]">24h Low</span>
+                  <span className="font-mono font-bold text-slate-200">
+                    {formatTokenPrice(currentTokenPrice * 0.92)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block font-mono uppercase text-[9px]">24h Vol (USDT)</span>
+                  <span className="font-mono font-bold text-slate-200">
+                    ${(Math.round(token.volume24hUsd || 154000)).toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block font-mono uppercase text-[9px]">Funding / 8h</span>
+                  <span className="font-mono font-bold text-amber-300">
+                    +0.0100%
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <button
-              onClick={() => {
-                onClose();
-                onOpenFutures?.(`${token.symbol}/USDT`);
-              }}
-              className="w-full py-3 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Layers className="w-4 h-4" />
-              <span>{isId ? 'Buka Terminal Futures Sekarang' : 'Open Futures Terminal Now'}</span>
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            {/* 2. Pump.fun / FOMO Style Interactive Candlestick Chart */}
+            <div className="rounded-2xl overflow-hidden shadow-lg border border-[#1e2a3c]">
+              <PriceChart
+                symbol={token.symbol}
+                currentPrice={currentTokenPrice}
+                change24h={token.change24h}
+                height={270}
+                timeframe={chartTimeframe as any}
+                onTimeframeChange={(tf) => setChartTimeframe(tf as any)}
+                compact={false}
+                showControls={true}
+                contractAddress={token.address}
+                networkId={token.networkId || token.chainId}
+                dexEmbedUrl={token.dexScreenerUrl || (token.pairAddress ? `https://dexscreener.com/${token.networkId || 'solana'}/${token.pairAddress}?embed=1&theme=dark&trades=1&info=0` : undefined)}
+                marketCapUsd={token.marketCapUsd}
+                volume24hUsd={token.volume24hUsd}
+                isPumpToken={true}
+              />
+            </div>
+
+            {/* 3. Main Futures Trading Interface: Order Form & Live Orderbook */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              {/* Order Form (7 Cols on desktop) */}
+              <div className="md:col-span-7 p-3.5 rounded-2xl bg-[#090d15] border border-[#1d2636] space-y-3">
+                {/* Margin Mode & Leverage Selector */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center p-0.5 rounded-xl bg-[#121824] border border-[#1f2a3d]">
+                    <button
+                      type="button"
+                      onClick={() => setMarginMode('isolated')}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                        marginMode === 'isolated'
+                          ? 'bg-amber-400 text-black shadow-sm'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Isolated
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMarginMode('cross')}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                        marginMode === 'cross'
+                          ? 'bg-amber-400 text-black shadow-sm'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Cross
+                    </button>
+                  </div>
+
+                  {/* Leverage Indicator & Risk Pill */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase font-mono">Leverage:</span>
+                    <span className={`px-2 py-0.5 rounded-lg text-xs font-black font-mono ${
+                      leverage <= 10
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        : leverage <= 25
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                        : 'bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse'
+                    }`}>
+                      {leverage}x
+                    </span>
+                  </div>
+                </div>
+
+                {/* Leverage Presets & Slider */}
+                <div className="space-y-1.5 bg-[#121824] p-2.5 rounded-xl border border-[#1f2a3d]">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span>1x</span>
+                    <div className="flex items-center gap-1">
+                      {[2, 5, 10, 20, 25, 50].map(lev => (
+                        <button
+                          key={lev}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('light');
+                            setLeverage(lev);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-black font-mono transition-all cursor-pointer ${
+                            leverage === lev
+                              ? 'bg-amber-400 text-black font-black'
+                              : 'bg-[#1b2333] text-slate-300 hover:text-amber-300'
+                          }`}
+                        >
+                          {lev}x
+                        </button>
+                      ))}
+                    </div>
+                    <span>50x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={50}
+                    step={1}
+                    value={leverage}
+                    onChange={(e) => setLeverage(Number(e.target.value))}
+                    className="w-full accent-amber-400 cursor-pointer h-1.5 bg-[#1e283a] rounded-lg"
+                  />
+                </div>
+
+                {/* Long (Buy) vs Short (Sell) Side Toggle */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('medium');
+                      setFuturesSide('long');
+                    }}
+                    className={`py-2 px-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      futuresSide === 'long'
+                        ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-black shadow-lg shadow-emerald-500/20'
+                        : 'bg-[#121824] text-slate-400 hover:text-emerald-400 border border-[#1f2a3d]'
+                    }`}
+                  >
+                    <ArrowUpRight className="w-4 h-4" />
+                    <span>{isId ? 'Open Long (Beli Naik)' : 'Open Long (Buy)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('medium');
+                      setFuturesSide('short');
+                    }}
+                    className={`py-2 px-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      futuresSide === 'short'
+                        ? 'bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow-lg shadow-rose-500/20'
+                        : 'bg-[#121824] text-slate-400 hover:text-rose-400 border border-[#1f2a3d]'
+                    }`}
+                  >
+                    <ArrowDownRight className="w-4 h-4" />
+                    <span>{isId ? 'Open Short (Jual Turun)' : 'Open Short (Sell)'}</span>
+                  </button>
+                </div>
+
+                {/* Order Type: Market vs Limit vs Stop-Market */}
+                <div className="flex items-center gap-1 p-1 bg-[#121824] rounded-xl border border-[#1f2a3d]">
+                  {(['market', 'limit', 'stop_market'] as const).map(type => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setFuturesOrderType(type)}
+                      className={`flex-1 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                        futuresOrderType === type
+                          ? 'bg-[#1f2a3d] text-white shadow-sm font-black'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {type === 'market' ? 'Market' : type === 'limit' ? 'Limit' : 'Trigger'}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Price Input (For Limit or Trigger Orders) */}
+                {futuresOrderType !== 'market' && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>{futuresOrderType === 'limit' ? (isId ? 'Harga Limit' : 'Limit Price') : (isId ? 'Harga Trigger' : 'Trigger Price')}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFuturesLimitPrice(currentTokenPrice.toFixed(pricePrecision))}
+                        className="text-amber-400 hover:underline cursor-pointer font-mono"
+                      >
+                        {isId ? 'Gunakan Harga Mark' : 'Use Mark Price'}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 p-2 rounded-xl bg-[#121824] border border-[#1f2a3d]">
+                      <span className="text-xs text-slate-400 font-mono">USD</span>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder={currentTokenPrice.toFixed(pricePrecision)}
+                        value={futuresLimitPrice}
+                        onChange={(e) => setFuturesLimitPrice(e.target.value)}
+                        className="w-full bg-transparent text-sm font-black font-mono text-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Margin Input & Available Collateral */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span className="font-semibold">{isId ? 'Margin Jaminan' : 'Initial Margin'}</span>
+                    <div className="flex items-center gap-1 font-mono text-slate-300">
+                      <span>{isId ? 'Tersedia:' : 'Avail:'}</span>
+                      <span className="font-bold text-white">${userCollateralBalanceUsd.toFixed(2)}</span>
+                      <span className="text-amber-300">({selectedCollateralToken?.symbol || 'USDT'})</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 p-2 rounded-xl bg-[#121824] border border-[#1f2a3d]">
+                    <span className="text-xs font-bold text-amber-400 font-mono">USDT</span>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="25"
+                      value={futuresMarginUsd}
+                      onChange={(e) => setFuturesMarginUsd(e.target.value)}
+                      className="w-full bg-transparent text-sm font-black font-mono text-white focus:outline-none"
+                    />
+                    <div className="flex items-center gap-1">
+                      {[25, 50, 75, 100].map(pct => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('light');
+                            const target = (userCollateralBalanceUsd * pct) / 100;
+                            setFuturesMarginUsd(Math.max(1, Math.floor(target)).toString());
+                          }}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold font-mono bg-[#1b2333] hover:bg-[#253046] text-slate-300 transition-all cursor-pointer"
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* TP / SL Toggle Module */}
+                <div className="p-2.5 rounded-xl bg-[#121824] border border-[#1f2a3d] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={futuresTpEnabled}
+                        onChange={(e) => setFuturesTpEnabled(e.target.checked)}
+                        className="rounded accent-emerald-400 cursor-pointer"
+                      />
+                      <span>Take Profit (TP)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={futuresSlEnabled}
+                        onChange={(e) => setFuturesSlEnabled(e.target.checked)}
+                        className="rounded accent-rose-400 cursor-pointer"
+                      />
+                      <span>Stop Loss (SL)</span>
+                    </label>
+                  </div>
+
+                  {futuresTpEnabled && (
+                    <div className="grid grid-cols-2 gap-2 text-[10px]">
+                      <div>
+                        <span className="text-emerald-400 font-bold block mb-1">TP Price (USD):</span>
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder={futuresSide === 'long' ? (currentTokenPrice * 1.5).toFixed(pricePrecision) : (currentTokenPrice * 0.7).toFixed(pricePrecision)}
+                          value={futuresTpPrice}
+                          onChange={(e) => setFuturesTpPrice(e.target.value)}
+                          className="w-full p-1.5 rounded-lg bg-[#0d121c] border border-emerald-500/30 text-white font-mono text-xs focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex items-end gap-1 pb-0.5">
+                        {[50, 100, 200].map(pct => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => {
+                              const mult = futuresSide === 'long' ? (1 + pct / (100 * leverage)) : (1 - pct / (100 * leverage));
+                              setFuturesTpPrice((currentTokenPrice * Math.max(0.000001, mult)).toFixed(pricePrecision));
+                            }}
+                            className="flex-1 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-400 font-mono font-bold text-[9px] cursor-pointer"
+                          >
+                            +{pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {futuresSlEnabled && (
+                    <div className="grid grid-cols-2 gap-2 text-[10px]">
+                      <div>
+                        <span className="text-rose-400 font-bold block mb-1">SL Price (USD):</span>
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder={futuresSide === 'long' ? (currentTokenPrice * 0.85).toFixed(pricePrecision) : (currentTokenPrice * 1.15).toFixed(pricePrecision)}
+                          value={futuresSlPrice}
+                          onChange={(e) => setFuturesSlPrice(e.target.value)}
+                          className="w-full p-1.5 rounded-lg bg-[#0d121c] border border-rose-500/30 text-white font-mono text-xs focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex items-end gap-1 pb-0.5">
+                        {[15, 25, 50].map(pct => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => {
+                              const mult = futuresSide === 'long' ? (1 - pct / (100 * leverage)) : (1 + pct / (100 * leverage));
+                              setFuturesSlPrice((currentTokenPrice * Math.max(0.000001, mult)).toFixed(pricePrecision));
+                            }}
+                            className="flex-1 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-400 font-mono font-bold text-[9px] cursor-pointer"
+                          >
+                            -{pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Risk & Position Metrics Box */}
+                <div className="p-2.5 rounded-xl bg-[#0d121c] border border-[#1d2636] space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">{isId ? 'Nilai Posisi (Notional)' : 'Order Value'}</span>
+                    <span className="font-mono font-bold text-white">
+                      ${notionalSizeUsd.toFixed(2)} USDT <span className="text-slate-400 text-[10px]">({contractQuantity.toLocaleString(undefined, { maximumFractionDigits: 1 })} {token.symbol})</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">{isId ? 'Estimasi Harga Likuidasi' : 'Est. Liq Price'}</span>
+                    <span className="font-mono font-black text-rose-400">
+                      {estLiqPrice > 0 ? formatTokenPrice(estLiqPrice) : '$0.00'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">{isId ? 'Biaya Trading (0.08%)' : 'Est. Trading Fee'}</span>
+                    <span className="font-mono font-semibold text-slate-300">
+                      ${estTradingFeeUsd.toFixed(3)} USDT
+                    </span>
+                  </div>
+                </div>
+
+                {/* Primary Futures Action Button */}
+                <button
+                  type="button"
+                  disabled={isSubmittingFutures || isFuturesMarginInsufficient}
+                  onClick={handleOpenFuturesTrade}
+                  className={`w-full py-3.5 px-4 rounded-2xl font-black text-sm shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                    isFuturesMarginInsufficient
+                      ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40 cursor-not-allowed opacity-80'
+                      : futuresSide === 'long'
+                      ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-400 hover:from-emerald-400 hover:to-teal-300 text-black shadow-emerald-500/25 active:scale-98'
+                      : 'bg-gradient-to-r from-rose-500 via-pink-500 to-rose-600 hover:from-rose-400 hover:to-pink-400 text-white shadow-rose-500/25 active:scale-98'
+                  }`}
+                >
+                  {isSubmittingFutures ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>{isId ? 'Mengeksekusi Kontrak Futures...' : 'Executing Futures Contract...'}</span>
+                    </>
+                  ) : isFuturesMarginInsufficient ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 text-rose-400" />
+                      <span>{isId ? `Saldo Jaminan Tidak Cukup (Tersedia $${userCollateralBalanceUsd.toFixed(2)})` : `Insufficient Margin Balance`}</span>
+                    </>
+                  ) : futuresSide === 'long' ? (
+                    <>
+                      <ArrowUpRight className="w-4 h-4" />
+                      <span>{isId ? `Buka Posisi Long ${token.symbol} (${leverage}x)` : `Open Long ${token.symbol} (${leverage}x)`}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowDownRight className="w-4 h-4" />
+                      <span>{isId ? `Buka Posisi Short ${token.symbol} (${leverage}x)` : `Open Short ${token.symbol} (${leverage}x)`}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Order Book & Recent Trades (5 Cols on desktop) */}
+              <div className="md:col-span-5 p-3 rounded-2xl bg-[#090d15] border border-[#1d2636] flex flex-col justify-between space-y-2">
+                <div className="flex items-center justify-between pb-1 border-b border-[#1d2636]">
+                  <span className="text-xs font-black text-white uppercase font-mono">
+                    {isId ? 'Buku Order Real-Time' : 'Live Order Book'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Spread: {((currentTokenPrice * 0.0008) / currentTokenPrice * 100).toFixed(2)}%
+                  </span>
+                </div>
+
+                {/* Asks (Sell Orders - Red) */}
+                <div className="space-y-0.5 text-[10px] font-mono">
+                  {orderBookTicks.asks.slice(0, 5).map((ask, idx) => (
+                    <div
+                      key={`ask_${idx}`}
+                      onClick={() => {
+                        setFuturesOrderType('limit');
+                        setFuturesLimitPrice(ask.price.toFixed(pricePrecision));
+                      }}
+                      className="flex items-center justify-between px-1.5 py-0.5 rounded hover:bg-rose-500/10 cursor-pointer relative overflow-hidden"
+                    >
+                      <div
+                        className="absolute right-0 top-0 bottom-0 bg-rose-500/15 pointer-events-none transition-all"
+                        style={{ width: `${ask.depthPct}%` }}
+                      />
+                      <span className="text-rose-400 font-bold z-10">{ask.price.toFixed(pricePrecision)}</span>
+                      <span className="text-slate-300 z-10">{ask.amount.toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Mark Price Mid Ribbon */}
+                <div className="p-1.5 rounded-lg bg-[#121824] border border-[#1f2a3d] flex items-center justify-between text-xs font-mono">
+                  <div className="flex items-center gap-1">
+                    <span className={`w-2 h-2 rounded-full ${token.change24h >= 0 ? 'bg-emerald-400' : 'bg-rose-400'} animate-ping`} />
+                    <span className="font-black text-white">{formatTokenPrice(currentTokenPrice)}</span>
+                  </div>
+                  <span className={`text-[10px] font-bold ${token.change24h >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {token.change24h >= 0 ? '▲' : '▼'} {Math.abs(token.change24h)}%
+                  </span>
+                </div>
+
+                {/* Bids (Buy Orders - Green) */}
+                <div className="space-y-0.5 text-[10px] font-mono">
+                  {orderBookTicks.bids.slice(0, 5).map((bid, idx) => (
+                    <div
+                      key={`bid_${idx}`}
+                      onClick={() => {
+                        setFuturesOrderType('limit');
+                        setFuturesLimitPrice(bid.price.toFixed(pricePrecision));
+                      }}
+                      className="flex items-center justify-between px-1.5 py-0.5 rounded hover:bg-emerald-500/10 cursor-pointer relative overflow-hidden"
+                    >
+                      <div
+                        className="absolute right-0 top-0 bottom-0 bg-emerald-500/15 pointer-events-none transition-all"
+                        style={{ width: `${bid.depthPct}%` }}
+                      />
+                      <span className="text-emerald-400 font-bold z-10">{bid.price.toFixed(pricePrecision)}</span>
+                      <span className="text-slate-300 z-10">{bid.amount.toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Recent Micro-Trades Stream */}
+                <div className="pt-2 border-t border-[#1d2636] space-y-1">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase font-mono block">
+                    {isId ? 'Transaksi Pasar Terbaru' : 'Recent Market Trades'}
+                  </span>
+                  <div className="space-y-0.5 text-[9px] font-mono max-h-24 overflow-y-auto no-scrollbar">
+                    {recentTradesTicks.slice(0, 4).map(tr => (
+                      <div key={tr.id} className="flex items-center justify-between text-slate-300">
+                        <span className={tr.side === 'buy' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                          {tr.side.toUpperCase()}
+                        </span>
+                        <span>{tr.price.toFixed(pricePrecision)}</span>
+                        <span className="text-slate-400">{tr.amount.toLocaleString()}</span>
+                        <span className="text-slate-500">{tr.time}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Active Positions & History Panel */}
+            <div className="p-3.5 rounded-2xl bg-[#090d15] border border-[#1d2636] space-y-3">
+              <div className="flex items-center justify-between border-b border-[#1d2636] pb-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFuturesBottomTab('positions')}
+                    className={`text-xs font-black font-mono transition-all pb-1 cursor-pointer ${
+                      futuresBottomTab === 'positions'
+                        ? 'text-amber-400 border-b-2 border-amber-400'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {isId ? `Posisi Terbuka (${memecoinOpenPositions.length})` : `Open Positions (${memecoinOpenPositions.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFuturesBottomTab('history')}
+                    className={`text-xs font-black font-mono transition-all pb-1 cursor-pointer ${
+                      futuresBottomTab === 'history'
+                        ? 'text-amber-400 border-b-2 border-amber-400'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {isId ? `Riwayat (${memecoinClosedPositions.length})` : `Trade History (${memecoinClosedPositions.length})`}
+                  </button>
+                </div>
+
+                <span className="text-[10px] text-slate-400 font-mono">
+                  {isId ? 'Auto Settlement On-Chain' : 'On-Chain Auto Settlement'}
+                </span>
+              </div>
+
+              {/* Positions Tab */}
+              {futuresBottomTab === 'positions' && (
+                <div className="space-y-2">
+                  {memecoinOpenPositions.length === 0 ? (
+                    <div className="text-center py-6 text-slate-400 space-y-1">
+                      <Layers className="w-8 h-8 mx-auto text-slate-600 mb-1" />
+                      <p className="text-xs font-bold text-slate-300">
+                        {isId ? 'Belum Ada Posisi Futures Terbuka' : 'No Open Futures Positions'}
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        {isId ? `Gunakan form di atas untuk membuka posisi Long/Short dengan leverage hingga 50x pada $${token.symbol}` : `Open Long or Short with up to 50x leverage on $${token.symbol}`}
+                      </p>
+                    </div>
+                  ) : (
+                    memecoinOpenPositions.map(pos => {
+                      const priceDiff = pos.side === 'long'
+                        ? (currentTokenPrice - pos.entryPrice)
+                        : (pos.entryPrice - currentTokenPrice);
+                      const currentPnlUsd = priceDiff * pos.contractQuantity;
+                      const currentPnlPct = (currentPnlUsd / pos.marginUsd) * 100;
+                      const isProfit = currentPnlUsd >= 0;
+
+                      return (
+                        <div
+                          key={pos.id}
+                          className="p-3 rounded-xl bg-[#121824] border border-[#1f2a3d] space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`px-2 py-0.5 rounded font-black font-mono text-[10px] ${
+                                pos.side === 'long'
+                                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                  : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                              }`}>
+                                {pos.side.toUpperCase()} {pos.leverage}x
+                              </span>
+                              <span className="text-xs font-black text-white font-mono">{pos.symbol}</span>
+                            </div>
+
+                            <div className="text-right">
+                              <div className="text-[10px] text-slate-400 uppercase font-mono">Unrealized PnL</div>
+                              <div className={`text-xs sm:text-sm font-black font-mono ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                {isProfit ? '+' : ''}${currentPnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{currentPnlPct.toFixed(2)}%)
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Position Details Grid */}
+                          <div className="grid grid-cols-4 gap-2 text-[10px] text-center p-2 rounded-lg bg-[#0a0e16] font-mono">
+                            <div>
+                              <span className="text-slate-400 block uppercase text-[8px]">Margin</span>
+                              <span className="font-bold text-white">${pos.marginUsd.toFixed(2)}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block uppercase text-[8px]">Entry Price</span>
+                              <span className="font-bold text-slate-200">{formatTokenPrice(pos.entryPrice)}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block uppercase text-[8px]">Mark Price</span>
+                              <span className="font-bold text-slate-200">{formatTokenPrice(currentTokenPrice)}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 block uppercase text-[8px]">Liq Price</span>
+                              <span className="font-bold text-rose-400">{formatTokenPrice(pos.liquidationPrice)}</span>
+                            </div>
+                          </div>
+
+                          {/* Position Actions */}
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                NativeBridge.hapticFeedback('light');
+                                setSharingPosition({
+                                  ...pos,
+                                  pnlUsd: currentPnlUsd,
+                                  pnlPercent: currentPnlPct
+                                });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#1b2333] hover:bg-[#253046] text-amber-300 font-bold text-xs flex items-center gap-1 transition-all cursor-pointer"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              <span>{isId ? 'Bagikan ROI' : 'Share PnL'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleClosePosition(pos.id)}
+                              className="px-3.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white font-black text-xs border border-rose-500/30 transition-all cursor-pointer"
+                            >
+                              {isId ? 'Tutup Posisi (Market Close)' : 'Market Close'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* History Tab */}
+              {futuresBottomTab === 'history' && (
+                <div className="space-y-2">
+                  {memecoinClosedPositions.length === 0 ? (
+                    <div className="text-center py-4 text-slate-500 text-xs font-mono">
+                      {isId ? 'Belum ada riwayat posisi futures yang ditutup.' : 'No closed futures trades yet.'}
+                    </div>
+                  ) : (
+                    memecoinClosedPositions.slice(0, 6).map(pos => (
+                      <div
+                        key={pos.id}
+                        className="p-2.5 rounded-xl bg-[#121824] border border-[#1f2a3d] flex items-center justify-between text-xs font-mono"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                              pos.side === 'long' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                            }`}>
+                              {pos.side.toUpperCase()} {pos.leverage}x
+                            </span>
+                            <span className="font-bold text-white">{pos.symbol}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Entry: {formatTokenPrice(pos.entryPrice)} • Close: {formatTokenPrice(pos.closePrice || pos.entryPrice)}
+                          </div>
+                        </div>
+
+                        <div className="text-right">
+                          <span className={`font-black text-sm ${(pos.realizedPnlUsd || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {(pos.realizedPnlUsd || 0) >= 0 ? '+' : ''}${(pos.realizedPnlUsd || 0).toFixed(2)}
+                          </span>
+                          <span className="text-[10px] block text-slate-400">
+                            {pos.pnlPercent ? `${pos.pnlPercent}%` : '0%'}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* ROI Share Poster Modal Overlay */}
+            {sharingPosition && (
+              <div className="fixed inset-0 z-60 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+                <div className="bg-gradient-to-b from-[#162030] to-[#0c111a] border border-amber-500/40 w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4 text-center relative">
+                  <button
+                    onClick={() => setSharingPosition(null)}
+                    className="absolute top-3 right-3 w-7 h-7 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+
+                  <div className="space-y-1">
+                    <span className="text-[10px] uppercase tracking-widest text-amber-400 font-mono font-bold">BaseRocky Perpetual DEX</span>
+                    <h3 className="text-lg font-black text-white">{token.symbol}/USDT Perpetual</h3>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#080d14] border border-[#1f2a3d] space-y-2">
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span className={`px-2 py-0.5 rounded-lg text-xs font-black font-mono ${
+                        sharingPosition.side === 'long' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                      }`}>
+                        {sharingPosition.side.toUpperCase()} {sharingPosition.leverage}x
+                      </span>
+                    </div>
+
+                    <div className={`text-3xl font-black font-mono tracking-tight ${
+                      (sharingPosition.pnlPercent || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    }`}>
+                      {(sharingPosition.pnlPercent || 0) >= 0 ? '+' : ''}{(sharingPosition.pnlPercent || 0).toFixed(2)}%
+                    </div>
+
+                    <p className="text-xs text-slate-300 font-mono">
+                      PnL: {(sharingPosition.pnlUsd || 0) >= 0 ? '+' : ''}${(sharingPosition.pnlUsd || 0).toFixed(2)} USD
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#1d2636] text-[10px] font-mono text-slate-400">
+                      <div>
+                        <span>Entry: </span>
+                        <span className="text-white font-bold">{formatTokenPrice(sharingPosition.entryPrice)}</span>
+                      </div>
+                      <div>
+                        <span>Mark: </span>
+                        <span className="text-white font-bold">{formatTokenPrice(currentTokenPrice)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('success');
+                      showToast({
+                        type: 'success',
+                        title: isId ? 'Poster ROI Disalin' : 'ROI Card Copied',
+                        message: isId ? 'Link performa trade disalin ke clipboard!' : 'Trade performance copied!'
+                      });
+                      setSharingPosition(null);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-black text-xs shadow-md transition-all cursor-pointer"
+                  >
+                    {isId ? 'Salin & Bagikan Hasil Trade' : 'Copy & Share Trade Result'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

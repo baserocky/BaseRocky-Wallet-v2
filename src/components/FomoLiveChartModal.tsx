@@ -1445,13 +1445,16 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                       height={responsiveChartHeight}
                       timeframe={timeframe}
                       compact={true}
-                      showControls={false}
+                      showControls={true}
                       showIndicators={true}
                       onTimeframeChange={setTimeframe}
                       contractAddress={token.contractAddress}
                       networkId={dexPairInfo?.chainId || token.networkId}
                       pairAddress={dexPairInfo?.pairAddress}
                       dexEmbedUrl={dexPairInfo?.embedUrl}
+                      marketCapUsd={token.marketCapUsd}
+                      volume24hUsd={token.volume24hUsd}
+                      isPumpToken={true}
                     />
                   </>
                 )}

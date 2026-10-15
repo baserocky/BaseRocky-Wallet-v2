@@ -286,6 +286,7 @@ interface WalletContextType {
     collateralSymbol?: string;
     takeProfitPrice?: number;
     stopLossPrice?: number;
+    customEntryPrice?: number;
   }) => Promise<FuturesPosition>;
   closeFuturesPosition: (
     positionId: string,
@@ -6087,6 +6088,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     collateralSymbol?: string;
     takeProfitPrice?: number;
     stopLossPrice?: number;
+    customEntryPrice?: number;
   }): Promise<FuturesPosition> => {
     const {
       symbol,
@@ -6096,7 +6098,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       marginUsd,
       collateralSymbol = 'USDT',
       takeProfitPrice,
-      stopLossPrice
+      stopLossPrice,
+      customEntryPrice
     } = params;
 
     const accounts = encryptedVault?.accounts || [];
@@ -6112,7 +6115,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const priceInfo = livePrices[baseSymbol] || DEFAULT_PRICES[baseSymbol];
-    const entryPrice = priceInfo?.priceUsd || 1.0;
+    const entryPrice = (customEntryPrice && customEntryPrice > 0)
+      ? customEntryPrice
+      : (priceInfo?.priceUsd || 1.0);
     const notionalSizeUsd = marginUsd * leverage;
     const contractQuantity = notionalSizeUsd / entryPrice;
 

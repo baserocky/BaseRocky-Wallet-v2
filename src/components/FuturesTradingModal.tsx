@@ -1478,16 +1478,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
               </div>
 
-              {/* Candlestick Chart */}
-              <div className="px-2">
+              {/* Candlestick Chart (Edge-to-edge full height) */}
+              <div className="px-0 sm:px-2">
                 <PriceChart
                   symbol={currentPairMeta.baseSymbol}
                   currentPrice={currentPrice}
                   change24h={basePriceData.change24h}
-                  height={260}
+                  height={340}
                   timeframe={chartTimeframe}
                   showControls={false}
                   showIndicators={true}
+                  compact={true}
                   binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
                   binaryPredictionSide={activeBinaryTrade?.side || null}
                   binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}

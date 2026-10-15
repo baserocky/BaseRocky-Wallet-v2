@@ -214,10 +214,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const endVal = toDisplayValue(safeCandles[safeCandles.length - 1]?.close || currentTokenPrice);
     const pChange = startVal > 0 ? ((endVal - startVal) / startVal) * 100 : change24h;
 
-    // Generous padding so wicks and indicator lines don't collide with top/bottom axes
+    // Tightly padded bounds so candles expand and utilize the entire vertical space
     const range = max - min || (toDisplayValue(currentTokenPrice) * 0.05);
-    const paddedMin = Math.max(0, min - range * 0.08);
-    const paddedMax = max + range * 0.08;
+    const paddedMin = Math.max(0, min - range * 0.035);
+    const paddedMax = max + range * 0.035;
 
     return {
       minPrice: paddedMin,
@@ -272,12 +272,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   
   const showRsiPanel = activeIndicator === 'RSI';
   const rsiHeight = showRsiPanel ? 45 : 0;
-  const topPadding = 16;
-  const bottomPadding = 20;
+  const topPadding = 12;
+  const bottomPadding = 14;
   
   const availableHeight = svgHeight - rsiHeight - topPadding - bottomPadding;
-  const chartHeight = showVolume ? availableHeight * 0.78 : availableHeight * 0.94;
-  const volHeight = availableHeight * 0.20;
+  const chartHeight = availableHeight; // Candles use full available height!
+  const volHeight = availableHeight * 0.22; // Volume bars overlay at bottom 22%
 
   // Map coordinates
   const points = useMemo(() => {
@@ -288,7 +288,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     return safeCandles.map((c, i) => {
       // Position within chartAreaWidth (leaving right 65px purely for axis)
-      const x = count > 1 ? (i / (count - 1)) * (chartAreaWidth - 16) + 8 : chartAreaWidth / 2;
+      const x = count > 1 ? (i / (count - 1)) * (chartAreaWidth - 12) + 6 : chartAreaWidth / 2;
       
       const cClose = toDisplayValue(c.close);
       const cOpen = toDisplayValue(c.open);
@@ -316,7 +316,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const rsiPanelTop = svgHeight - rsiHeight + 4;
       const rsiY = rsiPanelTop + (rsiHeight - 8) - (rsiVal / 100) * (rsiHeight - 8);
 
-      // Volume bar height
+      // Volume bar height (overlay at bottom)
       const volBarH = (c.volume / maxVolume) * volHeight;
       const volY = (topPadding + availableHeight) - volBarH;
 
@@ -630,11 +630,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             }} />
           </div>
 
-          {/* Large Stylized Token Watermark (TradingView / Pump.fun signature) */}
+          {/* Large Stylized Token Watermark */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.035] select-none">
             <div className="text-center font-black font-mono">
-              <div className="text-5xl sm:text-7xl uppercase tracking-widest text-white">{symbol || 'PUMP'}</div>
-              <div className="text-sm sm:text-base tracking-widest text-emerald-400 mt-1">PUMP.FUN / FOMO DEGEN CHART</div>
+              <div className="text-5xl sm:text-7xl uppercase tracking-widest text-white">{symbol || 'TOKEN'}</div>
+              <div className="text-xs uppercase tracking-widest text-cyan-400 mt-1">{symbol} / USD</div>
             </div>
           </div>
 
@@ -643,7 +643,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <div
               className="absolute pointer-events-none text-[9px] font-mono font-bold text-emerald-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-emerald-500/30 shadow-sm flex items-center gap-0.5 z-10"
               style={{
-                left: `${Math.min(chartAreaWidth - 65, Math.max(10, points[highestIndex].x - 20))}px`,
+                left: `${Math.min(chartAreaWidth - 85, Math.max(12, points[highestIndex].x - 20))}px`,
                 top: `${Math.max(4, points[highestIndex].highY - 18)}px`
               }}
             >
@@ -656,33 +656,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <div
               className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-rose-500/30 shadow-sm flex items-center gap-0.5 z-10"
               style={{
-                left: `${Math.min(chartAreaWidth - 65, Math.max(10, points[lowestIndex].x - 20))}px`,
-                top: `${Math.min(chartHeight - 4, points[lowestIndex].lowY + 4)}px`
+                left: `${Math.min(chartAreaWidth - 85, Math.max(12, points[lowestIndex].x - 20))}px`,
+                top: `${Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)}px`
               }}
             >
               <span>▼ L:</span>
               <span>{formatPrice(toDisplayValue(candles[lowestIndex].low))}</span>
-            </div>
-          )}
-
-          {/* Dedicated Right-Side Price Axis Scale */}
-          <div className="absolute right-0 top-0 bottom-0 w-[65px] bg-[#080d16]/80 border-l border-[#162030] flex flex-col justify-between py-3 pr-1 text-[10px] font-mono text-slate-400 text-right pointer-events-none z-10">
-            <span>{formatPrice(maxPrice)}</span>
-            <span>{formatPrice((maxPrice * 2 + minPrice) / 3)}</span>
-            <span>{formatPrice((maxPrice + minPrice * 2) / 3)}</span>
-            <span>{formatPrice(minPrice)}</span>
-          </div>
-
-          {/* Live Price Tag on Right Axis */}
-          {currentLiveY !== null && (
-            <div
-              className={`absolute right-0 px-1.5 py-0.5 rounded-l text-[10px] font-mono font-bold text-black flex items-center gap-1 shadow-lg z-20 transition-all ${
-                isPositive ? 'bg-[#00ffa3]' : 'bg-[#ff3b69] text-white'
-              }`}
-              style={{ top: `${Math.min(chartActualHeight - 22, Math.max(6, currentLiveY - 10))}px` }}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-current animate-ping" />
-              <span>{formatPrice(toDisplayValue(currentTokenPrice))}</span>
             </div>
           )}
 
@@ -729,24 +708,63 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               </linearGradient>
             </defs>
 
-            {/* Subtle Horizontal Guide Lines */}
+            {/* Right Axis Background & Separator */}
+            <rect x={chartAreaWidth} y={0} width={rightAxisWidth} height={svgHeight} fill="#070b12" fillOpacity="0.85" />
+            <line x1={chartAreaWidth} y1={0} x2={chartAreaWidth} y2={svgHeight} stroke="#162030" strokeWidth="1" />
+
+            {/* Subtle Horizontal Guide Lines Across Chart Area */}
             <line x1={0} y1={topPadding} x2={chartAreaWidth} y2={topPadding} stroke="#172233" strokeDasharray="3 3" opacity="0.6" />
             <line x1={0} y1={topPadding + chartHeight * 0.33} x2={chartAreaWidth} y2={topPadding + chartHeight * 0.33} stroke="#172233" strokeDasharray="3 3" opacity="0.6" />
             <line x1={0} y1={topPadding + chartHeight * 0.66} x2={chartAreaWidth} y2={topPadding + chartHeight * 0.66} stroke="#172233" strokeDasharray="3 3" opacity="0.6" />
             <line x1={0} y1={topPadding + chartHeight} x2={chartAreaWidth} y2={topPadding + chartHeight} stroke="#172233" opacity="0.8" />
 
-            {/* Horizontal Live Price Line */}
+            {/* Aligned Right-Side Price Axis Scale Labels */}
+            <text x={svgWidth - 4} y={topPadding + 4} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
+              {formatPrice(maxPrice)}
+            </text>
+            <text x={svgWidth - 4} y={topPadding + chartHeight * 0.33 + 3.5} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
+              {formatPrice((maxPrice * 2 + minPrice) / 3)}
+            </text>
+            <text x={svgWidth - 4} y={topPadding + chartHeight * 0.66 + 3.5} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
+              {formatPrice((maxPrice + minPrice * 2) / 3)}
+            </text>
+            <text x={svgWidth - 4} y={topPadding + chartHeight + 1} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
+              {formatPrice(minPrice)}
+            </text>
+
+            {/* Horizontal Live Price Line & Synchronized Price Axis Badge */}
             {currentLiveY !== null && (
-              <line
-                x1={0}
-                y1={currentLiveY}
-                x2={chartAreaWidth}
-                y2={currentLiveY}
-                stroke={isPositive ? '#00ffa3' : '#ff3b69'}
-                strokeWidth="1.2"
-                strokeDasharray="4 3"
-                opacity="0.85"
-              />
+              <g>
+                <line
+                  x1={0}
+                  y1={currentLiveY}
+                  x2={chartAreaWidth}
+                  y2={currentLiveY}
+                  stroke={isPositive ? '#00ffa3' : '#ff3b69'}
+                  strokeWidth="1.2"
+                  strokeDasharray="4 3"
+                  opacity="0.9"
+                />
+                <rect
+                  x={chartAreaWidth}
+                  y={currentLiveY - 9}
+                  width={rightAxisWidth}
+                  height="18"
+                  fill={isPositive ? '#00ffa3' : '#ff3b69'}
+                  rx="3"
+                />
+                <text
+                  x={chartAreaWidth + rightAxisWidth / 2}
+                  y={currentLiveY + 3.5}
+                  fill={isPositive ? '#000000' : '#ffffff'}
+                  fontSize="10"
+                  fontWeight="900"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  {formatPrice(toDisplayValue(currentTokenPrice))}
+                </text>
+              </g>
             )}
 
             {/* Bollinger Bands Shaded Cloud */}
@@ -976,10 +994,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           )}
         </div>
 
-        {/* Live volume & update status */}
-        <div className="flex items-center gap-2 text-slate-500">
+        {/* Live update status */}
+        <div className="flex items-center gap-1.5 text-slate-500">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Real-time Degen Ticker</span>
+          <span>Live Ticker</span>
         </div>
       </div>
     </div>

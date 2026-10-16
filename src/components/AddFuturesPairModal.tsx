@@ -45,6 +45,8 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const [volume24h, setVolume24h] = useState('$2.4M');
   const [openInterest, setOpenInterest] = useState('450000');
   const [logoUrl, setLogoUrl] = useState('');
+  const [isPriceLocked, setIsPriceLocked] = useState<boolean>(true);
+  const [priceMovementMode, setPriceMovementMode] = useState<'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility'>('locked');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -104,7 +106,9 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         pricePrecision: priceNum < 0.001 ? 7 : priceNum < 1 ? 4 : 2,
         volume24hUsd: volume24h.trim() || '$1.5M',
         openInterestUsd: parseFloat(openInterest) || 250000,
-        logoUrl: logoUrl.trim() || undefined
+        logoUrl: logoUrl.trim() || undefined,
+        isPriceLocked,
+        priceMovementMode
       });
 
       showToast({
@@ -296,6 +300,56 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
                 <option value={100}>100x Leverage (Maksimal)</option>
               </select>
             </div>
+          </div>
+
+          {/* Pengaturan Kestabilan & Kenaikan Harga (Developer Control) */}
+          <div className="p-3 bg-[#111620] border border-[#00f0ff]/20 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
+                Kontrol Pergerakan & Kestabilan Harga
+              </span>
+              <span className="text-[10px] text-slate-400 font-mono">Anti-Pump Runaway</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-[11px] text-slate-300 font-medium mb-1 block">Mode Pergerakan Harga</label>
+                <select
+                  value={priceMovementMode}
+                  onChange={e => {
+                    const m = e.target.value as any;
+                    setPriceMovementMode(m);
+                    if (m === 'locked') setIsPriceLocked(true);
+                  }}
+                  className="w-full px-2.5 py-2 bg-[#161d28] border border-neutral-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                >
+                  <option value="locked">🔒 Kunci Harga (Statis / Tidak Berubah)</option>
+                  <option value="stable">🐢 Stabil (Fluktuasi Halus ±0.02%)</option>
+                  <option value="organic">⚖️ Organik Normal (±0.1% - 0.3%)</option>
+                  <option value="pump">🚀 Bullish Bertahap (+0.2% pelan)</option>
+                  <option value="high_volatility">⚡ Volatilitas Tinggi</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-300 font-medium mb-1 block">Status Kunci Harga</label>
+                <button
+                  type="button"
+                  onClick={() => setIsPriceLocked(!isPriceLocked)}
+                  className={`w-full py-2 px-3 rounded-lg text-xs font-bold transition-all border flex items-center justify-center gap-1.5 ${
+                    isPriceLocked
+                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                      : 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                  }`}
+                >
+                  {isPriceLocked ? '🔒 Harga Terkunci (Aman)' : '🔓 Harga Bergerak Bebas'}
+                </button>
+              </div>
+            </div>
+            <p className="text-[10px] text-slate-400 leading-tight">
+              Jika harga terkunci, harga tidak akan naik/turun drastis secara otomatis dan Anda dapat mengatur persentase kenaikan/penurunan secara signifikan dari Developer Control.
+            </p>
           </div>
 
           {/* Market Stats Simulation (Volume & Open Interest) */}

@@ -65,7 +65,13 @@ export const FUTURES_PAIRS_CATALOG = [
 
 const CUSTOM_PRICES_STORAGE_KEY = 'baserocky_custom_token_prices';
 
-export function getCustomPriceOverrides(): Record<string, { priceUsd: number; change24h: number }> {
+export interface CustomPriceOverride {
+  priceUsd: number;
+  change24h: number;
+  isLocked?: boolean;
+}
+
+export function getCustomPriceOverrides(): Record<string, CustomPriceOverride> {
   try {
     const raw = localStorage.getItem(CUSTOM_PRICES_STORAGE_KEY);
     return raw ? JSON.parse(raw) : {};
@@ -76,11 +82,52 @@ export function getCustomPriceOverrides(): Record<string, { priceUsd: number; ch
 
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
 
-export function setCustomTokenPrice(symbol: string, priceUsd: number, change24h: number = 0) {
+export function isTokenPriceLocked(symbol: string): boolean {
   try {
     const sym = symbol.toUpperCase().trim();
     const current = getCustomPriceOverrides();
-    current[sym] = { priceUsd, change24h };
+    return !!current[sym]?.isLocked;
+  } catch {
+    return false;
+  }
+}
+
+export function setTokenPriceLock(symbol: string, isLocked: boolean) {
+  try {
+    const sym = symbol.toUpperCase().trim();
+    const current = getCustomPriceOverrides();
+    if (!current[sym]) {
+      const live = cachedPrices[sym] || DEFAULT_PRICES[sym];
+      current[sym] = {
+        priceUsd: live?.priceUsd || 0.001,
+        change24h: live?.change24h || 0,
+        isLocked
+      };
+    } else {
+      current[sym].isLocked = isLocked;
+    }
+    localStorage.setItem(CUSTOM_PRICES_STORAGE_KEY, JSON.stringify(current));
+    broadcastDeveloperControlGlobally({ priceOverrides: current });
+  } catch (e) {
+    console.error('Error toggling price lock:', e);
+  }
+}
+
+export function setCustomTokenPrice(
+  symbol: string,
+  priceUsd: number,
+  change24h: number = 0,
+  isLocked?: boolean
+) {
+  try {
+    const sym = symbol.toUpperCase().trim();
+    const current = getCustomPriceOverrides();
+    const previousLock = current[sym]?.isLocked ?? false;
+    current[sym] = {
+      priceUsd,
+      change24h,
+      isLocked: isLocked !== undefined ? isLocked : previousLock
+    };
     localStorage.setItem(CUSTOM_PRICES_STORAGE_KEY, JSON.stringify(current));
 
     cachedPrices[sym] = {
@@ -99,11 +146,34 @@ export function setCustomTokenPrice(symbol: string, priceUsd: number, change24h:
     fetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbol: sym, priceUsd, change24h })
+      body: JSON.stringify({ symbol: sym, priceUsd, change24h, isLocked: current[sym].isLocked })
     }).catch(() => {});
   } catch (e) {
     console.error('Error saving custom price override:', e);
   }
+}
+
+/**
+ * Adjust token price by an explicit significant percentage (+10%, +50%, +100%, -20%, -50%, etc.)
+ */
+export function adjustTokenPriceByPercent(symbol: string, percentDelta: number): { newPrice: number; newChange: number } {
+  const sym = symbol.toUpperCase().trim();
+  const live = cachedPrices[sym] || DEFAULT_PRICES[sym];
+  const basePrice = Math.max(0.00000001, live?.priceUsd || 0.001);
+  const baseChange = live?.change24h || 0;
+
+  const multiplier = 1 + percentDelta / 100;
+  const newPriceRaw = Math.max(0.00000001, basePrice * multiplier);
+  const newPrice = newPriceRaw > 1000
+    ? parseFloat(newPriceRaw.toFixed(2))
+    : newPriceRaw > 1
+    ? parseFloat(newPriceRaw.toFixed(4))
+    : parseFloat(newPriceRaw.toFixed(newPriceRaw < 0.0001 ? 8 : 6));
+
+  const newChange = parseFloat((baseChange + percentDelta).toFixed(2));
+  setCustomTokenPrice(sym, newPrice, newChange);
+
+  return { newPrice, newChange };
 }
 
 export function removeCustomTokenPrice(symbol: string) {

@@ -271,6 +271,8 @@ export interface FuturesMarketPair {
   isCustom?: boolean;
   createdAt?: number;
   logoUrl?: string;
+  isPriceLocked?: boolean;
+  priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';
 }
 
 export interface CustomFuturesPairInput {
@@ -286,6 +288,8 @@ export interface CustomFuturesPairInput {
   volume24hUsd?: string;
   openInterestUsd?: number;
   logoUrl?: string;
+  isPriceLocked?: boolean;
+  priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';
 }
 
 export interface ChartBotConfig {
@@ -300,6 +304,7 @@ export interface ChartBotConfig {
   volatilityPercent: number;
   volumePerTickUsd: number;
   isRunning: boolean;
+  isPriceLocked?: boolean;
   totalTicks: number;
   totalVolumeSimulatedUsd: number;
   lastRunAt?: number;

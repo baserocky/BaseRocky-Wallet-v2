@@ -16,7 +16,7 @@ import {
 import { ethers } from 'ethers';
 import { SUPPORTED_NETWORKS, getProviderForNetwork, normalizeNetworkId } from './networks';
 import { DEX_ROUTERS } from './swapRouter';
-import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice } from './liveMarket';
+import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice, isTokenPriceLocked } from './liveMarket';
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 import { NotificationService } from './notificationService';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
@@ -202,16 +202,23 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
     contractAddress: input.contractAddress,
     isCustom: true,
     createdAt: Date.now(),
-    logoUrl: input.logoUrl?.trim() || undefined
+    logoUrl: input.logoUrl?.trim() || undefined,
+    isPriceLocked: input.isPriceLocked !== undefined ? input.isPriceLocked : true,
+    priceMovementMode: input.priceMovementMode || 'locked'
   };
 
   const current = getCustomFuturesPairs().filter(p => p.symbol !== cleanSymbol);
   current.unshift(newPair);
   saveCustomFuturesPairs(current);
 
-  // Set initial price in live market if provided
+  // Set initial price in live market if provided and lock it by default
   if (input.initialPriceUsd > 0) {
-    setCustomTokenPrice(cleanBase, input.initialPriceUsd, 2.5);
+    setCustomTokenPrice(
+      cleanBase,
+      input.initialPriceUsd,
+      0.0,
+      input.isPriceLocked !== undefined ? input.isPriceLocked : true
+    );
   }
 
   return newPair;
@@ -3367,38 +3374,43 @@ export function initTradingBotEngines() {
       let hasUpdates = false;
 
       bots.forEach(bot => {
+        // Respect developer price lock (if locked, freeze price strictly)
+        if (bot.isPriceLocked || isTokenPriceLocked(bot.symbol)) {
+          return;
+        }
+
         const live = getCachedPrice(bot.symbol);
         let currentPrice = live?.priceUsd || (bot.symbol === 'BROCK' ? 0.0000845 : 1.0);
         let currentChange = live?.change24h || 0;
 
-        // Calculate delta based on bot mode
+        // Calculate delta based on bot mode (gentle & balanced, not runaway)
         let pctChange = 0;
-        const vol = (bot.volatilityPercent || 1.5) / 100;
+        const vol = (bot.volatilityPercent || 0.4) / 100;
 
         if (bot.mode === 'bullish_pump') {
-          // 80% chance of upward pump (+0.2% to +1.2%), 20% pullback
-          const isUp = Math.random() < 0.8;
-          pctChange = isUp ? Math.random() * vol * 0.9 + 0.002 : -(Math.random() * vol * 0.4);
+          // Moderate upward pump (+0.05% to +0.25% per tick, 35% pullback)
+          const isUp = Math.random() < 0.65;
+          pctChange = isUp ? Math.random() * vol * 0.5 + 0.0005 : -(Math.random() * vol * 0.35);
           if (bot.targetPriceUsd && currentPrice >= bot.targetPriceUsd) {
             // Target reached, switch to natural oscillation
-            pctChange = (Math.random() - 0.48) * vol * 0.5;
+            pctChange = (Math.random() - 0.5) * vol * 0.3;
           }
         } else if (bot.mode === 'high_volatility') {
-          // Big swings (-vol to +vol)
-          pctChange = (Math.random() - 0.47) * vol * 1.8;
+          // Controlled swings (-vol to +vol)
+          pctChange = (Math.random() - 0.49) * vol * 1.2;
         } else if (bot.mode === 'consolidation') {
           // Very tight oscillation
-          pctChange = (Math.random() - 0.5) * (vol * 0.25);
+          pctChange = (Math.random() - 0.5) * (vol * 0.2);
         } else {
-          // Organic Market Maker: slight upward bias with alternating steps
-          pctChange = (Math.random() - 0.48) * vol;
+          // Organic Market Maker: very slight natural balance
+          pctChange = (Math.random() - 0.495) * vol * 0.8;
         }
 
         const newPrice = Math.max(0.00000001, currentPrice * (1 + pctChange));
-        const newChange = currentChange + pctChange * 100 * 0.4;
+        const newChange = currentChange + pctChange * 100 * 0.2;
 
         // Apply price update to live market
-        setCustomTokenPrice(bot.symbol, newPrice, parseFloat(newChange.toFixed(2)));
+        setCustomTokenPrice(bot.symbol, newPrice, parseFloat(newChange.toFixed(2)), false);
 
         bot.totalTicks += 1;
         bot.totalVolumeSimulatedUsd += bot.volumePerTickUsd || 1500;
@@ -3441,10 +3453,11 @@ export function initTradingBotEngines() {
 
         if (bot.activePosition) {
           const pos = bot.activePosition;
-          // Smart dynamic micro-volatility on AMM bonding curve for memecoins
-          const timeSinceOpen = (Date.now() - (pos.openedAt || Date.now())) / 1000;
-          const randomDrift = (Math.random() * 0.035 - 0.012); // Slightly bullish drift mimicking volume
-          currentPrice = Math.max(pos.entryPrice * 0.8, (currentPrice || pos.entryPrice) * (1 + randomDrift));
+          // Smart dynamic micro-volatility on AMM bonding curve for memecoins (disabled if price locked)
+          if (!isTokenPriceLocked(bot.tokenSymbol)) {
+            const randomDrift = (Math.random() * 0.006 - 0.003); // Balanced subtle fluctuation
+            currentPrice = Math.max(pos.entryPrice * 0.8, (currentPrice || pos.entryPrice) * (1 + randomDrift));
+          }
 
           if (currentPrice > pos.highestPrice) {
             pos.highestPrice = currentPrice;

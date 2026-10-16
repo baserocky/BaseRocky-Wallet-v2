@@ -459,7 +459,7 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
         type: 'error',
         title: isId ? 'Saldo Jaminan Tidak Cukup' : 'Insufficient Collateral Balance',
         message: isId
-          ? `Dibutuhkan $${(parsedFuturesMarginUsd + estTradingFeeUsd).toFixed(2)} USD (Margin $${parsedFuturesMarginUsd.toFixed(2)} + Fee $${estTradingFeeUsd.toFixed(2)}), saldo tersedia: $${userCollateralBalanceUsd.toFixed(2)} USD.`
+          ? `Dibutuhkan $${(parsedFuturesMarginUsd + estTradingFeeUsd).toFixed(2)} USD, saldo tersedia: $${userCollateralBalanceUsd.toFixed(2)} USD.`
           : `Required $${(parsedFuturesMarginUsd + estTradingFeeUsd).toFixed(2)} USD, available: $${userCollateralBalanceUsd.toFixed(2)} USD.`,
         duration: 5000
       });
@@ -2151,12 +2151,6 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
                     <span className="text-slate-400">{isId ? 'Estimasi Harga Likuidasi' : 'Est. Liq Price'}</span>
                     <span className="font-mono font-black text-rose-400">
                       {estLiqPrice > 0 ? formatTokenPrice(estLiqPrice) : '$0.00'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-400">{isId ? 'Biaya Trading (0.08%)' : 'Est. Trading Fee'}</span>
-                    <span className="font-mono font-semibold text-slate-300">
-                      ${estTradingFeeUsd.toFixed(3)} USDT
                     </span>
                   </div>
                 </div>

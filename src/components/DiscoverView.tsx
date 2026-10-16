@@ -532,23 +532,33 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors whitespace-nowrap">
                           {item.symbol}
                         </span>
-                        {item.isCustom ? (
-                          <span className="text-[9px] bg-[#00f0ff]/20 text-[#00f0ff] px-1.5 py-0.2 rounded font-bold shrink-0 border border-[#00f0ff]/40">
-                            CUSTOM
-                          </span>
-                        ) : item.isPopular ? (
-                          <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-bold shrink-0">
-                            HOT
-                          </span>
-                        ) : null}
+                        {(() => {
+                          const isWithin24h = item.createdAt ? (Date.now() - item.createdAt < 24 * 60 * 60 * 1000) : false;
+                          if (item.isCustom) {
+                            if (isWithin24h) {
+                              return (
+                                <span className="text-[9px] bg-gradient-to-r from-amber-500/25 to-orange-500/25 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0 border border-amber-500/40 flex items-center gap-0.5 shadow-sm">
+                                  🔥 HOT
+                                </span>
+                              );
+                            }
+                            return null;
+                          }
+                          if (item.isPopular) {
+                            return (
+                              <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0 flex items-center gap-0.5">
+                                🔥 HOT
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
                         <span className="text-[10px] text-slate-500 font-mono shrink-0">
                           {item.maxLeverage}x
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1 truncate mt-0.5">
                         <span className="truncate">{item.volume24hUsd}</span>
-                        <span>•</span>
-                        <span className="text-amber-400 text-[10px] shrink-0">Fee {futuresConfig?.tradingFeePercent ?? 0.08}%</span>
                       </div>
                     </div>
                   </div>

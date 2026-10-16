@@ -10,7 +10,14 @@ import { p2pService } from '../services/p2pService';
 import { getCustomDApps, saveCustomDApps, getAllMergedDApps, BASE_DAPPS, deleteDApp, getDeletedDAppIds, restoreAllDefaultDApps } from '../services/dapps';
 import { contractMonitorService } from '../services/contractMonitor';
 import { fetchTokenMetadata } from '../services/tokens';
-import { getCustomPriceOverrides, setCustomTokenPrice, removeCustomTokenPrice } from '../services/liveMarket';
+import {
+  getCustomPriceOverrides,
+  setCustomTokenPrice,
+  removeCustomTokenPrice,
+  adjustTokenPriceByPercent,
+  setTokenPriceLock,
+  isTokenPriceLocked
+} from '../services/liveMarket';
 import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { buildValidQrisPayload } from '../services/qrisService';
@@ -58,6 +65,7 @@ import {
   Check,
   ArrowRight,
   TrendingUp,
+  TrendingDown,
   FileCheck,
   Eye,
   Activity,
@@ -774,6 +782,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [tokenFormLogoUrl, setTokenFormLogoUrl] = useState<string>('');
   const [tokenFormPriceUsd, setTokenFormPriceUsd] = useState<number>(0);
   const [tokenFormChange24h, setTokenFormChange24h] = useState<number>(0);
+  const [tokenFormPriceLock, setTokenFormPriceLock] = useState<boolean>(true);
+  const [tokenFormPriceMode, setTokenFormPriceMode] = useState<'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility'>('locked');
   const [isScanningTokenContract, setIsScanningTokenContract] = useState<boolean>(false);
   const [tokenScanResult, setTokenScanResult] = useState<string | null>(null);
   const [tokenSearchFilter, setTokenSearchFilter] = useState<string>('');
@@ -782,12 +792,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [priceEditorModal, setPriceEditorModal] = useState<{ symbol: string; name?: string; currentPrice: number; change24h: number } | null>(null);
   const [priceEditorNewPrice, setPriceEditorNewPrice] = useState<string>('0');
   const [priceEditorNewChange, setPriceEditorNewChange] = useState<string>('0');
-  const [priceOverridesMap, setPriceOverridesMap] = useState<Record<string, { priceUsd: number; change24h: number }>>(() => getCustomPriceOverrides());
+  const [priceOverridesMap, setPriceOverridesMap] = useState<Record<string, any>>(() => getCustomPriceOverrides());
 
-  // Global manual price setter
+  // Global manual price setter & significant pump/dump controller
   const [quickPriceSymbol, setQuickPriceSymbol] = useState<string>('');
   const [quickPriceUsd, setQuickPriceUsd] = useState<string>('0');
   const [quickPriceChange, setQuickPriceChange] = useState<string>('0');
+  const [quickPercentDelta, setQuickPercentDelta] = useState<string>('25');
 
   // --- Presale Approval / Rejection Modal State ---
   const [rejectPresaleModal, setRejectPresaleModal] = useState<PresaleCampaign | null>(null);
@@ -831,7 +842,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     volume24hUsd: '$850K',
     openInterestUsd: 250000,
     fundingRate: 0.00015,
-    logoUrl: ''
+    logoUrl: '',
+    isPriceLocked: true,
+    priceMovementMode: 'locked'
   });
 
   // Chart Bots State
@@ -950,7 +963,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       volume24hUsd: '$850K',
       openInterestUsd: 250000,
       fundingRate: 0.00015,
-      logoUrl: ''
+      logoUrl: '',
+      isPriceLocked: true,
+      priceMovementMode: 'locked'
     });
     confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
     showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif untuk seluruh pengguna.`, 'success');
@@ -1878,8 +1893,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         tokenFormLogoUrl.trim() || undefined
       );
 
-      // Set custom price or 0 for unlisted token
-      setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h);
+      // Set custom price or 0 for unlisted token with price lock
+      setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, tokenFormPriceLock);
       setPriceOverridesMap(getCustomPriceOverrides());
 
       // Reset form
@@ -1889,12 +1904,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       setTokenFormLogoUrl('');
       setTokenFormPriceUsd(0);
       setTokenFormChange24h(0);
+      setTokenFormPriceLock(true);
+      setTokenFormPriceMode('locked');
       setTokenScanResult(null);
 
       showToast({
         type: 'success',
         title: 'Token Berhasil Disimpan',
-        message: `Token $${sym} berhasil ditambahkan ke wallet dengan harga $${tokenFormPriceUsd.toFixed(tokenFormPriceUsd < 1 ? 4 : 2)}.`
+        message: `Token $${sym} berhasil ditambahkan ke wallet dengan harga $${tokenFormPriceUsd.toFixed(tokenFormPriceUsd < 1 ? 4 : 2)} ${tokenFormPriceLock ? '(Harga Terkunci Statis)' : ''}.`
       });
     } catch (err: any) {
       showToast({
@@ -1956,6 +1973,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       type: 'info',
       title: 'Token Belum Listing ($0.00)',
       message: `Harga token $${sym} telah diatur menjadi $0.00.`
+    });
+  };
+
+  // Adjust token price by significant percentage (+10%, +25%, +50%, +100%, -20%, -50%, etc.)
+  const handleAdjustPricePercent = (symbol: string, delta: number) => {
+    const sym = (symbol || '').toUpperCase().trim();
+    if (!sym) {
+      showToast({
+        type: 'error',
+        title: 'Pilih Token',
+        message: 'Tentukan simbol token yang ingin diatur kenaikan/penurunannya.'
+      });
+      return;
+    }
+    const { newPrice, newChange } = adjustTokenPriceByPercent(sym, delta);
+    setPriceOverridesMap(getCustomPriceOverrides());
+    setQuickPriceUsd(newPrice.toString());
+    setQuickPriceChange(newChange.toString());
+    confetti({ particleCount: 40, spread: 65, origin: { y: 0.6 } });
+    showToast({
+      type: 'success',
+      title: delta >= 0 ? `🚀 PUMP +${delta}% Sukses!` : `📉 DUMP ${delta}% Sukses!`,
+      message: `Harga token $${sym} berhasil diubah menjadi $${newPrice} (${newChange >= 0 ? '+' : ''}${newChange}%). Perubahan aktif real-time.`
+    });
+  };
+
+  // Toggle price lock on/off
+  const handleTogglePriceLock = (symbol: string) => {
+    const sym = (symbol || '').toUpperCase().trim();
+    if (!sym) return;
+    const currentlyLocked = isTokenPriceLocked(sym);
+    setTokenPriceLock(sym, !currentlyLocked);
+    setPriceOverridesMap(getCustomPriceOverrides());
+    showToast({
+      type: 'info',
+      title: !currentlyLocked ? '🔒 Harga Berhasil Dikunci' : '🔓 Kunci Harga Dibuka',
+      message: !currentlyLocked
+        ? `Harga token $${sym} sekarang terkunci statis dan tidak akan naik/turun otomatis oleh sistem/bot.`
+        : `Harga token $${sym} sekarang dapat bergerak kembali sesuai fluktuasi pasar.`
     });
   };
 
@@ -5106,6 +5162,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </div>
                     </div>
 
+                    {/* Price Control & Stability Settings */}
+                    <div className="p-3 bg-[#0a0f18] border border-[#00f0ff]/30 rounded-xl space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                          <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
+                          <span>Kontrol Kestabilan & Kenaikan Harga (Cegah Naik Otomatis)</span>
+                        </div>
+                        <span className="text-[10px] text-emerald-400 font-mono font-bold">
+                          {listingForm.isPriceLocked ? '🔒 TERKUNCI STATIS' : '🔓 BEBAS BERGERAK'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-xs text-slate-300 font-semibold">Mode Pergerakan Harga Awal</label>
+                          <select
+                            value={listingForm.priceMovementMode || 'locked'}
+                            onChange={e => {
+                              const mode = e.target.value as any;
+                              setListingForm({
+                                ...listingForm,
+                                priceMovementMode: mode,
+                                isPriceLocked: mode === 'locked' ? true : listingForm.isPriceLocked
+                              });
+                            }}
+                            className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                          >
+                            <option value="locked">🔒 Kunci Harga Tetap (Statis / Tidak Berubah Otomatis)</option>
+                            <option value="stable">🐢 Stabil (Fluktuasi Halus ±0.02%)</option>
+                            <option value="organic">⚖️ Organik Pasar (±0.1% - 0.3%)</option>
+                            <option value="pump">🚀 Bullish Bertahap (+0.1% per tick)</option>
+                            <option value="high_volatility">⚡ Volatilitas Tinggi</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs text-slate-300 font-semibold">Kunci Harga Awal</label>
+                          <button
+                            type="button"
+                            onClick={() => setListingForm({ ...listingForm, isPriceLocked: !listingForm.isPriceLocked })}
+                            className={`w-full py-2 px-3 rounded-lg text-xs font-bold transition-all border flex items-center justify-center gap-1.5 ${
+                              listingForm.isPriceLocked
+                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                : 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                            }`}
+                          >
+                            {listingForm.isPriceLocked ? '🔒 Harga Terkunci (Direkomendasikan)' : '🔓 Harga Berubah Bebas'}
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-slate-400">
+                        Dengan mengunci harga, koin baru yang didaftarkan tidak akan melonjak naik dengan sendirinya. Anda dapat mengatur kenaikan/penurunan secara signifikan kapan saja lewat Developer Price Control.
+                      </p>
+                    </div>
+
                     {/* Logo & Ikon Koin (Upload Gambar / URL) */}
                     <div className="p-3 bg-[#111722] border border-[#1f2a3a] rounded-xl space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5249,25 +5360,83 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         <div>
                           <div className="flex items-center gap-2">
                             <span className="text-white font-extrabold">{pair.symbol}</span>
-                            {pair.isCustom ? (
-                              <span className="px-1.5 py-0.2 text-[9px] bg-purple-500/20 text-purple-300 rounded font-sans font-bold border border-purple-500/30">
-                                Listed by Dev
-                              </span>
-                            ) : (
-                              <span className="px-1.5 py-0.2 text-[9px] bg-neutral-800 text-neutral-400 rounded font-sans">
-                                Official Pair
-                              </span>
-                            )}
+                            {(() => {
+                              const isWithin24h = pair.createdAt ? (Date.now() - pair.createdAt < 24 * 60 * 60 * 1000) : false;
+                              return (
+                                <>
+                                  {pair.isCustom && isWithin24h && (
+                                    <span className="px-1.5 py-0.2 text-[9px] bg-gradient-to-r from-amber-500/25 to-orange-500/25 text-amber-300 rounded font-sans font-bold border border-amber-500/40 shadow-sm flex items-center gap-0.5">
+                                      🔥 HOT (24j)
+                                    </span>
+                                  )}
+                                  {pair.isCustom ? (
+                                    <span className="px-1.5 py-0.2 text-[9px] bg-purple-500/20 text-purple-300 rounded font-sans font-bold border border-purple-500/30">
+                                      Listed by Dev
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.2 text-[9px] bg-neutral-800 text-neutral-400 rounded font-sans">
+                                      Official Pair
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
                           <div className="text-[10px] text-neutral-400 font-sans">{pair.name} • Max {pair.maxLeverage}x</div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5">
+                        {/* Price & Lock Status */}
                         <div className="text-right">
-                          <div className="text-white font-bold">Vol: {pair.volume24hUsd || '$1.2M'}</div>
-                          <div className="text-[10px] text-emerald-400">Status: Aktif untuk User</div>
+                          <div className="text-white font-bold flex items-center justify-end gap-1.5">
+                            <span className="text-[#00f0ff]">
+                              ${(priceOverridesMap[pair.baseSymbol]?.priceUsd ?? 0.005).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+                            </span>
+                            <span className={`text-[9px] px-1 py-0.2 rounded font-sans font-bold ${
+                              isTokenPriceLocked(pair.baseSymbol)
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            }`}>
+                              {isTokenPriceLocked(pair.baseSymbol) ? '🔒 Terkunci' : '🔓 Fluktuasi'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">Vol: {pair.volume24hUsd || '$1.2M'}</div>
                         </div>
+
+                        {/* Quick Price Lock Toggle */}
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePriceLock(pair.baseSymbol)}
+                          className={`p-1.5 rounded-lg border text-xs font-bold transition-all ${
+                            isTokenPriceLocked(pair.baseSymbol)
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
+                              : 'bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20'
+                          }`}
+                          title={isTokenPriceLocked(pair.baseSymbol) ? 'Buka kunci pergerakan harga' : 'Kunci harga statis (cegah naik otomatis)'}
+                        >
+                          {isTokenPriceLocked(pair.baseSymbol) ? '🔒' : '🔓'}
+                        </button>
+
+                        {/* Quick Adjust Price */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickPriceSymbol(pair.baseSymbol);
+                            const cur = priceOverridesMap[pair.baseSymbol];
+                            if (cur) {
+                              setQuickPriceUsd(cur.priceUsd.toString());
+                              setQuickPriceChange(cur.change24h.toString());
+                            }
+                            setActiveTab('custom_tokens');
+                            showToast?.(`Mengatur harga token $${pair.baseSymbol}`, 'info');
+                          }}
+                          className="px-2 py-1 bg-[#212c3d] hover:bg-[#2e3d55] text-[#00f0ff] rounded-lg text-[10px] font-bold transition-all"
+                          title="Atur harga & kenaikan/penurunan di Developer Control"
+                        >
+                          Atur Harga
+                        </button>
+
                         {pair.isCustom && (
                           <button
                             type="button"
@@ -7598,6 +7767,48 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         />
                       </div>
                     </div>
+
+                    {/* Price Lock & Stability Mode */}
+                    <div className="pt-2 border-t border-[#212c3d] grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+                      <div>
+                        <label className="block text-[10px] text-slate-300 font-semibold mb-1">
+                          Perilaku Harga Token
+                        </label>
+                        <select
+                          value={tokenFormPriceMode}
+                          onChange={e => {
+                            const m = e.target.value as any;
+                            setTokenFormPriceMode(m);
+                            if (m === 'locked') setTokenFormPriceLock(true);
+                          }}
+                          className="w-full bg-[#121924] border border-[#212c3d] rounded-lg py-1.5 px-2.5 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                        >
+                          <option value="locked">🔒 Kunci Harga Tetap (Statis / Tidak Naik Otomatis)</option>
+                          <option value="stable">🐢 Stabil (Fluktuasi Halus ±0.02%)</option>
+                          <option value="organic">⚖️ Organik Normal (±0.1% - 0.3%)</option>
+                          <option value="pump">🚀 Bullish Bertahap (+0.1% pelan)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-300 font-semibold mb-1">
+                          Status Kunci Harga
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setTokenFormPriceLock(!tokenFormPriceLock)}
+                          className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-bold transition-all border flex items-center justify-center gap-1.5 ${
+                            tokenFormPriceLock
+                              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                              : 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                          }`}
+                        >
+                          {tokenFormPriceLock ? '🔒 Harga Terkunci (Direkomendasikan)' : '🔓 Harga Berfluktuasi'}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Harga yang terkunci tidak akan naik atau turun otomatis oleh bot/pasar. Anda memegang kendali penuh 100% atas kenaikan dan penurunan harga.
+                    </p>
                   </div>
 
                   {/* Token Logo Section */}
@@ -7679,22 +7890,213 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Developer Custom Price Manager Card */}
-              <div className="bg-[#121924] border border-[#212c3d] rounded-2xl p-4 space-y-3.5">
-                <div className="flex items-center justify-between">
+              <div className="bg-[#121924] border border-[#212c3d] rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#212c3d] pb-3">
                   <div className="flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-[#00f0ff]" />
-                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                      Atur Harga Token Semau Developer / Admin
-                    </h4>
+                    <div>
+                      <h4 className="text-xs sm:text-sm font-bold text-white uppercase tracking-wider">
+                        Atur Kenaikan & Penurunan Harga Token Signifikan
+                      </h4>
+                      <p className="text-[10px] text-slate-400">
+                        Kontrol penuh developer untuk memompa (PUMP), menurunkan (DUMP), atau mengunci harga token secara instan.
+                      </p>
+                    </div>
                   </div>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#00f0ff]/10 text-[#00f0ff] font-mono font-bold">
-                    Direct Price Control
+                  <span className="text-[10px] px-2.5 py-1 rounded-full bg-[#00f0ff]/10 text-[#00f0ff] font-mono font-bold border border-[#00f0ff]/30 self-start sm:self-auto">
+                    Developer Price Terminal
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Ubah harga token manapun (token kustom maupun listing) sesuai kehendak developer/admin. Perubahan akan langsung disinkronkan ke seluruh grafik, saldo, dan kalkulasi wallet secara real-time.
-                </p>
 
+                {/* Token Selector & Quick Switcher */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-slate-300">
+                      Pilih Token yang Ingin Diatur:
+                    </label>
+                    {quickPriceSymbol && (
+                      <span className="text-[10px] font-mono text-[#00f0ff]">
+                        Terpilih: <strong>${quickPriceSymbol}</strong>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Unique token chips from customTokens + listedPairs + BROCK */}
+                    {Array.from(new Set([
+                      'BROCK',
+                      'PEPE',
+                      'BONK',
+                      ...(customTokens || []).map(t => t.symbol.toUpperCase()),
+                      ...listedPairs.map(p => p.baseSymbol.toUpperCase())
+                    ])).slice(0, 12).map(sym => {
+                      const isSelected = quickPriceSymbol === sym;
+                      const isLocked = isTokenPriceLocked(sym);
+                      const curPrice = priceOverridesMap[sym]?.priceUsd;
+                      return (
+                        <button
+                          key={sym}
+                          type="button"
+                          onClick={() => {
+                            setQuickPriceSymbol(sym);
+                            const cur = priceOverridesMap[sym];
+                            if (cur) {
+                              setQuickPriceUsd(cur.priceUsd.toString());
+                              setQuickPriceChange(cur.change24h.toString());
+                            } else {
+                              setQuickPriceUsd('0.005');
+                              setQuickPriceChange('0');
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
+                            isSelected
+                              ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/30 border border-[#00f0ff]'
+                              : 'bg-[#182232] hover:bg-[#202d42] text-slate-200 border border-neutral-700/60'
+                          }`}
+                        >
+                          <span>${sym}</span>
+                          {isLocked && <span className="text-[9px]">🔒</span>}
+                          {curPrice !== undefined && curPrice > 0 && (
+                            <span className={`text-[10px] ${isSelected ? 'text-black/80 font-bold' : 'text-[#00f0ff]'}`}>
+                              ${curPrice < 0.01 ? curPrice.toFixed(6) : curPrice < 1 ? curPrice.toFixed(4) : curPrice.toFixed(2)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Price Lock Banner & Controls for selected token */}
+                {quickPriceSymbol && (
+                  <div className="p-3 bg-[#0d141f] border border-[#212c3d] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`p-2 rounded-xl text-lg ${
+                        isTokenPriceLocked(quickPriceSymbol)
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      }`}>
+                        {isTokenPriceLocked(quickPriceSymbol) ? '🔒' : '🔓'}
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>Status Harga ${quickPriceSymbol}:</span>
+                          <span className={isTokenPriceLocked(quickPriceSymbol) ? 'text-emerald-400 font-extrabold' : 'text-amber-400 font-extrabold'}>
+                            {isTokenPriceLocked(quickPriceSymbol) ? 'TERKUNCI STATIS (Aman dari Auto-Pump)' : 'FLUKTUASI AKTIF'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          {isTokenPriceLocked(quickPriceSymbol)
+                            ? 'Harga tidak akan berubah secara otomatis. Kenaikan/penurunan hanya terjadi saat developer menekan tombol di bawah.'
+                            : 'Harga dapat bergerak dinamis. Tekan Kunci Harga jika ingin mempertahankan nilai tetap.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePriceLock(quickPriceSymbol)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all shrink-0 border ${
+                        isTokenPriceLocked(quickPriceSymbol)
+                          ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
+                          : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40'
+                      }`}
+                    >
+                      {isTokenPriceLocked(quickPriceSymbol) ? '🔓 Buka Kunci Harga' : '🔒 Kunci Harga Sekarang'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Section A: Tombol Kenaikan Signifikan (Instant PUMP) */}
+                <div className="p-3 bg-[#0d141f] border border-emerald-500/30 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5" />
+                      <span>Kenaikan Cepat Signifikan (Instant PUMP)</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-mono">1-Klik Eksekusi</span>
+                  </div>
+                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                    {[5, 10, 25, 50, 100, 200, 500, 1000].map(pct => (
+                      <button
+                        key={pct}
+                        type="button"
+                        disabled={!quickPriceSymbol.trim()}
+                        onClick={() => handleAdjustPricePercent(quickPriceSymbol, pct)}
+                        className="py-1.5 px-1 bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 disabled:opacity-40 rounded-lg text-xs font-mono font-extrabold transition-all active:scale-95 text-center"
+                        title={`Pompa harga +${pct}%`}
+                      >
+                        +{pct >= 100 ? `${pct / 100}x` : `${pct}%`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Section B: Tombol Penurunan Signifikan (Instant DUMP) */}
+                <div className="p-3 bg-[#0d141f] border border-rose-500/30 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+                      <TrendingDown className="w-3.5 h-3.5" />
+                      <span>Penurunan Cepat Signifikan (Instant DUMP)</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-mono">1-Klik Koreksi</span>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                    {[-5, -10, -25, -50, -75, -90].map(pct => (
+                      <button
+                        key={pct}
+                        type="button"
+                        disabled={!quickPriceSymbol.trim()}
+                        onClick={() => handleAdjustPricePercent(quickPriceSymbol, pct)}
+                        className="py-1.5 px-1 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 disabled:opacity-40 rounded-lg text-xs font-mono font-extrabold transition-all active:scale-95 text-center"
+                        title={`Turunkan harga ${pct}%`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Section C: Custom Delta % Slider / Input */}
+                <div className="p-3 bg-[#0d141f] border border-[#212c3d] rounded-xl space-y-2">
+                  <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#00f0ff]" />
+                    <span>Atur Persentase Kustom Bebas (%)</span>
+                  </label>
+                  <div className="flex flex-col sm:flex-row items-center gap-2">
+                    <div className="relative flex-1 w-full">
+                      <span className="absolute left-3 top-2 text-xs font-mono text-slate-500">%</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="1"
+                        value={quickPercentDelta}
+                        onChange={e => setQuickPercentDelta(e.target.value)}
+                        placeholder="Contoh: 35 atau 150"
+                        className="w-full bg-[#141b26] border border-[#212c3d] rounded-xl py-2 pl-7 pr-3 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                    <div className="flex gap-2 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        disabled={!quickPriceSymbol.trim() || !parseFloat(quickPercentDelta)}
+                        onClick={() => handleAdjustPricePercent(quickPriceSymbol, parseFloat(quickPercentDelta) || 0)}
+                        className="flex-1 sm:flex-none px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-extrabold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                      >
+                        🚀 Naikkan (+{quickPercentDelta}%)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!quickPriceSymbol.trim() || !parseFloat(quickPercentDelta)}
+                        onClick={() => handleAdjustPricePercent(quickPriceSymbol, -(parseFloat(quickPercentDelta) || 0))}
+                        className="flex-1 sm:flex-none px-4 py-2 bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white font-extrabold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                      >
+                        📉 Turunkan (-{quickPercentDelta}%)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section D: Direct Exact Price Inputs */}
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-1">
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-400 mb-1">
@@ -7711,7 +8113,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                   <div>
                     <label className="block text-[10px] font-semibold text-slate-400 mb-1">
-                      Harga USD ($)
+                      Harga USD Nominal ($)
                     </label>
                     <input
                       type="number"
@@ -7746,7 +8148,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className="flex-1 py-2 px-3 bg-[#00f0ff] hover:bg-[#00d8e6] disabled:opacity-40 text-black font-extrabold text-xs rounded-xl transition-all shadow-md shadow-[#00f0ff]/20 flex items-center justify-center gap-1"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      Set Harga
+                      Set Nominal
                     </button>
                     {quickPriceSymbol && priceOverridesMap[quickPriceSymbol.toUpperCase()] && (
                       <button
@@ -7769,18 +8171,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       Harga Kustom Aktif ({Object.keys(priceOverridesMap).length} token):
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {(Object.entries(priceOverridesMap) as [string, { priceUsd: number; change24h: number }][]).map(([sym, val]) => (
+                      {(Object.entries(priceOverridesMap) as [string, any][]).map(([sym, val]) => (
                         <div
                           key={sym}
                           className="flex items-center gap-1.5 bg-[#0d121a] border border-[#00f0ff]/30 px-2.5 py-1 rounded-lg text-xs"
                         >
                           <span className="font-bold text-white font-mono">${sym}:</span>
                           <span className="text-[#00f0ff] font-mono font-bold">
-                            ${val.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+                            ${typeof val?.priceUsd === 'number' ? val.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : '0.00'}
                           </span>
-                          <span className={`text-[10px] font-mono ${val.change24h >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            ({val.change24h >= 0 ? '+' : ''}{val.change24h}%)
+                          <span className={`text-[10px] font-mono ${(val?.change24h || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            ({(val?.change24h || 0) >= 0 ? '+' : ''}{val?.change24h || 0}%)
                           </span>
+                          {val?.isLocked && (
+                            <span className="text-[9px] px-1 py-0.2 bg-emerald-500/20 text-emerald-300 rounded font-bold">
+                              🔒
+                            </span>
+                          )}
                           <button
                             onClick={() => handleResetPriceOverride(sym)}
                             className="ml-1 text-slate-400 hover:text-rose-400"

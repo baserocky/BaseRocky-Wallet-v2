@@ -377,11 +377,6 @@ const WalletAppContent: React.FC = () => {
         />
       )}
 
-      {/* DApps Browser Modal */}
-      {showDAppsModal && (
-        <DAppsModal onClose={() => setShowDAppsModal(false)} />
-      )}
-
       {/* Deposit Bottom Sheet Modal */}
       {showDepositModal && (
         <DepositModal

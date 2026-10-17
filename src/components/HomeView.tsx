@@ -349,36 +349,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Interactive On-Chain Airdrop Claim in Banner */}
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              NativeBridge.hapticFeedback('medium');
-              onOpenPresale?.('airdrop');
-            }}
-            className="relative z-10 p-3 bg-gradient-to-r from-emerald-950/70 via-[#0d2229]/80 to-[#101f33] border border-emerald-500/40 hover:border-emerald-400 rounded-2xl flex items-center justify-between gap-3 shadow-lg cursor-pointer group/airdrop transition-all"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-[#00f0ff] p-0.5 shrink-0 flex items-center justify-center shadow-md group-hover/airdrop:scale-105 transition-transform">
-                <div className="w-full h-full bg-[#07171d] rounded-[10px] flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-emerald-300 animate-pulse" />
+          {currentPresale && currentPresale.airdropEnabled !== false && (
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                NativeBridge.hapticFeedback('medium');
+                onOpenPresale?.('airdrop');
+              }}
+              className="relative z-10 p-3 bg-gradient-to-r from-emerald-950/70 via-[#0d2229]/80 to-[#101f33] border border-emerald-500/40 hover:border-emerald-400 rounded-2xl flex items-center justify-between gap-3 shadow-lg cursor-pointer group/airdrop transition-all"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-[#00f0ff] p-0.5 shrink-0 flex items-center justify-center shadow-md group-hover/airdrop:scale-105 transition-transform">
+                  <div className="w-full h-full bg-[#07171d] rounded-[10px] flex items-center justify-center">
+                    <Sparkles className="w-4 h-4 text-emerald-300 animate-pulse" />
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-black text-white group-hover/airdrop:text-emerald-300 transition-colors">
+                      {isId
+                        ? (currentPresale.airdropTitleId || `🎁 Klaim Airdrop ${(currentPresale.airdropAmount !== undefined ? currentPresale.airdropAmount : 5000).toLocaleString()} $${currentPresale.tokenSymbol}`)
+                        : (currentPresale.airdropTitleEn || `🎁 Claim ${(currentPresale.airdropAmount !== undefined ? currentPresale.airdropAmount : 5000).toLocaleString()} $${currentPresale.tokenSymbol} Airdrop`)}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[9px] font-extrabold border border-emerald-500/30">
+                      {(currentPresale.airdropFeeEth !== undefined ? currentPresale.airdropFeeEth : 0.0002) > 0
+                        ? `Gas: ${currentPresale.airdropFeeEth !== undefined ? currentPresale.airdropFeeEth : 0.0002} ETH`
+                        : (isId ? 'Gratis' : 'Free')}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-300 truncate">
+                    {isClaimed
+                      ? (isId ? '✅ Airdrop telah berhasil diklaim ke dompet Anda!' : '✅ Airdrop successfully claimed to your wallet!')
+                      : (isId
+                          ? (currentPresale.airdropDescId || 'Terhubung on-chain ke dompet mandiri (Real gas fee • No fake tx)')
+                          : (currentPresale.airdropDescEn || 'Connected on-chain to in-app wallet (Real gas fee • No fake tx)'))}
+                  </p>
                 </div>
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-xs font-black text-white group-hover/airdrop:text-emerald-300 transition-colors">
-                    {isId ? `🎁 Klaim Airdrop 5,000 $${currentPresale.tokenSymbol}` : `🎁 Claim 5,000 $${currentPresale.tokenSymbol} Airdrop`}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[9px] font-extrabold border border-emerald-500/30">
-                    Fee: 0.0002 ETH
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-300 truncate">
-                  {isClaimed
-                    ? (isId ? '✅ Airdrop telah berhasil diklaim ke dompet Anda!' : '✅ Airdrop successfully claimed to your wallet!')
-                    : (isId ? 'Terhubung on-chain ke dompet mandiri (Real gas fee • No fake tx)' : 'Connected on-chain to in-app wallet (Real gas fee • No fake tx)')}
-                </p>
-              </div>
-            </div>
 
             <div className="shrink-0">
               {isClaimed ? (
@@ -402,6 +409,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
             </div>
           </div>
+        )}
 
           {/* Referral Reward & Treasury Fund Routing Transparency */}
           <div className="relative z-10 pt-3 mt-3 border-t border-[#1a2d3d]/70 space-y-2">

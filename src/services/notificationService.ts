@@ -16,56 +16,104 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   vibrationEnabled: true
 };
 
-export const INITIAL_NOTIFICATIONS: AppNotificationItem[] = [
-  {
-    id: 'notif-welcome-1',
-    type: 'system',
-    category: 'security',
-    title: 'Welcome to BaseRocky Multi-Chain Wallet',
-    body: 'Your wallet is fully initialized with AES-256 client encryption, multi-chain EVM, and Solana support.',
-    timestamp: Date.now() - 3600000 * 4,
-    read: true
-  },
-  {
-    id: 'notif-liquidity-pool',
-    type: 'reward',
-    category: 'reward',
-    title: 'On-Chain Real Liquidity Engine Active',
-    body: 'Automated AMM LP rewards and instant real balance settlements are now synchronized across networks.',
-    timestamp: Date.now() - 3600000 * 2,
-    read: false
-  },
-  {
-    id: 'notif-price-alert-1',
-    type: 'price_alert',
-    category: 'price',
-    title: 'Market Alert: Ethereum Momentum',
-    body: 'ETH has increased +3.45% in 24 hours with strong on-chain volume.',
-    timestamp: Date.now() - 1800000,
-    read: false,
-    tokenSymbol: 'ETH'
-  },
-  {
-    id: 'notif-qris-ready',
-    type: 'qris_deposit',
-    category: 'qris',
-    title: 'QRIS Real-Time Instant Top-Up Ready',
-    body: 'Scan Indonesian National Standard QRIS to deposit fiat into crypto seamlessly within seconds.',
-    timestamp: Date.now() - 900000,
-    read: false
+export function getInitialNotifications(lang?: string): AppNotificationItem[] {
+  const isId = lang ? lang === 'id' : (typeof localStorage !== 'undefined' ? (localStorage.getItem('baserocky_language') !== 'en') : true);
+
+  if (isId) {
+    return [
+      {
+        id: 'notif-welcome-1',
+        type: 'system',
+        category: 'security',
+        title: 'Selamat Datang di BaseRocky Multi-Chain Wallet',
+        body: 'Dompet Anda telah terenkripsi penuh dengan AES-256 lokal, mendukung EVM multi-chain dan Solana.',
+        timestamp: Date.now() - 3600000 * 4,
+        read: true
+      },
+      {
+        id: 'notif-liquidity-pool',
+        type: 'reward',
+        category: 'reward',
+        title: 'Mesin Likuiditas Riil On-Chain Aktif',
+        body: 'Hadiah AMM LP otomatis dan penyelesaian saldo riil kini tersinkronisasi di seluruh jaringan blockchain.',
+        timestamp: Date.now() - 3600000 * 2,
+        read: false
+      },
+      {
+        id: 'notif-price-alert-1',
+        type: 'price_alert',
+        category: 'price',
+        title: 'Peringatan Pasar: Momentum Ethereum',
+        body: 'ETH meningkat +3,45% dalam 24 jam dengan volume on-chain yang kuat.',
+        timestamp: Date.now() - 1800000,
+        read: false,
+        tokenSymbol: 'ETH'
+      },
+      {
+        id: 'notif-qris-ready',
+        type: 'qris_deposit',
+        category: 'qris',
+        title: 'Isi Saldo Instan QRIS Standar Nasional Siap',
+        body: 'Pindai QRIS Standar Nasional Indonesia untuk deposit rupiah langsung menjadi kripto dalam hitungan detik.',
+        timestamp: Date.now() - 900000,
+        read: false
+      }
+    ];
   }
-];
+
+  return [
+    {
+      id: 'notif-welcome-1',
+      type: 'system',
+      category: 'security',
+      title: 'Welcome to BaseRocky Multi-Chain Wallet',
+      body: 'Your wallet is fully initialized with AES-256 client encryption, multi-chain EVM, and Solana support.',
+      timestamp: Date.now() - 3600000 * 4,
+      read: true
+    },
+    {
+      id: 'notif-liquidity-pool',
+      type: 'reward',
+      category: 'reward',
+      title: 'On-Chain Real Liquidity Engine Active',
+      body: 'Automated AMM LP rewards and instant real balance settlements are now synchronized across networks.',
+      timestamp: Date.now() - 3600000 * 2,
+      read: false
+    },
+    {
+      id: 'notif-price-alert-1',
+      type: 'price_alert',
+      category: 'price',
+      title: 'Market Alert: Ethereum Momentum',
+      body: 'ETH has increased +3.45% in 24 hours with strong on-chain volume.',
+      timestamp: Date.now() - 1800000,
+      read: false,
+      tokenSymbol: 'ETH'
+    },
+    {
+      id: 'notif-qris-ready',
+      type: 'qris_deposit',
+      category: 'qris',
+      title: 'QRIS Real-Time Instant Top-Up Ready',
+      body: 'Scan Indonesian National Standard QRIS to deposit fiat into crypto seamlessly within seconds.',
+      timestamp: Date.now() - 900000,
+      read: false
+    }
+  ];
+}
+
+export const INITIAL_NOTIFICATIONS: AppNotificationItem[] = getInitialNotifications('en');
 
 export class NotificationService {
   private static listeners: Array<(items: AppNotificationItem[]) => void> = [];
 
-  static getStoredNotifications(): AppNotificationItem[] {
-    if (typeof window === 'undefined') return INITIAL_NOTIFICATIONS;
+  static getStoredNotifications(lang?: string): AppNotificationItem[] {
+    if (typeof window === 'undefined') return getInitialNotifications(lang);
     try {
       const stored = localStorage.getItem(STORAGE_NOTIFICATIONS_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
           // Filter out any lingering simulated notifications
           return parsed.filter(item => {
             if (item.type === 'memecoin_signal') {
@@ -79,7 +127,7 @@ export class NotificationService {
     } catch {
       // fallback
     }
-    return INITIAL_NOTIFICATIONS;
+    return getInitialNotifications(lang);
   }
 
   /**

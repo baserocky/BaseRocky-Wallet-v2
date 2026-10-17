@@ -1,69 +1,13 @@
 import { ethers } from 'ethers';
 import { NetworkConfig, NetworkId } from '../types';
-import {
-  fetchSolanaNativeBalance as fetchSolanaNativeRpcBalance,
-  fetchSolanaSplTokenBalance,
-  testSolanaRpcLatency,
-  SOLANA_RPC_ENDPOINTS
-} from './solana';
 
-export const normalizeNetworkId = (netId?: string): string => {
-  if (!netId) return 'ethereum';
-  const low = String(netId).toLowerCase().trim();
-  if (low === 'ethereum' || low === 'eth' || low === 'ethereum-mainnet') return 'ethereum';
-  if (low === 'bsc' || low === 'binance' || low === 'bsc-mainnet' || low === 'bnb') return 'bsc';
-  if (low === 'base' || low === 'base-mainnet' || low === 'base-chain') return 'base-mainnet';
-  if (low === 'base-sepolia' || low === 'base_sepolia') return 'base-sepolia';
-  if (low === 'polygon' || low === 'matic' || low === 'polygon-mainnet' || low === 'pol') return 'polygon';
-  if (low === 'arbitrum' || low === 'arbitrum-one' || low === 'arb') return 'arbitrum';
-  if (low === 'optimism' || low === 'op' || low === 'optimism-mainnet') return 'optimism';
-  if (low === 'solana' || low === 'sol') return 'solana';
-  if (low === 'morph' || low === 'morph-mainnet') return 'morph';
-  if (low === 'avalanche' || low === 'avax') return 'avalanche';
-  if (low === 'robinhood' || low === 'robinhood-chain' || low === 'rh') return 'robinhood-chain';
-  return low;
-};
+export interface OnChainFeeData {
+  gasPrice?: string;
+  maxFeePerGas?: string;
+  maxPriorityFeePerGas?: string;
+}
 
 export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
-  'ethereum': {
-    id: 'ethereum',
-    name: 'Ethereum Mainnet',
-    shortName: 'Ethereum',
-    chainId: 1,
-    currencySymbol: 'ETH',
-    currencyName: 'Ether',
-    decimals: 18,
-    rpcUrls: [
-      'https://ethereum-rpc.publicnode.com',
-      'https://1rpc.io/eth',
-      'https://rpc.ankr.com/eth',
-      'https://cloudflare-eth.com'
-    ],
-    blockExplorerUrl: 'https://etherscan.io',
-    logo: '♦️',
-    color: '#627EEA'
-  },
-  'bsc': {
-    id: 'bsc',
-    name: 'BNB Smart Chain Mainnet',
-    shortName: 'BNB Chain',
-    chainId: 56,
-    currencySymbol: 'BNB',
-    currencyName: 'BNB',
-    decimals: 18,
-    rpcUrls: [
-      'https://bsc-dataseed.binance.org',
-      'https://bsc-dataseed1.binance.org',
-      'https://1rpc.io/bnb',
-      'https://bsc-rpc.publicnode.com',
-      'https://binance.nodereal.io',
-      'https://bsc.meowrpc.com',
-      'https://bsc-dataseed1.defibit.io'
-    ],
-    blockExplorerUrl: 'https://bscscan.com',
-    logo: '🟡',
-    color: '#F0B90B'
-  },
   'base-mainnet': {
     id: 'base-mainnet',
     name: 'Base Mainnet',
@@ -74,18 +18,50 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://mainnet.base.org',
-      'https://base-rpc.publicnode.com',
-      'https://1rpc.io/base',
-      'https://developer-access-mainnet.base.org',
-      'https://base.drpc.org'
+      'https://base.llamarpc.com',
+      'https://1rpc.io/base'
     ],
     blockExplorerUrl: 'https://basescan.org',
     logo: '🔵',
-    color: '#0052FF'
+    color: '#0052ff'
+  },
+  'ethereum': {
+    id: 'ethereum',
+    name: 'Ethereum Mainnet',
+    shortName: 'Ethereum',
+    chainId: 1,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://eth.llamarpc.com',
+      'https://cloudflare-eth.com',
+      'https://rpc.ankr.com/eth'
+    ],
+    blockExplorerUrl: 'https://etherscan.io',
+    logo: '⟠',
+    color: '#627eea'
+  },
+  'bsc': {
+    id: 'bsc',
+    name: 'BNB Smart Chain',
+    shortName: 'BSC',
+    chainId: 56,
+    currencySymbol: 'BNB',
+    currencyName: 'BNB',
+    decimals: 18,
+    rpcUrls: [
+      'https://binance.llamarpc.com',
+      'https://bsc-dataseed.binance.org',
+      'https://1rpc.io/bnb'
+    ],
+    blockExplorerUrl: 'https://bscscan.com',
+    logo: '🟡',
+    color: '#f3ba2f'
   },
   'arbitrum': {
     id: 'arbitrum',
-    name: 'Arbitrum One Mainnet',
+    name: 'Arbitrum One',
     shortName: 'Arbitrum',
     chainId: 42161,
     currencySymbol: 'ETH',
@@ -93,31 +69,27 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://arb1.arbitrum.io/rpc',
-      'https://arbitrum-one-rpc.publicnode.com',
-      'https://1rpc.io/arb',
-      'https://arbitrum.drpc.org'
+      'https://arbitrum.llamarpc.com'
     ],
     blockExplorerUrl: 'https://arbiscan.io',
     logo: '🔷',
-    color: '#28A0F0'
+    color: '#28a0f0'
   },
   'polygon': {
     id: 'polygon',
-    name: 'Polygon PoS Mainnet',
+    name: 'Polygon PoS',
     shortName: 'Polygon',
     chainId: 137,
     currencySymbol: 'POL',
-    currencyName: 'Polygon POL',
+    currencyName: 'POL',
     decimals: 18,
     rpcUrls: [
-      'https://polygon-bor-rpc.publicnode.com',
-      'https://1rpc.io/matic',
-      'https://rpc.ankr.com/polygon',
-      'https://polygon.drpc.org'
+      'https://polygon-rpc.com',
+      'https://polygon.llamarpc.com'
     ],
     blockExplorerUrl: 'https://polygonscan.com',
     logo: '🟣',
-    color: '#8247E5'
+    color: '#8247e5'
   },
   'optimism': {
     id: 'optimism',
@@ -129,29 +101,26 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://mainnet.optimism.io',
-      'https://optimism-rpc.publicnode.com',
-      'https://1rpc.io/op',
-      'https://optimism.drpc.org'
+      'https://optimism.llamarpc.com'
     ],
     blockExplorerUrl: 'https://optimistic.etherscan.io',
     logo: '🔴',
-    color: '#FF0420'
+    color: '#ff0420'
   },
-  'morph': {
-    id: 'morph',
-    name: 'Morph Mainnet',
-    shortName: 'Morph',
-    chainId: 2818,
-    currencySymbol: 'ETH',
-    currencyName: 'Ether',
-    decimals: 18,
+  'solana': {
+    id: 'solana',
+    name: 'Solana Mainnet-Beta',
+    shortName: 'Solana',
+    chainId: 101,
+    currencySymbol: 'SOL',
+    currencyName: 'Solana',
+    decimals: 9,
     rpcUrls: [
-      'https://rpc-quicknode.morphl2.io',
-      'https://rpc.morphl2.io'
+      'https://api.mainnet-beta.solana.com'
     ],
-    blockExplorerUrl: 'https://explorer.morphl2.io',
-    logo: '🟢',
-    color: '#22c55e'
+    blockExplorerUrl: 'https://solscan.io',
+    logo: '◎',
+    color: '#14f195'
   },
   'avalanche': {
     id: 'avalanche',
@@ -159,50 +128,14 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     shortName: 'Avalanche',
     chainId: 43114,
     currencySymbol: 'AVAX',
-    currencyName: 'Avalanche AVAX',
+    currencyName: 'AVAX',
     decimals: 18,
     rpcUrls: [
-      'https://api.avax.network/ext/bc/C/rpc',
-      'https://avalanche.public-rpc.com',
-      'https://1rpc.io/avax/c'
+      'https://api.avax.network/ext/bc/C/rpc'
     ],
     blockExplorerUrl: 'https://snowtrace.io',
     logo: '🔺',
-    color: '#E84142'
-  },
-  'robinhood-chain': {
-    id: 'robinhood-chain',
-    name: 'Robinhood Chain',
-    shortName: 'Robinhood',
-    chainId: 4663,
-    currencySymbol: 'ETH',
-    currencyName: 'Ether',
-    decimals: 18,
-    rpcUrls: [
-      'https://robinhood.drpc.org',
-      'https://rpc.mainnet.chain.robinhood.com',
-      'https://arb1.arbitrum.io/rpc'
-    ],
-    blockExplorerUrl: 'https://arbiscan.io',
-    logo: '🏹',
-    color: '#00C805'
-  },
-  'robinhood': {
-    id: 'robinhood-chain',
-    name: 'Robinhood Chain',
-    shortName: 'Robinhood',
-    chainId: 4663,
-    currencySymbol: 'ETH',
-    currencyName: 'Ether',
-    decimals: 18,
-    rpcUrls: [
-      'https://robinhood.drpc.org',
-      'https://rpc.mainnet.chain.robinhood.com',
-      'https://arb1.arbitrum.io/rpc'
-    ],
-    blockExplorerUrl: 'https://arbiscan.io',
-    logo: '🏹',
-    color: '#00C805'
+    color: '#e84142'
   },
   'base-sepolia': {
     id: 'base-sepolia',
@@ -213,286 +146,200 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Sepolia Ether',
     decimals: 18,
     rpcUrls: [
-      'https://sepolia.base.org',
-      'https://base-sepolia-rpc.publicnode.com'
+      'https://sepolia.base.org'
     ],
     blockExplorerUrl: 'https://sepolia.basescan.org',
     isTestnet: true,
     logo: '🧪',
-    color: '#0052FF'
+    color: '#0052ff'
   },
-  'solana': {
-    id: 'solana',
-    name: 'Solana Mainnet Beta',
-    shortName: 'Solana',
-    chainId: 101,
-    currencySymbol: 'SOL',
-    currencyName: 'Solana',
-    decimals: 9,
-    rpcUrls: SOLANA_RPC_ENDPOINTS,
-    blockExplorerUrl: 'https://solscan.io',
-    logo: '🟣',
-    color: '#14F195'
+  'robinhood-chain': {
+    id: 'robinhood-chain',
+    name: 'Robinhood Settlement Chain',
+    shortName: 'Robinhood',
+    chainId: 1337,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://arb1.arbitrum.io/rpc'
+    ],
+    blockExplorerUrl: 'https://arbiscan.io',
+    logo: '🏹',
+    color: '#00c805'
+  },
+  'morph': {
+    id: 'morph',
+    name: 'Morph L2',
+    shortName: 'Morph',
+    chainId: 2818,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://rpc.morphl2.io'
+    ],
+    blockExplorerUrl: 'https://explorer.morphl2.io',
+    logo: '🟢',
+    color: '#00ff88'
   }
 };
 
-export const STORAGE_CUSTOM_NETWORKS_KEY = 'baserocky_custom_networks_v2';
+const STORAGE_CUSTOM_NETWORKS = 'baserocky_custom_networks_v2';
+const providerCache: Record<string, ethers.JsonRpcProvider> = {};
+
+export function normalizeNetworkId(net?: string): NetworkId {
+  const n = (net || '').toLowerCase().trim();
+  if (!n || n === 'base' || n === 'base-mainnet' || n === '8453') return 'base-mainnet';
+  if (n === 'eth' || n === 'ethereum' || n === '1' || n === 'mainnet') return 'ethereum';
+  if (n === 'bsc' || n === 'binance' || n === '56' || n === 'bsc-mainnet') return 'bsc';
+  if (n === 'arb' || n === 'arbitrum' || n === '42161') return 'arbitrum';
+  if (n === 'polygon' || n === 'matic' || n === '137') return 'polygon';
+  if (n === 'optimism' || n === 'op' || n === '10') return 'optimism';
+  if (n === 'sol' || n === 'solana' || n === '101') return 'solana';
+  if (n === 'avax' || n === 'avalanche' || n === '43114') return 'avalanche';
+  if (n === 'robinhood' || n === 'robinhood-chain') return 'robinhood-chain';
+  if (n === 'morph' || n === '2818') return 'morph';
+  if (n === 'base-sepolia' || n === '84532') return 'base-sepolia';
+  return n;
+}
 
 export function getCustomNetworks(): NetworkConfig[] {
+  if (typeof localStorage === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_NETWORKS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
+    const raw = localStorage.getItem(STORAGE_CUSTOM_NETWORKS);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomNetwork(network: NetworkConfig): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const current = getCustomNetworks().filter(n => n.id !== network.id);
+    current.push(network);
+    localStorage.setItem(STORAGE_CUSTOM_NETWORKS, JSON.stringify(current));
   } catch {}
-  return [];
 }
 
-export function saveCustomNetwork(network: NetworkConfig): NetworkConfig[] {
-  const current = getCustomNetworks();
-  const filtered = current.filter(n => n.id !== network.id && n.chainId !== network.chainId);
-  const updated = [...filtered, { ...network, isCustom: true }];
-  localStorage.setItem(STORAGE_CUSTOM_NETWORKS_KEY, JSON.stringify(updated));
-  return updated;
-}
-
-export function deleteCustomNetwork(networkId: string): NetworkConfig[] {
-  const current = getCustomNetworks();
-  const updated = current.filter(n => n.id !== networkId);
-  localStorage.setItem(STORAGE_CUSTOM_NETWORKS_KEY, JSON.stringify(updated));
-  return updated;
+export function deleteCustomNetwork(id: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const current = getCustomNetworks().filter(n => n.id !== id);
+    localStorage.setItem(STORAGE_CUSTOM_NETWORKS, JSON.stringify(current));
+  } catch {}
 }
 
 export function getAllNetworks(): Record<string, NetworkConfig> {
-  const custom = getCustomNetworks();
-  const map: Record<string, NetworkConfig> = { ...SUPPORTED_NETWORKS };
-  custom.forEach(n => {
-    map[n.id] = n;
-  });
-  return map;
+  const customs = getCustomNetworks();
+  const res = { ...SUPPORTED_NETWORKS };
+  for (const c of customs) {
+    res[c.id] = c;
+  }
+  return res;
 }
 
-/**
- * Creates an ethers JsonRpcProvider with fallback redundancy (EVM)
- */
-export function getProviderForNetwork(networkId: NetworkId, rpcIndex: number = 0): ethers.JsonRpcProvider {
+export function getProviderForNetwork(networkId: NetworkId): ethers.JsonRpcProvider {
+  const norm = normalizeNetworkId(networkId);
+  if (providerCache[norm]) return providerCache[norm];
+
   const allNets = getAllNetworks();
-  const effectiveId = (networkId === 'all' || !networkId) ? 'ethereum' : networkId;
-  const network = (effectiveId !== 'solana' && allNets[effectiveId]) ? allNets[effectiveId] : allNets['ethereum'] || SUPPORTED_NETWORKS['ethereum'];
-  const rpcList = (network && network.rpcUrls && network.rpcUrls.length > 0) ? network.rpcUrls : ['https://cloudflare-eth.com'];
-  const url = rpcList[rpcIndex % rpcList.length] || rpcList[0];
-  return new ethers.JsonRpcProvider(url, {
-    name: network?.name || 'Ethereum',
-    chainId: network?.chainId || 1
-  }, { staticNetwork: true });
+  const config = allNets[norm] || allNets['base-mainnet'] || SUPPORTED_NETWORKS['base-mainnet'];
+  const rpcUrl = config.rpcUrls[0] || 'https://mainnet.base.org';
+
+  const provider = new ethers.JsonRpcProvider(rpcUrl, config.chainId ? {
+    name: config.shortName || config.name,
+    chainId: config.chainId
+  } : undefined, { staticNetwork: true });
+
+  providerCache[norm] = provider;
+  return provider;
 }
 
-/**
- * Executes a function with multi-RPC fallback across all available endpoints for a network
- */
 export async function executeWithRpcFallback<T>(
   networkId: NetworkId,
-  fn: (provider: ethers.JsonRpcProvider, rpcUrl: string) => Promise<T>,
-  timeoutMs: number = 12000
+  callback: (provider: ethers.JsonRpcProvider) => Promise<T>
 ): Promise<T> {
+  const norm = normalizeNetworkId(networkId);
   const allNets = getAllNetworks();
-  const network = (networkId !== 'solana' && allNets[networkId]) ? allNets[networkId] : (allNets['ethereum'] || SUPPORTED_NETWORKS['ethereum']);
-  const rpcList = (network && network.rpcUrls && network.rpcUrls.length > 0) ? network.rpcUrls : ['https://cloudflare-eth.com'];
-  let lastError: any = null;
+  const config = allNets[norm] || SUPPORTED_NETWORKS['base-mainnet'];
+  const rpcs = config.rpcUrls && config.rpcUrls.length > 0 ? config.rpcUrls : ['https://mainnet.base.org'];
 
-  const maxAttempts = Math.min(rpcList.length, 5);
-  for (let i = 0; i < maxAttempts; i++) {
-    const rpcUrl = rpcList[i];
+  let lastErr: any = null;
+  for (const rpc of rpcs) {
     try {
-      const provider = new ethers.JsonRpcProvider(rpcUrl, {
-        name: network?.name || 'Ethereum',
-        chainId: network?.chainId || 1
-      }, { staticNetwork: true });
-
-      const result = await Promise.race([
-        fn(provider, rpcUrl),
-        new Promise<T>((_, reject) =>
-          setTimeout(() => reject(new Error(`RPC timeout (${rpcUrl})`)), timeoutMs)
-        )
-      ]);
-
-      return result;
-    } catch (err: any) {
-      lastError = err;
-      // Continue to next RPC endpoint
-      continue;
+      const p = new ethers.JsonRpcProvider(rpc, undefined, { staticNetwork: true });
+      return await callback(p);
+    } catch (err) {
+      lastErr = err;
     }
   }
 
-  throw lastError || new Error(`All RPC endpoints failed for network ${network?.name || networkId}`);
+  // Fallback to cached default provider
+  const fallback = getProviderForNetwork(norm);
+  try {
+    return await callback(fallback);
+  } catch {
+    throw lastErr || new Error(`All RPC endpoints failed for network ${networkId}`);
+  }
 }
 
-/**
- * Safely fetches on-chain native balance (in Wei) with multi-RPC fallback
- */
-export async function getOnChainBalanceSafe(
-  address: string,
-  networkId: NetworkId
-): Promise<bigint> {
+export async function fetchMainnetNativeBalance(address: string, networkId: NetworkId): Promise<string> {
+  if (!address || !ethers.isAddress(address)) return '0.00';
   try {
     return await executeWithRpcFallback(networkId, async (provider) => {
-      return await provider.getBalance(address);
+      const balWei = await provider.getBalance(address);
+      return parseFloat(ethers.formatEther(balWei)).toFixed(4);
     });
-  } catch (e) {
-    console.warn(`[RPC Balance Fallback] Failed to query balance for ${address} on ${networkId}:`, e);
-    return 0n;
-  }
-}
-
-export interface OnChainFeeData {
-  maxFeePerGas: bigint;
-  maxPriorityFeePerGas: bigint;
-  gasPrice: bigint;
-  isLegacy: boolean;
-}
-
-/**
- * Safely fetches fee data with multi-RPC fallback
- */
-export async function getOnChainFeeDataSafe(
-  networkId: NetworkId
-): Promise<OnChainFeeData> {
-  const isBsc = networkId === 'bsc';
-  try {
-    const feeData = await executeWithRpcFallback(networkId, async (provider) => {
-      return await provider.getFeeData();
-    });
-
-    const standardGasPrice = feeData.gasPrice || (isBsc ? ethers.parseUnits('3', 'gwei') : ethers.parseUnits('15', 'gwei'));
-
-    return {
-      maxFeePerGas: feeData.maxFeePerGas || (isBsc ? standardGasPrice : ethers.parseUnits('15', 'gwei')),
-      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas || (isBsc ? ethers.parseUnits('1', 'gwei') : ethers.parseUnits('1.5', 'gwei')),
-      gasPrice: standardGasPrice,
-      isLegacy: isBsc || (!feeData.maxFeePerGas && !!feeData.gasPrice)
-    };
   } catch {
-    const fallbackGasPrice = isBsc ? ethers.parseUnits('3', 'gwei') : ethers.parseUnits('20', 'gwei');
-    return {
-      maxFeePerGas: fallbackGasPrice,
-      maxPriorityFeePerGas: isBsc ? ethers.parseUnits('1', 'gwei') : ethers.parseUnits('2', 'gwei'),
-      gasPrice: fallbackGasPrice,
-      isLegacy: isBsc
-    };
+    return '0.00';
   }
 }
 
-/**
- * Real Solana Native SOL Balance Query via JSON-RPC
- */
-export async function fetchSolanaNativeBalance(address: string): Promise<string> {
-  return await fetchSolanaNativeRpcBalance(address);
-}
-
-/**
- * Real Mainnet Native Coin Balance Query (EVM & Solana)
- */
-export async function fetchMainnetNativeBalance(
-  address: string,
-  networkId: NetworkId
-): Promise<string> {
-  try {
-    if (networkId === 'solana') {
-      return await fetchSolanaNativeRpcBalance(address);
-    }
-
-    const allNets = getAllNetworks();
-    const network = (networkId !== 'solana' && allNets[networkId]) ? allNets[networkId] : (allNets['ethereum'] || SUPPORTED_NETWORKS['ethereum']);
-    const rpcList = (network && network.rpcUrls && network.rpcUrls.length > 0) ? network.rpcUrls : ['https://cloudflare-eth.com'];
-    // Try primary RPC, fallback to secondary
-    for (const rpc of rpcList.slice(0, 2)) {
-      try {
-        const provider = new ethers.JsonRpcProvider(rpc, undefined, { staticNetwork: true });
-        const balanceWei = await Promise.race([
-          provider.getBalance(address),
-          new Promise<bigint>((_, reject) => setTimeout(() => reject(new Error('RPC timeout')), 3500))
-        ]);
-        const formatted = ethers.formatEther(balanceWei);
-        return parseFloat(formatted) > 0 ? parseFloat(formatted).toFixed(6) : '0.0000';
-      } catch {
-        continue;
-      }
-    }
-    return '0.0000';
-  } catch {
-    return '0.0000';
-  }
-}
-
-/**
- * Real Mainnet Token Balance Query (EVM ERC-20 & Solana SPL)
- */
 export async function fetchMainnetErc20Balance(
-  tokenContractAddress: string,
+  tokenAddress: string,
   walletAddress: string,
   networkId: NetworkId,
   decimals: number = 18
 ): Promise<string> {
-  try {
-    if (!tokenContractAddress || tokenContractAddress === '0x0') {
-      return '0.00';
-    }
-
-    if (networkId === 'solana') {
-      const splRes = await fetchSolanaSplTokenBalance(tokenContractAddress, walletAddress);
-      if (splRes) {
-        return parseFloat(splRes.balance) > 0 ? parseFloat(splRes.balance).toFixed(4) : '0.00';
-      }
-      return '0.00';
-    }
-
-    if (tokenContractAddress.length !== 42) {
-      return '0.00';
-    }
-
-    const allNets = getAllNetworks();
-    const network = (networkId !== 'solana' && allNets[networkId]) ? allNets[networkId] : (allNets['ethereum'] || SUPPORTED_NETWORKS['ethereum']);
-    const rpcList = (network && network.rpcUrls && network.rpcUrls.length > 0) ? network.rpcUrls : ['https://cloudflare-eth.com'];
-    const erc20Abi = ['function balanceOf(address owner) view returns (uint256)'];
-
-    for (const rpc of rpcList.slice(0, 2)) {
-      try {
-        const provider = new ethers.JsonRpcProvider(rpc, undefined, { staticNetwork: true });
-        const contract = new ethers.Contract(tokenContractAddress, erc20Abi, provider);
-        const bal: bigint = await Promise.race([
-          contract.balanceOf(walletAddress),
-          new Promise<bigint>((_, reject) => setTimeout(() => reject(new Error('RPC timeout')), 3500))
-        ]);
-        const formatted = ethers.formatUnits(bal, decimals);
-        return parseFloat(formatted) > 0 ? parseFloat(formatted).toFixed(4) : '0.00';
-      } catch {
-        continue;
-      }
-    }
+  if (!walletAddress || !ethers.isAddress(walletAddress) || !tokenAddress || !ethers.isAddress(tokenAddress)) {
     return '0.00';
+  }
+  const abi = ['function balanceOf(address account) external view returns (uint256)'];
+  try {
+    return await executeWithRpcFallback(networkId, async (provider) => {
+      const contract = new ethers.Contract(tokenAddress, abi, provider);
+      const bal: bigint = await contract.balanceOf(walletAddress);
+      return parseFloat(ethers.formatUnits(bal, decimals)).toFixed(2);
+    });
   } catch {
     return '0.00';
   }
 }
 
-/**
- * Tests an RPC URL and returns latency in milliseconds
- */
-export async function testRpcLatency(rpcUrl: string, isSolana: boolean = false): Promise<number | null> {
-  if (isSolana || rpcUrl.includes('solana') || rpcUrl.includes('helius') || rpcUrl.includes('sol')) {
-    return await testSolanaRpcLatency(rpcUrl);
-  }
-
-  const start = Date.now();
+export async function getOnChainBalanceSafe(address: string, networkId: NetworkId): Promise<bigint> {
+  if (!address || !ethers.isAddress(address)) return 0n;
   try {
-    const provider = new ethers.JsonRpcProvider(rpcUrl, undefined, { staticNetwork: true });
-    await Promise.race([
-      provider.getBlockNumber(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 3000))
-    ]);
-    return Date.now() - start;
+    return await executeWithRpcFallback(networkId, async (provider) => {
+      return await provider.getBalance(address);
+    });
   } catch {
-    return null;
+    return 0n;
+  }
+}
+
+export async function getOnChainFeeDataSafe(networkId: NetworkId): Promise<OnChainFeeData> {
+  try {
+    return await executeWithRpcFallback(networkId, async (provider) => {
+      const fd = await provider.getFeeData();
+      return {
+        gasPrice: fd.gasPrice ? ethers.formatUnits(fd.gasPrice, 'gwei') : '0.1',
+        maxFeePerGas: fd.maxFeePerGas ? ethers.formatUnits(fd.maxFeePerGas, 'gwei') : undefined,
+        maxPriorityFeePerGas: fd.maxPriorityFeePerGas ? ethers.formatUnits(fd.maxPriorityFeePerGas, 'gwei') : undefined
+      };
+    });
+  } catch {
+    return { gasPrice: '0.1' };
   }
 }

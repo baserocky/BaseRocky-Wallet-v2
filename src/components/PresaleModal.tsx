@@ -262,8 +262,8 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
 
   // =================== AIRDROP ON-CHAIN CLAIM CALCULATIONS ===================
 
-  const airdropFeeEth = campaign.airdropFeeEth || 0.0002;
-  const airdropAmount = campaign.airdropAmount || 5000;
+  const airdropFeeEth = campaign.airdropFeeEth !== undefined ? campaign.airdropFeeEth : 0.0002;
+  const airdropAmount = campaign.airdropAmount !== undefined ? campaign.airdropAmount : 5000;
   const isClaimed = isAirdropClaimed ? isAirdropClaimed(campaign.id, activeAccount?.address) : false;
   const claimRecord = getAirdropClaimRecord ? getAirdropClaimRecord(campaign.id, activeAccount?.address) : null;
 
@@ -271,7 +271,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
   const nativeCurrency = networkObj.currencySymbol || 'ETH';
   const nativeToken = tokens.find(t => t.symbol.toUpperCase() === nativeCurrency.toUpperCase() || t.isNative);
   const userNativeBalance = parseFloat(nativeToken?.balance || '0');
-  const hasEnoughFee = userNativeBalance >= airdropFeeEth;
+  const hasEnoughFee = airdropFeeEth <= 0 || userNativeBalance >= airdropFeeEth;
 
   const handleStartAirdropClaim = () => {
     NativeBridge.hapticFeedback('medium');
@@ -291,10 +291,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
       NativeBridge.hapticFeedback('error');
       showToast({
         type: 'error',
-        title: isId ? 'Saldo Fee Tidak Mencukupi' : 'Insufficient Network Fee',
+        title: isId ? 'Saldo Gas Tidak Mencukupi' : 'Insufficient Native Balance',
         message: isId
-          ? `Saldo ${nativeCurrency} Anda (${userNativeBalance.toFixed(5)} ${nativeCurrency}) tidak mencukupi untuk biaya gas fee on-chain ${airdropFeeEth} ${nativeCurrency}. Transaksi palsu dinonaktifkan.`
-          : `Insufficient ${nativeCurrency} balance (${userNativeBalance.toFixed(5)}) for on-chain gas fee ${airdropFeeEth} ${nativeCurrency}. Fake transactions are disabled.`
+          ? `Saldo ${nativeCurrency} Anda (${userNativeBalance.toFixed(5)} ${nativeCurrency}) tidak mencukupi untuk gas on-chain ${airdropFeeEth} ${nativeCurrency}. Transaksi palsu dinonaktifkan.`
+          : `Insufficient ${nativeCurrency} balance (${userNativeBalance.toFixed(5)}) for on-chain gas ${airdropFeeEth} ${nativeCurrency}. Fake transactions are disabled.`
       });
       return;
     }
@@ -631,7 +631,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
             }`}
           >
             <Gift className="w-3.5 h-3.5" />
-            <span className="truncate">{isId ? '🎁 Airdrop Fee' : '🎁 Airdrop Fee'}</span>
+            <span className="truncate">{isId ? '🎁 Airdrop Koin' : '🎁 Token Airdrop'}</span>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping absolute right-1.5 top-1.5" />
           </button>
 
@@ -1308,8 +1308,8 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                     </span>
                   </div>
 
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[10px] font-extrabold border border-amber-500/30">
-                    Network Fee: {airdropFeeEth} {nativeCurrency}
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-extrabold border border-emerald-500/30">
+                    {airdropFeeEth > 0 ? `Gas: ${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Klaim Gratis' : 'Free Claim')}
                   </span>
                 </div>
 
@@ -1357,9 +1357,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                   </div>
 
                   <div className="bg-[#121924] p-2.5 rounded-xl border border-[#1d2737]">
-                    <span className="text-slate-400 text-[10px] block">{isId ? 'Network Fee Klaim:' : 'Required Claim Fee:'}</span>
+                    <span className="text-slate-400 text-[10px] block">{isId ? 'Gas Jaringan On-Chain:' : 'On-Chain Gas:'}</span>
                     <span className="text-sm font-bold text-amber-400">
-                      {airdropFeeEth} {nativeCurrency}
+                      {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis (0 ETH)' : 'Free (0 ETH)')}
                     </span>
                   </div>
                 </div>
@@ -1464,11 +1464,19 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                           <span>{isId ? 'Menyiarkan Klaim ke Blockchain...' : 'Broadcasting Claim On-Chain...'}</span>
                         </>
                       ) : !hasEnoughFee ? (
-                        <span>{isId ? `Saldo Kurang untuk Fee (${airdropFeeEth} ${nativeCurrency})` : `Insufficient Balance for Fee (${airdropFeeEth} ${nativeCurrency})`}</span>
+                        <span>{isId ? `Saldo Kurang untuk Gas (${airdropFeeEth} ${nativeCurrency})` : `Insufficient Gas Balance (${airdropFeeEth} ${nativeCurrency})`}</span>
                       ) : (
                         <>
                           <Sparkles className="w-4 h-4 text-black" />
-                          <span>{isId ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} On-Chain (Fee: ${airdropFeeEth} ${nativeCurrency})` : `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} (Fee: ${airdropFeeEth} ${nativeCurrency})`}</span>
+                          <span>
+                            {isId
+                              ? (airdropFeeEth > 0
+                                  ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} On-Chain (Gas: ${airdropFeeEth} ${nativeCurrency})`
+                                  : `Klaim Gratis ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} On-Chain`)
+                              : (airdropFeeEth > 0
+                                  ? `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} (Gas: ${airdropFeeEth} ${nativeCurrency})`
+                                  : `Claim Free ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol}`)}
+                          </span>
                         </>
                       )}
                     </button>
@@ -1507,8 +1515,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Gas Fee Validator:</span>
-                  <span className="text-amber-400 font-bold">{airdropFeeEth} {nativeCurrency}</span>
+                  <span>Gas On-Chain Validator:</span>
+                  <span className="text-amber-400 font-bold">
+                    {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis' : 'Free')}
+                  </span>
                 </div>
               </div>
             </div>
@@ -2095,20 +2105,26 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
                   {isId
-                    ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} dengan memotong network fee ${airdropFeeEth} ${nativeCurrency} langsung dari saldo dompet Anda.`
-                    : `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} with ${airdropFeeEth} ${nativeCurrency} on-chain gas fee deducted from your wallet balance.`}
+                    ? (airdropFeeEth > 0
+                        ? `Klaim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} dengan gas jaringan on-chain ${airdropFeeEth} ${nativeCurrency} langsung dari saldo dompet Anda.`
+                        : `Klaim gratis ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} langsung disalurkan ke saldo dompet Anda.`)
+                    : (airdropFeeEth > 0
+                        ? `Claim ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} with ${airdropFeeEth} ${nativeCurrency} on-chain gas from your wallet balance.`
+                        : `Claim free ${airdropAmount.toLocaleString()} $${campaign.tokenSymbol} directly to your wallet balance.`)}
                 </p>
               </div>
 
-              {/* Fee summary card */}
+              {/* Gas summary card */}
               <div className="bg-[#0e131a] border border-[#212c3d] rounded-2xl p-3 text-left text-xs font-mono space-y-2">
                 <div className="flex items-center justify-between text-slate-400">
                   <span>{isId ? 'Token Diterima:' : 'Tokens Received:'}</span>
                   <span className="text-emerald-400 font-bold">+{airdropAmount.toLocaleString()} ${campaign.tokenSymbol}</span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>{isId ? 'Gas Fee Jaringan:' : 'Network Gas Fee:'}</span>
-                  <span className="text-amber-400 font-bold">-{airdropFeeEth} {nativeCurrency}</span>
+                  <span>{isId ? 'Gas Jaringan (On-Chain):' : 'On-Chain Gas:'}</span>
+                  <span className="text-amber-400 font-bold">
+                    {airdropFeeEth > 0 ? `-${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis (0 ETH)' : 'Free (0 ETH)')}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span>{isId ? 'Metode Eksekusi:' : 'Execution Method:'}</span>
@@ -2191,9 +2207,9 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>{isId ? 'Fee Jaringan Dipotong:' : 'Network Fee Deducted:'}</span>
+                  <span>{isId ? 'Gas Jaringan (On-Chain):' : 'On-Chain Gas:'}</span>
                   <span className="text-amber-400 font-bold font-mono">
-                    -{airdropFeeEth} {nativeCurrency}
+                    {airdropFeeEth > 0 ? `-${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis (0 ETH)' : 'Free (0 ETH)')}
                   </span>
                 </div>
 

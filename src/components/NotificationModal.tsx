@@ -40,7 +40,8 @@ interface NotificationModalProps {
 }
 
 export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, onClose }) => {
-  const { settings, updateSettings, showToast, t } = useWallet();
+  const { settings, updateSettings, showToast, t, language } = useWallet();
+  const isId = (language || settings?.language || 'id') === 'id';
   const [activeTab, setActiveTab] = useState<'inbox' | 'settings'>('inbox');
   const [selectedCategory, setSelectedCategory] = useState<NotificationCategory>('all');
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
@@ -67,7 +68,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   };
 
   useEffect(() => {
-    setNotifications(NotificationService.getStoredNotifications());
+    setNotifications(NotificationService.getStoredNotifications(language));
     setPermissionState(NativeBridge.getNotificationPermission());
     setRealBrowserPerm(NativeBridge.getRealBrowserPermission());
 
@@ -75,7 +76,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       setNotifications(items);
     });
     return () => unsubscribe();
-  }, []);
+  }, [language]);
 
   // Re-check permission state when modal opens or when user returns to app from Android Settings
   useEffect(() => {
@@ -126,8 +127,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     setCopiedLink(true);
     showToast({
       type: 'success',
-      title: 'Tautan Disalin! 📋',
-      message: 'Buka Google Chrome di HP Anda lalu tempel tautan ini di bilah alamat.'
+      title: isId ? 'Tautan Disalin! 📋' : 'Link Copied! 📋',
+      message: isId ? 'Buka Google Chrome di HP Anda lalu tempel tautan ini di bilah alamat.' : 'Open Google Chrome on your phone and paste this link in the address bar.'
     });
     setTimeout(() => setCopiedLink(false), 3000);
   };
@@ -149,26 +150,26 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
         handleUpdateNotifSettings({ pushNotifications: true, enabled: true });
         showToast({
           type: 'success',
-          title: 'Notifikasi HP Berhasil Aktif! 🎉',
-          message: 'Pemberitahuan P2P, deposit QRIS, dan sinyal bot kini aktif di layar HP Anda.'
+          title: isId ? 'Notifikasi HP Berhasil Aktif! 🎉' : 'Phone Notifications Enabled! 🎉',
+          message: isId ? 'Pemberitahuan P2P, deposit QRIS, dan sinyal pasar kini aktif di layar HP Anda.' : 'P2P alerts, QRIS deposits, and market signals are now active on your phone.'
         });
         NativeBridge.playNotificationSound('success');
         NativeBridge.sendSystemNotification(
-          '🎉 BaseRocky Notifikasi Aktif!',
-          'Notifikasi handphone Anda telah berhasil terhubung dan siap menerima pesan transaksi.'
+          isId ? '🎉 BaseRocky Notifikasi Aktif!' : '🎉 BaseRocky Notifications Active!',
+          isId ? 'Notifikasi handphone Anda telah berhasil terhubung dan siap menerima pesan transaksi.' : 'Your phone notifications are connected and ready to receive transaction alerts.'
         );
       } else {
         showToast({
           type: 'info',
-          title: 'Izin Status Android',
-          message: 'Jika notifikasi sudah diaktifkan di Setelan HP Anda (seperti di Pengaturan Aplikasi), silakan tekan tombol "Saya Sudah Izinkan di Setelan HP" di bawah.'
+          title: isId ? 'Izin Status Android' : 'Android Permission Status',
+          message: isId ? 'Jika notifikasi sudah diaktifkan di Setelan HP Anda (seperti di Pengaturan Aplikasi), silakan tekan tombol "Saya Sudah Izinkan di Setelan HP" di bawah.' : 'If notifications are already enabled in your phone Settings, tap "I Already Allowed in Phone Settings" below.'
         });
       }
     } catch (err) {
       showToast({
         type: 'warning',
-        title: 'Izin Notifikasi',
-        message: 'Tidak dapat menampilkan pop-up browser. Anda dapat langsung mengonfirmasi izin di bawah.'
+        title: isId ? 'Izin Notifikasi' : 'Notification Permission',
+        message: isId ? 'Tidak dapat menampilkan pop-up browser. Anda dapat langsung mengonfirmasi izin di bawah.' : 'Could not trigger browser prompt. You can confirm permission below.'
       });
     } finally {
       setIsRequestingPerm(false);
@@ -182,13 +183,13 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     handleUpdateNotifSettings({ pushNotifications: true, enabled: true });
     showToast({
       type: 'success',
-      title: 'Notifikasi Android Dikonfirmasi! 🚀',
-      message: 'Status notifikasi HP telah diaktifkan. Mengirimkan notifikasi tes ke layar & status bar HP Anda...'
+      title: isId ? 'Notifikasi Android Dikonfirmasi! 🚀' : 'Android Notifications Confirmed! 🚀',
+      message: isId ? 'Status notifikasi HP telah diaktifkan. Mengirimkan notifikasi tes ke layar & status bar HP Anda...' : 'Phone notifications activated. Sending test alert to your lock screen & status bar...'
     });
     NativeBridge.playNotificationSound('success');
     NativeBridge.sendSystemNotification(
-      '🎉 BaseRocky Wallet Aktif!',
-      'Pemberitahuan P2P, QRIS, & sinyal bot kini langsung muncul di status bar & layar kunci HP.'
+      isId ? '🎉 BaseRocky Wallet Aktif!' : '🎉 BaseRocky Wallet Active!',
+      isId ? 'Pemberitahuan P2P, QRIS, & sinyal bot kini langsung muncul di status bar & layar kunci HP.' : 'P2P alerts, QRIS, and bot signals now appear directly in your status bar & lock screen.'
     );
   };
 
@@ -199,10 +200,15 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     // Minta izin jika masih default
     await NativeBridge.requestNotificationPermission();
 
+    const notifTitle = isId ? 'BTC Melonjak Naik' : 'BTC breaks out';
+    const notifBody = isId
+      ? 'BTC menembus di atas $81.000, sekarang di harga $81.014.'
+      : 'BTC breaks above $81,000, now at $81,014.';
+
     // 1. Dispatch real OS / ServiceWorker notification to status bar
     NativeBridge.sendSystemNotification(
-      'BTC breaks out',
-      'BTC breaks above $81,000, now at $81,014.'
+      notifTitle,
+      notifBody
     );
 
     // 2. Simpan ke riwayat lokal
@@ -211,8 +217,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
         id: 'notif-' + Date.now(),
         type: 'price_alert',
         category: 'price',
-        title: 'BTC breaks out',
-        body: 'BTC breaks above $81,000, now at $81,014.',
+        title: notifTitle,
+        body: notifBody,
         timestamp: Date.now(),
         read: false
       },
@@ -221,8 +227,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
 
     showToast({
       type: 'success',
-      title: 'Notifikasi Terkirim! 🚀',
-      message: 'Periksa status bar dan bilah notifikasi HP Anda.'
+      title: isId ? 'Notifikasi Terkirim! 🚀' : 'Notification Sent! 🚀',
+      message: isId ? 'Periksa status bar dan bilah notifikasi HP Anda.' : 'Check your phone status bar and notification tray.'
     });
   };
 
@@ -231,13 +237,18 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     setIsSchedulingPush(true);
     NativeBridge.hapticFeedback('medium');
 
+    const notifTitle = isId ? 'BTC Melonjak Naik' : 'BTC breaks out';
+    const notifBody = isId
+      ? 'BTC menembus di atas $81.000, sekarang di harga $81.014.'
+      : 'BTC breaks above $81,000, now at $81,014.';
+
     // 1. Cek jika di dalam iFrame (hanya bila bukan native APK)
     if (!NativeBridge.isNativeApp() && WebPushService.isInsideIframe()) {
       setIsSchedulingPush(false);
       showToast({
         type: 'warning',
-        title: '⚠️ Buka di Browser HP Langsung',
-        message: 'Buka di tab baru Chrome atau jalankan di APK untuk notifikasi latar belakang.'
+        title: isId ? '⚠️ Buka di Browser HP Langsung' : '⚠️ Open in Phone Browser Directly',
+        message: isId ? 'Buka di tab baru Chrome atau jalankan di APK untuk notifikasi latar belakang.' : 'Open in a new Chrome tab or run in APK for background notifications.'
       });
       return;
     }
@@ -249,8 +260,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
     try {
       const pushResult = await WebPushService.scheduleServerBackgroundPush(
         8,
-        'BTC breaks out',
-        'BTC breaks above $81,000, now at $81,014.'
+        notifTitle,
+        notifBody
       );
 
       setIsSchedulingPush(false);
@@ -258,8 +269,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       if (!pushResult.success) {
         showToast({
           type: 'error',
-          title: 'Push Belum Siap',
-          message: pushResult.message || 'Gagal menjadwalkan notifikasi latar belakang'
+          title: isId ? 'Push Belum Siap' : 'Push Not Ready',
+          message: pushResult.message || (isId ? 'Gagal menjadwalkan notifikasi latar belakang' : 'Failed to schedule background notification')
         });
         return;
       }
@@ -267,8 +278,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       setPushSubscribed(true);
       showToast({
         type: 'success',
-        title: '⏱️ Berhasil! SEGERA Tutup Aplikasi! (8s)',
-        message: 'Tekan tombol HOME atau matikan layar HP sekarang. Notifikasi akan muncul di status bar HP Anda.'
+        title: isId ? '⏱️ Berhasil! SEGERA Tutup Aplikasi! (8s)' : '⏱️ Success! CLOSE APP NOW! (8s)',
+        message: isId ? 'Tekan tombol HOME atau matikan layar HP sekarang. Notifikasi akan muncul di status bar HP Anda.' : 'Press HOME or lock your screen now. The notification will appear in your status bar.'
       });
 
       setCountdownSecs(8);
@@ -289,8 +300,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
       setIsSchedulingPush(false);
       showToast({
         type: 'error',
-        title: 'Gagal',
-        message: err?.message || 'Gagal menjadwalkan notifikasi'
+        title: isId ? 'Gagal' : 'Failed',
+        message: err?.message || (isId ? 'Gagal menjadwalkan notifikasi' : 'Failed to schedule notification')
       });
     }
   };
@@ -363,7 +374,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                 <span>{t('notifications')}</span>
                 {unreadCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-[#ff3b69]/20 border border-[#ff3b69]/40 text-[#ff3b69] text-[10px] font-bold">
-                    {unreadCount} new
+                    {unreadCount} {isId ? 'baru' : 'new'}
                   </span>
                 )}
               </h3>
@@ -427,9 +438,13 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                     <div>
-                      <div className="font-bold text-white text-xs">Penting: Buka di Browser HP (Bukan iFrame)</div>
+                      <div className="font-bold text-white text-xs">
+                        {isId ? 'Penting: Buka di Browser HP (Bukan iFrame)' : 'Important: Open in Phone Browser (Not iFrame)'}
+                      </div>
                       <div className="text-[10.5px] text-amber-100/80 leading-relaxed mt-0.5">
-                        Browser Chrome melarang Web Push jika situs dibuka di dalam jendela pratinjau editor. Untuk menguji notifikasi saat aplikasi ditutup (seperti Bitget Wallet), Anda wajib membuka tautan aplikasi langsung di tab baru browser Chrome HP.
+                        {isId
+                          ? 'Browser Chrome melarang Web Push jika situs dibuka di dalam jendela pratinjau editor. Untuk menguji notifikasi saat aplikasi ditutup (seperti Bitget Wallet), Anda wajib membuka tautan aplikasi langsung di tab baru browser Chrome HP.'
+                          : 'Chrome browser blocks Web Push inside editor preview iframes. To test notifications when the app is closed (Bitget Wallet style), you must open the app link directly in a new Chrome tab on your phone.'}
                       </div>
                     </div>
                   </div>
@@ -440,7 +455,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-[11px] transition-all flex items-center justify-center gap-1.5 shadow cursor-pointer active:scale-95"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Buka di Tab Baru Chrome</span>
+                      <span>{isId ? 'Buka di Tab Baru Chrome' : 'Open in New Chrome Tab'}</span>
                     </button>
                     <button
                       type="button"
@@ -448,7 +463,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="py-2 px-3 rounded-xl bg-[#141b26] hover:bg-[#1a2332] border border-amber-500/40 text-amber-200 font-bold text-[11px] transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                     >
                       {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedLink ? 'Tersalin!' : 'Salin URL'}</span>
+                      <span>{copiedLink ? (isId ? 'Tersalin!' : 'Copied!') : (isId ? 'Salin URL' : 'Copy URL')}</span>
                     </button>
                   </div>
                 </div>
@@ -460,16 +475,22 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <BellRing className="w-4 h-4 text-amber-400 shrink-0 animate-bounce" />
-                      <span className="text-xs font-bold text-white">Notifikasi Handphone Belum Aktif</span>
+                      <span className="text-xs font-bold text-white">
+                        {isId ? 'Notifikasi Handphone Belum Aktif' : 'Phone Notifications Not Yet Enabled'}
+                      </span>
                     </div>
                     <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300">
-                      {permissionState === 'denied' ? 'Diblokir Browser' : 'Perlu Izin'}
+                      {permissionState === 'denied' ? (isId ? 'Diblokir Browser' : 'Blocked by Browser') : (isId ? 'Perlu Izin' : 'Permission Required')}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
-                    {permissionState === 'denied'
-                      ? 'Izin notifikasi diblokir pada browser HP Anda. Buka Pengaturan Situs browser (ikon gembok/setelan) lalu ubah izin Notifikasi ke "Izinkan", atau tekan konfirmasi di bawah jika sudah diaktifkan di Android.'
-                      : 'Izinkan notifikasi agar status pembayaran P2P, deposit QRIS, dan sinyal bot langsung muncul di layar kunci & status bar HP Anda.'}
+                    {isId
+                      ? (permissionState === 'denied'
+                          ? 'Izin notifikasi diblokir pada browser HP Anda. Buka Pengaturan Situs browser (ikon gembok/setelan) lalu ubah izin Notifikasi ke "Izinkan", atau tekan konfirmasi di bawah jika sudah diaktifkan di Android.'
+                          : 'Izinkan notifikasi agar status pembayaran P2P, deposit QRIS, dan sinyal bot langsung muncul di layar kunci & status bar HP Anda.')
+                      : (permissionState === 'denied'
+                          ? 'Notification permission is blocked in your phone browser. Open Site Settings (lock icon in URL bar) and change Notification permission to "Allow", or confirm below if already enabled in Android settings.'
+                          : 'Allow notifications so P2P payment status, QRIS deposits, and trading bot signals appear directly on your lock screen & phone status bar.')}
                   </p>
 
                   <div className="space-y-2 pt-1">
@@ -483,12 +504,12 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                         {isRequestingPerm ? (
                           <>
                             <div className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                            <span>Meminta Izin Browser...</span>
+                            <span>{isId ? 'Meminta Izin Browser...' : 'Requesting Browser Permission...'}</span>
                           </>
                         ) : (
                           <>
                             <Sparkles className="w-3.5 h-3.5" />
-                            <span>Izinkan Notifikasi di Handphone Sekarang</span>
+                            <span>{isId ? 'Izinkan Notifikasi di Handphone Sekarang' : 'Allow Notifications on Phone Now'}</span>
                           </>
                         )}
                       </button>
@@ -501,10 +522,10 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="w-full py-2.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-black font-black text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 border border-emerald-300/40"
                     >
                       <CheckCircle2 className="w-4 h-4 text-black shrink-0" />
-                      <span>Saya Sudah Izinkan di Setelan HP (Aktifkan & Tes)</span>
+                      <span>{isId ? 'Saya Sudah Izinkan di Setelan HP (Aktifkan & Tes)' : 'I Already Allowed in Phone Settings (Activate & Test)'}</span>
                     </button>
                     <p className="text-[10px] text-slate-400 text-center">
-                      ✓ Jika sudah mengaktifkan sakelar di Setelan HP Android Anda, klik tombol hijau di atas.
+                      ✓ {isId ? 'Jika sudah mengaktifkan sakelar di Setelan HP Android Anda, klik tombol hijau di atas.' : 'If you have enabled the toggle in your Android phone Settings, tap the button above.'}
                     </p>
                   </div>
                 </div>
@@ -520,18 +541,22 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       </div>
                       <div>
                         <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                          <span>Notifikasi HP Aktif & Terhubung</span>
+                          <span>{isId ? 'Notifikasi HP Aktif & Terhubung' : 'Phone Notifications Active & Connected'}</span>
                           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
                         </div>
                         <div className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
-                          Pemberitahuan muncul di status bar, bilah notifikasi & layar kunci HP.
+                          {isId
+                            ? 'Pemberitahuan muncul di status bar, bilah notifikasi & layar kunci HP.'
+                            : 'Alerts appear in your status bar, notification tray & lock screen.'}
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 text-[10px] bg-[#141b26] border border-slate-700/60 px-2.5 py-1 rounded-lg text-slate-300 shrink-0">
                       <span className={`w-2 h-2 rounded-full ${pushSubscribed ? 'bg-emerald-400' : 'bg-cyan-400 animate-pulse'}`} />
-                      <span className="font-semibold text-[10px]">{pushSubscribed ? 'FCM Siap' : 'Web Push Siap'}</span>
+                      <span className="font-semibold text-[10px]">
+                        {pushSubscribed ? (isId ? 'FCM Siap' : 'FCM Ready') : (isId ? 'Web Push Siap' : 'Web Push Ready')}
+                      </span>
                     </div>
                   </div>
 
@@ -540,10 +565,12 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                     <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] space-y-2">
                       <div className="flex items-center gap-1.5 font-bold">
                         <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        <span>Satu Langkah Lagi untuk Status Bar Chrome:</span>
+                        <span>{isId ? 'Satu Langkah Lagi untuk Status Bar Chrome:' : 'One More Step for Chrome Status Bar:'}</span>
                       </div>
                       <p className="text-[10px] text-amber-100/80 leading-relaxed">
-                        Pengaturan Android Anda sudah aktif. Ketuk tombol di bawah untuk mengizinkan pop-up izin browser Chrome agar ikon notifikasi muncul di bilah atas HP:
+                        {isId
+                          ? 'Pengaturan Android Anda sudah aktif. Ketuk tombol di bawah untuk mengizinkan pop-up izin browser Chrome agar ikon notifikasi muncul di bilah atas HP:'
+                          : 'Your Android settings are enabled. Tap the button below to allow the Chrome browser pop-up so notification icons appear in your phone top bar:'}
                       </p>
                       <button
                         type="button"
@@ -552,7 +579,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                         className="w-full py-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black font-extrabold text-[11px] rounded-lg shadow transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                       >
                         <BellRing className="w-3.5 h-3.5" />
-                        <span>Izinkan Pop-up Chrome Sekarang</span>
+                        <span>{isId ? 'Izinkan Pop-up Chrome Sekarang' : 'Allow Chrome Pop-up Now'}</span>
                       </button>
                     </div>
                   )}
@@ -561,13 +588,21 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                     <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-[10px] space-y-1">
                       <div className="flex items-center gap-1.5 font-bold text-rose-300">
                         <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                        <span>Izin Notifikasi Diblokir di Chrome:</span>
+                        <span>{isId ? 'Izin Notifikasi Diblokir di Chrome:' : 'Notification Permission Blocked in Chrome:'}</span>
                       </div>
-                      <p className="text-slate-300 leading-relaxed">
-                        1. Ketuk ikon gembok/setelan di bilah alamat atas browser (URL bar).<br />
-                        2. Pilih <b>Izin</b> &gt; <b>Notifikasi</b> &gt; ubah ke <b>Izinkan</b>.<br />
-                        3. Setelah diubah, notifikasi akan langsung masuk ke bilah status HP.
-                      </p>
+                      {isId ? (
+                        <p className="text-slate-300 leading-relaxed">
+                          1. Ketuk ikon gembok/setelan di bilah alamat atas browser (URL bar).<br />
+                          2. Pilih <b>Izin</b> &gt; <b>Notifikasi</b> &gt; ubah ke <b>Izinkan</b>.<br />
+                          3. Setelah diubah, notifikasi akan langsung masuk ke bilah status HP.
+                        </p>
+                      ) : (
+                        <p className="text-slate-300 leading-relaxed">
+                          1. Tap the lock/settings icon in the browser address bar (URL bar).<br />
+                          2. Select <b>Permissions</b> &gt; <b>Notifications</b> &gt; set to <b>Allow</b>.<br />
+                          3. Once changed, notifications will arrive directly in your phone status bar.
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -579,7 +614,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 border border-emerald-500/50 text-emerald-300 text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
                     >
                       <Send className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      <span>⚡ Tes Langsung (App Aktif)</span>
+                      <span>{isId ? '⚡ Tes Langsung (App Aktif)' : '⚡ Live Test (App Active)'}</span>
                     </button>
 
                     <button
@@ -597,17 +632,17 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       {isSchedulingPush ? (
                         <>
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400 shrink-0" />
-                          <span>Menghubungkan FCM...</span>
+                          <span>{isId ? 'Menghubungkan FCM...' : 'Connecting FCM...'}</span>
                         </>
                       ) : countdownSecs !== null ? (
                         <>
                           <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-spin" />
-                          <span>⏱️ TUTUP APP SEKARANG ({countdownSecs}s)...</span>
+                          <span>{isId ? `⏱️ TUTUP APP SEKARANG (${countdownSecs}s)...` : `⏱️ CLOSE APP NOW (${countdownSecs}s)...`}</span>
                         </>
                       ) : (
                         <>
                           <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                          <span>📲 Tes Saat App DITUTUP (8s)</span>
+                          <span>{isId ? '📲 Tes Saat App DITUTUP (8s)' : '📲 Test When App CLOSED (8s)'}</span>
                         </>
                       )}
                     </button>
@@ -616,10 +651,14 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                   <div className="p-2 rounded-xl bg-[#09101a] border border-cyan-500/20 text-[10px] text-slate-300 leading-relaxed space-y-1">
                     <div className="flex items-center gap-1.5 text-cyan-300 font-bold">
                       <Sparkles className="w-3 h-3 text-cyan-400 shrink-0" />
-                      <span>Sesuai Permintaan Anda (Persis Notifikasi Bitget Wallet):</span>
+                      <span>{isId ? 'Sesuai Permintaan Anda (Persis Notifikasi Bitget Wallet):' : 'As Requested (Bitget Wallet Style Notification):'}</span>
                     </div>
                     <p className="text-slate-400 text-[9.5px]">
-                      Ketuk tombol <b>"📲 Tes Saat App DITUTUP (8s)"</b>, lalu <b>segera tekan tombol Home / keluarkan aplikasi atau kunci layar HP</b>. Notifikasi <i>"BTC breaks out"</i> akan ditembakkan langsung dari server Google FCM ke bilah notifikasi HP Anda meskipun aplikasi sudah ditutup.
+                      {isId ? (
+                        <>Ketuk tombol <b>"📲 Tes Saat App DITUTUP (8s)"</b>, lalu <b>segera tekan tombol Home / keluarkan aplikasi atau kunci layar HP</b>. Notifikasi <i>"BTC Melonjak Naik"</i> akan ditembakkan langsung dari server Google FCM ke bilah notifikasi HP Anda meskipun aplikasi sudah ditutup.</>
+                      ) : (
+                        <>Tap <b>"📲 Test When App CLOSED (8s)"</b>, then <b>immediately press Home or close the app / lock screen</b>. The notification <i>"BTC breaks out"</i> will be sent directly from Google FCM to your notification tray even when the app is closed.</>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -628,22 +667,42 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
               {/* Category Pills & Action Bar */}
               <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1 text-xs">
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {(['all', 'tx', 'price', 'qris', 'reward', 'security'] as NotificationCategory[]).map(cat => (
-                    <button
-                      key={cat}
-                      onClick={() => {
-                        NativeBridge.hapticFeedback('light');
-                        setSelectedCategory(cat);
-                      }}
-                      className={`px-3 py-1.5 rounded-full text-[11px] font-semibold capitalize border transition-all ${
-                        selectedCategory === cat
-                          ? 'bg-[#09262c] border-[#00f0ff] text-[#00f0ff]'
-                          : 'bg-[#0e1218] border-[#212835] text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {cat === 'all' ? t('all') : cat}
-                    </button>
-                  ))}
+                  {(['all', 'tx', 'price', 'qris', 'reward', 'security'] as NotificationCategory[]).map(cat => {
+                    const getCategoryLabel = (c: NotificationCategory) => {
+                      if (c === 'all') return t('all');
+                      if (isId) {
+                        if (c === 'tx') return 'Transaksi';
+                        if (c === 'price') return 'Harga';
+                        if (c === 'qris') return 'QRIS';
+                        if (c === 'reward') return 'Hadiah';
+                        if (c === 'security') return 'Keamanan';
+                      } else {
+                        if (c === 'tx') return 'Transfers';
+                        if (c === 'price') return 'Prices';
+                        if (c === 'qris') return 'QRIS';
+                        if (c === 'reward') return 'Rewards';
+                        if (c === 'security') return 'Security';
+                      }
+                      return c;
+                    };
+
+                    return (
+                      <button
+                        key={cat}
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setSelectedCategory(cat);
+                        }}
+                        className={`px-3 py-1.5 rounded-full text-[11px] font-semibold capitalize border transition-all ${
+                          selectedCategory === cat
+                            ? 'bg-[#09262c] border-[#00f0ff] text-[#00f0ff]'
+                            : 'bg-[#0e1218] border-[#212835] text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {getCategoryLabel(cat)}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -677,7 +736,9 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                     </div>
                     <div className="text-xs font-semibold text-slate-300">{t('noNotifications')}</div>
                     <div className="text-[11px] text-slate-500">
-                      Transactions, market swings, and QRIS payments will appear here.
+                      {isId
+                        ? 'Pemberitahuan transaksi, pergerakan pasar, dan pembayaran QRIS akan muncul di sini.'
+                        : 'Transactions, market swings, and QRIS payments will appear here.'}
                     </div>
                   </div>
                 ) : (
@@ -744,7 +805,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                         : 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
                     }`}
                   >
-                    {permissionState === 'granted' ? 'Allowed' : 'Not Allowed'}
+                    {permissionState === 'granted' ? (isId ? 'Diizinkan' : 'Allowed') : (isId ? 'Belum Diizinkan' : 'Not Allowed')}
                   </span>
                 </div>
 
@@ -761,7 +822,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="w-full py-2 bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/30 text-[#00f0ff] font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>{isRequestingPerm ? 'Meminta Izin Browser...' : t('grantPermission')}</span>
+                      <span>{isRequestingPerm ? (isId ? 'Meminta Izin Browser...' : 'Requesting Browser Permission...') : t('grantPermission')}</span>
                     </button>
 
                     <button
@@ -770,7 +831,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                       className="w-full py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-xs cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Saya Sudah Izinkan di Setelan HP Android</span>
+                      <span>{isId ? 'Saya Sudah Izinkan di Setelan HP Android' : 'I Already Allowed in Android Settings'}</span>
                     </button>
                   </div>
                 )}

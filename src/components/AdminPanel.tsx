@@ -92,7 +92,9 @@ import {
   SlidersHorizontal,
   Star,
   ArrowUpDown,
-  ShieldAlert
+  ShieldAlert,
+  Gift,
+  RotateCcw
 } from 'lucide-react';
 import {
   getBotDevFeeConfig,
@@ -146,6 +148,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     verifyOnChainTokenContract,
     fetchServerPresaleCampaigns,
     fetchServerDepositOrders,
+    claimPresaleAirdropOnChain,
+    isAirdropClaimed,
+    resetAirdropClaimForAddress,
+    clearAllAirdropClaims,
+    injectAirdropReward,
     showToast,
     tradeRevenues,
     totalRevenueEarnedUsd,
@@ -165,7 +172,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -1068,6 +1075,164 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [rejectReasonText, setRejectReasonText] = useState<string>('Bukti transfer / QRIS tidak valid');
   const [customApproveModal, setCustomApproveModal] = useState<BuyOrderRecord | null>(null);
   const [customApproveAmount, setCustomApproveAmount] = useState<string>('');
+
+  // --- Airdrop Developer Control State (Atur Airdrop Sesuka Hati) ---
+  const [airdropTargetCampaignId, setAirdropTargetCampaignId] = useState<string>(activeCampaignId || activeCampaign?.id || '');
+  const activeAirdropCampaign = (presaleCampaigns || []).find(c => c.id === airdropTargetCampaignId) || activeCampaign || presaleCampaigns?.[0];
+
+  const [airdropEnabled, setAirdropEnabled] = useState<boolean>(true);
+  const [airdropAmountInput, setAirdropAmountInput] = useState<string>('5000');
+  const [airdropFeeInput, setAirdropFeeInput] = useState<string>('0.0002');
+  const [airdropUnlimitedClaims, setAirdropUnlimitedClaims] = useState<boolean>(false);
+  const [airdropMaxClaimsInput, setAirdropMaxClaimsInput] = useState<string>('');
+  const [airdropTitleIdInput, setAirdropTitleIdInput] = useState<string>('');
+  const [airdropTitleEnInput, setAirdropTitleEnInput] = useState<string>('');
+  const [airdropDescIdInput, setAirdropDescIdInput] = useState<string>('');
+  const [airdropDescEnInput, setAirdropDescEnInput] = useState<string>('');
+  const [airdropTreasuryInput, setAirdropTreasuryInput] = useState<string>(activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435');
+  const [isSavingAirdrop, setIsSavingAirdrop] = useState<boolean>(false);
+
+  // Quick testing state
+  const [airdropInjectTokenSymbol, setAirdropInjectTokenSymbol] = useState<string>('BROCK');
+  const [injectAmountInput, setInjectAmountInput] = useState<string>('5000');
+  const [injectTargetAddress, setInjectTargetAddress] = useState<string>(activeAccount?.address || '');
+  const [isInjectingReward, setIsInjectingReward] = useState<boolean>(false);
+  const [isTestingClaim, setIsTestingClaim] = useState<boolean>(false);
+
+  // Sync state whenever activeAirdropCampaign changes
+  useEffect(() => {
+    if (activeAirdropCampaign) {
+      setAirdropEnabled(activeAirdropCampaign.airdropEnabled !== false);
+      setAirdropAmountInput(String(activeAirdropCampaign.airdropAmount !== undefined ? activeAirdropCampaign.airdropAmount : 5000));
+      setAirdropFeeInput(String(activeAirdropCampaign.airdropFeeEth !== undefined ? activeAirdropCampaign.airdropFeeEth : 0.0002));
+      setAirdropUnlimitedClaims(Boolean(activeAirdropCampaign.airdropUnlimitedClaims));
+      setAirdropMaxClaimsInput(activeAirdropCampaign.airdropMaxClaims ? String(activeAirdropCampaign.airdropMaxClaims) : '');
+      setAirdropTitleIdInput(activeAirdropCampaign.airdropTitleId || '');
+      setAirdropTitleEnInput(activeAirdropCampaign.airdropTitleEn || '');
+      setAirdropDescIdInput(activeAirdropCampaign.airdropDescId || '');
+      setAirdropDescEnInput(activeAirdropCampaign.airdropDescEn || '');
+      setAirdropTreasuryInput(activeAirdropCampaign.treasuryRecipientAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435');
+      setInjectTokenSymbol(activeAirdropCampaign.tokenSymbol || 'BROCK');
+    }
+  }, [airdropTargetCampaignId, activeAirdropCampaign?.id]);
+
+  const handleSaveAirdropSettings = async () => {
+    if (!activeAirdropCampaign) {
+      showToast({
+        type: 'error',
+        title: 'Koin Tidak Ditemukan',
+        message: 'Pilih koin/kampanye airdrop terlebih dahulu.'
+      });
+      return;
+    }
+    setIsSavingAirdrop(true);
+    NativeBridge.hapticFeedback('medium');
+    try {
+      const parsedAmount = Math.max(1, parseFloat(airdropAmountInput) || 5000);
+      const parsedFee = Math.max(0, parseFloat(airdropFeeInput) || 0);
+      const parsedMaxClaims = airdropMaxClaimsInput ? parseInt(airdropMaxClaimsInput, 10) : undefined;
+
+      const updatedCampaign: PresaleCampaign = {
+        ...activeAirdropCampaign,
+        airdropEnabled,
+        airdropAmount: parsedAmount,
+        airdropFeeEth: parsedFee,
+        airdropUnlimitedClaims,
+        airdropMaxClaims: parsedMaxClaims,
+        airdropTitleId: airdropTitleIdInput.trim() || undefined,
+        airdropTitleEn: airdropTitleEnInput.trim() || undefined,
+        airdropDescId: airdropDescIdInput.trim() || undefined,
+        airdropDescEn: airdropDescEnInput.trim() || undefined,
+        treasuryRecipientAddress: airdropTreasuryInput.trim() || activeAirdropCampaign.treasuryRecipientAddress
+      };
+
+      await savePresaleCampaign(updatedCampaign, true);
+      confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Airdrop Berhasil Disimpan! 🎉',
+        message: `Airdrop $${updatedCampaign.tokenSymbol} diset: ${parsedAmount.toLocaleString()} token, Gas: ${parsedFee} ETH, Mode: ${airdropEnabled ? 'Aktif' : 'Nonaktif'}, Klaim Berulang: ${airdropUnlimitedClaims ? 'Aktif' : 'Nonaktif'}.`
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Airdrop',
+        message: err?.message || 'Gagal menyimpan perubahan ke server.'
+      });
+    } finally {
+      setIsSavingAirdrop(false);
+    }
+  };
+
+  const handleResetCurrentWalletClaim = () => {
+    if (!activeAirdropCampaign || !activeAccount?.address) return;
+    NativeBridge.hapticFeedback('success');
+    resetAirdropClaimForAddress?.(activeAirdropCampaign.id, activeAccount.address);
+    showToast({
+      type: 'success',
+      title: 'Status Klaim Dompet Direset! 🔄',
+      message: `Dompet ${formatAddress(activeAccount.address)} kini dapat mengklaim ulang airdrop $${activeAirdropCampaign.tokenSymbol}.`
+    });
+  };
+
+  const handleResetAllAirdropClaims = () => {
+    NativeBridge.hapticFeedback('warning');
+    clearAllAirdropClaims?.();
+    showToast({
+      type: 'success',
+      title: 'Semua Klaim Airdrop Dikosongkan! 🗑️',
+      message: 'Seluruh riwayat klaim dompet telah dibersihkan. Semua pengguna sekarang dapat mengklaim kembali.'
+    });
+  };
+
+  const handleTestClaimNow = async () => {
+    if (!activeAirdropCampaign) return;
+    setIsTestingClaim(true);
+    NativeBridge.hapticFeedback('medium');
+    try {
+      await claimPresaleAirdropOnChain(activeAirdropCampaign, airdropFeeInput);
+      confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
+    } catch (err: any) {
+      // Toast is already shown by claimPresaleAirdropOnChain
+    } finally {
+      setIsTestingClaim(false);
+    }
+  };
+
+  const handleDirectInjectReward = async () => {
+    const targetAddr = (injectTargetAddress || activeAccount?.address || '').trim();
+    const amount = parseFloat(injectAmountInput) || 0;
+    const sym = (airdropInjectTokenSymbol || 'BROCK').trim().toUpperCase();
+
+    if (!targetAddr || amount <= 0) {
+      showToast({
+        type: 'error',
+        title: 'Input Tidak Valid',
+        message: 'Masukkan alamat penerima dan jumlah token yang valid.'
+      });
+      return;
+    }
+
+    setIsInjectingReward(true);
+    NativeBridge.hapticFeedback('success');
+    try {
+      await injectAirdropReward?.(sym, amount, targetAddr);
+      confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Saldo Airdrop Berhasil Disuntikkan! ⚡',
+        message: `+${amount.toLocaleString()} $${sym} langsung ditambahkan ke saldo dompet ${formatAddress(targetAddr)} tanpa biaya.`
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyuntik Saldo',
+        message: err?.message || 'Terjadi kesalahan saat menyuntikkan token.'
+      });
+    } finally {
+      setIsInjectingReward(false);
+    }
+  };
 
   // --- Monetization state ---
   const currentFeeConfig: ProtocolFeeConfig = (() => {
@@ -2393,6 +2558,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           >
             <Coins className="w-3.5 h-3.5" />
             <span>Presale Coins ({presaleCampaigns?.length || 0})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('airdrop_control')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'airdrop_control'
+                ? 'bg-gradient-to-r from-emerald-400 via-teal-400 to-[#00f0ff] text-black font-black shadow-md shadow-emerald-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span>🎁 Kontrol Airdrop & Rewards</span>
           </button>
 
           <button
@@ -4689,6 +4866,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     />
                   </div>
 
+                  {/* PENGATURAN AIRDROP DALAM FORM PRESALE */}
+                  <div className="p-3.5 rounded-xl bg-[#0e1622] border border-emerald-500/30 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Gift className="w-4 h-4 text-emerald-400" />
+                        <span className="text-xs font-bold text-white">Alokasi Airdrop On-Chain ({campaignForm.tokenSymbol || 'Koin'})</span>
+                      </div>
+                      <label className="flex items-center gap-1.5 cursor-pointer text-xs">
+                        <input
+                          type="checkbox"
+                          checked={campaignForm.airdropEnabled !== false}
+                          onChange={e => setCampaignForm({ ...campaignForm, airdropEnabled: e.target.checked })}
+                          className="rounded text-emerald-400 focus:ring-emerald-400"
+                        />
+                        <span className="text-slate-300 font-bold">Aktifkan Airdrop</span>
+                      </label>
+                    </div>
+
+                    {campaignForm.airdropEnabled !== false && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-1">Jumlah Hadiah per Klaim:</label>
+                          <input
+                            type="number"
+                            value={campaignForm.airdropAmount !== undefined ? campaignForm.airdropAmount : 5000}
+                            onChange={e => setCampaignForm({ ...campaignForm, airdropAmount: parseFloat(e.target.value) || 0 })}
+                            placeholder="5000"
+                            className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white font-mono focus:outline-none focus:border-emerald-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-1">Biaya Gas Klaim (ETH, 0 = Gratis):</label>
+                          <input
+                            type="number"
+                            step="0.00005"
+                            value={campaignForm.airdropFeeEth !== undefined ? campaignForm.airdropFeeEth : 0.0002}
+                            onChange={e => setCampaignForm({ ...campaignForm, airdropFeeEth: parseFloat(e.target.value) || 0 })}
+                            placeholder="0.0002"
+                            className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white font-mono focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Inline Warning/Error Banner */}
                   {saveErrorMessage && (
                     <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs flex items-start gap-2.5">
@@ -4731,6 +4953,529 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB: DEVELOPER AIRDROP & REWARDS CONTROL */}
+          {activeTab === 'airdrop_control' && (
+            <div className="space-y-4">
+              {/* Header Banner */}
+              <div className="bg-gradient-to-r from-emerald-950/80 via-[#0e272a] to-[#141d2b] border border-emerald-500/40 p-4 rounded-2xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-xl">
+                      <Gift className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                        <span>Pusat Kendali Airdrop On-Chain (Atur Sesuka Hati)</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                          airdropEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                        }`}>
+                          {airdropEnabled ? '● SEDANG AKTIF' : '○ NONAKTIF'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-300 leading-relaxed">
+                        Atur nominal token airdrop, tentukan biaya gas on-chain, aktifkan mode testing unlimited claims, serta ubah teks judul & banner ID/EN sesuka Anda secara instan.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('medium');
+                      setAirdropEnabled(!airdropEnabled);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-md ${
+                      airdropEnabled
+                        ? 'bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-300'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold shadow-emerald-500/30'
+                    }`}
+                  >
+                    {airdropEnabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span>{airdropEnabled ? 'Jeda Airdrop (Matikan)' : 'Aktifkan Airdrop Sekarang'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Pilih Koin Target Airdrop */}
+              <div className="bg-[#141b26] border border-[#222c3c] p-4 rounded-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Coins className="w-4 h-4 text-[#00f0ff]" />
+                    <span>Pilih Koin Target Airdrop</span>
+                  </label>
+                  <span className="text-[10px] text-slate-400">
+                    {(presaleCampaigns || []).length} Koin Terdaftar
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                  {(presaleCampaigns || []).map(camp => {
+                    const isSelected = (activeAirdropCampaign?.id === camp.id);
+                    return (
+                      <button
+                        key={camp.id}
+                        type="button"
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setAirdropTargetCampaignId(camp.id);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all flex items-center justify-between gap-2.5 cursor-pointer ${
+                          isSelected
+                            ? 'bg-gradient-to-r from-emerald-500/20 to-teal-500/10 border-emerald-400 text-white shadow-md'
+                            : 'bg-[#0d121a] border-[#212c3d] text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-[#161f2c] border border-slate-700 p-1 flex items-center justify-center shrink-0">
+                            {camp.logoUrl ? (
+                              <img src={camp.logoUrl} alt={camp.tokenSymbol} className="w-full h-full object-contain rounded-lg" />
+                            ) : (
+                              <CryptoIcon symbol={camp.tokenSymbol} size={22} />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-white truncate">
+                              ${camp.tokenSymbol}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              {camp.tokenName} • {camp.networkId}
+                            </div>
+                          </div>
+                        </div>
+
+                        {isSelected && (
+                          <div className="w-5 h-5 rounded-full bg-emerald-400 text-black flex items-center justify-center shrink-0">
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Form Konfigurasi Airdrop */}
+              {activeAirdropCampaign && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Card 1: Nominal Hadiah & Simbol Token */}
+                  <div className="bg-[#141b26] border border-[#222c3c] p-4 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#212c3d] pb-2">
+                      <div className="flex items-center gap-2">
+                        <Gift className="w-4 h-4 text-emerald-400" />
+                        <span className="text-xs font-bold text-white">1. Jumlah Token Hadiah per Klaim</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-emerald-400 font-bold">
+                        ${activeAirdropCampaign.tokenSymbol}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] text-slate-300 font-medium">
+                        Nominal Token yang Diterima Pengguna:
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          value={airdropAmountInput}
+                          onChange={e => setAirdropAmountInput(e.target.value)}
+                          placeholder="Contoh: 5000"
+                          className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-emerald-400 rounded-xl py-2.5 px-3 text-sm font-mono text-white focus:outline-none transition-colors"
+                        />
+                        <span className="absolute right-3 top-2.5 text-xs font-bold text-slate-400 font-mono">
+                          ${activeAirdropCampaign.tokenSymbol}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Quick Preset Buttons */}
+                    <div className="space-y-1">
+                      <div className="text-[10px] text-slate-400">Pilihan Cepat (Klik untuk Ubah Instan):</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {['500', '1000', '2500', '5000', '10000', '25000', '50000', '100000'].map(val => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => {
+                              NativeBridge.hapticFeedback('light');
+                              setAirdropAmountInput(val);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                              airdropAmountInput === val
+                                ? 'bg-emerald-400 text-black shadow'
+                                : 'bg-[#0d121a] hover:bg-[#1a2332] text-slate-300 border border-[#212c3d]'
+                            }`}
+                          >
+                            +{parseInt(val).toLocaleString()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300 space-y-1">
+                      <div className="flex items-center justify-between font-mono">
+                        <span>Estimasi Nilai Listing:</span>
+                        <span className="font-bold">
+                          ~${((parseFloat(airdropAmountInput) || 0) * (activeAirdropCampaign.listingPriceUsd || (activeAirdropCampaign.presalePriceUsd * 2.8))).toFixed(2)} USD
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Biaya On-Chain & Treasury Gas */}
+                  <div className="bg-[#141b26] border border-[#222c3c] p-4 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#212c3d] pb-2">
+                      <div className="flex items-center gap-2">
+                        <Zap className="w-4 h-4 text-amber-400" />
+                        <span className="text-xs font-bold text-white">2. Biaya Gas Jaringan On-Chain</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-amber-400 font-bold">
+                        {SUPPORTED_NETWORKS[activeAirdropCampaign.networkId]?.currencySymbol || 'ETH'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] text-slate-300 font-medium">
+                          Biaya Gas yang Dikenakan saat Klaim:
+                        </label>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          Isi 0 untuk Klaim Gratis
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="0.00005"
+                          value={airdropFeeInput}
+                          onChange={e => setAirdropFeeInput(e.target.value)}
+                          placeholder="Contoh: 0.0002"
+                          className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-amber-400 rounded-xl py-2.5 px-3 text-sm font-mono text-white focus:outline-none transition-colors"
+                        />
+                        <span className="absolute right-3 top-2.5 text-xs font-bold text-slate-400 font-mono">
+                          {SUPPORTED_NETWORKS[activeAirdropCampaign.networkId]?.currencySymbol || 'ETH'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Quick Gas Fee Presets */}
+                    <div className="space-y-1">
+                      <div className="text-[10px] text-slate-400">Pilihan Cepat Gas Fee:</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: 'Gratis (0)', val: '0' },
+                          { label: '0.0001 ETH', val: '0.0001' },
+                          { label: '0.0002 ETH (Std)', val: '0.0002' },
+                          { label: '0.0005 ETH', val: '0.0005' },
+                          { label: '0.001 ETH', val: '0.001' }
+                        ].map(item => (
+                          <button
+                            key={item.val}
+                            type="button"
+                            onClick={() => {
+                              NativeBridge.hapticFeedback('light');
+                              setAirdropFeeInput(item.val);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                              airdropFeeInput === item.val
+                                ? 'bg-amber-400 text-black shadow'
+                                : 'bg-[#0d121a] hover:bg-[#1a2332] text-slate-300 border border-[#212c3d]'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Dompet Treasury Penerima Gas */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] text-slate-300 font-medium">Dompet Kas Pengembang (Treasury):</label>
+                        {activeAccount?.address && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              NativeBridge.hapticFeedback('light');
+                              setAirdropTreasuryInput(activeAccount.address);
+                            }}
+                            className="text-[10px] text-[#00f0ff] hover:underline"
+                          >
+                            Gunakan Dompet Saya ({activeAccount.address.slice(0, 6)}...{activeAccount.address.slice(-4)})
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={airdropTreasuryInput}
+                        onChange={e => setAirdropTreasuryInput(e.target.value.trim())}
+                        placeholder="0x..."
+                        className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#00f0ff] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Card 3: Kebijakan Klaim & Testing Mode */}
+                  <div className="bg-[#141b26] border border-[#222c3c] p-4 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#212c3d] pb-2">
+                      <div className="flex items-center gap-2">
+                        <RotateCcw className="w-4 h-4 text-[#00f0ff]" />
+                        <span className="text-xs font-bold text-white">3. Mode Klaim & Kuota (Testing Mode)</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-cyan-400 font-bold">
+                        {airdropUnlimitedClaims ? 'UNLIMITED' : '1x PER WALLET'}
+                      </span>
+                    </div>
+
+                    {/* Toggle Unlimited Claims */}
+                    <div className="p-3 rounded-xl bg-[#0d121a] border border-[#212c3d] flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>Izinkan Klaim Berulang Kali (Testing Mode)</span>
+                          {airdropUnlimitedClaims && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-400 leading-relaxed">
+                          Bila aktif, alamat dompet yang sama dapat mengklaim airdrop berkali-kali tanpa dibatasi 1 kali. Sangat bermanfaat untuk uji coba berulang oleh tim pengembang.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('medium');
+                          setAirdropUnlimitedClaims(!airdropUnlimitedClaims);
+                        }}
+                        className={`w-12 h-6 rounded-full transition-colors flex items-center p-1 shrink-0 ${
+                          airdropUnlimitedClaims ? 'bg-emerald-400' : 'bg-slate-700'
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full bg-black transition-transform ${
+                            airdropUnlimitedClaims ? 'translate-x-6' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Max Total Claims */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] text-slate-300 font-medium">
+                          Batas Maksimal Kuota Klaim Seluruh Dunia (Opsional):
+                        </label>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {airdropMaxClaimsInput ? `${parseInt(airdropMaxClaimsInput).toLocaleString()} Kuota` : 'Tanpa Batas'}
+                        </span>
+                      </div>
+                      <input
+                        type="number"
+                        value={airdropMaxClaimsInput}
+                        onChange={e => setAirdropMaxClaimsInput(e.target.value)}
+                        placeholder="Kosongkan untuk tanpa batas kuota (unlimited)"
+                        className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-[#00f0ff] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Card 4: Kustomisasi Teks Banner & Notifikasi (Bilingual ID/EN) */}
+                  <div className="bg-[#141b26] border border-[#222c3c] p-4 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between border-b border-[#212c3d] pb-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-purple-400" />
+                        <span className="text-xs font-bold text-white">4. Kustomisasi Judul & Teks Notifikasi (ID / EN)</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-purple-400 font-bold">
+                        BILINGUAL
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">
+                          Judul Banner (Bahasa Indonesia):
+                        </label>
+                        <input
+                          type="text"
+                          value={airdropTitleIdInput}
+                          onChange={e => setAirdropTitleIdInput(e.target.value)}
+                          placeholder={`Contoh: 🎁 Klaim Airdrop ${(parseFloat(airdropAmountInput) || 5000).toLocaleString()} $${activeAirdropCampaign.tokenSymbol}`}
+                          className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-purple-400 rounded-xl py-2 px-3 text-xs text-white focus:outline-none transition-colors"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">
+                          Banner Title (English):
+                        </label>
+                        <input
+                          type="text"
+                          value={airdropTitleEnInput}
+                          onChange={e => setAirdropTitleEnInput(e.target.value)}
+                          placeholder={`Example: 🎁 Claim ${(parseFloat(airdropAmountInput) || 5000).toLocaleString()} $${activeAirdropCampaign.tokenSymbol} Airdrop`}
+                          className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-purple-400 rounded-xl py-2 px-3 text-xs text-white focus:outline-none transition-colors"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">
+                          Deskripsi / Syarat (Bahasa Indonesia):
+                        </label>
+                        <input
+                          type="text"
+                          value={airdropDescIdInput}
+                          onChange={e => setAirdropDescIdInput(e.target.value)}
+                          placeholder="Hadiah on-chain otomatis langsung masuk saldo dompet."
+                          className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-purple-400 rounded-xl py-2 px-3 text-xs text-white focus:outline-none transition-colors"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">
+                          Description (English):
+                        </label>
+                        <input
+                          type="text"
+                          value={airdropDescEnInput}
+                          onChange={e => setAirdropDescEnInput(e.target.value)}
+                          placeholder="Direct on-chain allocation credited to your wallet balance."
+                          className="w-full bg-[#0d121a] border border-[#212c3d] focus:border-purple-400 rounded-xl py-2 px-3 text-xs text-white focus:outline-none transition-colors"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tombol Simpan Utama */}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingAirdrop || !activeAirdropCampaign}
+                  onClick={handleSaveAirdropSettings}
+                  className="flex-1 py-3.5 bg-gradient-to-r from-emerald-400 via-teal-400 to-[#00f0ff] hover:from-emerald-300 hover:to-[#33f3ff] text-black font-black text-xs rounded-2xl shadow-xl shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-60"
+                >
+                  {isSavingAirdrop ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin text-black" />
+                      <span>Menyimpan & Menyiarkan ke Seluruh Jaringan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4 text-black" />
+                      <span>💾 Simpan Pengaturan Airdrop (Terapkan Real-Time)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Card 5: Developer Live Testing & Reset Action Hub */}
+              <div className="bg-[#141b26] border border-[#222c3c] p-4 rounded-2xl space-y-4">
+                <div className="flex items-center justify-between border-b border-[#212c3d] pb-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-[#00f0ff]" />
+                    <span className="text-xs font-bold text-white">Alat Pengujian & Reset Developer (Developer Testing Hub)</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    Dompet Aktif: {activeAccount?.address ? formatAddress(activeAccount.address) : 'Belum Terhubung'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {/* Uji Klaim Langsung */}
+                  <button
+                    type="button"
+                    disabled={isTestingClaim || !activeAirdropCampaign}
+                    onClick={handleTestClaimNow}
+                    className="p-3 rounded-xl bg-gradient-to-r from-emerald-500/15 to-teal-500/15 hover:from-emerald-500/25 hover:to-teal-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                  >
+                    <Gift className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{isTestingClaim ? 'Memproses Klaim...' : '🧪 Uji Klaim ke Dompet Saya'}</span>
+                    <span className="text-[9.5px] text-slate-400 font-normal">Klaim alokasi via smart contract</span>
+                  </button>
+
+                  {/* Reset Klaim Dompet Aktif */}
+                  <button
+                    type="button"
+                    onClick={handleResetCurrentWalletClaim}
+                    className="p-3 rounded-xl bg-[#0e1622] hover:bg-[#152030] border border-[#00f0ff]/40 text-[#00f0ff] text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                  >
+                    <RotateCcw className="w-4 h-4 text-[#00f0ff] shrink-0" />
+                    <span>🔄 Reset Status Klaim Dompet Saya</span>
+                    <span className="text-[9.5px] text-slate-400 font-normal">Izinkan dompet ini klaim ulang</span>
+                  </button>
+
+                  {/* Reset Semua Klaim */}
+                  <button
+                    type="button"
+                    onClick={handleResetAllAirdropClaims}
+                    className="p-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                  >
+                    <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>🗑️ Reset Semua Database Klaim</span>
+                    <span className="text-[9.5px] text-slate-400 font-normal">Kosongkan semua riwayat klaim</span>
+                  </button>
+                </div>
+
+                {/* Instant Token Mint/Inject */}
+                <div className="p-3.5 rounded-xl bg-[#0d121a] border border-[#212c3d] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                      <Zap className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Suntik Saldo Token Langsung (Instant Credit / Mint Tanpa Biaya)</span>
+                    </div>
+                    <span className="text-[10px] text-amber-300 font-mono">Bypass Blockchain</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-1">Simbol Token:</label>
+                      <input
+                        type="text"
+                        value={airdropInjectTokenSymbol}
+                        onChange={e => setAirdropInjectTokenSymbol(e.target.value.toUpperCase())}
+                        placeholder="BROCK"
+                        className="w-full bg-[#141b26] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-1">Jumlah Token:</label>
+                      <input
+                        type="number"
+                        value={injectAmountInput}
+                        onChange={e => setInjectAmountInput(e.target.value)}
+                        placeholder="5000"
+                        className="w-full bg-[#141b26] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-1">Target Dompet:</label>
+                      <input
+                        type="text"
+                        value={injectTargetAddress}
+                        onChange={e => setInjectTargetAddress(e.target.value.trim())}
+                        placeholder={activeAccount?.address || '0x...'}
+                        className="w-full bg-[#141b26] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isInjectingReward}
+                    onClick={handleDirectInjectReward}
+                    className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-black text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-60"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>⚡ Suntik Saldo Token Sekarang (+{parseFloat(injectAmountInput || '0').toLocaleString()} ${airdropInjectTokenSymbol})</span>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 

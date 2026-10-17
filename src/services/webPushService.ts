@@ -227,15 +227,18 @@ export const WebPushService = {
    */
   async scheduleServerBackgroundPush(delaySeconds: number = 8, title?: string, body?: string): Promise<{ success: boolean; message?: string; isIframe?: boolean }> {
     try {
-      const finalTitle = title || 'BTC breaks out';
-      const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
+      const isId = typeof localStorage !== 'undefined' ? (localStorage.getItem('baserocky_language') !== 'en') : true;
+      const finalTitle = title || (isId ? 'BTC Melonjak Naik' : 'BTC breaks out');
+      const finalBody = body || (isId ? 'BTC menembus di atas $81.000, sekarang di harga $81.014.' : 'BTC breaks above $81,000, now at $81,014.');
 
       // 1. Android Native APK / Capacitor: Tembakkan ke AlarmManager OS Android asli (seperti Bitget Wallet)
       if (NativeBridge.isNativeApp()) {
         await NativeBridge.scheduleDelayedNotification(delaySeconds, finalTitle, finalBody);
         return {
           success: true,
-          message: `Notifikasi sistem Android dijadwalkan dalam ${delaySeconds} detik.`
+          message: isId
+            ? `Notifikasi sistem Android dijadwalkan dalam ${delaySeconds} detik.`
+            : `Android system notification scheduled in ${delaySeconds} seconds.`
         };
       }
 
@@ -243,7 +246,9 @@ export const WebPushService = {
         return {
           success: false,
           isIframe: true,
-          message: 'Anda membuka aplikasi di jendela preview iFrame. Notifikasi push Android memerlukan aplikasi dibuka langsung di browser tab baru.'
+          message: isId
+            ? 'Anda membuka aplikasi di jendela preview iFrame. Notifikasi push Android memerlukan aplikasi dibuka langsung di browser tab baru.'
+            : 'You opened the app in a preview iFrame. Android push notifications require opening directly in a new browser tab.'
         };
       }
 
@@ -252,7 +257,9 @@ export const WebPushService = {
         await NativeBridge.scheduleDelayedNotification(delaySeconds, finalTitle, finalBody);
         return {
           success: true,
-          message: `Notifikasi browser dijadwalkan dalam ${delaySeconds} detik.`
+          message: isId
+            ? `Notifikasi browser dijadwalkan dalam ${delaySeconds} detik.`
+            : `Browser notification scheduled in ${delaySeconds} seconds.`
         };
       }
 

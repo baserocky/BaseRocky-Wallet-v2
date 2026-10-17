@@ -735,6 +735,12 @@ export interface PresaleCampaign {
   airdropAmount?: number;
   airdropFeeEth?: number;
   airdropTotalClaimed?: number;
+  airdropMaxClaims?: number;
+  airdropTitleId?: string;
+  airdropTitleEn?: string;
+  airdropDescId?: string;
+  airdropDescEn?: string;
+  airdropUnlimitedClaims?: boolean;
 }
 
 export interface AirdropClaimRecord {

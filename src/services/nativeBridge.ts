@@ -460,8 +460,9 @@ export const NativeBridge = {
    * sehingga notifikasi AKAN TETAP MUNCUL DI STATUS BAR BAHKAN SAAT APLIKASI DITUTUP / KELUAR!
    */
   async scheduleDelayedNotification(delaySeconds: number = 8, title?: string, body?: string): Promise<boolean> {
-    const finalTitle = title || 'BTC breaks out';
-    const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
+    const isId = typeof localStorage !== 'undefined' ? (localStorage.getItem('baserocky_language') !== 'en') : true;
+    const finalTitle = title || (isId ? 'BTC Melonjak Naik' : 'BTC breaks out');
+    const finalBody = body || (isId ? 'BTC menembus di atas $81.000, sekarang di harga $81.014.' : 'BTC breaks above $81,000, now at $81,014.');
 
     this.hapticFeedback('medium');
 

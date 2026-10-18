@@ -80,6 +80,44 @@ const formatOrderBookPrice = (price: number, precision: number): string => {
   return price.toFixed(precision);
 };
 
+const parseVolumeToNumber = (volStr?: string | number, fallbackPrice: number = 1): number => {
+  if (typeof volStr === 'number') return volStr;
+  if (!volStr) return fallbackPrice >= 1 ? 2640000000 : 850000;
+  const str = String(volStr).toUpperCase().replace(/[^0-9.KMB]/g, '').trim();
+  if (str.endsWith('B')) return (parseFloat(str) || 1) * 1_000_000_000;
+  if (str.endsWith('M')) return (parseFloat(str) || 1) * 1_000_000;
+  if (str.endsWith('K')) return (parseFloat(str) || 1) * 1_000;
+  const parsed = parseFloat(str);
+  return isNaN(parsed) ? (fallbackPrice >= 1 ? 2640000000 : 850000) : parsed;
+};
+
+const formatVolumeUsd = (num: number): string => {
+  if (num >= 1_000_000_000) {
+    return `$${(num / 1_000_000_000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}B`;
+  }
+  if (num >= 1_000_000) {
+    return `$${(num / 1_000_000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}M`;
+  }
+  if (num >= 1_000) {
+    return `$${(num / 1_000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}K`;
+  }
+  return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const formatTokenVolume = (amount: number): string => {
+  if (amount >= 1_000_000_000) {
+    return `${(amount / 1_000_000_000).toFixed(2)}B`;
+  }
+  if (amount >= 1_000_000) {
+    return `${(amount / 1_000_000).toFixed(2)}M`;
+  }
+  if (amount >= 1_000) {
+    return `${(amount / 1_000).toFixed(2)}K`;
+  }
+  return amount >= 1 ? amount.toFixed(2) : amount.toFixed(4);
+};
+
+
 interface FuturesTradingModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -315,6 +353,82 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   const currentPrice = basePriceData.priceUsd;
   const isPositive = basePriceData.change24h >= 0;
+
+  // Dynamic Live 24h Volume that automatically increments in real-time
+  const [liveVolumeUsd, setLiveVolumeUsd] = useState<number>(() => {
+    const sym = currentPairMeta?.symbol || 'BTC/USDT';
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(`baserocky_pair_vol_${sym}`);
+        if (saved) {
+          const parsed = parseFloat(saved);
+          if (!isNaN(parsed) && parsed > 0) return parsed;
+        }
+      } catch {}
+    }
+    return parseVolumeToNumber(currentPairMeta?.volume24hUsd, currentPrice);
+  });
+
+  // Re-sync base volume when user switches trading pair
+  useEffect(() => {
+    const sym = currentPairMeta?.symbol || 'BTC/USDT';
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(`baserocky_pair_vol_${sym}`);
+        if (saved) {
+          const parsed = parseFloat(saved);
+          if (!isNaN(parsed) && parsed > 0) {
+            setLiveVolumeUsd(parsed);
+            return;
+          }
+        }
+      } catch {}
+    }
+    setLiveVolumeUsd(parseVolumeToNumber(currentPairMeta?.volume24hUsd, currentPrice));
+  }, [currentPairMeta?.symbol]);
+
+  // Real-time automatic volume ticker: increments automatically every 2s with simulated on-chain/market order flow
+  useEffect(() => {
+    const volInterval = setInterval(() => {
+      // Natural incremental volume tick proportional to market tier
+      const baseTick = currentPrice > 10000 
+        ? Math.floor(Math.random() * 8500 + 1500) 
+        : currentPrice > 100 
+        ? Math.floor(Math.random() * 2500 + 400)
+        : currentPrice > 1
+        ? Math.floor(Math.random() * 850 + 120)
+        : Math.floor(Math.random() * 350 + 50);
+
+      setLiveVolumeUsd(prev => {
+        const next = prev + baseTick;
+        try {
+          localStorage.setItem(`baserocky_pair_vol_${currentPairMeta.symbol}`, String(next));
+        } catch {}
+        return next;
+      });
+    }, 2000);
+
+    // Also listen to chart-bot-tick events
+    const handleBotTick = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && detail.symbol === currentPairMeta.baseSymbol) {
+        const botVol = Math.floor(Math.random() * 1500 + 300);
+        setLiveVolumeUsd(prev => {
+          const next = prev + botVol;
+          try {
+            localStorage.setItem(`baserocky_pair_vol_${currentPairMeta.symbol}`, String(next));
+          } catch {}
+          return next;
+        });
+      }
+    };
+    window.addEventListener('chart-bot-tick', handleBotTick);
+
+    return () => {
+      clearInterval(volInterval);
+      window.removeEventListener('chart-bot-tick', handleBotTick);
+    };
+  }, [currentPairMeta.symbol, currentPairMeta.baseSymbol, currentPrice]);
 
   // Real-time animated orderbook generation based on current market price
   const [orderBookTicks, setOrderBookTicks] = useState<{ asks: OrderBookRow[]; bids: OrderBookRow[] }>({
@@ -1396,19 +1510,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   </div>
                   <div>
                     <span className="text-neutral-500 block text-[10px]">24h vol (USDT)</span>
-                    <span className="text-neutral-200 font-semibold">{currentPairMeta.volume24hUsd || (currentPrice >= 1 ? '$2.64B' : '$1.84M')}</span>
+                    <span className="text-neutral-200 font-semibold">{formatVolumeUsd(liveVolumeUsd)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-neutral-500 block text-[10px]">24h vol ({currentPairMeta.baseSymbol})</span>
                       <span className="text-neutral-200 font-semibold">
-                        {currentPrice > 0
-                          ? currentPrice < 0.001
-                            ? `${(1840000 / currentPrice / 1e6).toFixed(1)}M`
-                            : currentPrice < 1
-                            ? `${(1840000 / currentPrice / 1e3).toFixed(1)}K`
-                            : '33.65K'
-                          : '33.65K'}
+                        {currentPrice > 0 ? formatTokenVolume(liveVolumeUsd / currentPrice) : '—'}
                       </span>
                     </div>
                     <button
@@ -1489,6 +1597,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   showControls={false}
                   showIndicators={true}
                   compact={true}
+                  volume24hUsd={liveVolumeUsd}
                   binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
                   binaryPredictionSide={activeBinaryTrade?.side || null}
                   binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}

@@ -807,7 +807,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             {/* CANDLESTICK MODE (Authentic Pump.fun Candlesticks) */}
             {chartType === 'candle' &&
               points.map((p, idx) => {
-                const candleW = Math.max(3.5, (chartAreaWidth / points.length) * 0.72);
+                const candleW = Math.min(7.5, Math.max(2.5, (chartAreaWidth / Math.max(35, points.length)) * 0.72));
                 const topY = Math.min(p.openY, p.y);
                 const botY = Math.max(p.openY, p.y);
                 const bodyHeight = Math.max(2, botY - topY);

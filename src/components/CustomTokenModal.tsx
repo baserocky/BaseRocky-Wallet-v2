@@ -1,270 +1,227 @@
 import React, { useState } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { X, Plus, AlertTriangle, CheckCircle2, Search, Coins, Sparkles, RefreshCw } from 'lucide-react';
-import { isValidEVMAddress } from '../services/crypto';
-import { isValidSolanaAddress } from '../services/solana';
-import { fetchTokenMetadata } from '../services/tokens';
-import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { NetworkId } from '../types';
+import { SUPPORTED_NETWORKS } from '../services/networks';
+import { fetchTokenMetadata } from '../services/tokens';
+import { NativeBridge } from '../services/nativeBridge';
+import {
+  X,
+  Plus,
+  Coins,
+  Search,
+  Sparkles,
+  Layers,
+  CheckCircle2,
+  AlertCircle
+} from 'lucide-react';
 
 interface CustomTokenModalProps {
   onClose: () => void;
 }
 
 export const CustomTokenModal: React.FC<CustomTokenModalProps> = ({ onClose }) => {
-  const { activeNetworkId, addCustomToken, syncGlobalKeystore, t } = useWallet();
+  const { addCustomToken, activeNetworkId, showToast, language } = useWallet();
+  const isId = language === 'id';
 
-  const allNetworks = getAllNetworks();
-  const initialNetwork: NetworkId = (activeNetworkId !== 'all' && allNetworks[activeNetworkId]) ? activeNetworkId : 'base-mainnet';
-
-  const [selectedNetwork, setSelectedNetwork] = useState<NetworkId>(initialNetwork);
-  const [address, setAddress] = useState('');
+  const [contractAddress, setContractAddress] = useState('');
   const [symbol, setSymbol] = useState('');
-  const [decimals, setDecimals] = useState('18');
   const [name, setName] = useState('');
+  const [decimals, setDecimals] = useState<number>(18);
   const [logoUrl, setLogoUrl] = useState('');
-  const [detectedInfo, setDetectedInfo] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [selectedNetwork, setSelectedNetwork] = useState<NetworkId>(
+    activeNetworkId !== 'all' ? activeNetworkId : 'base-mainnet'
+  );
+  const [isSearching, setIsSearching] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Auto-detect details on contract address paste or input change
+  // Auto-detect metadata on paste or address change
   const handleAddressChange = async (val: string) => {
-    setAddress(val);
-    setError('');
-    setDetectedInfo(null);
-
-    const clean = val.trim();
-    const isEvm = isValidEVMAddress(clean);
-    const isSol = isValidSolanaAddress(clean);
-
-    if (isEvm || isSol) {
-      setLoading(true);
+    setContractAddress(val);
+    const trimmed = val.trim();
+    if (trimmed.length === 42 && trimmed.startsWith('0x')) {
+      setIsSearching(true);
       try {
-        const targetNet = isSol ? 'solana' : selectedNetwork;
-        if (isSol) {
-          setSelectedNetwork('solana');
-        }
-        const meta = await fetchTokenMetadata(clean, targetNet);
+        const meta = await fetchTokenMetadata(trimmed, selectedNetwork);
         if (meta) {
-          if (meta.symbol && meta.symbol !== 'TOKEN') {
-            setSymbol(meta.symbol);
-          } else if (!symbol) {
-            setSymbol('');
-          }
-          if (meta.decimals !== undefined && !isNaN(meta.decimals)) {
-            setDecimals(meta.decimals.toString());
-          }
-          if (meta.name && meta.name !== 'Smart Contract Token') {
-            setName(meta.name);
-          }
-          if (meta.logoUrl) setLogoUrl(meta.logoUrl);
-          if (meta.networkId && meta.networkId !== 'all' && allNetworks[meta.networkId]) {
-            setSelectedNetwork(meta.networkId);
-          }
-          const newNetName = (meta.networkId && allNetworks[meta.networkId]?.name) ? allNetworks[meta.networkId].name : meta.networkId;
-          const switchNote = (meta.networkId && meta.networkId !== selectedNetwork) ? ` (Jaringan otomatis disesuaikan ke ${newNetName})` : '';
-          const dispSym = meta.symbol && meta.symbol !== 'TOKEN' ? `$${meta.symbol}` : 'Token';
-          const dispName = meta.name && meta.name !== 'Smart Contract Token' ? meta.name : 'Terverifikasi';
-          setDetectedInfo(`✓ Terdeteksi di ${newNetName}: ${dispName} (${dispSym}) • Decimals: ${meta.decimals} • Supply: ${meta.totalSupply || '-'}${switchNote}`);
+          if (meta.symbol) setSymbol(meta.symbol);
+          if (meta.name) setName(meta.name);
+          if (meta.decimals !== undefined) setDecimals(meta.decimals);
+          NativeBridge.hapticFeedback('success');
         }
-      } catch (err: any) {
-        console.warn('Auto-read token metadata error:', err?.message);
-      } finally {
-        setLoading(false);
+      } catch {} finally {
+        setIsSearching(false);
       }
     }
   };
 
-  const handleManualScan = async () => {
-    if (!address.trim()) {
-      setError('Masukkan alamat contract terlebih dahulu.');
-      return;
-    }
-    await handleAddressChange(address);
-  };
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contractAddress.trim() || !symbol.trim()) return;
 
-  const handleAdd = async () => {
-    const clean = address.trim();
-    const isEvm = isValidEVMAddress(clean);
-    const isSol = isValidSolanaAddress(clean);
-
-    if (!isEvm && !isSol) {
-      setError(t('invalidTokenContract') || 'Alamat smart contract tidak valid (harus berupa alamat EVM 0x... atau Solana Base58).');
-      return;
-    }
-    if (!symbol.trim()) {
-      setError(t('tokenSymbolRequired') || 'Simbol token wajib diisi.');
-      return;
-    }
-    const decNum = parseInt(decimals);
-    if (isNaN(decNum) || decNum < 0 || decNum > 36) {
-      setError(t('invalidDecimals') || 'Decimals tidak valid (0 - 36).');
-      return;
-    }
-
+    setIsSaving(true);
     try {
       await addCustomToken(
-        clean,
+        contractAddress.trim(),
         symbol.trim().toUpperCase(),
-        decNum,
+        decimals || 18,
         name.trim() || symbol.trim().toUpperCase(),
         selectedNetwork,
         logoUrl.trim() || undefined
       );
-      syncGlobalKeystore();
+
+      NativeBridge.hapticFeedback('success');
+      showToast({
+        type: 'success',
+        title: isId ? 'Token Ditambahkan' : 'Token Added',
+        message: `$${symbol.trim().toUpperCase()} (${name || symbol}) ${isId ? 'berhasil ditambahkan ke daftar token dompet Anda.' : 'successfully added to your wallet.'}`
+      });
       onClose();
-    } catch (e: any) {
-      setError(e?.message || t('failedToAddToken') || 'Gagal menambahkan token kustom.');
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Menambahkan' : 'Failed to Add',
+        message: err?.message || (isId ? 'Gagal menyimpan token kustom' : 'Failed to save custom token')
+      });
+    } finally {
+      setIsSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in select-none">
+      <div className="w-full sm:max-w-md bg-[#0d121a] border border-[#212c3d] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#212c3d] pb-3">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
-              <Coins className="w-4 h-4" />
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
+              <Coins className="w-4 h-4 text-emerald-400" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">{t('addCustomToken') || 'Tambah Token Kustom'}</h3>
-              <span className="text-[10px] text-slate-400 font-medium">Auto-Detect EVM & Solana</span>
+              <h3 className="text-base font-bold text-white">
+                {isId ? 'Impor Token Kustom' : 'Import Custom Token'}
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                {isId ? 'Tambahkan smart contract token ERC-20 / EVM' : 'Add custom ERC-20 / EVM token address'}
+              </p>
             </div>
           </div>
-
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-800 transition">
-            <X className="w-4 h-4" />
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2332] transition-colors"
+          >
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="text-slate-400 font-medium block mb-1">Pilih Jaringan Target</label>
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="space-y-3.5 flex-1 overflow-y-auto pr-1">
+          {/* Network Selection */}
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-slate-300">
+              {isId ? 'Jaringan Blockchain' : 'Blockchain Network'}
+            </label>
             <select
               value={selectedNetwork}
               onChange={e => setSelectedNetwork(e.target.value as NetworkId)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-200 focus:outline-none focus:border-blue-500"
+              className="w-full px-3 py-2 bg-[#121924] border border-[#212c3d] rounded-xl text-xs text-white focus:outline-none focus:border-[#00f0ff]"
             >
-              {Object.values(allNetworks).filter(n => n.id !== 'all').map(net => (
+              {Object.values(SUPPORTED_NETWORKS).map(net => (
                 <option key={net.id} value={net.id}>
-                  {net.name} ({net.currencySymbol})
+                  {net.name} ({net.symbol})
                 </option>
               ))}
             </select>
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-slate-400 font-medium block">{t('tokenContractAddress') || 'Alamat Smart Contract / Solana Mint'}</label>
-              <button
-                type="button"
-                onClick={handleManualScan}
-                disabled={loading || !address.trim()}
-                className="text-[10px] text-blue-400 hover:text-blue-300 font-medium flex items-center gap-1 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-                <span>Auto-Read</span>
-              </button>
+          {/* Contract Address */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-slate-300">
+                {isId ? 'Alamat Kontrak Token' : 'Token Contract Address'}
+              </label>
+              {isSearching && (
+                <span className="text-[10px] text-[#00f0ff] animate-pulse">
+                  {isId ? 'Mendeteksi...' : 'Detecting...'}
+                </span>
+              )}
             </div>
             <input
               type="text"
-              value={address}
+              value={contractAddress}
               onChange={e => handleAddressChange(e.target.value)}
-              placeholder="0x... atau Solana Mint Address"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+              placeholder="0x..."
+              className="w-full px-3.5 py-2.5 bg-[#121924] border border-[#212c3d] rounded-xl text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+              autoFocus
             />
           </div>
 
-          {loading && (
-            <div className="text-[11px] text-blue-400 flex items-center gap-1.5 bg-blue-500/10 p-2 rounded-lg border border-blue-500/20">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-              <span>Membaca data smart contract & metadata token secara otomatis...</span>
-            </div>
-          )}
-
-          {detectedInfo && !loading && (
-            <div className="text-[11px] text-emerald-400 flex items-center gap-1.5 bg-emerald-500/10 p-2 rounded-lg border border-emerald-500/20">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{detectedInfo}</span>
-            </div>
-          )}
-
+          {/* Symbol */}
           <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="text-slate-400 font-medium block mb-1">{t('tokenSymbol') || 'Simbol Token'}</label>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-300">
+                {isId ? 'Simbol' : 'Symbol'}
+              </label>
               <input
                 type="text"
                 value={symbol}
-                onChange={e => setSymbol(e.target.value)}
-                placeholder="e.g. BROCK"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-200 font-bold uppercase focus:outline-none focus:border-blue-500"
+                onChange={e => setSymbol(e.target.value.toUpperCase())}
+                placeholder="e.g. PEPE"
+                className="w-full px-3 py-2 bg-[#121924] border border-[#212c3d] rounded-xl text-xs font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
               />
             </div>
 
-            <div>
-              <label className="text-slate-400 font-medium block mb-1">{t('decimals') || 'Decimals'}</label>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-300">
+                Decimals
+              </label>
               <input
                 type="number"
                 value={decimals}
-                onChange={e => setDecimals(e.target.value)}
+                onChange={e => setDecimals(Number(e.target.value) || 18)}
                 placeholder="18"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-200 focus:outline-none focus:border-blue-500 font-mono"
+                className="w-full px-3 py-2 bg-[#121924] border border-[#212c3d] rounded-xl text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
               />
             </div>
           </div>
 
-          <div>
-            <label className="text-slate-400 font-medium block mb-1">{t('tokenNameOptional') || 'Nama Token'}</label>
+          {/* Token Name */}
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-slate-300">
+              {isId ? 'Nama Token' : 'Token Name'}
+            </label>
             <input
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
-              placeholder="e.g. BaseRocky Community Token"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-200 focus:outline-none focus:border-blue-500"
+              placeholder="e.g. Pepe Coin"
+              className="w-full px-3.5 py-2 bg-[#121924] border border-[#212c3d] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
             />
           </div>
 
-          <div>
-            <label className="text-slate-400 font-medium block mb-1">Logo URL (Opsional)</label>
+          {/* Logo URL */}
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-slate-300">
+              {isId ? 'URL Logo Token (Opsional)' : 'Token Logo URL (Optional)'}
+            </label>
             <input
-              type="text"
+              type="url"
               value={logoUrl}
               onChange={e => setLogoUrl(e.target.value)}
-              placeholder="https://... / logo.png"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-200 focus:outline-none focus:border-blue-500"
+              placeholder="https://..."
+              className="w-full px-3.5 py-2 bg-[#121924] border border-[#212c3d] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
             />
           </div>
 
-          {error && (
-            <div className="flex items-center gap-2 text-[11px] text-red-400 bg-red-500/10 p-2 rounded-lg border border-red-500/20">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-400">
-            <Sparkles className="w-3 h-3 text-emerald-400 shrink-0" />
-            <span>Token ini otomatis tersinkronisasi ke Global Keystore untuk semua pengguna.</span>
+          <div className="pt-2">
+            <button
+              type="submit"
+              disabled={isSaving || !contractAddress.trim() || !symbol.trim()}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-400 to-[#00f0ff] hover:from-emerald-300 hover:to-[#33f3ff] text-black font-black text-xs shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all cursor-pointer"
+            >
+              {isSaving ? (isId ? 'Menyimpan...' : 'Saving...') : (isId ? 'Tambahkan Token' : 'Add Token')}
+            </button>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-1/3 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition"
-          >
-            {t('cancel') || 'Batal'}
-          </button>
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="w-2/3 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-blue-600/20 transition"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t('addTokenAction') || 'Tambahkan Token'}</span>
-          </button>
-        </div>
+        </form>
       </div>
     </div>
   );

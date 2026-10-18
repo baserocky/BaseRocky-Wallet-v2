@@ -1,78 +1,68 @@
-import { Currency } from '../types';
+export type CurrencyCode = 'USD' | 'IDR' | 'EUR' | 'GBP' | 'JPY' | 'SGD' | 'CNY' | 'AUD';
 
-export const DEFAULT_EXCHANGE_RATES: Record<Currency, number> = {
-  USD: 1,
-  IDR: 16350,
-  EUR: 0.92
-};
-
-export const CURRENCY_SYMBOLS: Record<Currency, string> = {
+export const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$',
-  IDR: 'IDR',
-  EUR: '€'
+  IDR: 'Rp',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+  SGD: 'S$',
+  CNY: '¥',
+  AUD: 'A$'
 };
 
 export interface FormatCurrencyOptions {
-  showCode?: boolean;
-  compact?: boolean;
-  decimals?: number;
+  minimumFractionDigits?: number;
+  maximumFractionDigits?: number;
   rateIdr?: number;
+  hideSymbol?: boolean;
+  compact?: boolean;
 }
 
 export function convertUsdToCurrency(
   amountUsd: number,
-  currency: Currency = 'USD',
-  rateIdr: number = DEFAULT_EXCHANGE_RATES.IDR
+  currency: string = 'USD',
+  rateIdr: number = 16250
 ): number {
-  if (isNaN(amountUsd) || !isFinite(amountUsd)) return 0;
-  
-  if (currency === 'IDR') {
-    return amountUsd * (rateIdr || DEFAULT_EXCHANGE_RATES.IDR);
+  if (isNaN(amountUsd) || !amountUsd) return 0;
+  const curr = currency.toUpperCase().trim();
+
+  if (curr === 'IDR') {
+    const rate = rateIdr > 0 ? rateIdr : 16250;
+    return amountUsd * rate;
   }
-  if (currency === 'EUR') {
-    return amountUsd * DEFAULT_EXCHANGE_RATES.EUR;
-  }
+  if (curr === 'EUR') return amountUsd * 0.92;
+  if (curr === 'GBP') return amountUsd * 0.78;
+  if (curr === 'JPY') return amountUsd * 155.0;
+  if (curr === 'SGD') return amountUsd * 1.35;
+  if (curr === 'CNY') return amountUsd * 7.25;
+  if (curr === 'AUD') return amountUsd * 1.52;
+
   return amountUsd;
 }
 
 export function formatCurrencyValue(
   amountUsd: number,
-  currency: Currency = 'USD',
+  currency: string = 'USD',
   options?: FormatCurrencyOptions
 ): string {
-  const rateIdr = options?.rateIdr || DEFAULT_EXCHANGE_RATES.IDR;
-  const converted = convertUsdToCurrency(amountUsd, currency, rateIdr);
-  const symbol = CURRENCY_SYMBOLS[currency] || '$';
+  const curr = (currency || 'USD').toUpperCase().trim();
+  const rateIdr = options?.rateIdr && options.rateIdr > 0 ? options.rateIdr : 16250;
+  const val = convertUsdToCurrency(amountUsd, curr, rateIdr);
+  const symbol = options?.hideSymbol ? '' : (CURRENCY_SYMBOLS[curr] || '$');
 
-  if (currency === 'IDR') {
-    if (options?.compact && Math.abs(converted) >= 1_000_000_000) {
-      return `IDR ${(converted / 1_000_000_000).toFixed(2)} Milyar`;
-    }
-    if (options?.compact && Math.abs(converted) >= 1_000_000) {
-      return `IDR ${(converted / 1_000_000).toFixed(2)} Juta`;
-    }
-    if (options?.compact && Math.abs(converted) >= 1_000) {
-      return `IDR ${(converted / 1_000).toFixed(1)} Rb`;
-    }
-
-    const formatted = Math.round(converted).toLocaleString('id-ID');
-    return `IDR ${formatted}`;
+  if (curr === 'IDR') {
+    const formatted = Math.round(val).toLocaleString('id-ID');
+    return options?.hideSymbol ? formatted : `Rp${formatted}`;
   }
 
-  if (currency === 'EUR') {
-    const decimals = options?.decimals !== undefined ? options.decimals : 2;
-    const formatted = converted.toLocaleString('de-DE', {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals
-    });
-    return `${symbol}${formatted}${options?.showCode ? ' EUR' : ''}`;
-  }
+  const minDigits = options?.minimumFractionDigits !== undefined ? options.minimumFractionDigits : (val < 1 && val > 0 ? 4 : 2);
+  const maxDigits = options?.maximumFractionDigits !== undefined ? options.maximumFractionDigits : (val < 1 && val > 0 ? 6 : 2);
 
-  // Default USD
-  const decimals = options?.decimals !== undefined ? options.decimals : 2;
-  const formatted = converted.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals
+  const formatted = val.toLocaleString('en-US', {
+    minimumFractionDigits: minDigits,
+    maximumFractionDigits: maxDigits
   });
-  return `${symbol}${formatted}${options?.showCode ? ' USD' : ''}`;
+
+  return `${symbol}${formatted}`;
 }

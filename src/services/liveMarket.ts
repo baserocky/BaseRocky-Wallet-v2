@@ -330,7 +330,6 @@ export function getAllPrices(): Record<string, number> {
 
 export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceData>> {
   try {
-    // Attempt to fetch from server or external fallback
     const res = await fetch('/api/prices/overrides').catch(() => null);
     if (res && res.ok) {
       const data = await res.json().catch(() => null);
@@ -375,11 +374,9 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const item = currentLivePrices[sym];
     if (!item || item.priceUsd <= 0) return;
 
-    // Small micro-tick between -0.15% and +0.15%
     const deltaPercent = (Math.random() - 0.495) * 0.3;
     const newPrice = Math.max(0.00000001, item.priceUsd * (1 + deltaPercent / 100));
 
-    // Determine precision based on price size
     const precision = item.priceUsd < 0.001 ? 8 : item.priceUsd < 1 ? 6 : 2;
     const roundedPrice = Number(newPrice.toFixed(precision));
 

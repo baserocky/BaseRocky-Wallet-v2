@@ -40,8 +40,8 @@ jobs:
     - name: Initialize & Sync Android Platform
       run: |
         rm -rf android
-        npx cap add android
-        npx cap sync android
+        npx --yes @capacitor/cli add android
+        npx --yes @capacitor/cli sync android
 
     - name: Inject Official BaseRocky Cyber Shiba Logo & Splash
       run: |

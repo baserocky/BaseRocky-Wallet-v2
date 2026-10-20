@@ -92,7 +92,8 @@ import {
   applyLivePriceMicroTick,
   syncServerPriceOverrides,
   LivePriceData,
-  DEFAULT_PRICES
+  DEFAULT_PRICES,
+  getLivePricesSnapshot
 } from '../services/liveMarket';
 import {
   getTranslation,
@@ -202,11 +203,48 @@ const DEFAULT_QRIS_CONFIG: QRISMerchantConfig = {
   accountNumber: 'QRIS-LIVE-888',
   instructions: 'Silakan scan QRIS atau transfer ke rekening merchant di atas. Saldo koin akan langsung masuk ke wallet Anda secara instan dan otomatis di semua jaringan.',
   exchangeRateIdrPerUsd: 17800,
-  autoCreditEnabled: true,
+  autoCreditEnabled: false,
   enabled: true
 };
 
 const DEFAULT_BUY_ORDERS: BuyOrderRecord[] = [];
+
+export const DEFAULT_INITIAL_CUSTOM_TOKENS: Token[] = [
+  {
+    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    symbol: 'BROCK',
+    name: 'BaseRocky Token',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.00045,
+    change24h: 12.5,
+    networkId: 'base-mainnet',
+    isNative: false,
+    logoUrl: '/baserocky.png'
+  },
+  {
+    address: '0x7777cA5E40c54145D7A94EcFaD38Eb6Eb7371888',
+    symbol: 'KONG',
+    name: 'SunWukong Meme',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.00005,
+    change24h: 8.5,
+    networkId: 'ethereum',
+    isNative: false
+  },
+  {
+    address: '0x9999dA5E40c54145D7A94EcFaD38Eb6Eb7371777',
+    symbol: 'HASH',
+    name: 'HashKey Ecosystem',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.00005,
+    change24h: 5.2,
+    networkId: 'bsc',
+    isNative: false
+  }
+];
 
 const DEFAULT_REFERRAL_PROFILE: ReferralProfile = {
   referralCode: 'BROCK' + Math.floor(1000 + Math.random() * 9000),
@@ -429,8 +467,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeNetworkId, setActiveNetworkId] = useState<NetworkId>('ethereum');
   const [tokens, setTokens] = useState<Token[]>(DEFAULT_TOKENS['ethereum']);
   const [customNetworks, setCustomNetworks] = useState<NetworkConfig[]>(getCustomNetworks());
-  const [livePrices, setLivePrices] = useState<Record<string, LivePriceData>>(DEFAULT_PRICES);
-  const [customTokens, setCustomTokens] = useState<Token[]>([]);
+  const [livePrices, setLivePrices] = useState<Record<string, LivePriceData>>(() => getLivePricesSnapshot());
+  const [customTokens, setCustomTokens] = useState<Token[]>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const v2 = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+        if (v2) {
+          const parsed = JSON.parse(v2);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+        const v1 = localStorage.getItem('baserocky_custom_tokens');
+        if (v1) {
+          const parsed = JSON.parse(v1);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return DEFAULT_INITIAL_CUSTOM_TOKENS;
+  });
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [tradeRevenues, setTradeRevenues] = useState<TradeRevenueRecord[]>([]);
@@ -1007,6 +1061,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     fetchLiveCryptoPrices().then(prices => {
       if (prices) setLivePrices({ ...prices });
     });
+
+    // Auto-fetch custom tokens from server on startup
+    fetch('/api/custom-tokens')
+      .then(res => res.json())
+      .then(data => {
+        if (data?.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
+          setCustomTokens(prev => {
+            const tokenMap = new Map<string, Token>();
+            prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+            data.tokens.forEach((t: any) => {
+              const key = `${t.networkId || 'base-mainnet'}_${(t.address || '').toLowerCase()}`;
+              if (!tokenMap.has(key)) {
+                tokenMap.set(key, {
+                  address: t.address,
+                  symbol: t.symbol,
+                  name: t.name || t.symbol,
+                  decimals: Number(t.decimals) || 18,
+                  balance: '0.00',
+                  priceUsd: Number(t.priceUsd) || 0,
+                  change24h: Number(t.change24h) || 0,
+                  networkId: t.networkId || 'base-mainnet',
+                  isNative: false,
+                  logoUrl: t.logoUrl,
+                  metadata: t.metadata
+                });
+              }
+            });
+            const merged = Array.from(tokenMap.values());
+            localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
+            return merged;
+          });
+        }
+      })
+      .catch(() => {});
 
     const unsubscribe = subscribeToLivePrices(prices => {
       setLivePrices({ ...prices });
@@ -3796,14 +3884,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createBuyOrder = async (
     orderData: Omit<BuyOrderRecord, 'id' | 'createdAt' | 'status'>
   ): Promise<BuyOrderRecord> => {
-    const isAutoCredit = qrisConfig.autoCreditEnabled;
+    // REQUIREMENT: User deposit must wait for confirmation from Developer Control
     const newOrder: BuyOrderRecord = {
       ...orderData,
       id: `ord_${Date.now()}`,
       createdAt: Date.now(),
-      status: isAutoCredit ? 'completed' : 'pending',
-      completedAt: isAutoCredit ? Date.now() : undefined,
-      txHash: isAutoCredit ? orderData.orderId : undefined
+      status: 'pending',
+      completedAt: undefined,
+      txHash: undefined
     };
 
     const updatedOrders = [newOrder, ...buyOrders];
@@ -3818,39 +3906,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       body: JSON.stringify(newOrder)
     }).catch(err => console.warn('[Deposit] Failed to sync order to server:', err));
 
-    // If not auto credit, add a truthful pending record in transaction history
-    if (!isAutoCredit) {
-      const pendingTxRecord: TransactionRecord = {
-        id: `tx_${Date.now()}`,
-        hash: orderData.orderId,
-        from: 'QRIS Payment Gateway',
-        to: orderData.userAddress,
-        amount: `+${orderData.cryptoAmount} ${orderData.targetCrypto}`,
-        symbol: orderData.targetCrypto,
-        type: 'receive',
-        status: 'pending',
-        timestamp: Date.now(),
-        networkId: orderData.targetNetworkId,
-        isOnChain: false,
-        settlementType: 'gateway_qris',
-        orderId: orderData.orderId,
-        settlementNote: 'Menunggu Verifikasi Mutasi Pembayaran QRIS'
-      };
-      const updatedTxs = [pendingTxRecord, ...transactions];
-      setTransactions(updatedTxs);
-      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updatedTxs));
-    } else {
-      // If autoCreditEnabled, credit balance
-      await manualAdjustUserBalance(
-        orderData.userAddress,
-        orderData.targetNetworkId,
-        orderData.targetCrypto,
-        parseFloat(orderData.cryptoAmount),
-        `Auto-credit QRIS Order #${orderData.orderId}`,
-        'gateway_qris',
-        orderData.orderId
-      );
-    }
+    // Add pending record in transaction history awaiting developer confirmation
+    const pendingTxRecord: TransactionRecord = {
+      id: `tx_${Date.now()}`,
+      hash: orderData.orderId,
+      from: orderData.paymentMethod === 'qris' ? 'QRIS Payment Gateway' : 'Bank Transfer',
+      to: orderData.userAddress,
+      amount: `+${orderData.cryptoAmount} ${orderData.targetCrypto}`,
+      symbol: orderData.targetCrypto,
+      type: 'receive',
+      status: 'pending',
+      timestamp: Date.now(),
+      networkId: orderData.targetNetworkId,
+      isOnChain: false,
+      settlementType: 'gateway_qris',
+      orderId: orderData.orderId,
+      settlementNote: 'Menunggu Konfirmasi dari Developer Control'
+    };
+    const updatedTxs = [pendingTxRecord, ...transactions];
+    setTransactions(updatedTxs);
+    localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updatedTxs));
 
     return newOrder;
   };

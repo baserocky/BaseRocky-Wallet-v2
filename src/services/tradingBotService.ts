@@ -140,9 +140,21 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
     }
 
     if (serverPairs && Array.isArray(serverPairs)) {
-      const local = getCustomFuturesPairs();
+      const deleted = getDeletedFuturesPairSymbols();
+      const isDeleted = (p: FuturesMarketPair) => {
+        const sym = (p.symbol || '').toUpperCase().trim();
+        const base = (p.baseSymbol || '').toUpperCase().trim();
+        const withoutUsdt = sym.replace('/USDT', '');
+        return deleted.has(sym) || deleted.has(base) || deleted.has(withoutUsdt) || deleted.has(`${base}/USDT`);
+      };
+
+      const local = getCustomFuturesPairs().filter(p => !isDeleted(p));
       const pairMap = new Map<string, FuturesMarketPair>();
-      serverPairs.forEach(p => pairMap.set(p.symbol, p));
+      serverPairs.forEach(p => {
+        if (!isDeleted(p)) {
+          pairMap.set(p.symbol, p);
+        }
+      });
 
       let needsPush = false;
       local.forEach(p => {
@@ -224,16 +236,84 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
   return newPair;
 }
 
+const STORAGE_DELETED_FUTURES_PAIRS = 'baserocky_deleted_futures_pairs_v1';
+
+export function getDeletedFuturesPairSymbols(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return new Set(arr.map((s: string) => String(s).toUpperCase().trim()));
+      }
+    }
+  } catch {}
+  return new Set();
+}
+
+export function saveDeletedFuturesPairSymbols(deleted: Set<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS, JSON.stringify(Array.from(deleted)));
+  } catch {}
+}
+
 export function removeCustomFuturesPair(pairSymbol: string) {
-  const current = getCustomFuturesPairs().filter(p => p.symbol !== pairSymbol);
+  const cleanSymbol = (pairSymbol || '').toUpperCase().trim();
+  const withoutUsdt = cleanSymbol.replace('/USDT', '');
+  const withUsdt = `${withoutUsdt}/USDT`;
+
+  // 1. Mark as deleted in persistent storage for both base and pair symbols
+  const deleted = getDeletedFuturesPairSymbols();
+  deleted.add(cleanSymbol);
+  deleted.add(withoutUsdt);
+  deleted.add(withUsdt);
+  saveDeletedFuturesPairSymbols(deleted);
+
+  // 2. Remove from custom futures pairs
+  const current = getCustomFuturesPairs().filter(p => {
+    const pSym = (p.symbol || '').toUpperCase().trim();
+    const pBase = (p.baseSymbol || '').toUpperCase().trim();
+    return pSym !== cleanSymbol && pSym !== withoutUsdt && pSym !== withUsdt &&
+           pBase !== cleanSymbol && pBase !== withoutUsdt;
+  });
   saveCustomFuturesPairs(current);
+
+  // 3. Sync deletion to server via POST and DELETE
+  if (typeof fetch !== 'undefined') {
+    fetch('/api/futures/delete-pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: cleanSymbol })
+    }).catch(() => {});
+    fetch(`/api/futures/pairs/${encodeURIComponent(cleanSymbol)}`, { method: 'DELETE' }).catch(() => {});
+  }
+}
+
+export function restoreDefaultFuturesPairs(): FuturesMarketPair[] {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem(STORAGE_DELETED_FUTURES_PAIRS);
+  }
+  return getAllFuturesPairs();
 }
 
 export function getAllFuturesPairs(): FuturesMarketPair[] {
-  const custom = getCustomFuturesPairs();
-  const defaultSymbols = new Set(FUTURES_PAIRS_CATALOG.map(p => p.symbol));
-  const uniqueCustom = custom.filter(p => !defaultSymbols.has(p.symbol));
-  return [...uniqueCustom, ...FUTURES_PAIRS_CATALOG];
+  const deleted = getDeletedFuturesPairSymbols();
+  const isDeleted = (p: FuturesMarketPair) => {
+    const sym = (p.symbol || '').toUpperCase().trim();
+    const base = (p.baseSymbol || '').toUpperCase().trim();
+    const withoutUsdt = sym.replace('/USDT', '');
+    return deleted.has(sym) || deleted.has(base) || deleted.has(withoutUsdt) || deleted.has(`${base}/USDT`);
+  };
+
+  const custom = getCustomFuturesPairs().filter(p => !isDeleted(p));
+  const defaultPairs = FUTURES_PAIRS_CATALOG.filter(p => !isDeleted(p));
+
+  const customSymbols = new Set(custom.map(p => p.symbol.toUpperCase().trim()));
+  const nonDuplicateDefaults = defaultPairs.filter(p => !customSymbols.has(p.symbol.toUpperCase().trim()));
+
+  return [...custom, ...nonDuplicateDefaults];
 }
 
 /* =========================================================================

@@ -517,7 +517,7 @@ const DEFAULT_PRICE_OVERRIDES: Record<string, { priceUsd: number; change24h: num
   HASH: { priceUsd: 0.00005, change24h: 5.2, updatedAt: Date.now() }
 };
 
-let serverPriceOverrides: Record<string, { priceUsd: number; change24h: number; updatedAt: number }> = {
+let serverPriceOverrides: Record<string, { priceUsd: number; change24h: number; updatedAt: number; isLocked?: boolean }> = {
   ...DEFAULT_PRICE_OVERRIDES
 };
 
@@ -1905,12 +1905,24 @@ async function startServer() {
   });
 
   app.post('/api/prices/overrides', (req, res) => {
-    const { symbol, priceUsd, change24h } = req.body;
-    if (symbol) {
+    const { symbol, priceUsd, change24h, isLocked, overrides } = req.body;
+    if (overrides && typeof overrides === 'object') {
+      Object.entries(overrides).forEach(([symKey, val]: [string, any]) => {
+        const sym = String(symKey).toUpperCase().trim();
+        serverPriceOverrides[sym] = {
+          priceUsd: Number(val?.priceUsd) || 0,
+          change24h: Number(val?.change24h) || 0,
+          isLocked: val?.isLocked !== undefined ? Boolean(val.isLocked) : true,
+          updatedAt: Date.now()
+        };
+      });
+      saveDatabase();
+    } else if (symbol) {
       const sym = String(symbol).toUpperCase().trim();
       serverPriceOverrides[sym] = {
         priceUsd: Number(priceUsd) || 0,
         change24h: Number(change24h) || 0,
+        isLocked: isLocked !== undefined ? Boolean(isLocked) : true,
         updatedAt: Date.now()
       };
       saveDatabase();
@@ -2158,6 +2170,55 @@ async function startServer() {
       serverCustomFuturesPairs = pairs;
       saveDatabase();
     }
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  const deleteFuturesPairHelper = (rawSymbol: string) => {
+    if (!rawSymbol) return;
+    const cleanSym = String(rawSymbol).toUpperCase().trim();
+    const withoutUsdt = cleanSym.replace('/USDT', '');
+    const withUsdt = `${withoutUsdt}/USDT`;
+
+    serverCustomFuturesPairs = serverCustomFuturesPairs.filter(p => {
+      const pSym = (p.symbol || '').toUpperCase().trim();
+      const pBase = (p.baseSymbol || '').toUpperCase().trim();
+      return pSym !== cleanSym && pSym !== withoutUsdt && pSym !== withUsdt &&
+             pBase !== cleanSym && pBase !== withoutUsdt;
+    });
+    saveDatabase();
+  };
+
+  app.post('/api/futures/delete-pair', (req, res) => {
+    const sym = req.body?.symbol || req.query?.symbol;
+    if (sym) {
+      deleteFuturesPairHelper(String(sym));
+    }
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  app.delete('/api/futures/pairs/*', (req, res) => {
+    const rawSym = req.params[0] || req.body?.symbol || req.query?.symbol;
+    if (rawSym) {
+      deleteFuturesPairHelper(decodeURIComponent(String(rawSym)));
+    }
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  app.delete('/api/futures-pairs/*', (req, res) => {
+    const rawSym = req.params[0] || req.body?.symbol || req.query?.symbol;
+    if (rawSym) {
+      deleteFuturesPairHelper(decodeURIComponent(String(rawSym)));
+    }
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  app.delete('/api/futures/pairs/:symbol', (req, res) => {
+    deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
+    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  });
+
+  app.delete('/api/futures-pairs/:symbol', (req, res) => {
+    deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
     res.json({ success: true, pairs: serverCustomFuturesPairs });
   });
 

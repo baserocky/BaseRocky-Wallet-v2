@@ -20,7 +20,6 @@ export const SmartMemecoinTradeModal: React.FC<SmartMemecoinTradeModalProps> = (
   if (!isOpen || !token) return null;
 
   const fomoTarget: FomoTokenTarget = {
-    id: token.id || `${token.networkId}_${token.symbol}`,
     symbol: token.symbol,
     name: token.name,
     contractAddress: token.contractAddress,

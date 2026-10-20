@@ -38,8 +38,19 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   onClose,
   onOpenP2P
 }) => {
-  const { language, settings, tokens, showToast, receiveTokens, qrisConfig } = useWallet();
+  const {
+    language,
+    settings,
+    tokens,
+    showToast,
+    receiveTokens,
+    qrisConfig,
+    createBuyOrder,
+    executeWithdrawal,
+    activeAccount
+  } = useWallet();
   const isId = (language || settings?.language || 'id') === 'id';
+  const [createdOrderId, setCreatedOrderId] = useState<string>('');
 
   // Step state: 'input' -> 'pay_qris' | 'pay_bank' | 'success'
   const [step, setStep] = useState<'input' | 'pay_qris' | 'pay_bank' | 'success'>('input');
@@ -155,28 +166,60 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     }
   };
 
-  const executePaymentSettlement = () => {
+  const executePaymentSettlement = async () => {
     setIsProcessing(true);
     NativeBridge.hapticFeedback('medium');
 
-    setTimeout(async () => {
-      try {
-        if (tradeType === 'buy' && receiveTokens && parseFloat(cryptoEstimated) > 0) {
-          await receiveTokens(
-            '0xQRISPaymentGatewayOfficial',
-            selectedCrypto,
-            cryptoEstimated,
-            'ethereum'
-          );
+    const genOrderId = String(Math.floor(100000 + Math.random() * 900000));
+    setCreatedOrderId(genOrderId);
+
+    try {
+      if (tradeType === 'buy') {
+        if (createBuyOrder) {
+          await createBuyOrder({
+            orderId: genOrderId,
+            userAddress: activeAccount?.address || '0xUser...',
+            fiatAmount: numFiat,
+            fiatCurrency: 'IDR',
+            targetCrypto: selectedCrypto,
+            targetNetworkId: 'ethereum',
+            cryptoAmount: cryptoEstimated,
+            rateUsed: rateIdrPerUsdt,
+            paymentMethod: method === 'qris' ? 'qris' : 'bank',
+            proofNote: method === 'qris'
+              ? `Pembayaran QRIS (${merchantName}) Rp ${numFiat.toLocaleString('id-ID')}`
+              : `Transfer Bank ${selectedDepositBank.toUpperCase()} (${currentBank.number}) Rp ${numFiat.toLocaleString('id-ID')}`
+          });
         }
-      } catch (err) {
-        console.error('Error auto-crediting purchase:', err);
+      } else {
+        // Withdrawal / Sell Crypto to IDR
+        if (executeWithdrawal) {
+          await executeWithdrawal({
+            tokenSymbol: selectedCrypto,
+            tokenAmount: cryptoEstimated,
+            networkId: 'ethereum',
+            fiatAmount: numFiat,
+            destination: {
+              type: 'bank',
+              bankName: userWithdrawBank,
+              accountNumber: userAccountNumber,
+              accountHolderName: userAccountHolder
+            },
+            paymentMethod: 'bank_transfer',
+            notes: `Pencairan ${cryptoEstimated} ${selectedCrypto} ke ${userWithdrawBank} (${userAccountNumber} a.n ${userAccountHolder})`
+          });
+        }
       }
+    } catch (err) {
+      console.error('Error submitting order to developer control:', err);
+    }
+
+    setTimeout(() => {
       setIsProcessing(false);
       setStep('success');
       NativeBridge.playNotificationSound('success');
       NativeBridge.hapticFeedback('success');
-    }, 1800);
+    }, 1200);
   };
 
   const handleCopyText = (text: string, type: 'invoice' | 'account' | 'amount') => {
@@ -703,31 +746,57 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           </div>
         )}
 
-        {/* STEP 3: SUCCESS SCREEN */}
+        {/* STEP 3: SUBMISSION SUCCESS & PENDING DEVELOPER CONFIRMATION SCREEN */}
         {step === 'success' && (
           <div className="py-8 text-center space-y-4 animate-fade-in flex-1 flex flex-col justify-center">
-            <div className="w-16 h-16 rounded-3xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mx-auto shadow-inner">
-              <CheckCircle2 className="w-9 h-9" />
+            <div className="w-16 h-16 rounded-3xl bg-amber-500/10 text-amber-400 border border-amber-500/30 flex items-center justify-center mx-auto shadow-inner">
+              <Clock className="w-8 h-8 animate-pulse text-amber-400" />
             </div>
-            <div>
-              <h4 className="text-lg font-extrabold text-white">
-                {isId ? 'Transaksi Berhasil Diselesaikan!' : 'Transaction Completed!'}
-              </h4>
-              <p className="text-xs text-slate-300 mt-1 max-w-xs mx-auto leading-relaxed">
+
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-black uppercase tracking-wider">
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                {isId ? 'Menunggu Konfirmasi Developer' : 'Pending Developer Approval'}
+              </span>
+
+              <h4 className="text-base font-extrabold text-white">
                 {isId
-                  ? tradeType === 'buy'
-                    ? `Pembayaran Rp ${numFiat.toLocaleString('id-ID')} diterima. Saldo ~${cryptoEstimated} ${selectedCrypto} telah masuk ke dompet Anda.`
-                    : `Penjualan ${cryptoEstimated} ${selectedCrypto} berhasil. Dana Rp ${numFiat.toLocaleString('id-ID')} sedang ditransfer ke rekening ${userWithdrawBank} (${userAccountNumber}).`
-                  : `Your transaction of ${cryptoEstimated} ${selectedCrypto} has been settled successfully.`}
+                  ? (tradeType === 'buy' ? 'Permintaan Deposit Berhasil Diajukan!' : 'Permintaan Penarikan Berhasil Diajukan!')
+                  : (tradeType === 'buy' ? 'Deposit Request Submitted!' : 'Withdrawal Request Submitted!')}
+              </h4>
+
+              {createdOrderId && (
+                <div className="text-xs font-mono font-bold text-[#00f0ff]">
+                  Order ID: #{createdOrderId}
+                </div>
+              )}
+
+              <p className="text-xs text-slate-300 mt-2 max-w-sm mx-auto leading-relaxed">
+                {isId ? (
+                  tradeType === 'buy' ? (
+                    <>
+                      Pembayaran deposit sebesar <strong>Rp {numFiat.toLocaleString('id-ID')}</strong> (~{cryptoEstimated} {selectedCrypto}) telah masuk ke antrean verifikasi Developer Control. Saldo akan otomatis masuk ke dompet Anda begitu disetujui oleh Developer.
+                    </>
+                  ) : (
+                    <>
+                      Penarikan sebesar <strong>{cryptoEstimated} {selectedCrypto}</strong> (~Rp {numFiat.toLocaleString('id-ID')}) ke rekening <strong>{userWithdrawBank} ({userAccountNumber} a.n {userAccountHolder})</strong> telah dikirim ke Developer Control. Dana akan ditransfer begitu disetujui.
+                    </>
+                  )
+                ) : (
+                  tradeType === 'buy'
+                    ? `Your deposit request of IDR ${numFiat.toLocaleString('id-ID')} (~${cryptoEstimated} ${selectedCrypto}) is pending confirmation from Developer Control.`
+                    : `Your withdrawal request of ${cryptoEstimated} ${selectedCrypto} to ${userWithdrawBank} (${userAccountNumber}) is pending transfer from Developer Control.`
+                )}
               </p>
             </div>
-            <div className="pt-2">
+
+            <div className="pt-3">
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-2xl transition-all cursor-pointer"
+                className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-2xl transition-all cursor-pointer shadow-lg shadow-[#00f0ff]/20"
               >
-                {isId ? 'Selesai & Cek Saldo' : 'Done & View Balance'}
+                {isId ? 'Mengerti & Kembali ke Dompet' : 'Understood & Return to Wallet'}
               </button>
             </div>
           </div>

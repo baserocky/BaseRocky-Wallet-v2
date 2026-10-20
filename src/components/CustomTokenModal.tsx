@@ -127,7 +127,7 @@ export const CustomTokenModal: React.FC<CustomTokenModalProps> = ({ onClose }) =
             >
               {Object.values(SUPPORTED_NETWORKS).map(net => (
                 <option key={net.id} value={net.id}>
-                  {net.name} ({net.symbol})
+                  {net.name} ({net.currencySymbol})
                 </option>
               ))}
             </select>

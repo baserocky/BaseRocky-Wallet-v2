@@ -149,7 +149,14 @@ export const subscribeToDeveloperControl = (
                 localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
               }
               if (data.priceOverrides) {
-                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+                try {
+                  const rawCur = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
+                  const existingCur = rawCur ? JSON.parse(rawCur) : {};
+                  const mergedCur = { ...existingCur, ...data.priceOverrides };
+                  localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(mergedCur));
+                } catch {
+                  localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+                }
               }
               if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0) {
                 safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, data.presaleCampaigns);
@@ -500,7 +507,14 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
             }
             if (data.priceOverrides) {
-              localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+              try {
+                const rawCur = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
+                const existingCur = rawCur ? JSON.parse(rawCur) : {};
+                const mergedCur = { ...existingCur, ...data.priceOverrides };
+                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(mergedCur));
+              } catch {
+                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
+              }
             }
             const presaleList = Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 ? data.presaleCampaigns : null;
             const genericList = Array.isArray(data.campaigns) && data.campaigns.length > 0 ? data.campaigns : null;
@@ -835,7 +849,14 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(payload.futuresConfig));
     }
     if (payload.priceOverrides) {
-      localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(payload.priceOverrides));
+      try {
+        const rawCur = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
+        const existingCur = rawCur ? JSON.parse(rawCur) : {};
+        const mergedCur = { ...existingCur, ...payload.priceOverrides };
+        localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(mergedCur));
+      } catch {
+        localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(payload.priceOverrides));
+      }
     }
     if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
       safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, payload.presaleCampaigns);

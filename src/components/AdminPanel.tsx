@@ -18,7 +18,7 @@ import {
   setTokenPriceLock,
   isTokenPriceLocked
 } from '../services/liveMarket';
-import { globalDeveloperSyncService } from '../services/globalDeveloperSyncService';
+import { globalDeveloperSyncService, broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { buildValidQrisPayload } from '../services/qrisService';
 import {
@@ -103,6 +103,7 @@ import {
   addCustomFuturesPair,
   removeCustomFuturesPair,
   getAllFuturesPairs,
+  restoreDefaultFuturesPairs,
   syncFuturesPairsWithServer,
   getChartBots,
   saveChartBot,
@@ -795,6 +796,68 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [tokenScanResult, setTokenScanResult] = useState<string | null>(null);
   const [tokenSearchFilter, setTokenSearchFilter] = useState<string>('');
   
+  // Custom Tokens Panel State (ensures tokens always appear in Developer Control)
+  const [panelCustomTokens, setPanelCustomTokens] = useState<Token[]>(() => {
+    if (customTokens && customTokens.length > 0) return customTokens;
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('baserocky_custom_tokens_v2') || localStorage.getItem('baserocky_custom_tokens');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return [];
+  });
+
+  const syncCustomTokensFromApi = async () => {
+    try {
+      const res = await fetch('/api/custom-tokens');
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
+        setPanelCustomTokens(prev => {
+          const tokenMap = new Map<string, Token>();
+          (customTokens || []).forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+          prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+          data.tokens.forEach((t: any) => {
+            const key = `${t.networkId || 'base-mainnet'}_${(t.address || '').toLowerCase()}`;
+            if (!tokenMap.has(key)) {
+              tokenMap.set(key, {
+                address: t.address,
+                symbol: t.symbol,
+                name: t.name || t.symbol,
+                decimals: Number(t.decimals) || 18,
+                balance: '0.00',
+                priceUsd: Number(t.priceUsd) || 0,
+                change24h: Number(t.change24h) || 0,
+                networkId: t.networkId || 'base-mainnet',
+                isNative: false,
+                logoUrl: t.logoUrl,
+                metadata: t.metadata
+              });
+            }
+          });
+          const merged = Array.from(tokenMap.values());
+          localStorage.setItem('baserocky_custom_tokens_v2', JSON.stringify(merged));
+          return merged;
+        });
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (customTokens && customTokens.length > 0) {
+      setPanelCustomTokens(prev => {
+        const tokenMap = new Map<string, Token>();
+        prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+        customTokens.forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+        return Array.from(tokenMap.values());
+      });
+    }
+    syncCustomTokensFromApi();
+  }, [customTokens, activeTab]);
+
   // Custom price editor state (atur harga semau developer)
   const [priceEditorModal, setPriceEditorModal] = useState<{ symbol: string; name?: string; currentPrice: number; change24h: number } | null>(null);
   const [priceEditorNewPrice, setPriceEditorNewPrice] = useState<string>('0');
@@ -979,9 +1042,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   const handleDeletePair = (pairSymbol: string) => {
+    NativeBridge.hapticFeedback('warning');
     removeCustomFuturesPair(pairSymbol);
-    setListedPairs(getAllFuturesPairs());
-    showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing.`, 'info');
+    const updated = getAllFuturesPairs();
+    setListedPairs(updated);
+    broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing market future.`, 'success');
   };
 
   const handleToggleChartBot = (botId: string) => {
@@ -2049,7 +2115,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
     try {
       const sym = tokenFormSymbol.trim().toUpperCase();
-      await addCustomToken(
+      const savedTok = await addCustomToken(
         tokenFormAddress.trim(),
         sym,
         tokenFormDecimals,
@@ -2058,9 +2124,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         tokenFormLogoUrl.trim() || undefined
       );
 
+      if (savedTok) {
+        setPanelCustomTokens(prev => {
+          const filtered = prev.filter(t => !(t.address.toLowerCase() === savedTok.address.toLowerCase() && t.networkId === savedTok.networkId));
+          const next = [...filtered, savedTok];
+          localStorage.setItem('baserocky_custom_tokens_v2', JSON.stringify(next));
+          return next;
+        });
+      }
+
       // Set custom price or 0 for unlisted token with price lock
       setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, tokenFormPriceLock);
-      setPriceOverridesMap(getCustomPriceOverrides());
+      const overrides = getCustomPriceOverrides();
+      setPriceOverridesMap(overrides);
+      broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
 
       // Reset form
       setTokenFormAddress('');
@@ -2102,15 +2179,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const validPrice = isNaN(priceNum) || priceNum < 0 ? 0 : priceNum;
     const changeNum = parseFloat(changeStr) || 0;
 
-    setCustomTokenPrice(sym, validPrice, changeNum);
-    setPriceOverridesMap(getCustomPriceOverrides());
+    setCustomTokenPrice(sym, validPrice, changeNum, true);
+    const overrides = getCustomPriceOverrides();
+    setPriceOverridesMap(overrides);
     setPriceEditorModal(null);
+    broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
 
     confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
     showToast({
       type: 'success',
       title: 'Harga Token Diperbarui!',
-      message: `Harga token $${sym} berhasil diatur menjadi $${validPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} (${changeNum >= 0 ? '+' : ''}${changeNum}%).`
+      message: `Harga token $${sym} berhasil diatur menjadi $${validPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} (${changeNum >= 0 ? '+' : ''}${changeNum}%). Harga terkunci permanen.`
     });
   };
 
@@ -2118,7 +2197,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const handleResetPriceOverride = (symbol: string) => {
     const sym = (symbol || '').toUpperCase().trim();
     removeCustomTokenPrice(sym);
-    setPriceOverridesMap(getCustomPriceOverrides());
+    const overrides = getCustomPriceOverrides();
+    setPriceOverridesMap(overrides);
+    broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
     if (priceEditorModal?.symbol === sym) {
       setPriceEditorModal(null);
     }
@@ -2132,8 +2213,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   // Set price to zero ($0.00) for unlisted token
   const handleQuickSetZeroPrice = (symbol: string) => {
     const sym = (symbol || '').toUpperCase().trim();
-    setCustomTokenPrice(sym, 0, 0);
-    setPriceOverridesMap(getCustomPriceOverrides());
+    setCustomTokenPrice(sym, 0, 0, true);
+    const overrides = getCustomPriceOverrides();
+    setPriceOverridesMap(overrides);
+    broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
     showToast({
       type: 'info',
       title: 'Token Belum Listing ($0.00)',
@@ -2153,7 +2236,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       return;
     }
     const { newPrice, newChange } = adjustTokenPriceByPercent(sym, delta);
-    setPriceOverridesMap(getCustomPriceOverrides());
+    const overrides = getCustomPriceOverrides();
+    setPriceOverridesMap(overrides);
+    broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
     setQuickPriceUsd(newPrice.toString());
     setQuickPriceChange(newChange.toString());
     confetti({ particleCount: 40, spread: 65, origin: { y: 0.6 } });
@@ -6087,8 +6172,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                 {/* Daftar Koin Listing */}
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
-                    Daftar Koin Aktif ({listedPairs.length} Pasangan Tersedia)
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    <span>Daftar Koin Aktif ({listedPairs.length} Pasangan Tersedia)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        restoreDefaultFuturesPairs();
+                        setListedPairs(getAllFuturesPairs());
+                        showToast?.('Semua koin bawaan berhasil dipulihkan.', 'success');
+                      }}
+                      className="text-[10px] text-[#00f0ff] hover:underline normal-case font-bold"
+                    >
+                      Pulihkan Koin Bawaan
+                    </button>
                   </div>
                   {listedPairs.map(pair => (
                     <div
@@ -6182,16 +6278,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           Atur Harga
                         </button>
 
-                        {pair.isCustom && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePair(pair.symbol)}
-                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-all"
-                            title="Hapus / Delist Koin"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePair(pair.symbol)}
+                          className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-all"
+                          title="Hapus / Delist Koin"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   ))}
@@ -8959,36 +9053,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </p>
                   </div>
 
-                  <div className="relative w-48">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                    <input
-                      type="text"
-                      value={tokenSearchFilter}
-                      onChange={e => setTokenSearchFilter(e.target.value)}
-                      placeholder="Cari token..."
-                      className="w-full pl-8 pr-2.5 py-1 bg-[#0d121a] border border-[#212c3d] rounded-lg text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
-                    />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        NativeBridge.hapticFeedback('medium');
+                        await syncCustomTokensFromApi();
+                        showToast?.(`Sinkronisasi sukses: ${panelCustomTokens.length} token kustom termuat.`, 'success');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#212c3d] hover:bg-[#2c3b52] text-xs font-bold text-[#00f0ff] flex items-center gap-1 transition-all"
+                      title="Muat ulang daftar token dari server"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Refresh</span>
+                    </button>
+                    <div className="relative w-44">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+                      <input
+                        type="text"
+                        value={tokenSearchFilter}
+                        onChange={e => setTokenSearchFilter(e.target.value)}
+                        placeholder="Cari token..."
+                        className="w-full pl-8 pr-2.5 py-1 bg-[#0d121a] border border-[#212c3d] rounded-lg text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {(!customTokens || customTokens.length === 0) ? (
-                  <div className="p-8 text-center bg-[#0d121a] border border-dashed border-[#212c3d] rounded-xl space-y-2">
-                    <Coins className="w-8 h-8 text-slate-600 mx-auto" />
-                    <p className="text-xs font-semibold text-slate-400">Belum ada token kustom</p>
-                    <p className="text-[11px] text-slate-500">
-                      Gunakan form di atas untuk menambahkan token dari smart contract, mengatur harga ($0 atau custom), dan mengunggah logonya.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                    {(customTokens || [])
-                      .filter(ct =>
-                        !tokenSearchFilter ||
-                        ct.symbol.toLowerCase().includes(tokenSearchFilter.toLowerCase()) ||
-                        ct.name.toLowerCase().includes(tokenSearchFilter.toLowerCase()) ||
-                        ct.address.toLowerCase().includes(tokenSearchFilter.toLowerCase())
-                      )
-                      .map(ct => {
+                {(() => {
+                  const displayTokens = panelCustomTokens.length > 0 ? panelCustomTokens : (customTokens || []);
+                  const filteredTokens = displayTokens.filter(ct =>
+                    !tokenSearchFilter ||
+                    ct.symbol.toLowerCase().includes(tokenSearchFilter.toLowerCase()) ||
+                    ct.name.toLowerCase().includes(tokenSearchFilter.toLowerCase()) ||
+                    ct.address.toLowerCase().includes(tokenSearchFilter.toLowerCase())
+                  );
+
+                  if (displayTokens.length === 0) {
+                    return (
+                      <div className="p-8 text-center bg-[#0d121a] border border-dashed border-[#212c3d] rounded-xl space-y-2">
+                        <Coins className="w-8 h-8 text-slate-600 mx-auto" />
+                        <p className="text-xs font-semibold text-slate-400">Belum ada token kustom</p>
+                        <p className="text-[11px] text-slate-500">
+                          Gunakan form di atas untuk menambahkan token dari smart contract, mengatur harga ($0 atau custom), dan mengunggah logonya.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                      {filteredTokens.map(ct => {
                         const sym = ct.symbol.toUpperCase();
                         const override = priceOverridesMap[sym];
                         const curPrice = override ? override.priceUsd : (ct.priceUsd ?? 0);
@@ -9069,6 +9184,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                 onClick={() => {
                                   if (confirm(`Hapus token ${ct.symbol} (${ct.name}) dari wallet?`)) {
                                     deleteCustomToken(ct.address, ct.networkId);
+                                    setPanelCustomTokens(prev => prev.filter(t => !(t.address.toLowerCase() === ct.address.toLowerCase() && t.networkId === ct.networkId)));
                                   }
                                 }}
                                 className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-colors"
@@ -9080,8 +9196,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           </div>
                         );
                       })}
-                  </div>
-                )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

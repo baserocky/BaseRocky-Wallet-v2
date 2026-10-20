@@ -37,7 +37,7 @@ export const DAppsModal: React.FC<DAppsModalProps> = ({ onClose, onOpenWeb3Conne
 
   const handleOpenDApp = (dapp: DAppItem) => {
     NativeBridge.hapticFeedback('medium');
-    NativeBridge.openExternalBrowser(dapp.url);
+    NativeBridge.copyToClipboard(dapp.url);
   };
 
   return (

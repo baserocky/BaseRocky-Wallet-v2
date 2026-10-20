@@ -130,7 +130,7 @@ function initFromStorage(): void {
           const upperSym = sym.toUpperCase().trim();
           const price = typeof data?.priceUsd === 'number' ? data.priceUsd : Number(data) || 0;
           const change = typeof data?.change24h === 'number' ? data.change24h : 0;
-          const isLocked = !!data?.isLocked;
+          const isLocked = data?.isLocked !== undefined ? !!data.isLocked : true;
 
           currentLivePrices[upperSym] = {
             symbol: upperSym,
@@ -196,15 +196,16 @@ export function setCustomTokenPrice(
   symbol: string,
   price: number,
   change24h: number = 0,
-  lock: boolean = false
+  lock: boolean = true
 ): void {
   const sym = (symbol || '').toUpperCase().trim();
   if (!sym) return;
 
   const validPrice = typeof price === 'number' && !isNaN(price) && price >= 0 ? price : 0;
   const validChange = typeof change24h === 'number' && !isNaN(change24h) ? change24h : 0;
+  const isLocked = lock !== false;
 
-  if (lock) {
+  if (isLocked) {
     lockedPrices[sym] = true;
   }
 
@@ -224,7 +225,7 @@ export function setCustomTokenPrice(
       overrides[sym] = {
         priceUsd: validPrice,
         change24h: validChange,
-        isLocked: lock || !!lockedPrices[sym]
+        isLocked
       };
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
     } catch (err) {
@@ -237,7 +238,7 @@ export function setCustomTokenPrice(
     fetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbol: sym, priceUsd: validPrice, change24h: validChange })
+      body: JSON.stringify({ symbol: sym, priceUsd: validPrice, change24h: validChange, isLocked })
     }).catch(() => {});
   }
 
@@ -280,7 +281,7 @@ export function adjustTokenPriceByPercent(
   const newPrice = Number(Math.max(0, currentPrice * multiplier).toFixed(currentPrice < 1 ? 6 : 2));
   const newChange = Number((currentChange + deltaPercent).toFixed(2));
 
-  setCustomTokenPrice(sym, newPrice, newChange);
+  setCustomTokenPrice(sym, newPrice, newChange, true);
   return { newPrice, newChange };
 }
 
@@ -328,6 +329,11 @@ export function getAllPrices(): Record<string, number> {
   return result;
 }
 
+export function getLivePricesSnapshot(): Record<string, LivePriceData> {
+  initFromStorage();
+  return { ...currentLivePrices };
+}
+
 export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceData>> {
   try {
     const res = await fetch('/api/prices/overrides').catch(() => null);
@@ -341,15 +347,19 @@ export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceD
               symbol: upperSym,
               priceUsd: item.priceUsd,
               change24h: typeof item?.change24h === 'number' ? item.change24h : 0,
-              high24h: currentLivePrices[upperSym]?.high24h,
-              low24h: currentLivePrices[upperSym]?.low24h,
-              volume24h: currentLivePrices[upperSym]?.volume24h
+              high24h: currentLivePrices[upperSym]?.high24h || item.priceUsd * 1.02,
+              low24h: currentLivePrices[upperSym]?.low24h || item.priceUsd * 0.98,
+              volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
             };
+            lockedPrices[upperSym] = true;
           }
         });
       }
     }
   } catch {}
+
+  // Re-apply local overrides from localStorage to guarantee developer overrides never get lost
+  initFromStorage();
 
   notifySubscribers();
   return { ...currentLivePrices };

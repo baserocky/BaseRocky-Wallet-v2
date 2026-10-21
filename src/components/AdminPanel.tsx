@@ -1364,12 +1364,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       }).catch(() => {});
 
       // Pull latest protocol fee and token fees directly from server for instant parity across all devices
-      const isMobileOrigin = typeof window !== 'undefined' && (
-        window.location.origin.includes('localhost') ||
-        window.location.origin.includes('capacitor') ||
-        window.location.protocol === 'file:'
-      );
-      const configUrl = isMobileOrigin ? 'https://baserocky.com/api/config.json' : '/api/config';
+      const configUrl = '/api/config';
       fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
         .then(r => r.json())
         .then(data => {

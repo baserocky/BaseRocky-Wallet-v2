@@ -1471,15 +1471,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       // Sync server Global Gateway settings, systemFeatures & protocol fee (multi-endpoint with APK support)
       const initialFetchConfig = async () => {
-        const isMobileOrigin = typeof window !== 'undefined' && (
-          window.location.origin.includes('localhost') ||
-          window.location.origin.includes('capacitor') ||
-          window.location.protocol === 'file:'
-        );
         const ts = Date.now();
-        const endpoints: string[] = isMobileOrigin
-          ? [`https://baserocky.com/api/config.php?_t=${ts}`, `https://baserocky.com/api/config.json?_t=${ts}`]
-          : [`/api/config.php?_t=${ts}`, `/api/config.json?_t=${ts}`];
+        const endpoints: string[] = [`/api/config?_t=${ts}`, `/api/config.php?_t=${ts}`, `/api/config.json?_t=${ts}`];
 
         for (const ep of endpoints) {
           try {
@@ -1496,6 +1489,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const data = robustJsonParse(text);
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
+                const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                if (lastLocalDevChange > 0 && serverTs > 0 && serverTs < lastLocalDevChange) {
+                  continue;
+                }
                 // Guard: Only accept if server has a valid timestamp and is not older than our last update
                 if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
                   if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
@@ -1781,17 +1778,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 3. Sync price overrides
         syncServerPriceOverrides();
 
-        // 4. Sync live QRIS Gateway Config, System Features, & Account Balances from server (PHP LiteSpeed, Express, & baserocky.com)
-        const isMobileOrigin = typeof window !== 'undefined' && (
-          window.location.origin.includes('localhost') ||
-          window.location.origin.includes('capacitor') ||
-          window.location.protocol === 'file:'
-        );
+        // 4. Sync live QRIS Gateway Config, System Features, & Account Balances from server
         try {
           const ts = Date.now();
-          const endpoints: string[] = isMobileOrigin
-            ? [`https://baserocky.com/api/config.php?_t=${ts}`, `https://baserocky.com/api/config.json?_t=${ts}`]
-            : [`/api/config.php?_t=${ts}`, `/api/config.json?_t=${ts}`];
+          const endpoints: string[] = [`/api/config?_t=${ts}`, `/api/config.php?_t=${ts}`, `/api/config.json?_t=${ts}`];
 
           for (const ep of endpoints) {
             try {
@@ -1804,6 +1794,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const cfgData = robustJsonParse(rawText);
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = cfgData.updatedAt || 0;
+                  const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                  if (lastLocalDevChange > 0 && serverTs > 0 && serverTs < lastLocalDevChange) {
+                    continue;
+                  }
                   // Guard: only apply if server timestamp is valid and not older than what we received or updated
                   if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
                     if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
@@ -1885,9 +1879,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } catch {}
 
-        // 5. Sync deposit & withdrawal orders from server with intelligent merge (for relative web origin)
-        if (!isMobileOrigin) {
-          try {
+        // 5. Sync deposit & withdrawal orders from server with intelligent merge
+        try {
             const [depRes, wdRes] = await Promise.all([
               fetch('/api/deposits', {
                 signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
@@ -1961,7 +1954,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           }
         } catch {}
-      }
 
         // 6. Update status object timestamp
         setGlobalKeystoreStatus(prev => ({
@@ -4680,40 +4672,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // 1. Background server and global broadcast sync (non-blocking for instant 0ms UI reactivity)
-    const isMobile = typeof window !== 'undefined' && (
-      window.location.origin.includes('localhost') ||
-      window.location.origin.includes('capacitor') ||
-      window.location.protocol === 'file:'
-    );
-
     const backgroundTasks: Promise<any>[] = [
       broadcastDeveloperControlGlobally({
         presaleCampaigns: updated,
         activeCampaignId: targetActiveId
+      }).catch(() => null),
+      fetch('/api/admin/presale/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive }),
+        keepalive: true
+      }).catch(() => null),
+      fetch('/api/admin/presale/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ campaigns: updated, activeCampaignId: targetActiveId }),
+        keepalive: true
       }).catch(() => null)
     ];
-
-    if (!isMobile) {
-      backgroundTasks.push(
-        fetch('/api/admin/presale/campaigns', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive }),
-          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2000) : undefined
-        }).catch(() => null),
-        fetch('/api/admin/presale/bulk', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ campaigns: updated, activeCampaignId: targetActiveId }),
-          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2000) : undefined
-        }).catch(() => null)
-      );
-    }
 
     // Ultra-fast return so modal closes and toast displays immediately (< 40ms)
     await Promise.race([
       Promise.allSettled(backgroundTasks),
-      new Promise(resolve => setTimeout(resolve, 40))
+      new Promise(resolve => setTimeout(resolve, 80))
     ]);
   };
 

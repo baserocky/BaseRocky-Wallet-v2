@@ -10,7 +10,7 @@
       "networkId": "base-mainnet",
       "tokenDecimals": 18,
       "totalSupply": "100,000,000,000 BROCK",
-      "presalePriceUsd": 0.0000008,
+      "presalePriceUsd": 8e-7,
       "listingPriceUsd": 0.000002,
       "hardCapEth": 10,
       "softCapEth": 2,
@@ -217,7 +217,7 @@
       ]
     },
     "protocolFee": {
-      "feePercent": 0.75,
+      "feePercent": 0.45,
       "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
       "presaleListingFeeEth": 0.005,
       "enabled": true
@@ -316,7 +316,7 @@
       }
     },
     "hideDeveloperMode": false,
-    "updatedAt": 1790411262226
+    "updatedAt": 1792575537866
   },
   "liquidityPools": [
     {
@@ -534,5 +534,5 @@
       "isEnabled": true
     }
   },
-  "savedAt": 1790512000000
+  "savedAt": 1792575537866
 }

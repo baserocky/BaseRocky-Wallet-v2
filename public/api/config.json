@@ -1,7 +1,7 @@
 {
   "success": true,
   "protocolFee": {
-    "feePercent": 0.75,
+    "feePercent": 0.45,
     "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
     "presaleListingFeeEth": 0.005,
     "enabled": true
@@ -76,8 +76,8 @@
     "accountHolderName": "ALINA CELL / BaseRocky Foundation",
     "accountNumber": "QRIS-LIVE-888",
     "qrisImageUrl": "",
-    "qrisRawPayload": "00020101021126570011ID.DANA.WWW011893600915380380092002098038009200303UMI51440014ID.CO.QRIS.WWW0215ID10243638173610303UMI5204481453033605802ID5910Alina Cell6014Kab. Kepahiang61053937363049AA4",
-    "qrisPayload": "00020101021126570011ID.DANA.WWW011893600915380380092002098038009200303UMI51440014ID.CO.QRIS.WWW0215ID10243638173610303UMI5204481453033605802ID5910Alina Cell6014Kab. Kepahiang61053937363049AA4",
+    "qrisRawPayload": "00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304",
+    "qrisPayload": "00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5915BASEROCKYDIRECT6007JAKARTA6304",
     "instructions": "1. Buka aplikasi M-Banking/E-Wallet\n2. Scan QRIS\n3. Masukkan nominal tepat\n4. Simpan bukti transfer",
     "exchangeRateIdrPerUsd": 17800,
     "autoCreditEnabled": true,
@@ -94,35 +94,7 @@
       "networkId": "base-mainnet",
       "tokenDecimals": 18,
       "totalSupply": "100,000,000,000 BROCK",
-      "presalePriceUsd": 0.0000008,
-      "listingPriceUsd": 0.000002,
-      "hardCapEth": 10,
-      "softCapEth": 2,
-      "totalRaisedEth": 0.895,
-      "startTime": 1788253630608,
-      "endTime": 1788944830608,
-      "status": "active",
-      "approvalStatus": "approved",
-      "logoUrl": "/baserocky.png",
-      "description": "Official BaseRocky Native Ecosystem Token with automated DEX Liquidity Locking & Staking Yield.",
-      "minBuyEth": 0.01,
-      "maxBuyEth": 10,
-      "isVerifiedOnChain": true,
-      "updatedAt": 1790596570617
-    }
-  ],
-  "presaleCampaigns": [
-    {
-      "id": "campaign_baserocky_stage1",
-      "tokenName": "BaseRocky",
-      "tokenSymbol": "BROCK",
-      "tokenContractAddress": "0xc72Ff2428533D20225AaBa77bEB368844dfd7898",
-      "presaleContractAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-      "treasuryRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "networkId": "base-mainnet",
-      "tokenDecimals": 18,
-      "totalSupply": "100,000,000,000 BROCK",
-      "presalePriceUsd": 0.0000008,
+      "presalePriceUsd": 8e-7,
       "listingPriceUsd": 0.000002,
       "hardCapEth": 10,
       "softCapEth": 2,
@@ -260,5 +232,5 @@
       "isEnabled": true
     }
   },
-  "updatedAt": 1790512000000
+  "updatedAt": 1792575537866
 }

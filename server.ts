@@ -1692,13 +1692,19 @@ async function startServer() {
       hideDeveloperMode,
       presaleCampaigns,
       campaigns,
+      activeCampaignId,
       accountBalances,
       customTokens,
       customFuturesPairs,
       depositOrders,
       withdrawalOrders,
       verifiedMerchants,
-      p2pVerifiedMerchants
+      p2pVerifiedMerchants,
+      priceOverrides,
+      dapps,
+      customDApps,
+      botConfig,
+      botDevFeeConfig
     } = req.body;
 
     if (systemFeatures) {
@@ -1729,13 +1735,27 @@ async function startServer() {
     if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
       serverCampaigns = incomingCampaigns;
     }
+    if (activeCampaignId && typeof activeCampaignId === 'string') {
+      serverActiveCampaignId = activeCampaignId;
+    }
+    if (priceOverrides && typeof priceOverrides === 'object') {
+      serverPriceOverrides = { ...serverPriceOverrides, ...priceOverrides };
+    }
+    const incomingDapps = customDApps || dapps;
+    if (Array.isArray(incomingDapps)) {
+      serverDapps = incomingDapps;
+    }
+    const incomingBotConfig = botDevFeeConfig || botConfig;
+    if (incomingBotConfig && typeof incomingBotConfig === 'object') {
+      serverBotConfig = { ...serverBotConfig, ...incomingBotConfig };
+    }
     if (accountBalances && typeof accountBalances === 'object') {
       serverAccountBalances = { ...serverAccountBalances, ...accountBalances };
     }
-    if (Array.isArray(customTokens) && customTokens.length > 0) {
+    if (Array.isArray(customTokens)) {
       serverCustomTokens = customTokens;
     }
-    if (Array.isArray(customFuturesPairs) && customFuturesPairs.length > 0) {
+    if (Array.isArray(customFuturesPairs)) {
       serverCustomFuturesPairs = customFuturesPairs;
     }
     if (Array.isArray(depositOrders) && depositOrders.length > 0) {
@@ -1751,8 +1771,10 @@ async function startServer() {
       success: true,
       config: serverConfig,
       campaigns: serverCampaigns,
+      activeCampaignId: serverActiveCampaignId,
       verifiedMerchants: serverVerifiedMerchants,
       customFuturesPairs: serverCustomFuturesPairs,
+      customTokens: serverCustomTokens,
       accountBalances: serverAccountBalances,
       updatedAt: serverConfig.updatedAt
     });

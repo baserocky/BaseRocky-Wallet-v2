@@ -132,6 +132,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     buyOrders,
     approveBuyOrder,
     rejectBuyOrder,
+    deleteBuyOrder,
     withdrawalOrders,
     approveWithdrawalOrder,
     processWithdrawalOrder,
@@ -149,6 +150,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     verifyOnChainTokenContract,
     fetchServerPresaleCampaigns,
     fetchServerDepositOrders,
+    fetchServerWithdrawalOrders,
     claimPresaleAirdropOnChain,
     isAirdropClaimed,
     resetAirdropClaimForAddress,
@@ -1661,10 +1663,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     NativeBridge.hapticFeedback('light');
     await Promise.all([
       fetchServerPresaleCampaigns().catch(() => {}),
-      fetchServerDepositOrders().catch(() => {})
+      fetchServerDepositOrders().catch(() => {}),
+      fetchServerWithdrawalOrders().catch(() => {})
     ]);
     setTimeout(() => setIsRefreshing(false), 600);
   };
+
+  // Automatically fetch live deposit and withdrawal orders whenever modal is open or tab changes
+  useEffect(() => {
+    if (isOpen) {
+      if (activeTab === 'deposits') {
+        fetchServerDepositOrders().catch(() => {});
+      } else if (activeTab === 'withdrawals') {
+        fetchServerWithdrawalOrders().catch(() => {});
+      }
+    }
+  }, [isOpen, activeTab]);
 
   // On-Chain Contract Inspection for "No Fake Claims"
   const handleInspectContract = async (address: string, networkId: NetworkId) => {
@@ -2260,16 +2274,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     });
   };
 
-  // Filtered withdrawals
+  // Filtered withdrawals with defensive property access
   const safeWithdrawalOrders = withdrawalOrders || [];
   const filteredWithdrawals = safeWithdrawalOrders.filter(order => {
+    const dest = order.destination || ({} as any);
+    const provider = (dest.providerName || dest.bankName || '').toLowerCase();
+    const accNum = (dest.accountNumber || '').toLowerCase();
+    const holder = (dest.accountHolderName || dest.holderName || '').toLowerCase();
+    const search = withdrawalSearch.trim().toLowerCase();
+
     const matchSearch =
-      withdrawalSearch === '' ||
-      order.orderId.toLowerCase().includes(withdrawalSearch.toLowerCase()) ||
-      order.userAddress.toLowerCase().includes(withdrawalSearch.toLowerCase()) ||
-      order.destination?.providerName?.toLowerCase().includes(withdrawalSearch.toLowerCase()) ||
-      order.destination?.accountNumber?.toLowerCase().includes(withdrawalSearch.toLowerCase()) ||
-      order.destination?.accountHolderName?.toLowerCase().includes(withdrawalSearch.toLowerCase());
+      search === '' ||
+      (order.orderId && order.orderId.toLowerCase().includes(search)) ||
+      (order.userAddress && order.userAddress.toLowerCase().includes(search)) ||
+      provider.includes(search) ||
+      accNum.includes(search) ||
+      holder.includes(search);
 
     const matchStatus =
       withdrawalStatusFilter === 'all' || order.status === withdrawalStatusFilter;
@@ -2278,39 +2298,75 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   });
 
   const handleApproveWithdrawal = async (order: WithdrawalOrderRecord, txRef?: string) => {
-    NativeBridge.hapticFeedback('success');
-    await approveWithdrawalOrder(order.id, txRef);
-    setApproveWithdrawModal(null);
-    setApproveWithdrawTxRef('');
+    try {
+      NativeBridge.hapticFeedback('success');
+      await approveWithdrawalOrder(order.id || order.orderId, txRef);
+      setApproveWithdrawModal(null);
+      setApproveWithdrawTxRef('');
+    } catch (err: any) {
+      console.error('Failed to approve withdrawal:', err);
+      showToast({
+        type: 'error',
+        title: 'Gagal Memproses Penarikan',
+        message: err?.message || 'Terjadi kesalahan saat memproses penarikan.'
+      });
+    }
   };
 
   const handleProcessWithdrawal = async (order: WithdrawalOrderRecord) => {
-    NativeBridge.hapticFeedback('light');
-    await processWithdrawalOrder(order.id);
+    try {
+      NativeBridge.hapticFeedback('light');
+      await processWithdrawalOrder(order.id || order.orderId);
+    } catch (err: any) {
+      console.error('Failed to mark withdrawal as processing:', err);
+      showToast({
+        type: 'error',
+        title: 'Gagal Memperbarui Status',
+        message: err?.message || 'Gagal menandai penarikan sedang diproses.'
+      });
+    }
   };
 
   const handleRejectWithdrawal = async () => {
     if (!rejectWithdrawModal) return;
-    NativeBridge.hapticFeedback('light');
-    await rejectWithdrawalOrder(rejectWithdrawModal.id, rejectWithdrawReason);
-    setRejectWithdrawModal(null);
-    setRejectWithdrawReason('Nomor rekening / nomor e-wallet tidak valid');
+    try {
+      NativeBridge.hapticFeedback('light');
+      await rejectWithdrawalOrder(rejectWithdrawModal.id || rejectWithdrawModal.orderId, rejectWithdrawReason);
+      setRejectWithdrawModal(null);
+      setRejectWithdrawReason('Nomor rekening / nomor e-wallet tidak valid');
+    } catch (err: any) {
+      console.error('Failed to reject withdrawal:', err);
+      showToast({
+        type: 'error',
+        title: 'Gagal Menolak Penarikan',
+        message: err?.message || 'Terjadi kesalahan saat menolak penarikan.'
+      });
+    }
   };
 
   const handleDeleteWithdrawal = async (id: string, orderId: string) => {
     if (confirm(`Hapus riwayat penarikan #${orderId}?`)) {
-      await deleteWithdrawalOrder(id);
+      try {
+        await deleteWithdrawalOrder(id || orderId);
+      } catch (err: any) {
+        showToast({
+          type: 'error',
+          title: 'Gagal Menghapus',
+          message: err?.message || 'Gagal menghapus penarikan.'
+        });
+      }
     }
   };
 
   // Filtered deposits
   const safeBuyOrders = buyOrders || [];
   const filteredDeposits = safeBuyOrders.filter(order => {
+    const search = depositSearch.trim().toLowerCase();
     const matchSearch =
-      depositSearch === '' ||
-      order.orderId.toLowerCase().includes(depositSearch.toLowerCase()) ||
-      order.userAddress.toLowerCase().includes(depositSearch.toLowerCase()) ||
-      (order.proofNote || '').toLowerCase().includes(depositSearch.toLowerCase());
+      search === '' ||
+      (order.orderId && order.orderId.toLowerCase().includes(search)) ||
+      (order.userAddress && order.userAddress.toLowerCase().includes(search)) ||
+      ((order.proofNote || '').toLowerCase().includes(search));
 
     const matchStatus =
       depositStatusFilter === 'all' || order.status === depositStatusFilter;
@@ -2319,25 +2375,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   });
 
   const handleApproveDeposit = async (order: BuyOrderRecord) => {
-    NativeBridge.hapticFeedback('success');
-    await approveBuyOrder(order.id);
-    showToast({
-      type: 'success',
-      title: 'Deposit Diterima & Saldo Masuk!',
-      message: `Deposit Order #${order.orderId} senilai ${order.cryptoAmount} ${order.targetCrypto} telah dikonfirmasi dan disetorkan ke ${formatAddress(order.userAddress)}.`
-    });
+    try {
+      NativeBridge.hapticFeedback('success');
+      await approveBuyOrder(order.id || order.orderId);
+      showToast({
+        type: 'success',
+        title: 'Deposit Diterima & Saldo Masuk!',
+        message: `Deposit Order #${order.orderId} senilai ${order.cryptoAmount} ${order.targetCrypto} telah dikonfirmasi dan disetorkan ke ${formatAddress(order.userAddress)}.`
+      });
+    } catch (err: any) {
+      console.error('Failed to approve deposit:', err);
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyetujui Deposit',
+        message: err?.message || 'Terjadi kesalahan saat menyetujui deposit.'
+      });
+    }
   };
 
   const handleRejectDeposit = async () => {
     if (!rejectReasonModal) return;
-    NativeBridge.hapticFeedback('light');
-    await rejectBuyOrder(rejectReasonModal, rejectReasonText);
-    setRejectReasonModal(null);
-    showToast({
-      type: 'info',
-      title: 'Deposit Ditolak',
-      message: `Order #${rejectReasonModal} ditolak dengan alasan: ${rejectReasonText}`
-    });
+    try {
+      NativeBridge.hapticFeedback('light');
+      await rejectBuyOrder(rejectReasonModal, rejectReasonText);
+      setRejectReasonModal(null);
+      showToast({
+        type: 'info',
+        title: 'Deposit Ditolak',
+        message: `Order #${rejectReasonModal} ditolak dengan alasan: ${rejectReasonText}`
+      });
+    } catch (err: any) {
+      console.error('Failed to reject deposit:', err);
+      showToast({
+        type: 'error',
+        title: 'Gagal Menolak Deposit',
+        message: err?.message || 'Terjadi kesalahan saat menolak deposit.'
+      });
+    }
+  };
+
+  const handleDeleteDeposit = async (id: string, orderId: string) => {
+    if (confirm(`Hapus riwayat deposit #${orderId}?`)) {
+      try {
+        await deleteBuyOrder(id || orderId);
+      } catch (err: any) {
+        showToast({
+          type: 'error',
+          title: 'Gagal Menghapus',
+          message: err?.message || 'Gagal menghapus order deposit.'
+        });
+      }
+    }
   };
 
   const handleSaveMonetization = () => {
@@ -6675,7 +6763,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   />
                 </div>
 
-                <div className="flex gap-1 w-full sm:w-auto overflow-x-auto text-[11px] font-semibold scrollbar-none">
+                <div className="flex items-center gap-1 w-full sm:w-auto overflow-x-auto text-[11px] font-semibold scrollbar-none">
                   {(['all', 'pending', 'processing', 'completed', 'failed'] as const).map(st => (
                     <button
                       key={st}
@@ -6689,6 +6777,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       {st === 'all' ? 'Semua' : st === 'pending' ? 'Pending' : st === 'processing' ? 'Diproses' : st === 'completed' ? 'Selesai' : 'Ditolak'}
                     </button>
                   ))}
+
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('light');
+                      fetchServerWithdrawalOrders().catch(() => {});
+                      showToast({
+                        type: 'info',
+                        title: 'Memperbarui Penarikan',
+                        message: 'Data penarikan terbaru telah disinkronkan dari server.'
+                      });
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#141b26] hover:bg-[#202b3c] text-slate-300 hover:text-white flex items-center gap-1 text-[11px] font-bold border border-[#222d3d] shrink-0 ml-auto sm:ml-0"
+                    title="Segarkan antrean penarikan dari server"
+                  >
+                    <RefreshCw className="w-3 h-3 text-[#00f0ff]" />
+                    <span>Segarkan</span>
+                  </button>
                 </div>
               </div>
 
@@ -6750,109 +6855,122 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </div>
 
                       {/* Bank / E-Wallet Destination Details Box with Quick Copy */}
-                      <div className="p-3 rounded-xl bg-[#0d121a] border border-[#212c3d] space-y-2">
-                        <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5 border-b border-[#1c2637] pb-1.5">
-                          <Landmark className="w-3.5 h-3.5 text-[#00f0ff]" />
-                          <span>Tujuan Payout / Rekening Penerima:</span>
-                        </div>
+                      {(() => {
+                        const dest = order.destination || ({} as any);
+                        const method = (dest.method || dest.type || 'bank_transfer').toLowerCase();
+                        const providerName = dest.providerName || dest.bankName || 'Bank Transfer';
+                        const accountHolder = dest.accountHolderName || dest.holderName || 'Pengguna';
+                        const accountNumber = dest.accountNumber || '-';
+                        const fiatCurrency = order.fiatCurrency || 'IDR';
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                          <div>
-                            <span className="text-slate-500 text-[11px]">Bank / E-Wallet:</span>
-                            <div className="font-extrabold text-white text-sm flex items-center gap-1.5">
-                              <span>{order.destination.providerName}</span>
-                              <span className="text-[10px] px-1.5 py-0.2 bg-[#1c2637] text-slate-300 rounded uppercase font-mono">
-                                {order.destination.method.toUpperCase()}
-                              </span>
-                            </div>
-                          </div>
+                        return (
+                          <>
+                            <div className="p-3 rounded-xl bg-[#0d121a] border border-[#212c3d] space-y-2">
+                              <div className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5 border-b border-[#1c2637] pb-1.5">
+                                <Landmark className="w-3.5 h-3.5 text-[#00f0ff]" />
+                                <span>Tujuan Payout / Rekening Penerima:</span>
+                              </div>
 
-                          <div>
-                            <span className="text-slate-500 text-[11px]">Nama Pemilik Rekening:</span>
-                            <div className="font-bold text-white text-sm">
-                              {order.destination.accountHolderName}
-                            </div>
-                          </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                <div>
+                                  <span className="text-slate-500 text-[11px]">Bank / E-Wallet:</span>
+                                  <div className="font-extrabold text-white text-sm flex items-center gap-1.5">
+                                    <span>{providerName}</span>
+                                    <span className="text-[10px] px-1.5 py-0.2 bg-[#1c2637] text-slate-300 rounded uppercase font-mono">
+                                      {method.toUpperCase()}
+                                    </span>
+                                  </div>
+                                </div>
 
-                          <div className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 bg-[#141d2a] rounded-lg border border-[#223044]">
-                            <div>
-                              <span className="text-slate-400 text-[10px] block">Nomor Rekening / E-Wallet Tujuan:</span>
-                              <span className="font-mono font-black text-white text-base tracking-wider select-all">
-                                {order.destination.accountNumber}
-                              </span>
-                            </div>
+                                <div>
+                                  <span className="text-slate-500 text-[11px]">Nama Pemilik Rekening:</span>
+                                  <div className="font-bold text-white text-sm">
+                                    {accountHolder}
+                                  </div>
+                                </div>
 
-                            <button
-                              onClick={() => {
-                                NativeBridge.copyToClipboard(order.destination.accountNumber);
-                                NativeBridge.hapticFeedback('success');
-                                setCopiedText(order.destination.accountNumber);
-                                showToast({
-                                  type: 'success',
-                                  title: 'Nomor Rekening Disalin!',
-                                  message: `${order.destination.providerName}: ${order.destination.accountNumber}`
-                                });
-                                setTimeout(() => setCopiedText(null), 2000);
-                              }}
-                              className="px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-lg flex items-center justify-center gap-1.5 transition-all shadow-md shrink-0"
-                            >
-                              {copiedText === order.destination.accountNumber ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>Tersalin!</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>Salin No. Rekening</span>
-                                </>
+                                <div className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 bg-[#141d2a] rounded-lg border border-[#223044]">
+                                  <div>
+                                    <span className="text-slate-400 text-[10px] block">Nomor Rekening / E-Wallet Tujuan:</span>
+                                    <span className="font-mono font-black text-white text-base tracking-wider select-all">
+                                      {accountNumber}
+                                    </span>
+                                  </div>
+
+                                  <button
+                                    onClick={() => {
+                                      NativeBridge.copyToClipboard(accountNumber);
+                                      NativeBridge.hapticFeedback('success');
+                                      setCopiedText(accountNumber);
+                                      showToast({
+                                        type: 'success',
+                                        title: 'Nomor Rekening Disalin!',
+                                        message: `${providerName}: ${accountNumber}`
+                                      });
+                                      setTimeout(() => setCopiedText(null), 2000);
+                                    }}
+                                    className="px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-lg flex items-center justify-center gap-1.5 transition-all shadow-md shrink-0"
+                                  >
+                                    {copiedText === accountNumber ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5" />
+                                        <span>Tersalin!</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3.5 h-3.5" />
+                                        <span>Salin No. Rekening</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {dest.notes && (
+                                <div className="text-[11px] text-slate-400 bg-[#141b26] p-2 rounded-lg border border-[#1f2838]">
+                                  <span className="font-bold text-slate-300">Catatan: </span>
+                                  {dest.notes}
+                                </div>
                               )}
-                            </button>
-                          </div>
-                        </div>
-
-                        {order.destination.notes && (
-                          <div className="text-[11px] text-slate-400 bg-[#141b26] p-2 rounded-lg border border-[#1f2838]">
-                            <span className="font-bold text-slate-300">Catatan: </span>
-                            {order.destination.notes}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Dual Settlement Flow Banner */}
-                      <div className="p-3 rounded-xl bg-[#090d14] border border-[#1b2535] space-y-2 text-xs">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#17202e] pb-2">
-                          <div className="flex items-center gap-2">
-                            <div className="w-5 h-5 rounded-md bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-[10px] font-bold">
-                              ✓
                             </div>
-                            <span className="text-slate-400 text-[11px]">Kripto User Diterima:</span>
-                            <span className="text-emerald-400 font-mono font-bold">
-                              +{order.tokenAmount} {order.tokenSymbol} Masuk Kas Admin
-                            </span>
-                          </div>
-                          <span className="text-[10px] text-slate-500 font-mono">
-                            Ke: {formatAddress(recipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390')}
-                          </span>
-                        </div>
 
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <div className="w-5 h-5 rounded-md bg-[#00f0ff]/20 text-[#00f0ff] flex items-center justify-center text-[10px] font-bold">
-                              →
+                            {/* Dual Settlement Flow Banner */}
+                            <div className="p-3 rounded-xl bg-[#090d14] border border-[#1b2535] space-y-2 text-xs">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#17202e] pb-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-5 h-5 rounded-md bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-[10px] font-bold">
+                                    ✓
+                                  </div>
+                                  <span className="text-slate-400 text-[11px]">Kripto User Diterima:</span>
+                                  <span className="text-emerald-400 font-mono font-bold">
+                                    +{order.tokenAmount} {order.tokenSymbol} Masuk Kas Admin
+                                  </span>
+                                </div>
+                                <span className="text-[10px] text-slate-500 font-mono">
+                                  Ke: {formatAddress(recipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390')}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-5 h-5 rounded-md bg-[#00f0ff]/20 text-[#00f0ff] flex items-center justify-center text-[10px] font-bold">
+                                    →
+                                  </div>
+                                  <span className="text-slate-400 text-[11px]">Admin Transfer Rupiah:</span>
+                                  <span className="text-white font-mono font-black">
+                                    {fiatCurrency === 'IDR'
+                                      ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}`
+                                      : `$${order.fiatAmount} USD`}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-[#00f0ff] font-semibold">
+                                  Tujuan: {providerName} ({accountNumber})
+                                </span>
+                              </div>
                             </div>
-                            <span className="text-slate-400 text-[11px]">Admin Transfer Rupiah:</span>
-                            <span className="text-white font-mono font-black">
-                              {order.fiatCurrency === 'IDR'
-                                ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}`
-                                : `$${order.fiatAmount} USD`}
-                            </span>
-                          </div>
-                          <span className="text-[11px] text-[#00f0ff] font-semibold">
-                            Tujuan: {order.destination.providerName} ({order.destination.accountNumber})
-                          </span>
-                        </div>
-                      </div>
+                          </>
+                        );
+                      })()}
 
                       {/* User Account / Address Box */}
                       <div className="p-2.5 rounded-xl bg-[#0b1017] border border-[#212c3d] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -6977,32 +7095,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </button>
                     </div>
 
-                    <div className="p-3 bg-[#0d121a] rounded-xl border border-[#212c3d] space-y-2 text-xs">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Order ID:</span>
-                        <span className="font-mono font-bold text-white">#{approveWithdrawModal.orderId}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Bank / E-Wallet:</span>
-                        <span className="font-bold text-white">{approveWithdrawModal.destination.providerName}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Nomor Rekening:</span>
-                        <span className="font-mono font-bold text-[#00f0ff]">{approveWithdrawModal.destination.accountNumber}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Nama Penerima:</span>
-                        <span className="font-bold text-white">{approveWithdrawModal.destination.accountHolderName}</span>
-                      </div>
-                      <div className="flex justify-between border-t border-[#1f2838] pt-1">
-                        <span className="text-slate-400">Total Ditransfer:</span>
-                        <span className="font-black text-emerald-400 text-sm font-mono">
-                          {approveWithdrawModal.fiatCurrency === 'IDR'
-                            ? `IDR ${approveWithdrawModal.fiatAmount.toLocaleString('id-ID')}`
-                            : `$${approveWithdrawModal.fiatAmount} USD`}
-                        </span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const modalDest = approveWithdrawModal.destination || ({} as any);
+                      const modalProvider = modalDest.providerName || modalDest.bankName || 'Bank Transfer';
+                      const modalAccNum = modalDest.accountNumber || '-';
+                      const modalHolder = modalDest.accountHolderName || modalDest.holderName || 'Pengguna';
+                      const modalFiatCurr = approveWithdrawModal.fiatCurrency || 'IDR';
+
+                      return (
+                        <div className="p-3 bg-[#0d121a] rounded-xl border border-[#212c3d] space-y-2 text-xs">
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Order ID:</span>
+                            <span className="font-mono font-bold text-white">#{approveWithdrawModal.orderId}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Bank / E-Wallet:</span>
+                            <span className="font-bold text-white">{modalProvider}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Nomor Rekening:</span>
+                            <span className="font-mono font-bold text-[#00f0ff]">{modalAccNum}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Nama Penerima:</span>
+                            <span className="font-bold text-white">{modalHolder}</span>
+                          </div>
+                          <div className="flex justify-between border-t border-[#1f2838] pt-1">
+                            <span className="text-slate-400">Total Ditransfer:</span>
+                            <span className="font-black text-emerald-400 text-sm font-mono">
+                              {modalFiatCurr === 'IDR'
+                                ? `IDR ${approveWithdrawModal.fiatAmount.toLocaleString('id-ID')}`
+                                : `$${approveWithdrawModal.fiatAmount} USD`}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     <div className="space-y-1">
                       <label className="text-xs text-slate-400">Nomor Referensi Bank / Resi Transfer (Opsional):</label>
@@ -7125,20 +7253,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   />
                 </div>
 
-                <div className="flex gap-1 w-full sm:w-auto overflow-x-auto text-[11px] font-semibold">
+                <div className="flex items-center gap-1 w-full sm:w-auto overflow-x-auto text-[11px] font-semibold">
                   {(['all', 'pending', 'completed', 'rejected'] as const).map(st => (
                     <button
                       key={st}
                       onClick={() => setDepositStatusFilter(st)}
-                      className={`px-3 py-1.5 rounded-xl capitalize transition-all ${
+                      className={`px-3 py-1.5 rounded-xl capitalize transition-all shrink-0 ${
                         depositStatusFilter === st
                           ? 'bg-[#00f0ff] text-black font-bold'
                           : 'bg-[#141b26] text-slate-400 hover:text-white'
                       }`}
                     >
-                      {st}
+                      {st === 'all' ? 'Semua' : st === 'pending' ? 'Pending' : st === 'completed' ? 'Selesai' : 'Ditolak'}
                     </button>
                   ))}
+
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('light');
+                      fetchServerDepositOrders().catch(() => {});
+                      showToast({
+                        type: 'info',
+                        title: 'Memperbarui Deposit',
+                        message: 'Data deposit terbaru telah disinkronkan dari server.'
+                      });
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#141b26] hover:bg-[#202b3c] text-slate-300 hover:text-white flex items-center gap-1 text-[11px] font-bold border border-[#222d3d] shrink-0 ml-auto sm:ml-0"
+                    title="Segarkan antrean deposit dari server"
+                  >
+                    <RefreshCw className="w-3 h-3 text-[#00f0ff]" />
+                    <span>Segarkan</span>
+                  </button>
                 </div>
               </div>
 
@@ -7301,6 +7446,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             <span>Tolak</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {(order.status === 'completed' || order.status === 'rejected') && (
+                        <div className="flex justify-end pt-1">
+                          <button
+                            onClick={() => handleDeleteDeposit(order.id, order.orderId)}
+                            className="p-1.5 rounded-lg bg-[#1a2230] hover:bg-rose-900/40 text-slate-400 hover:text-rose-300 border border-[#253245] transition-all"
+                            title="Hapus Order Deposit dari Riwayat"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       )}

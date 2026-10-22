@@ -47,7 +47,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     qrisConfig,
     createBuyOrder,
     executeWithdrawal,
-    activeAccount
+    activeAccount,
+    activeNetworkId
   } = useWallet();
   const isId = (language || settings?.language || 'id') === 'id';
   const [createdOrderId, setCreatedOrderId] = useState<string>('');
@@ -178,11 +179,11 @@ export const BuyModal: React.FC<BuyModalProps> = ({
         if (createBuyOrder) {
           await createBuyOrder({
             orderId: genOrderId,
-            userAddress: activeAccount?.address || '0xUser...',
+            userAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
             fiatAmount: numFiat,
             fiatCurrency: 'IDR',
             targetCrypto: selectedCrypto,
-            targetNetworkId: 'ethereum',
+            targetNetworkId: activeNetworkId || 'base-mainnet',
             cryptoAmount: cryptoEstimated,
             rateUsed: rateIdrPerUsdt,
             paymentMethod: method === 'qris' ? 'qris' : 'bank',
@@ -197,16 +198,16 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           await executeWithdrawal({
             tokenSymbol: selectedCrypto,
             tokenAmount: cryptoEstimated,
-            networkId: 'ethereum',
+            networkId: activeNetworkId || 'base-mainnet',
             fiatAmount: numFiat,
+            fiatCurrency: 'IDR',
             destination: {
-              type: 'bank',
-              bankName: userWithdrawBank,
-              accountNumber: userAccountNumber,
-              accountHolderName: userAccountHolder
-            },
-            paymentMethod: 'bank_transfer',
-            notes: `Pencairan ${cryptoEstimated} ${selectedCrypto} ke ${userWithdrawBank} (${userAccountNumber} a.n ${userAccountHolder})`
+              method: 'bank_transfer',
+              providerName: userWithdrawBank || 'Bank Transfer',
+              accountNumber: userAccountNumber || '-',
+              accountHolderName: userAccountHolder || 'User',
+              notes: `Pencairan ${cryptoEstimated} ${selectedCrypto} ke ${userWithdrawBank} (${userAccountNumber} a.n ${userAccountHolder})`
+            }
           });
         }
       }

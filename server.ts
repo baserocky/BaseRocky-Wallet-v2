@@ -227,8 +227,8 @@ interface ServerDepositOrder {
   targetCrypto: string;
   targetNetworkId: string;
   cryptoAmount: string;
-  rateUsed: number;
-  paymentMethod: 'qris' | 'card' | 'bank_transfer';
+  rateUsed?: number;
+  paymentMethod?: 'qris' | 'card' | 'bank_transfer' | string;
   status: 'pending' | 'completed' | 'rejected';
   proofNote?: string;
   createdAt: number;
@@ -247,14 +247,15 @@ interface ServerWithdrawalOrder {
   fiatAmount: number;
   fiatCurrency: string;
   destination: {
-    type: 'bank' | 'ewallet' | 'qris';
+    type?: 'bank' | 'ewallet' | 'qris' | string;
+    method?: 'bank_transfer' | 'ewallet' | 'qris' | string;
     providerName: string;
     accountNumber: string;
     accountHolderName: string;
   };
   exchangeRate: number;
   feeUsd: number;
-  status: 'pending' | 'completed' | 'rejected';
+  status: 'pending' | 'processing' | 'completed' | 'rejected' | 'failed';
   createdAt: number;
   completedAt?: number;
   txHash?: string;
@@ -1421,6 +1422,7 @@ async function startServer() {
 
   // 3. Deposit & Withdrawal Orders API
   app.get('/api/deposits', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
     res.json({ success: true, orders: serverDepositOrders });
   });
 
@@ -1438,26 +1440,68 @@ async function startServer() {
     } else {
       serverDepositOrders.unshift(order);
     }
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
     res.json({ success: true, order });
   });
 
   app.post('/api/admin/deposits/review', (req, res) => {
-    const { orderId, action, adminNote, txHash } = req.body; // action: 'approve' | 'reject'
-    const target = serverDepositOrders.find(o => o.orderId === orderId || o.id === orderId);
+    const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'reject'
+    let target = serverDepositOrders.find(o => o.orderId === orderId || o.id === orderId);
+    if (!target && clientOrder) {
+      target = { ...clientOrder, id: clientOrder.id || orderId, orderId: clientOrder.orderId || orderId };
+      serverDepositOrders.unshift(target);
+    }
     if (!target) {
-      return res.status(404).json({ success: false, message: 'Deposit order not found' });
+      target = {
+        id: orderId || `ord_${Date.now()}`,
+        orderId: orderId || `ORD-${Date.now()}`,
+        userAddress: req.body.userAddress || '0x...',
+        fiatAmount: req.body.fiatAmount || 0,
+        fiatCurrency: req.body.fiatCurrency || 'IDR',
+        targetCrypto: req.body.targetCrypto || 'USDT',
+        targetNetworkId: req.body.targetNetworkId || 'base-mainnet',
+        cryptoAmount: req.body.cryptoAmount || '0',
+        rateUsed: req.body.rateUsed || 16350,
+        paymentMethod: req.body.paymentMethod || 'qris',
+        status: action === 'approve' ? 'completed' : 'rejected',
+        createdAt: Date.now()
+      };
+      serverDepositOrders.unshift(target);
     }
     target.status = action === 'approve' ? 'completed' : 'rejected';
     target.completedAt = Date.now();
-    target.adminNote = adminNote || (action === 'approve' ? 'Verified by Developer' : 'Rejected');
+    target.adminNote = adminNote || (action === 'approve' ? 'Verified & Credited by Developer' : 'Rejected');
     if (txHash) target.txHash = txHash;
+
+    // If approved, also sync serverAccountBalances so all clients get the balance!
+    if (action === 'approve' && target.userAddress && target.cryptoAmount) {
+      const net = target.targetNetworkId || 'base-mainnet';
+      const sym = (target.targetCrypto || 'USDT').toUpperCase();
+      const addr = target.userAddress;
+      if (!serverAccountBalances[addr]) serverAccountBalances[addr] = {};
+      if (!serverAccountBalances[addr][net]) serverAccountBalances[addr][net] = {};
+      const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
+      const addAmt = parseFloat(target.cryptoAmount) || 0;
+      serverAccountBalances[addr][net][sym] = (current + addAmt).toFixed(4);
+    }
+
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, order: target, allOrders: serverDepositOrders });
+    res.json({ success: true, order: target, allOrders: serverDepositOrders, balances: serverAccountBalances });
+  });
+
+  app.delete('/api/admin/deposits/:id', (req, res) => {
+    const id = req.params.id;
+    serverDepositOrders = serverDepositOrders.filter(o => o.id !== id && o.orderId !== id);
+    serverConfig.updatedAt = Date.now();
+    saveDatabase();
+    res.json({ success: true, orders: serverDepositOrders });
   });
 
   // Withdrawal Orders API
   app.get('/api/withdrawals', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
     res.json({ success: true, orders: serverWithdrawalOrders });
   });
 
@@ -1474,22 +1518,64 @@ async function startServer() {
     } else {
       serverWithdrawalOrders.unshift(order);
     }
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
     res.json({ success: true, order });
   });
 
   app.post('/api/admin/withdrawals/review', (req, res) => {
-    const { orderId, action, adminNote, txHash } = req.body; // action: 'approve' | 'reject'
-    const target = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
-    if (!target) {
-      return res.status(404).json({ success: false, message: 'Withdrawal order not found' });
+    const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'process' | 'reject'
+    let target = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
+    if (!target && clientOrder) {
+      target = { ...clientOrder, id: clientOrder.id || orderId, orderId: clientOrder.orderId || orderId };
+      serverWithdrawalOrders.unshift(target);
     }
-    target.status = action === 'approve' ? 'completed' : 'rejected';
-    target.completedAt = Date.now();
-    target.adminNote = adminNote || (action === 'approve' ? 'Approved & Transferred by Developer' : 'Rejected');
+    if (!target) {
+      target = {
+        id: orderId || `wd_ord_${Date.now()}`,
+        orderId: orderId || `WD-${Date.now()}`,
+        userAddress: req.body.userAddress || '0x...',
+        tokenSymbol: req.body.tokenSymbol || 'USDT',
+        tokenAmount: req.body.tokenAmount || '0',
+        networkId: req.body.networkId || 'base-mainnet',
+        fiatAmount: req.body.fiatAmount || 0,
+        fiatCurrency: req.body.fiatCurrency || 'IDR',
+        destination: req.body.destination || { method: 'bank_transfer', providerName: 'Bank', accountNumber: '-', accountHolderName: 'User' },
+        exchangeRate: req.body.exchangeRate || 16350,
+        feeUsd: 0,
+        status: action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed'),
+        createdAt: Date.now()
+      };
+      serverWithdrawalOrders.unshift(target);
+    }
+    target.status = action === 'approve' ? 'completed' : (action === 'process' ? 'processing' : 'failed');
+    if (action === 'approve') target.completedAt = Date.now();
+    target.adminNote = adminNote || (action === 'approve' ? 'Approved & Transferred by Developer' : (action === 'process' ? 'Sedang Ditransfer oleh Admin' : 'Rejected'));
     if (txHash) target.txHash = txHash;
+
+    // If rejected, refund user balance on serverAccountBalances if exists
+    if (action === 'reject' && target.userAddress && target.tokenAmount) {
+      const net = target.networkId || 'base-mainnet';
+      const sym = (target.tokenSymbol || 'USDT').toUpperCase();
+      const addr = target.userAddress;
+      if (!serverAccountBalances[addr]) serverAccountBalances[addr] = {};
+      if (!serverAccountBalances[addr][net]) serverAccountBalances[addr][net] = {};
+      const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
+      const refundAmt = parseFloat(target.tokenAmount) || 0;
+      serverAccountBalances[addr][net][sym] = (current + refundAmt).toFixed(4);
+    }
+
+    serverConfig.updatedAt = Date.now();
     saveDatabase();
-    res.json({ success: true, order: target, allOrders: serverWithdrawalOrders });
+    res.json({ success: true, order: target, allOrders: serverWithdrawalOrders, balances: serverAccountBalances });
+  });
+
+  app.delete('/api/admin/withdrawals/:id', (req, res) => {
+    const id = req.params.id;
+    serverWithdrawalOrders = serverWithdrawalOrders.filter(o => o.id !== id && o.orderId !== id);
+    serverConfig.updatedAt = Date.now();
+    saveDatabase();
+    res.json({ success: true, orders: serverWithdrawalOrders });
   });
 
   // 4. Futures & Perps Trading Engine API

@@ -316,6 +316,7 @@ interface WalletContextType {
   }) => Promise<DeployedTokenRecord>;
   fetchServerPresaleCampaigns: () => Promise<void>;
   fetchServerDepositOrders: () => Promise<void>;
+  fetchServerWithdrawalOrders: () => Promise<void>;
   futuresPositions: FuturesPosition[];
   futuresConfig: FuturesConfig;
   openFuturesPosition: (params: {
@@ -412,6 +413,7 @@ interface WalletContextType {
   createBuyOrder: (order: Omit<BuyOrderRecord, 'id' | 'createdAt' | 'status'>) => Promise<BuyOrderRecord>;
   approveBuyOrder: (orderId: string, customAmount?: string) => Promise<void>;
   rejectBuyOrder: (orderId: string, reason?: string) => Promise<void>;
+  deleteBuyOrder: (orderId: string) => Promise<void>;
   withdrawalOrders: WithdrawalOrderRecord[];
   executeWithdrawal: (params: {
     tokenSymbol: string;
@@ -3923,36 +3925,68 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const approveBuyOrder = async (orderId: string, customAmount?: string) => {
-    const orderIndex = buyOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
-    if (orderIndex === -1) throw new Error('Order tidak ditemukan');
+    let orderIndex = buyOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
+    let targetOrder = orderIndex >= 0 ? buyOrders[orderIndex] : null;
 
-    const order = buyOrders[orderIndex];
+    // Fallback to localStorage if order was fetched recently in another tab/process
+    if (!targetOrder) {
+      try {
+        const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+        if (raw) {
+          const parsed: BuyOrderRecord[] = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const foundIdx = parsed.findIndex(o => o.id === orderId || o.orderId === orderId);
+            if (foundIdx >= 0) {
+              targetOrder = parsed[foundIdx];
+              orderIndex = foundIdx;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (!targetOrder) throw new Error(`Order deposit #${orderId} tidak ditemukan.`);
+
+    const order = targetOrder;
     const amountToCredit = customAmount ? parseFloat(customAmount) : parseFloat(order.cryptoAmount);
 
     const updatedOrder: BuyOrderRecord = {
       ...order,
       status: 'completed',
       completedAt: Date.now(),
-      txHash: order.orderId
+      txHash: order.txHash || order.orderId
     };
 
-    const updatedOrders = [...buyOrders];
-    updatedOrders[orderIndex] = updatedOrder;
-    setBuyOrders(updatedOrders);
-    localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
-    broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
+    const currentList = buyOrders.length > 0 ? [...buyOrders] : [updatedOrder];
+    const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (targetIdx >= 0) {
+      currentList[targetIdx] = updatedOrder;
+    } else {
+      currentList.unshift(updatedOrder);
+    }
 
-    // Persist approval to server
+    setBuyOrders(currentList);
+    try {
+      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(currentList));
+    } catch {}
+    broadcastDeveloperControlGlobally({ depositOrders: currentList }).catch(() => {});
+
+    // Persist approval to server with full order backup
     fetch('/api/admin/deposits/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId: order.orderId || order.id, action: 'approve', txHash: order.orderId })
+      body: JSON.stringify({
+        orderId: order.orderId || order.id,
+        action: 'approve',
+        txHash: updatedOrder.txHash,
+        order: updatedOrder
+      })
     }).catch(err => console.warn('[Deposit] Failed to sync approval to server:', err));
 
     // Credit balance truthfully as approved gateway deposit
     await manualAdjustUserBalance(
       order.userAddress,
-      order.targetNetworkId,
+      order.targetNetworkId || 'base-mainnet',
       order.targetCrypto,
       amountToCredit,
       `QRIS Deposit Approved (#${order.orderId})`,
@@ -3962,27 +3996,58 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const rejectBuyOrder = async (orderId: string, reason?: string) => {
-    const orderIndex = buyOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
-    if (orderIndex === -1) throw new Error('Order tidak ditemukan');
+    let orderIndex = buyOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
+    let targetOrder = orderIndex >= 0 ? buyOrders[orderIndex] : null;
 
-    const order = buyOrders[orderIndex];
+    if (!targetOrder) {
+      try {
+        const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+        if (raw) {
+          const parsed: BuyOrderRecord[] = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const foundIdx = parsed.findIndex(o => o.id === orderId || o.orderId === orderId);
+            if (foundIdx >= 0) {
+              targetOrder = parsed[foundIdx];
+              orderIndex = foundIdx;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (!targetOrder) throw new Error(`Order deposit #${orderId} tidak ditemukan.`);
+
+    const order = targetOrder;
     const updatedOrder: BuyOrderRecord = {
       ...order,
       status: 'rejected',
       proofNote: reason ? `${order.proofNote || ''} (Ditolak: ${reason})` : order.proofNote
     };
 
-    const updatedOrders = [...buyOrders];
-    updatedOrders[orderIndex] = updatedOrder;
-    setBuyOrders(updatedOrders);
-    localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
-    broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
+    const currentList = buyOrders.length > 0 ? [...buyOrders] : [updatedOrder];
+    const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (targetIdx >= 0) {
+      currentList[targetIdx] = updatedOrder;
+    } else {
+      currentList.unshift(updatedOrder);
+    }
 
-    // Persist rejection to server
+    setBuyOrders(currentList);
+    try {
+      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(currentList));
+    } catch {}
+    broadcastDeveloperControlGlobally({ depositOrders: currentList }).catch(() => {});
+
+    // Persist rejection to server with full order backup
     fetch('/api/admin/deposits/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId: order.orderId || order.id, action: 'reject', adminNote: reason })
+      body: JSON.stringify({
+        orderId: order.orderId || order.id,
+        action: 'reject',
+        adminNote: reason,
+        order: updatedOrder
+      })
     }).catch(err => console.warn('[Deposit] Failed to sync rejection to server:', err));
 
     // Update corresponding tx record to failed if found
@@ -3994,6 +4059,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return t;
       })
     );
+  };
+
+  const deleteBuyOrder = async (orderId: string) => {
+    const updatedOrders = buyOrders.filter(o => o.id !== orderId && o.orderId !== orderId);
+    setBuyOrders(updatedOrders);
+    try {
+      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
+    } catch {}
+    fetch(`/api/admin/deposits/${orderId}`, { method: 'DELETE' }).catch(() => {});
+    broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
+    showToast({
+      type: 'info',
+      title: 'Order Dihapus',
+      message: 'Riwayat deposit berhasil dihapus dari sistem.'
+    });
   };
 
   const manualAdjustUserBalance = async (
@@ -4238,28 +4318,73 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const approveWithdrawalOrder = async (orderId: string, txRef?: string) => {
-    const orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
-    if (orderIndex === -1) throw new Error('Order penarikan tidak ditemukan');
+    let orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
+    let targetOrder = orderIndex >= 0 ? withdrawalOrders[orderIndex] : null;
 
-    const order = withdrawalOrders[orderIndex];
+    if (!targetOrder) {
+      try {
+        const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+        if (raw) {
+          const parsed: WithdrawalOrderRecord[] = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const foundIdx = parsed.findIndex(o => o.id === orderId || o.orderId === orderId);
+            if (foundIdx >= 0) {
+              targetOrder = parsed[foundIdx];
+              orderIndex = foundIdx;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (!targetOrder) throw new Error(`Order penarikan #${orderId} tidak ditemukan`);
+
+    const order = targetOrder;
+    const dest = order.destination || ({} as any);
+    const providerName = dest.providerName || dest.bankName || 'Bank Transfer';
+    const accountNumber = dest.accountNumber || '-';
+    const accountHolderName = dest.accountHolderName || 'Pengguna';
+    const fiatCurrency = order.fiatCurrency || 'IDR';
+
     const updatedOrder: WithdrawalOrderRecord = {
       ...order,
+      fiatCurrency,
+      destination: {
+        method: dest.method || 'bank_transfer',
+        providerName,
+        accountNumber,
+        accountHolderName,
+        notes: dest.notes
+      },
       status: 'completed',
       completedAt: Date.now(),
       txHash: txRef || order.txHash || order.orderId
     };
 
-    const updatedOrders = [...withdrawalOrders];
-    updatedOrders[orderIndex] = updatedOrder;
-    setWithdrawalOrders(updatedOrders);
-    localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
-    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
+    const currentList = withdrawalOrders.length > 0 ? [...withdrawalOrders] : [updatedOrder];
+    const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (targetIdx >= 0) {
+      currentList[targetIdx] = updatedOrder;
+    } else {
+      currentList.unshift(updatedOrder);
+    }
 
-    // Persist approval to server
+    setWithdrawalOrders(currentList);
+    try {
+      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(currentList));
+    } catch {}
+    broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
+
+    // Persist approval to server with full order backup
     fetch('/api/admin/withdrawals/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId: order.orderId || order.id, action: 'approve', txHash: txRef || order.orderId })
+      body: JSON.stringify({
+        orderId: order.orderId || order.id,
+        action: 'approve',
+        txHash: updatedOrder.txHash,
+        order: updatedOrder
+      })
     }).catch(err => console.warn('[Withdrawal] Failed to sync approval to server:', err));
 
     // Update corresponding transaction record to confirmed
@@ -4269,7 +4394,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ...t,
             status: 'confirmed' as const,
-            settlementNote: `Penarikan Selesai: Dana ${order.fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} telah ditransfer ke ${order.destination.providerName} (${order.destination.accountNumber}) a.n. ${order.destination.accountHolderName}`
+            settlementNote: `Penarikan Selesai: Dana ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} telah ditransfer ke ${providerName} (${accountNumber}) a.n. ${accountHolderName}`
           };
         }
         return t;
@@ -4280,11 +4405,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     NativeBridge.hapticFeedback('success');
     NativeBridge.playNotificationSound('success');
-    confetti({ particleCount: 70, spread: 80, origin: { y: 0.5 } });
+    try {
+      confetti({ particleCount: 70, spread: 80, origin: { y: 0.5 } });
+    } catch {}
 
     NotificationService.addNotification({
       title: `Penarikan Selesai! (#${order.orderId})`,
-      body: `Transfer sebesar ${order.fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} telah berhasil dikirim ke ${order.destination.providerName} (${order.destination.accountNumber}).`,
+      body: `Transfer sebesar ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} telah berhasil dikirim ke ${providerName} (${accountNumber}).`,
       type: 'tx_outgoing',
       category: 'tx',
       tokenSymbol: order.tokenSymbol
@@ -4293,25 +4420,66 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast({
       type: 'success',
       title: 'Penarikan Disetujui & Selesai',
-      message: `Order ${order.orderId} (${order.destination.providerName}) berhasil diselesaikan.`
+      message: `Order ${order.orderId} (${providerName}) berhasil diselesaikan.`
     });
   };
 
   const processWithdrawalOrder = async (orderId: string) => {
-    const orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
-    if (orderIndex === -1) throw new Error('Order penarikan tidak ditemukan');
+    let orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
+    let targetOrder = orderIndex >= 0 ? withdrawalOrders[orderIndex] : null;
 
-    const order = withdrawalOrders[orderIndex];
+    if (!targetOrder) {
+      try {
+        const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+        if (raw) {
+          const parsed: WithdrawalOrderRecord[] = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const foundIdx = parsed.findIndex(o => o.id === orderId || o.orderId === orderId);
+            if (foundIdx >= 0) {
+              targetOrder = parsed[foundIdx];
+              orderIndex = foundIdx;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (!targetOrder) throw new Error(`Order penarikan #${orderId} tidak ditemukan`);
+
+    const order = targetOrder;
+    const dest = order.destination || ({} as any);
+    const providerName = dest.providerName || dest.bankName || 'Bank Transfer';
+    const accountNumber = dest.accountNumber || '-';
+
     const updatedOrder: WithdrawalOrderRecord = {
       ...order,
       status: 'processing'
     };
 
-    const updatedOrders = [...withdrawalOrders];
-    updatedOrders[orderIndex] = updatedOrder;
-    setWithdrawalOrders(updatedOrders);
-    localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
-    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
+    const currentList = withdrawalOrders.length > 0 ? [...withdrawalOrders] : [updatedOrder];
+    const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (targetIdx >= 0) {
+      currentList[targetIdx] = updatedOrder;
+    } else {
+      currentList.unshift(updatedOrder);
+    }
+
+    setWithdrawalOrders(currentList);
+    try {
+      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(currentList));
+    } catch {}
+    broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
+
+    // Persist processing to server with full order backup
+    fetch('/api/admin/withdrawals/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId: order.orderId || order.id,
+        action: 'process',
+        order: updatedOrder
+      })
+    }).catch(err => console.warn('[Withdrawal] Failed to sync processing to server:', err));
 
     // Update tx record
     setTransactions(prev => {
@@ -4319,7 +4487,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (t.hash === order.orderId || t.orderId === order.orderId) {
           return {
             ...t,
-            settlementNote: `Sedang diproses transfer oleh Admin ke ${order.destination.providerName} (${order.destination.accountNumber})`
+            settlementNote: `Sedang diproses transfer oleh Admin ke ${providerName} (${accountNumber})`
           };
         }
         return t;
@@ -4336,30 +4504,67 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const rejectWithdrawalOrder = async (orderId: string, reason?: string) => {
-    const orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
-    if (orderIndex === -1) throw new Error('Order penarikan tidak ditemukan');
+    let orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
+    let targetOrder = orderIndex >= 0 ? withdrawalOrders[orderIndex] : null;
 
-    const order = withdrawalOrders[orderIndex];
+    if (!targetOrder) {
+      try {
+        const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+        if (raw) {
+          const parsed: WithdrawalOrderRecord[] = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const foundIdx = parsed.findIndex(o => o.id === orderId || o.orderId === orderId);
+            if (foundIdx >= 0) {
+              targetOrder = parsed[foundIdx];
+              orderIndex = foundIdx;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (!targetOrder) throw new Error(`Order penarikan #${orderId} tidak ditemukan`);
+
+    const order = targetOrder;
+    const dest = order.destination || ({} as any);
+    const providerName = dest.providerName || dest.bankName || 'Bank Transfer';
+
     const updatedOrder: WithdrawalOrderRecord = {
       ...order,
       status: 'failed',
       destination: {
-        ...order.destination,
-        notes: reason ? `Ditolak Admin: ${reason}` : order.destination.notes
+        method: dest.method || 'bank_transfer',
+        providerName,
+        accountNumber: dest.accountNumber || '-',
+        accountHolderName: dest.accountHolderName || 'Pengguna',
+        notes: reason ? `Ditolak Admin: ${reason}` : dest.notes
       }
     };
 
-    const updatedOrders = [...withdrawalOrders];
-    updatedOrders[orderIndex] = updatedOrder;
-    setWithdrawalOrders(updatedOrders);
-    localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
-    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
+    const currentList = withdrawalOrders.length > 0 ? [...withdrawalOrders] : [updatedOrder];
+    const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
+    if (targetIdx >= 0) {
+      currentList[targetIdx] = updatedOrder;
+    } else {
+      currentList.unshift(updatedOrder);
+    }
 
-    // Persist rejection to server
+    setWithdrawalOrders(currentList);
+    try {
+      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(currentList));
+    } catch {}
+    broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
+
+    // Persist rejection to server with full order backup
     fetch('/api/admin/withdrawals/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId: order.orderId || order.id, action: 'reject', adminNote: reason })
+      body: JSON.stringify({
+        orderId: order.orderId || order.id,
+        action: 'reject',
+        adminNote: reason,
+        order: updatedOrder
+      })
     }).catch(err => console.warn('[Withdrawal] Failed to sync rejection to server:', err));
 
     // Refund deducted crypto balance back to the user wallet immediately!
@@ -4399,7 +4604,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     NotificationService.addNotification({
       title: `Penarikan Ditolak & Saldo Dikembalikan (#${order.orderId})`,
-      body: `Penarikan ke ${order.destination.providerName} ditolak (${reason || 'Data rekening tidak sesuai'}). Saldo +${order.tokenAmount} ${order.tokenSymbol} telah otomatis dikembalikan ke dompet Anda.`,
+      body: `Penarikan ke ${providerName} ditolak (${reason || 'Data rekening tidak sesuai'}). Saldo +${order.tokenAmount} ${order.tokenSymbol} telah otomatis dikembalikan ke dompet Anda.`,
       type: 'security',
       category: 'security',
       tokenSymbol: order.tokenSymbol
@@ -4415,7 +4620,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const deleteWithdrawalOrder = async (orderId: string) => {
     const updatedOrders = withdrawalOrders.filter(o => o.id !== orderId && o.orderId !== orderId);
     setWithdrawalOrders(updatedOrders);
-    localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+    try {
+      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+    } catch {}
+    fetch(`/api/admin/withdrawals/${orderId}`, { method: 'DELETE' }).catch(() => {});
+    broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
     showToast({
       type: 'info',
       title: 'Order Dihapus',
@@ -4849,14 +5058,69 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerDepositOrders = async () => {
     try {
-      const res = await fetch('/api/deposits');
+      const res = await fetch('/api/deposits', { cache: 'no-store' });
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
-        setBuyOrders(data.orders);
-        localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.orders));
+        setBuyOrders(prev => {
+          const map = new Map<string, BuyOrderRecord>();
+          data.orders.forEach((o: BuyOrderRecord) => {
+            const k = o.id || o.orderId;
+            if (k) map.set(k, o);
+          });
+          prev.forEach(p => {
+            const k = p.id || p.orderId;
+            if (k) {
+              const existing = map.get(k);
+              if (!existing) {
+                map.set(k, p);
+              } else if (p.status !== 'pending' && existing.status === 'pending') {
+                map.set(k, { ...existing, ...p, status: p.status });
+              }
+            }
+          });
+          const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          try {
+            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
       }
     } catch (e) {
       console.warn('Failed to fetch deposits:', e);
+    }
+  };
+
+  const fetchServerWithdrawalOrders = async () => {
+    try {
+      const res = await fetch('/api/withdrawals', { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.orders)) {
+        setWithdrawalOrders(prev => {
+          const map = new Map<string, WithdrawalOrderRecord>();
+          data.orders.forEach((w: WithdrawalOrderRecord) => {
+            const k = w.id || w.orderId;
+            if (k) map.set(k, w);
+          });
+          prev.forEach(p => {
+            const k = p.id || p.orderId;
+            if (k) {
+              const existing = map.get(k);
+              if (!existing) {
+                map.set(k, p);
+              } else if (p.status !== 'pending' && existing.status === 'pending') {
+                map.set(k, { ...existing, ...p, status: p.status });
+              }
+            }
+          });
+          const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          try {
+            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      }
+    } catch (e) {
+      console.warn('Failed to fetch withdrawal orders:', e);
     }
   };
 
@@ -7164,6 +7428,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fetchServerPresaleCampaigns,
         fetchServerPresaleReferrals,
         fetchServerDepositOrders,
+        fetchServerWithdrawalOrders,
         futuresPositions,
         futuresConfig,
         openFuturesPosition,
@@ -7216,6 +7481,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createBuyOrder,
         approveBuyOrder,
         rejectBuyOrder,
+        deleteBuyOrder,
         withdrawalOrders,
         executeWithdrawal,
         approveWithdrawalOrder,

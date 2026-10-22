@@ -33,13 +33,13 @@ export function enrichWithIndicators(candles: ChartCandle[]): ChartCandle[] {
 
   const closes = candles.map(c => c.close);
 
-  // Simple Moving Averages (MA 7, MA 25, MA 99)
+  // Simple Moving Averages (MA 7, MA 25, MA 99) - continuous across full chart
   const calculateSMA = (period: number): (number | undefined)[] => {
     return closes.map((_, idx, arr) => {
-      if (idx < period - 1) return undefined;
-      const slice = arr.slice(idx - period + 1, idx + 1);
+      const startIndex = Math.max(0, idx - period + 1);
+      const slice = arr.slice(startIndex, idx + 1);
       const sum = slice.reduce((a, b) => a + b, 0);
-      return sum / period;
+      return sum / slice.length;
     });
   };
 
@@ -47,17 +47,12 @@ export function enrichWithIndicators(candles: ChartCandle[]): ChartCandle[] {
   const ma25s = calculateSMA(25);
   const ma99s = calculateSMA(Math.min(99, Math.max(15, Math.floor(closes.length * 0.7))));
 
-  // Exponential Moving Averages (EMA 9, EMA 12, EMA 21)
+  // Exponential Moving Averages (EMA 9, EMA 12, EMA 21) - seamless full chart
   const calculateEMA = (period: number): (number | undefined)[] => {
     const k = 2 / (period + 1);
-    let ema: number | undefined = undefined;
+    let ema: number = closes[0] || 0;
     return closes.map((close, idx) => {
-      if (idx < period - 1) return undefined;
-      if (ema === undefined) {
-        const sum = closes.slice(0, period).reduce((a, b) => a + b, 0);
-        ema = sum / period;
-        return ema;
-      }
+      if (idx === 0) return ema;
       ema = close * k + ema * (1 - k);
       return ema;
     });
@@ -67,13 +62,13 @@ export function enrichWithIndicators(candles: ChartCandle[]): ChartCandle[] {
   const ema12s = calculateEMA(12);
   const ema21s = calculateEMA(21);
 
-  // Bollinger Bands (period 20, stdDev 2)
+  // Bollinger Bands (period 20, stdDev 2) - full continuous ribbon
   const bbPeriod = Math.min(20, Math.max(5, Math.floor(closes.length * 0.4)));
   const bollingers: ({ upper: number; middle: number; lower: number } | undefined)[] = closes.map((_, idx, arr) => {
-    if (idx < bbPeriod - 1) return undefined;
-    const slice = arr.slice(idx - bbPeriod + 1, idx + 1);
-    const mean = slice.reduce((a, b) => a + b, 0) / bbPeriod;
-    const variance = slice.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / bbPeriod;
+    const startIndex = Math.max(0, idx - bbPeriod + 1);
+    const slice = arr.slice(startIndex, idx + 1);
+    const mean = slice.reduce((a, b) => a + b, 0) / slice.length;
+    const variance = slice.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / slice.length;
     const stdDev = Math.sqrt(variance);
     return {
       upper: mean + stdDev * 2,
@@ -301,7 +296,13 @@ export async function fetchTokenKlineData(
     ETH: 'ETHUSDT',
     SOL: 'SOLUSDT',
     BNB: 'BNBUSDT',
-    DOGE: 'DOGEUSDT'
+    DOGE: 'DOGEUSDT',
+    PEPE: 'PEPEUSDT',
+    BONK: 'BONKUSDT',
+    ARB: 'ARBUSDT',
+    AVAX: 'AVAXUSDT',
+    SUI: 'SUIUSDT',
+    OP: 'OPUSDT'
   };
 
   const binanceInterval: Record<string, string> = {
@@ -328,7 +329,7 @@ export async function fetchTokenKlineData(
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length > 0) {
-          const candles: ChartCandle[] = raw.map((k: any) => ({
+          let candles: ChartCandle[] = raw.map((k: any) => ({
             time: Number(k[0]),
             open: parseFloat(k[1]),
             high: parseFloat(k[2]),
@@ -336,6 +337,22 @@ export async function fetchTokenKlineData(
             close: parseFloat(k[4]),
             volume: parseFloat(k[5])
           }));
+
+          // Harmonize with live price if estPrice is provided and differs from Binance
+          if (estPrice && estPrice > 0 && candles.length > 0) {
+            const lastClose = candles[candles.length - 1].close;
+            if (lastClose > 0 && Math.abs(lastClose - estPrice) / lastClose > 0.05) {
+              const scale = estPrice / lastClose;
+              candles = candles.map(c => ({
+                ...c,
+                open: c.open * scale,
+                high: c.high * scale,
+                low: c.low * scale,
+                close: c.close * scale
+              }));
+            }
+          }
+
           return enrichWithIndicators(candles);
         }
       }

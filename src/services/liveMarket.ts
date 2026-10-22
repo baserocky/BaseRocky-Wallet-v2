@@ -101,7 +101,8 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
   ETH: { symbol: 'ETH', priceUsd: 2650.00, change24h: 1.82, high24h: 2720, low24h: 2590, volume24h: 2100000000 },
   SOL: { symbol: 'SOL', priceUsd: 182.50, change24h: 5.64, high24h: 188.0, low24h: 174.2, volume24h: 950000000 },
   BROCK: { symbol: 'BROCK', priceUsd: 0.00045, change24h: 12.50, high24h: 0.00049, low24h: 0.00041, volume24h: 45000000 },
-  BNB: { symbol: 'BNB', priceUsd: 590.20, change24h: 0.95, high24h: 598.0, low24h: 582.0, volume24h: 410000000 },
+  BNB: { symbol: 'BNB', priceUsd: 740.20, change24h: 1.25, high24h: 755.0, low24h: 730.0, volume24h: 410000000 },
+  BONK: { symbol: 'BONK', priceUsd: 0.0000215, change24h: 3.40, high24h: 0.0000228, low24h: 0.0000201, volume24h: 95000000 },
   ARB: { symbol: 'ARB', priceUsd: 0.78, change24h: -1.25, high24h: 0.82, low24h: 0.76, volume24h: 185000000 },
   DOGE: { symbol: 'DOGE', priceUsd: 0.142, change24h: 3.12, high24h: 0.148, low24h: 0.138, volume24h: 320000000 },
   PEPE: { symbol: 'PEPE', priceUsd: 0.0000105, change24h: 8.40, high24h: 0.0000112, low24h: 0.0000098, volume24h: 180000000 },
@@ -335,6 +336,37 @@ export function getLivePricesSnapshot(): Record<string, LivePriceData> {
 }
 
 export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceData>> {
+  // 1. Fetch real-world live market prices from Binance public ticker API
+  try {
+    const binanceSymbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT'];
+    const binanceUrl = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`;
+    const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
+    if (bRes && bRes.ok) {
+      const bData = await bRes.json().catch(() => null);
+      if (Array.isArray(bData)) {
+        bData.forEach((item: any) => {
+          const sym = item.symbol.replace('USDT', '');
+          const price = parseFloat(item.lastPrice);
+          const change = parseFloat(item.priceChangePercent);
+          const high = parseFloat(item.highPrice);
+          const low = parseFloat(item.lowPrice);
+          const vol = parseFloat(item.quoteVolume);
+          if (!isNaN(price) && price > 0 && !lockedPrices[sym]) {
+            currentLivePrices[sym] = {
+              symbol: sym,
+              priceUsd: price,
+              change24h: !isNaN(change) ? parseFloat(change.toFixed(2)) : 0,
+              high24h: !isNaN(high) ? high : price * 1.02,
+              low24h: !isNaN(low) ? low : price * 0.98,
+              volume24h: !isNaN(vol) ? vol : 10000000
+            };
+          }
+        });
+      }
+    }
+  } catch {}
+
+  // 2. Developer overrides from backend server always take precedence
   try {
     const res = await fetch('/api/prices/overrides').catch(() => null);
     if (res && res.ok) {
@@ -358,7 +390,7 @@ export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceD
     }
   } catch {}
 
-  // Re-apply local overrides from localStorage to guarantee developer overrides never get lost
+  // 3. Re-apply local overrides from localStorage to guarantee developer overrides never get lost
   initFromStorage();
 
   notifySubscribers();

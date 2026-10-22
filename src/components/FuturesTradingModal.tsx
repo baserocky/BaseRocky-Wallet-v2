@@ -354,6 +354,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const currentPrice = basePriceData.priceUsd;
   const isPositive = basePriceData.change24h >= 0;
 
+  const formatCryptoPrice = (price: number) => {
+    if (!price || price <= 0) return '0.00';
+    if (price >= 1000) return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (price >= 1) return price.toFixed(2);
+    if (price >= 0.01) return price.toFixed(4);
+    if (price >= 0.0001) return price.toFixed(6);
+    return price.toFixed(8);
+  };
+
   // Dynamic Live 24h Volume that automatically increments in real-time
   const [liveVolumeUsd, setLiveVolumeUsd] = useState<number>(() => {
     const sym = currentPairMeta?.symbol || 'BTC/USDT';
@@ -818,7 +827,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         <ChevronDown className="w-3.5 h-3.5 text-neutral-400" />
                       </div>
                       <div className="text-[11px] font-mono font-semibold text-[#fa3481] leading-none">
-                        ${currentPrice >= 1 ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : currentPrice.toFixed(4)}{' '}
+                        ${formatCryptoPrice(currentPrice)}{' '}
                         {basePriceData.change24h >= 0 ? '+' : ''}{basePriceData.change24h}%
                       </div>
                     </div>
@@ -1485,15 +1494,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               <div className="px-4 pt-1 pb-2 bg-[#0c0e12]">
                 <div className="flex items-baseline gap-2">
                   <h1 className="text-3xl sm:text-4xl font-extrabold text-white font-mono tracking-tight">
-                    {currentPrice >= 1
-                      ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2 })
-                      : currentPrice.toFixed(6)}
+                    {formatCryptoPrice(currentPrice)}
                   </h1>
                 </div>
 
                 <div className="flex items-center gap-2 pt-0.5">
                   <span className="text-xs font-mono text-neutral-400">
-                    ≈${currentPrice >= 1 ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : currentPrice.toFixed(4)}
+                    ≈${formatCryptoPrice(currentPrice)}
                   </span>
                   <span className={`text-xs font-mono font-bold ${isPositive ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                     {isPositive ? '+' : ''}{basePriceData.change24h}%
@@ -1505,7 +1512,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   <div>
                     <span className="text-neutral-500 block text-[10px]">Mark</span>
                     <span className="text-neutral-200 font-semibold">
-                      ${currentPrice >= 1 ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : currentPrice < 0.001 ? currentPrice.toFixed(6) : currentPrice.toFixed(4)}
+                      ${formatCryptoPrice(currentPrice)}
                     </span>
                   </div>
                   <div>

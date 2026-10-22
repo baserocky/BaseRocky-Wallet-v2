@@ -120,8 +120,8 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     return () => window.removeEventListener('baserocky_balances_updated', handleUpdate);
   }, []);
 
-  // Active top tab: 'swap' | 'pro' | 'liquidity'
-  const [activeTab, setActiveTab] = useState<'swap' | 'pro' | 'liquidity'>('swap');
+  // Active top tab: 'swap' | 'liquidity'
+  const [activeTab, setActiveTab] = useState<'swap' | 'liquidity'>('swap');
 
   // --- SWAP STATE ---
   const [fromToken, setFromToken] = useState<Token>(initialToken || {
@@ -444,7 +444,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   const hasAmount = Number(fromAmount) > 0;
 
   return (
-    <div className={`w-full ${activeTab === 'pro' ? 'max-w-6xl' : 'max-w-md'} mx-auto space-y-4 pb-20 select-none transition-all duration-300 animate-fade-in`}>
+    <div className="w-full max-w-md mx-auto space-y-4 pb-20 select-none transition-all duration-300 animate-fade-in">
       {/* Top Header & Mode Navigation */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-1 p-1 bg-[#161c24] border border-[#212835] rounded-2xl overflow-x-auto no-scrollbar">
@@ -461,20 +461,6 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
           >
             <ArrowUpDown className="w-3.5 h-3.5" />
             <span>{t('tradeSwap')}</span>
-          </button>
-          <button
-            onClick={() => {
-              NativeBridge.hapticFeedback('light');
-              setActiveTab('pro');
-            }}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
-              activeTab === 'pro'
-                ? 'bg-[#00f0ff] text-black shadow-md'
-                : 'text-slate-400 hover:text-[#00f0ff]'
-            }`}
-          >
-            <BarChart2 className="w-3.5 h-3.5" />
-            <span>{isId ? 'Smart Chart & Order' : 'Pro Trading'}</span>
           </button>
           <button
             onClick={() => {
@@ -1101,14 +1087,6 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
               </button>
             );
           })()}
-        </div>
-      ) : activeTab === 'pro' ? (
-        /* --- PRO TRADING TERMINAL TAB --- */
-        <div className="space-y-4 animate-fade-in w-full">
-          <SmartTradingTerminal
-            initialToken={toToken}
-            onOpenDeposit={onOpenDeposit}
-          />
         </div>
       ) : (
         /* --- LIQUIDITY POOLS TAB --- */

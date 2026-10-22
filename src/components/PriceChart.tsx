@@ -132,8 +132,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       if (last.close === currentPrice) return prev;
 
       const ratio = last.close > 0 ? currentPrice / last.close : 1;
-      if (ratio > 2.5 || ratio < 0.4) {
-        return generateDeterministicPriceSeries(symbol || 'TOKEN', currentPrice, change24h || 0, activeTimeframe);
+      // If price changed significantly (> 3%), smoothly scale the whole series to preserve the visual wave
+      if (ratio > 1.03 || ratio < 0.97) {
+        const scaled = prev.map(c => ({
+          ...c,
+          open: c.open * ratio,
+          high: c.high * ratio,
+          low: c.low * ratio,
+          close: c.close * ratio
+        }));
+        return enrichWithIndicators(scaled);
       }
 
       const updatedLast: ChartCandle = {
@@ -165,10 +173,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Min, Max and overall statistics
   const { minPrice, maxPrice, highestIndex, lowestIndex, periodChange, maxVolume } = useMemo(() => {
     const safeCandles = candles || [];
+    const currentVal = toDisplayValue(currentTokenPrice);
+
     if (!safeCandles.length) {
       return {
-        minPrice: toDisplayValue(currentTokenPrice * 0.98),
-        maxPrice: toDisplayValue(currentTokenPrice * 1.02),
+        minPrice: currentVal * 0.98,
+        maxPrice: currentVal * 1.02,
         highestIndex: 0,
         lowestIndex: 0,
         periodChange: change24h,
@@ -204,6 +214,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       if (c.volume > maxVol) maxVol = c.volume;
     });
 
+    // Guarantee that current live price is strictly within [min, max]
+    if (currentVal < min) min = currentVal;
+    if (currentVal > max) max = currentVal;
+
     if (binaryStrikePrice) {
       const strikeVal = toDisplayValue(binaryStrikePrice);
       if (strikeVal < min) min = strikeVal * 0.99;
@@ -215,9 +229,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const pChange = startVal > 0 ? ((endVal - startVal) / startVal) * 100 : change24h;
 
     // Tightly padded bounds so candles expand and utilize the entire vertical space
-    const range = max - min || (toDisplayValue(currentTokenPrice) * 0.05);
-    const paddedMin = Math.max(0, min - range * 0.035);
-    const paddedMax = max + range * 0.035;
+    const range = max - min || (currentVal * 0.05);
+    const paddedMin = Math.max(0, min - range * 0.04);
+    const paddedMax = max + range * 0.04;
 
     return {
       minPrice: paddedMin,
@@ -657,7 +671,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-rose-500/30 shadow-sm flex items-center gap-0.5 z-10"
               style={{
                 left: `${Math.min(chartAreaWidth - 85, Math.max(12, points[lowestIndex].x - 20))}px`,
-                top: `${Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)}px`
+                top: `${points[lowestIndex].lowY > chartActualHeight - 55 ? Math.max(4, points[lowestIndex].lowY - 20) : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)}px`
               }}
             >
               <span>▼ L:</span>

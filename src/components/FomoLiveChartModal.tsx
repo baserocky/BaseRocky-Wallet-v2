@@ -113,8 +113,8 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   const [isExpandedChart, setIsExpandedChart] = useState<boolean>(false);
 
   const isRobinhoodChain = (token?.networkId || '').toLowerCase().includes('robinhood');
-  // Default to dexscreener for authentic live on-chain chart view
-  const [chartDisplayMode, setChartDisplayMode] = useState<'canvas' | 'dexscreener'>('dexscreener');
+  // Default to high-performance native canvas chart with TP/SL overlays & indicators
+  const [chartDisplayMode, setChartDisplayMode] = useState<'canvas' | 'dexscreener'>('canvas');
 
   // Real-Time On-Chain RPC Block Height & Latency Monitor
   const [rpcBlockNumber, setRpcBlockNumber] = useState<number | null>(null);
@@ -1452,6 +1452,9 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                       networkId={dexPairInfo?.chainId || token.networkId}
                       pairAddress={dexPairInfo?.pairAddress}
                       dexEmbedUrl={dexPairInfo?.embedUrl}
+                      botTakeProfitPrice={livePrice * (1 + (token.takeProfitPercent || 40) / 100)}
+                      botStopLossPrice={livePrice * (1 - (token.stopLossPercent || 15) / 100)}
+                      botEntryPrice={token.priceUsd || livePrice}
                       marketCapUsd={token.marketCapUsd}
                       volume24hUsd={token.volume24hUsd}
                       isPumpToken={true}

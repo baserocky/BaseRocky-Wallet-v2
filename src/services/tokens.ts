@@ -96,7 +96,7 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       name: 'BNB',
       decimals: 18,
       balance: '0.00',
-      priceUsd: 590.20,
+      priceUsd: 740.20,
       change24h: 2.1,
       isNative: true,
       networkId: 'bsc'

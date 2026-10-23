@@ -156,15 +156,9 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       return;
     }
 
-    // Buy Mode routing
+    // Buy Mode routing - strictly QRIS Instan
     NativeBridge.hapticFeedback('medium');
-    if (method === 'qris') {
-      setStep('pay_qris');
-    } else if (method === 'bank') {
-      setStep('pay_bank');
-    } else {
-      executePaymentSettlement();
-    }
+    setStep('pay_qris');
   };
 
   const executePaymentSettlement = async () => {
@@ -328,51 +322,35 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </button>
             </div>
 
-            {/* Payment Method Selector (for Buy Mode) */}
+            {/* Payment Method Selector (Buy Mode - Strictly QRIS Instan) */}
             {tradeType === 'buy' && (
               <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-slate-300">
-                  {isId ? 'Pilih Metode Pembayaran:' : 'Select Payment Method:'}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'qris', name: 'QRIS Instan', icon: QrCode, badge: 'Rekomendasi' },
-                    { id: 'bank', name: 'Transfer Bank', icon: Building2, badge: 'BCA/Mandiri' },
-                    { id: 'card', name: 'Kartu Debit/Kredit', icon: CreditCard, badge: 'Visa/Master' },
-                    { id: 'p2p', name: 'P2P Trading', icon: Users, badge: 'Bebas Biaya' }
-                  ].map(m => {
-                    const Icon = m.icon;
-                    const isSelected = method === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          NativeBridge.hapticFeedback('light');
-                          setMethod(m.id as any);
-                          if (m.id === 'p2p') {
-                            onClose();
-                            onOpenP2P?.();
-                          }
-                        }}
-                        className={`p-3 rounded-2xl border text-left flex flex-col justify-between transition-all cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#142333] border-[#00f0ff] shadow-md shadow-[#00f0ff]/10'
-                            : 'bg-[#0d131f] border-[#1d273a] hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-2">
-                          <Icon className={`w-4 h-4 ${isSelected ? 'text-[#00f0ff]' : 'text-slate-400'}`} />
-                          <span className="text-[9px] font-mono font-bold text-cyan-400 bg-cyan-400/10 px-1.5 py-0.5 rounded">
-                            {m.badge}
-                          </span>
-                        </div>
-                        <span className={`text-xs font-bold ${isSelected ? 'text-white' : 'text-slate-300'}`}>
-                          {m.name}
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold text-slate-300">
+                    {isId ? 'Metode Pembayaran:' : 'Payment Method:'}
+                  </label>
+                  <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                    {isId ? '⚡ Verifikasi Instan 0 Detik' : '⚡ Instant 0s Verification'}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-2xl border bg-gradient-to-r from-[#142333] to-[#0d1726] border-[#00f0ff]/50 shadow-md shadow-[#00f0ff]/10 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center shadow-md">
+                      <QrCode className="w-8 h-8 text-black" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black text-white">QRIS Instan</span>
+                        <span className="text-[9px] font-mono font-extrabold text-cyan-400 bg-cyan-400/15 px-1.5 py-0.5 rounded">
+                          {isId ? 'Tersedia' : 'Available'}
                         </span>
-                      </button>
-                    );
-                  })}
+                      </div>
+                      <span className="text-[10.5px] text-slate-400 block mt-0.5">
+                        BCA, Mandiri, BRI, BNI, GoPay, OVO, Dana, ShopeePay
+                      </span>
+                    </div>
+                  </div>
+                  <CheckCircle2 className="w-5 h-5 text-[#00f0ff] shrink-0" />
                 </div>
               </div>
             )}
@@ -495,19 +473,6 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </div>
             )}
 
-            {tradeType === 'buy' && method === 'bank' && (
-              <div className="p-3 bg-[#0d131f] border border-cyan-500/30 rounded-2xl flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-[#142333] border border-cyan-500/40 p-1 shrink-0 flex items-center justify-center text-cyan-400">
-                  <Building2 className="w-6 h-6" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-bold text-white block">Transfer Virtual Account / Bank Resmi</span>
-                  <p className="text-[10.5px] text-slate-400 leading-relaxed">
-                    Nomor rekening resmi (BCA/Mandiri/BRI) dan panduan transfer akan ditampilkan di langkah berikutnya.
-                  </p>
-                </div>
-              </div>
-            )}
 
             {/* Submit Action Button */}
             <button
@@ -533,19 +498,21 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               )}
             </button>
 
-            {/* P2P Redirect note */}
-            <div className="text-center pt-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenP2P?.();
-                }}
-                className="text-[11px] text-[#00f0ff] hover:underline"
-              >
-                {isId ? 'Atau gunakan Pasar P2P Bebas Biaya (Direct Seller/Buyer) →' : 'Or use Zero-Fee P2P Marketplace (Direct Traders) →'}
-              </button>
-            </div>
+            {/* P2P Redirect note (Sell mode only) */}
+            {tradeType === 'sell' && (
+              <div className="text-center pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenP2P?.();
+                  }}
+                  className="text-[11px] text-[#00f0ff] hover:underline"
+                >
+                  {isId ? 'Atau gunakan Pasar P2P Bebas Biaya (Direct Seller/Buyer) →' : 'Or use Zero-Fee P2P Marketplace (Direct Traders) →'}
+                </button>
+              </div>
+            )}
           </div>
         )}
 

@@ -43,6 +43,10 @@ export interface PriceChartProps {
   binaryPredictionSide?: 'call' | 'put' | null;
   binaryTimeRemaining?: number;
   binaryPayoutUsd?: number;
+  // Memecoin Bot TP / SL Target indicators
+  botTakeProfitPrice?: number | null;
+  botStopLossPrice?: number | null;
+  botEntryPrice?: number | null;
   // Pump.fun / FOMO specific props
   marketCapUsd?: number;
   bondingCurvePercent?: number;
@@ -68,6 +72,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   binaryPredictionSide = null,
   binaryTimeRemaining = 0,
   binaryPayoutUsd = 0,
+  botTakeProfitPrice = null,
+  botStopLossPrice = null,
+  botEntryPrice = null,
   marketCapUsd: externalMarketCap,
   bondingCurvePercent: externalBondingCurve,
   isPumpToken = true,
@@ -470,6 +477,31 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       ? currentTokenPrice >= binaryStrikePrice 
       : currentTokenPrice <= binaryStrikePrice;
   }, [binaryStrikePrice, binaryPredictionSide, currentTokenPrice]);
+
+  // Memecoin Bot Take Profit, Stop Loss & Entry Price Y coordinates
+  const botTpY = useMemo(() => {
+    if (!botTakeProfitPrice || botTakeProfitPrice <= 0) return null;
+    const val = toDisplayValue(botTakeProfitPrice);
+    const priceRange = maxPrice - minPrice || 1;
+    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
+    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
+  }, [botTakeProfitPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+
+  const botSlY = useMemo(() => {
+    if (!botStopLossPrice || botStopLossPrice <= 0) return null;
+    const val = toDisplayValue(botStopLossPrice);
+    const priceRange = maxPrice - minPrice || 1;
+    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
+    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
+  }, [botStopLossPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+
+  const botEntryY = useMemo(() => {
+    if (!botEntryPrice || botEntryPrice <= 0) return null;
+    const val = toDisplayValue(botEntryPrice);
+    const priceRange = maxPrice - minPrice || 1;
+    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
+    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
+  }, [botEntryPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
 
   // Handle touch and mouse scrubbing
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -897,6 +929,111 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   strokeWidth="2"
                   strokeDasharray="4 2"
                 />
+              </g>
+            )}
+
+            {/* Memecoin Bot Take Profit Line & Badge */}
+            {botTpY !== null && (
+              <g>
+                <line
+                  x1={0}
+                  y1={botTpY}
+                  x2={chartAreaWidth}
+                  y2={botTpY}
+                  stroke="#10b981"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 2"
+                  opacity="0.9"
+                />
+                <rect
+                  x={chartAreaWidth}
+                  y={botTpY - 8}
+                  width={rightAxisWidth}
+                  height="16"
+                  fill="#065f46"
+                  rx="3"
+                />
+                <text
+                  x={chartAreaWidth + rightAxisWidth / 2}
+                  y={botTpY + 3.5}
+                  fill="#34d399"
+                  fontSize="8.5"
+                  fontWeight="900"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  TP: {formatPrice(toDisplayValue(botTakeProfitPrice!))}
+                </text>
+              </g>
+            )}
+
+            {/* Memecoin Bot Stop Loss Line & Badge */}
+            {botSlY !== null && (
+              <g>
+                <line
+                  x1={0}
+                  y1={botSlY}
+                  x2={chartAreaWidth}
+                  y2={botSlY}
+                  stroke="#f43f5e"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 2"
+                  opacity="0.9"
+                />
+                <rect
+                  x={chartAreaWidth}
+                  y={botSlY - 8}
+                  width={rightAxisWidth}
+                  height="16"
+                  fill="#881337"
+                  rx="3"
+                />
+                <text
+                  x={chartAreaWidth + rightAxisWidth / 2}
+                  y={botSlY + 3.5}
+                  fill="#fb7185"
+                  fontSize="8.5"
+                  fontWeight="900"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  SL: {formatPrice(toDisplayValue(botStopLossPrice!))}
+                </text>
+              </g>
+            )}
+
+            {/* Memecoin Bot Entry Price Line */}
+            {botEntryY !== null && (
+              <g>
+                <line
+                  x1={0}
+                  y1={botEntryY}
+                  x2={chartAreaWidth}
+                  y2={botEntryY}
+                  stroke="#00f0ff"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 3"
+                  opacity="0.8"
+                />
+                <rect
+                  x={chartAreaWidth}
+                  y={botEntryY - 7}
+                  width={rightAxisWidth}
+                  height="14"
+                  fill="#0e374e"
+                  rx="3"
+                />
+                <text
+                  x={chartAreaWidth + rightAxisWidth / 2}
+                  y={botEntryY + 3}
+                  fill="#38bdf8"
+                  fontSize="8"
+                  fontWeight="800"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  ENTRY
+                </text>
               </g>
             )}
 

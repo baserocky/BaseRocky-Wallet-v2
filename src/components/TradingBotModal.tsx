@@ -97,7 +97,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   isDeveloper = false,
   onOpenFomoChart
 }) => {
-  const { activeNetworkId, showToast, activeAccount, settings, updateSettings, language, t, refreshBalances, saveAccountTokenBalance, tokens, totalPortfolioUsd } = useWallet();
+  const { activeNetworkId, showToast, activeAccount, settings, updateSettings, language, t, refreshBalances, saveAccountTokenBalance, tokens, totalPortfolioUsd, livePrices } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
@@ -2145,7 +2145,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
                               networkId: bot.networkId,
                               contractAddress: bot.tokenAddress,
                               logoUrl: bot.logoUrl,
-                              priceUsd: bot.activePosition?.entryPrice || 0.000084,
+                              priceUsd: bot.activePosition?.entryPrice ||
+                                livePrices[bot.tokenSymbol]?.priceUsd ||
+                                tokens.find(t => t.symbol === bot.tokenSymbol)?.priceUsd ||
+                                (bot.tokenSymbol === 'BONK' ? 0.0000215 : bot.tokenSymbol === 'PEPE' ? 0.0000105 : bot.tokenSymbol === 'DOGE' ? 0.165 : bot.tokenSymbol === 'SHIB' ? 0.0000185 : bot.tokenSymbol === 'WIF' ? 2.45 : bot.tokenSymbol === 'FLOKI' ? 0.00018 : 0.000084),
                               takeProfitPercent: bot.takeProfitPercent,
                               stopLossPercent: bot.stopLossPercent,
                               botId: bot.id

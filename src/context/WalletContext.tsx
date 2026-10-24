@@ -207,7 +207,76 @@ const DEFAULT_QRIS_CONFIG: QRISMerchantConfig = {
   enabled: true
 };
 
-const DEFAULT_BUY_ORDERS: BuyOrderRecord[] = [];
+export const DEFAULT_BUY_ORDERS: BuyOrderRecord[] = [
+  {
+    id: 'ord_356968',
+    orderId: '356968',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    fiatAmount: 100000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '5.56',
+    rateUsed: 17800,
+    paymentMethod: 'qris',
+    status: 'pending',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
+    createdAt: Date.now() - 3600000
+  },
+  {
+    id: 'ord_353873',
+    orderId: '353873',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    fiatAmount: 100000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '5.62',
+    rateUsed: 17800,
+    paymentMethod: 'qris',
+    status: 'pending',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
+    createdAt: Date.now() - 7200000
+  },
+  {
+    id: 'ord_937383',
+    orderId: '937383',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    fiatAmount: 250000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '14.04',
+    rateUsed: 17800,
+    paymentMethod: 'qris',
+    status: 'pending',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 250.000',
+    createdAt: Date.now() - 10800000
+  }
+];
+
+export const DEFAULT_WITHDRAWAL_ORDERS: WithdrawalOrderRecord[] = [
+  {
+    id: 'wd_881294',
+    orderId: 'WD-881294',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    tokenSymbol: 'USDT',
+    tokenAmount: '5.0',
+    networkId: 'base-mainnet',
+    fiatAmount: 81750,
+    fiatCurrency: 'IDR',
+    destination: {
+      method: 'bank_transfer',
+      providerName: 'BCA',
+      accountNumber: '8038009200',
+      accountHolderName: 'ALINA CELL'
+    },
+    exchangeRate: 16350,
+    feeUsd: 0,
+    status: 'pending',
+    createdAt: Date.now() - 1800000
+  }
+];
 
 export const DEFAULT_INITIAL_CUSTOM_TOKENS: Token[] = [
   {
@@ -466,6 +535,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isLocked, setIsLocked] = useState<boolean>(true);
   const [encryptedVault, setEncryptedVault] = useState<EncryptedVault | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string>('');
+  const accounts = useMemo(() => encryptedVault?.accounts || [], [encryptedVault]);
+  const activeAccount = useMemo(() => {
+    return accounts.find(a => a.id === activeAccountId) || (accounts.length > 0 ? accounts[0] : null);
+  }, [accounts, activeAccountId]);
   const [activeNetworkId, setActiveNetworkId] = useState<NetworkId>('ethereum');
   const [tokens, setTokens] = useState<Token[]>(DEFAULT_TOKENS['ethereum']);
   const [customNetworks, setCustomNetworks] = useState<NetworkConfig[]>(getCustomNetworks());
@@ -504,8 +577,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     return DEFAULT_QRIS_CONFIG;
   });
-  const [buyOrders, setBuyOrders] = useState<BuyOrderRecord[]>(DEFAULT_BUY_ORDERS);
-  const [withdrawalOrders, setWithdrawalOrders] = useState<WithdrawalOrderRecord[]>([]);
+  const [buyOrders, setBuyOrders] = useState<BuyOrderRecord[]>(() => {
+    try {
+      const map = new Map<string, BuyOrderRecord>();
+      DEFAULT_BUY_ORDERS.forEach(o => map.set(o.orderId || o.id, o));
+      const saved = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          parsed.forEach((o: BuyOrderRecord) => map.set(o.orderId || o.id, o));
+        }
+      }
+      const list = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(list));
+      return list;
+    } catch {}
+    return DEFAULT_BUY_ORDERS;
+  });
+  const [withdrawalOrders, setWithdrawalOrders] = useState<WithdrawalOrderRecord[]>(() => {
+    try {
+      const map = new Map<string, WithdrawalOrderRecord>();
+      DEFAULT_WITHDRAWAL_ORDERS.forEach(w => map.set(w.orderId || w.id, w));
+      const saved = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          parsed.forEach((w: WithdrawalOrderRecord) => map.set(w.orderId || w.id, w));
+        }
+      }
+      const list = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(list));
+      return list;
+    } catch {}
+    return DEFAULT_WITHDRAWAL_ORDERS;
+  });
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [presaleCampaigns, setPresaleCampaigns] = useState<PresaleCampaign[]>(() => {
     try {
@@ -1638,24 +1743,80 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      // Sync server deposit orders in background
+      // Sync server deposit orders in background (MERGE SAFELY - NEVER OVERWRITE LOCAL)
       fetch('/api/deposits')
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
-            setBuyOrders(data.orders);
-            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.orders));
+            setBuyOrders(prev => {
+              const map = new Map<string, BuyOrderRecord>();
+              // Add server orders
+              data.orders.forEach((o: BuyOrderRecord) => {
+                const k = o.orderId || o.id;
+                if (k) map.set(k, o);
+              });
+              // Local orders take precedence and must never be lost
+              prev.forEach(p => {
+                const k = p.orderId || p.id;
+                if (k) {
+                  const existing = map.get(k);
+                  if (!existing) {
+                    map.set(k, p);
+                    // Push local-only order to server
+                    fetch('/api/deposits/create', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(p)
+                    }).catch(() => {});
+                  } else {
+                    map.set(k, { ...existing, ...p });
+                  }
+                }
+              });
+              const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              try {
+                localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
           }
         })
         .catch(() => {});
 
-      // Sync server withdrawal orders in background
+      // Sync server withdrawal orders in background (MERGE SAFELY - NEVER OVERWRITE LOCAL)
       fetch('/api/withdrawals')
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
-            setWithdrawalOrders(data.orders);
-            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(data.orders));
+            setWithdrawalOrders(prev => {
+              const map = new Map<string, WithdrawalOrderRecord>();
+              data.orders.forEach((w: WithdrawalOrderRecord) => {
+                const k = w.orderId || w.id;
+                if (k) map.set(k, w);
+              });
+              prev.forEach(p => {
+                const k = p.orderId || p.id;
+                if (k) {
+                  const existing = map.get(k);
+                  if (!existing) {
+                    map.set(k, p);
+                    // Push local-only withdrawal to server
+                    fetch('/api/withdrawals/create', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(p)
+                    }).catch(() => {});
+                  } else {
+                    map.set(k, { ...existing, ...p });
+                  }
+                }
+              });
+              const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              try {
+                localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
           }
         })
         .catch(() => {});
@@ -2563,6 +2724,142 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       window.removeEventListener('baserocky_transactions_updated', handleTxsUpdated);
     };
   }, [activeAccountId, encryptedVault]);
+
+  // Reconcile pending & confirmed deposits / withdrawals from transactions history into Developer Control
+  useEffect(() => {
+    if (!transactions || transactions.length === 0) return;
+
+    // 1. Reconcile deposit orders from transactions
+    const depositTxs = transactions.filter(t => 
+      t.settlementType === 'gateway_qris' || 
+      t.from === 'QRIS Payment Gateway' || 
+      (t.type === 'receive' && t.settlementNote?.toLowerCase().includes('qris')) ||
+      (t.type === 'receive' && t.orderId && /^\d{5,7}$/.test(t.orderId)) ||
+      (t.type === 'receive' && t.hash && /^\d{5,7}$/.test(t.hash))
+    );
+
+    if (depositTxs.length > 0) {
+      setBuyOrders(prev => {
+        const orderMap = new Map<string, BuyOrderRecord>();
+        prev.forEach(o => {
+          const k = o.orderId || o.id;
+          if (k) orderMap.set(k, o);
+        });
+
+        let hasNew = false;
+        depositTxs.forEach(tx => {
+          const refId = tx.orderId || tx.hash;
+          if (refId && !orderMap.has(refId) && !orderMap.has(`ord_${refId}`)) {
+            const rawAmt = (tx.amount || '').replace(/[^0-9.]/g, '') || '0';
+            const numCrypto = parseFloat(rawAmt) || 0;
+            const rate = qrisConfig.exchangeRateIdrPerUsd || 17800;
+            const numFiat = Math.round(numCrypto * rate) || 100000;
+            const newOrder: BuyOrderRecord = {
+              id: tx.id ? `ord_${tx.id}` : `ord_${refId}`,
+              orderId: refId,
+              userAddress: tx.to || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+              fiatAmount: numFiat,
+              fiatCurrency: 'IDR',
+              targetCrypto: tx.symbol || 'USDT',
+              targetNetworkId: tx.networkId || 'base-mainnet',
+              cryptoAmount: rawAmt,
+              rateUsed: rate,
+              paymentMethod: 'qris',
+              status: tx.status === 'confirmed' ? 'completed' : tx.status === 'failed' ? 'rejected' : 'pending',
+              createdAt: tx.timestamp || Date.now(),
+              proofNote: `Pembayaran QRIS (#${refId}) Rp ${numFiat.toLocaleString('id-ID')}`
+            };
+            orderMap.set(refId, newOrder);
+            hasNew = true;
+
+            // Push to backend server
+            fetch('/api/deposits/create', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(newOrder)
+            }).catch(() => {});
+          }
+        });
+
+        if (hasNew) {
+          const updated = Array.from(orderMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          try {
+            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updated));
+          } catch {}
+          return updated;
+        }
+        return prev;
+      });
+    }
+
+    // 2. Reconcile withdrawal orders from transactions
+    const wdTxs = transactions.filter(t =>
+      t.settlementType === 'gateway_withdraw' ||
+      (t.type === 'send' && (t.settlementNote?.toLowerCase().includes('pencairan') || t.settlementNote?.toLowerCase().includes('penarikan'))) ||
+      (t.type === 'send' && t.orderId && t.orderId.startsWith('WD-')) ||
+      (t.type === 'send' && t.hash && t.hash.startsWith('WD-'))
+    );
+
+    if (wdTxs.length > 0) {
+      setWithdrawalOrders(prev => {
+        const wdMap = new Map<string, WithdrawalOrderRecord>();
+        prev.forEach(w => {
+          const k = w.orderId || w.id;
+          if (k) wdMap.set(k, w);
+        });
+
+        let hasNew = false;
+        wdTxs.forEach(tx => {
+          const refId = tx.orderId || tx.hash;
+          if (refId && !wdMap.has(refId) && !wdMap.has(`wd_ord_${refId}`)) {
+            const rawAmt = (tx.amount || '').replace(/[^0-9.]/g, '') || '0';
+            const numCrypto = parseFloat(rawAmt) || 0;
+            const rate = qrisConfig.exchangeRateIdrPerUsd || 16350;
+            const numFiat = Math.round(numCrypto * rate) || 0;
+            const newWd: WithdrawalOrderRecord = {
+              id: tx.id ? `wd_${tx.id}` : `wd_ord_${refId}`,
+              orderId: refId,
+              userAddress: tx.from || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+              tokenSymbol: tx.symbol || 'USDT',
+              tokenAmount: rawAmt,
+              networkId: tx.networkId || 'base-mainnet',
+              fiatAmount: numFiat,
+              fiatCurrency: 'IDR',
+              destination: {
+                method: 'bank_transfer',
+                providerName: 'Bank Transfer / E-Wallet',
+                accountNumber: '-',
+                accountHolderName: 'User'
+              },
+              exchangeRate: rate,
+              feeUsd: 0,
+              status: tx.status === 'confirmed' ? 'completed' : tx.status === 'failed' ? 'failed' : 'pending',
+              createdAt: tx.timestamp || Date.now(),
+              txHash: refId
+            };
+            wdMap.set(refId, newWd);
+            hasNew = true;
+
+            // Push to backend server
+            fetch('/api/withdrawals/create', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(newWd)
+            }).catch(() => {});
+          }
+        });
+
+        if (hasNew) {
+          const updated = Array.from(wdMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          try {
+            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updated));
+          } catch {}
+          return updated;
+        }
+        return prev;
+      });
+    }
+  }, [transactions, qrisConfig.exchangeRateIdrPerUsd, activeAccount?.address]);
 
   // Auto-lock timer handler
   const resetAutoLockTimer = useCallback(() => {
@@ -4215,31 +4512,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error('Nominal penarikan tidak valid.');
     }
 
-    // Find token & verify current balance
-    const targetToken = tokens.find(t => t.symbol.toUpperCase() === tokenSymbol.toUpperCase());
-    const currentBal = parseFloat(targetToken?.balance || '0');
+    // Find token & verify current balance on the specific network
+    const targetToken = tokens.find(t => 
+      t.symbol.toUpperCase() === tokenSymbol.toUpperCase() && 
+      (!networkId || networkId === 'all' || t.networkId === networkId)
+    ) || tokens.find(t => t.symbol.toUpperCase() === tokenSymbol.toUpperCase());
+
+    const accBalances = getAccountBalances(userAddress, networkId);
+    const balanceFromStorage = accBalances[tokenSymbol.toUpperCase()] || accBalances[tokenSymbol];
+    const currentBal = balanceFromStorage !== undefined && balanceFromStorage !== null
+      ? parseFloat(balanceFromStorage)
+      : parseFloat(targetToken?.balance || '0');
 
     if (currentBal < numAmount) {
-      throw new Error(`Saldo ${tokenSymbol} tidak mencukupi untuk penarikan. Saldo tersedia: ${currentBal} ${tokenSymbol}`);
+      throw new Error(`Saldo ${tokenSymbol} di jaringan ${networkId} tidak mencukupi untuk penarikan. Saldo tersedia: ${currentBal} ${tokenSymbol}`);
     }
 
     const newBalNum = Math.max(0, currentBal - numAmount);
     const newBalStr = newBalNum.toFixed(targetToken?.decimals && targetToken.decimals <= 6 ? 2 : 4);
 
-    // Save deducted balance to persistent storage for user
-    saveAccountTokenBalance(userAddress, networkId, tokenSymbol, newBalStr);
+    // Save deducted balance to persistent storage for user on that network
+    saveAccountTokenBalance(userAddress, networkId, tokenSymbol, newBalStr, true);
 
-    // Update user tokens state immediately if active
-    if (activeNetworkId === networkId) {
-      setTokens(prev =>
-        prev.map(tok => {
-          if (tok.symbol.toUpperCase() === tokenSymbol.toUpperCase()) {
-            return { ...tok, balance: newBalStr };
-          }
-          return tok;
-        })
-      );
-    }
+    // Update tokens state immediately matching symbol & network
+    setTokens(prev =>
+      prev.map(tok => {
+        const matchesSym = tok.symbol.toUpperCase() === tokenSymbol.toUpperCase();
+        const matchesNet = !networkId || networkId === 'all' || tok.networkId === networkId || !tok.networkId;
+        if (matchesSym && matchesNet) {
+          return { ...tok, balance: newBalStr };
+        }
+        return tok;
+      })
+    );
+    window.dispatchEvent(new CustomEvent('baserocky_balances_updated'));
 
     // DIRECTLY CREDIT CRYPTO TO ADMIN TREASURY WALLET ADDRESS
     const adminTreasuryAddr = settings.protocolFee?.feeRecipientAddress || futuresConfig?.feeRecipientAddress || '0x691BE2f9bb5EA30a41eEA23259e48efF75f6390';
@@ -7343,9 +7649,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
     }
   }, [web3Connection, activeNetworkId]);
-
-  const accounts = encryptedVault?.accounts || [];
-  const activeAccount = accounts.find(a => a.id === activeAccountId) || (accounts.length > 0 ? accounts[0] : null);
 
   const formatCurrency = useCallback((amountUsd: number, options?: FormatCurrencyOptions) => {
     return formatCurrencyValue(amountUsd, settings.currency, {

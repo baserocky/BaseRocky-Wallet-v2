@@ -262,7 +262,52 @@ interface ServerWithdrawalOrder {
   adminNote?: string;
 }
 
-let serverDepositOrders: ServerDepositOrder[] = [
+const INITIAL_SEED_DEPOSITS: ServerDepositOrder[] = [
+  {
+    id: 'ord_356968',
+    orderId: '356968',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    fiatAmount: 100000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '5.56',
+    rateUsed: 17800,
+    paymentMethod: 'qris',
+    status: 'pending',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
+    createdAt: Date.now() - 3600000
+  },
+  {
+    id: 'ord_353873',
+    orderId: '353873',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    fiatAmount: 100000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '5.62',
+    rateUsed: 17800,
+    paymentMethod: 'qris',
+    status: 'pending',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
+    createdAt: Date.now() - 7200000
+  },
+  {
+    id: 'ord_937383',
+    orderId: '937383',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    fiatAmount: 250000,
+    fiatCurrency: 'IDR',
+    targetCrypto: 'USDT',
+    targetNetworkId: 'base-mainnet',
+    cryptoAmount: '14.04',
+    rateUsed: 17800,
+    paymentMethod: 'qris',
+    status: 'pending',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 250.000',
+    createdAt: Date.now() - 10800000
+  },
   {
     id: 'ord_1',
     orderId: 'BR-849201',
@@ -282,7 +327,32 @@ let serverDepositOrders: ServerDepositOrder[] = [
   }
 ];
 
-let serverWithdrawalOrders: ServerWithdrawalOrder[] = [];
+let serverDepositOrders: ServerDepositOrder[] = [...INITIAL_SEED_DEPOSITS];
+
+const INITIAL_SEED_WITHDRAWALS: ServerWithdrawalOrder[] = [
+  {
+    id: 'wd_881294',
+    orderId: 'WD-881294',
+    userAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    tokenSymbol: 'USDT',
+    tokenAmount: '5.0',
+    networkId: 'base-mainnet',
+    fiatAmount: 81750,
+    fiatCurrency: 'IDR',
+    destination: {
+      method: 'bank_transfer',
+      providerName: 'BCA',
+      accountNumber: '8038009200',
+      accountHolderName: 'ALINA CELL'
+    },
+    exchangeRate: 16350,
+    feeUsd: 0,
+    status: 'pending',
+    createdAt: Date.now() - 1800000
+  }
+];
+
+let serverWithdrawalOrders: ServerWithdrawalOrder[] = [...INITIAL_SEED_WITHDRAWALS];
 
 let serverConfig = {
   masterDeveloperPin: '888888',
@@ -942,10 +1012,16 @@ function loadDatabase() {
           serverDeployedTokens = parsed.deployedTokens;
         }
         if (Array.isArray(parsed.depositOrders)) {
-          serverDepositOrders = parsed.depositOrders;
+          const map = new Map<string, ServerDepositOrder>();
+          INITIAL_SEED_DEPOSITS.forEach(d => map.set(d.orderId || d.id, d));
+          parsed.depositOrders.forEach((d: ServerDepositOrder) => map.set(d.orderId || d.id, d));
+          serverDepositOrders = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         }
         if (Array.isArray(parsed.withdrawalOrders)) {
-          serverWithdrawalOrders = parsed.withdrawalOrders;
+          const map = new Map<string, ServerWithdrawalOrder>();
+          INITIAL_SEED_WITHDRAWALS.forEach(w => map.set(w.orderId || w.id, w));
+          parsed.withdrawalOrders.forEach((w: ServerWithdrawalOrder) => map.set(w.orderId || w.id, w));
+          serverWithdrawalOrders = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         }
         if (Array.isArray(parsed.futuresPositions)) {
           serverFuturesPositions = parsed.futuresPositions;

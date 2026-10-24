@@ -2274,8 +2274,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     });
   };
 
-  // Filtered withdrawals with defensive property access
-  const safeWithdrawalOrders = withdrawalOrders || [];
+  // Filtered withdrawals with defensive property access and localStorage fallback
+  const safeWithdrawalOrders = React.useMemo(() => {
+    if (withdrawalOrders && withdrawalOrders.length > 0) return withdrawalOrders;
+    try {
+      const raw = localStorage.getItem('baserocky_withdraw_orders_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [];
+  }, [withdrawalOrders]);
   const filteredWithdrawals = safeWithdrawalOrders.filter(order => {
     const dest = order.destination || ({} as any);
     const provider = (dest.providerName || dest.bankName || '').toLowerCase();
@@ -2358,8 +2368,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
   };
 
-  // Filtered deposits
-  const safeBuyOrders = buyOrders || [];
+  // Filtered deposits with defensive property access and localStorage fallback
+  const safeBuyOrders = React.useMemo(() => {
+    if (buyOrders && buyOrders.length > 0) return buyOrders;
+    try {
+      const raw = localStorage.getItem('baserocky_buy_orders_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [];
+  }, [buyOrders]);
   const filteredDeposits = safeBuyOrders.filter(order => {
     const search = depositSearch.trim().toLowerCase();
     const matchSearch =
@@ -2788,8 +2808,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             }`}
           >
             <Banknote className="w-3.5 h-3.5" />
-            <span>Penarikan Dana ({(withdrawalOrders || []).filter(w => w.status === 'pending').length} Pending)</span>
-            {(withdrawalOrders || []).filter(w => w.status === 'pending').length > 0 && (
+            <span>Penarikan Dana ({(safeWithdrawalOrders || []).filter(w => w.status === 'pending').length} Pending)</span>
+            {(safeWithdrawalOrders || []).filter(w => w.status === 'pending').length > 0 && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
             )}
           </button>
@@ -2803,7 +2823,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             }`}
           >
             <FileCheck className="w-3.5 h-3.5" />
-            <span>Deposit Orders ({(buyOrders || []).filter(o => o.status === 'pending').length} Pending)</span>
+            <span>Deposit Orders ({(safeBuyOrders || []).filter(o => o.status === 'pending').length} Pending)</span>
           </button>
 
           <button
@@ -6709,10 +6729,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <span>Menunggu Proses</span>
                   </div>
                   <div className="text-xl font-black text-white font-mono mt-1">
-                    {(withdrawalOrders || []).filter(w => w.status === 'pending').length}
+                    {(safeWithdrawalOrders || []).filter(w => w.status === 'pending').length}
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">
-                    IDR {(withdrawalOrders || []).filter(w => w.status === 'pending').reduce((acc, w) => acc + (w.fiatCurrency === 'IDR' ? w.fiatAmount : w.fiatAmount * (w.exchangeRate || 16350)), 0).toLocaleString('id-ID')}
+                    IDR {(safeWithdrawalOrders || []).filter(w => w.status === 'pending').reduce((acc, w) => acc + (w.fiatCurrency === 'IDR' ? w.fiatAmount : w.fiatAmount * (w.exchangeRate || 16350)), 0).toLocaleString('id-ID')}
                   </div>
                 </div>
 
@@ -6722,7 +6742,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <span>Sedang Ditransfer</span>
                   </div>
                   <div className="text-xl font-black text-white font-mono mt-1">
-                    {(withdrawalOrders || []).filter(w => w.status === 'processing').length}
+                    {(safeWithdrawalOrders || []).filter(w => w.status === 'processing').length}
                   </div>
                   <div className="text-[10px] text-slate-400">Dalam proses transfer</div>
                 </div>
@@ -6733,7 +6753,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <span>Berhasil Selesai</span>
                   </div>
                   <div className="text-xl font-black text-white font-mono mt-1">
-                    {(withdrawalOrders || []).filter(w => w.status === 'completed').length}
+                    {(safeWithdrawalOrders || []).filter(w => w.status === 'completed').length}
                   </div>
                   <div className="text-[10px] text-slate-400">Total sukses</div>
                 </div>
@@ -6744,7 +6764,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <span>Ditolak / Refund</span>
                   </div>
                   <div className="text-xl font-black text-white font-mono mt-1">
-                    {(withdrawalOrders || []).filter(w => w.status === 'failed').length}
+                    {(safeWithdrawalOrders || []).filter(w => w.status === 'failed').length}
                   </div>
                   <div className="text-[10px] text-slate-400">Saldo dikembalikan</div>
                 </div>

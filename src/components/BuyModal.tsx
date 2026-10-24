@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { buildValidQrisPayload } from '../services/qrisService';
+import { SUPPORTED_NETWORKS } from '../services/networks';
+import { NetworkId } from '../types';
 import {
   X,
   QrCode,
@@ -21,7 +23,8 @@ import {
   Clock,
   ArrowLeft,
   AlertCircle,
-  Wallet
+  Wallet,
+  Globe
 } from 'lucide-react';
 import { CryptoIcon } from './CryptoIcon';
 
@@ -48,7 +51,8 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     createBuyOrder,
     executeWithdrawal,
     activeAccount,
-    activeNetworkId
+    activeNetworkId,
+    getAccountBalances
   } = useWallet();
   const isId = (language || settings?.language || 'id') === 'id';
   const [createdOrderId, setCreatedOrderId] = useState<string>('');
@@ -59,6 +63,15 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const [method, setMethod] = useState<'qris' | 'card' | 'bank' | 'p2p'>(defaultMethod);
   const [fiatAmount, setFiatAmount] = useState<string>('100000');
   const [selectedCrypto, setSelectedCrypto] = useState<string>('USDT');
+
+  // Sell Mode Specific States (Network, Token, Dual Input)
+  const [sellNetworkId, setSellNetworkId] = useState<NetworkId>(() => {
+    return (activeNetworkId && activeNetworkId !== 'all') ? activeNetworkId : 'base-mainnet';
+  });
+  const [sellTokenSymbol, setSellTokenSymbol] = useState<string>('USDT');
+  const [sellInputMode, setSellInputMode] = useState<'crypto' | 'fiat'>('crypto');
+  const [sellCryptoAmount, setSellCryptoAmount] = useState<string>('5.56');
+
   const [copiedInvoice, setCopiedInvoice] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [copiedAmount, setCopiedAmount] = useState(false);
@@ -91,12 +104,123 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  // Exchange rate simulation (1 USDT = 16,350 IDR)
+  // Exchange rate simulation (1 USDT = 16,350 IDR or configured rate)
   const rateIdrPerUsdt = qrisConfig?.exchangeRateIdrPerUsd && qrisConfig.exchangeRateIdrPerUsd > 10000 
     ? qrisConfig.exchangeRateIdrPerUsd 
     : 16350;
+
+  // Active selected sell token
+  const activeSellToken = useMemo(() => {
+    const normNet = sellNetworkId === 'base' ? 'base-mainnet' : sellNetworkId;
+    return tokens.find(t => 
+      t.symbol.toUpperCase() === sellTokenSymbol.toUpperCase() && 
+      (t.networkId === normNet || t.networkId === sellNetworkId)
+    ) || tokens.find(t => t.symbol.toUpperCase() === sellTokenSymbol.toUpperCase());
+  }, [tokens, sellTokenSymbol, sellNetworkId]);
+
+  // Token Price in USD
+  const tokenPriceUsd = useMemo(() => {
+    if (sellTokenSymbol.toUpperCase() === 'USDT' || sellTokenSymbol.toUpperCase() === 'USDC') return 1.0;
+    if (activeSellToken?.priceUsd && activeSellToken.priceUsd > 0) return activeSellToken.priceUsd;
+    if (sellTokenSymbol.toUpperCase() === 'ETH') return 2680;
+    if (sellTokenSymbol.toUpperCase() === 'BNB') return 740;
+    if (sellTokenSymbol.toUpperCase() === 'SOL') return 146;
+    if (sellTokenSymbol.toUpperCase() === 'BROCK') return 0.00045;
+    return 1.0;
+  }, [activeSellToken, sellTokenSymbol]);
+
+  // 1 Token in IDR
+  const tokenRateIdr = useMemo(() => {
+    return Math.round(tokenPriceUsd * rateIdrPerUsdt);
+  }, [tokenPriceUsd, rateIdrPerUsdt]);
+
+  // User's actual available token balance on the selected network
+  const availableBalance = useMemo(() => {
+    const userAddr = activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+    const normNet = sellNetworkId === 'base' ? 'base-mainnet' : sellNetworkId;
+    if (getAccountBalances) {
+      const accBals = getAccountBalances(userAddr, normNet as any);
+      const val = accBals[sellTokenSymbol.toUpperCase()] || accBals[sellTokenSymbol];
+      if (val !== undefined && val !== null) {
+        return parseFloat(val) || 0;
+      }
+    }
+    const match = tokens.find(t => 
+      t.symbol.toUpperCase() === sellTokenSymbol.toUpperCase() && 
+      (t.networkId === normNet || t.networkId === sellNetworkId)
+    );
+    return parseFloat(match?.balance || '0') || 0;
+  }, [tokens, sellTokenSymbol, sellNetworkId, activeAccount?.address, getAccountBalances]);
+
+  // Dynamic available tokens on the selected sell network
+  const availableTokensForNetwork = useMemo(() => {
+    const normNet = sellNetworkId === 'base' ? 'base-mainnet' : sellNetworkId;
+    const list = tokens.filter(t => t.networkId === normNet || t.networkId === sellNetworkId);
+    const defaults: Record<string, string[]> = {
+      'base-mainnet': ['USDT', 'USDC', 'ETH', 'BROCK'],
+      'ethereum': ['USDT', 'USDC', 'ETH'],
+      'bsc': ['USDT', 'BNB', 'USDC'],
+      'solana': ['USDC', 'SOL', 'USDT'],
+      'arbitrum': ['USDT', 'ETH', 'ARB'],
+      'polygon': ['USDT', 'POL', 'USDC'],
+      'optimism': ['USDT', 'ETH', 'OP'],
+      'avalanche': ['USDT', 'AVAX', 'USDC']
+    };
+    const standardSyms = defaults[normNet] || ['USDT', 'ETH'];
+    const symSet = new Set<string>();
+    const res: Array<{ symbol: string; name: string; balance: number; logoUrl?: string }> = [];
+
+    const userAddr = activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+    const getBal = (sym: string) => {
+      if (getAccountBalances) {
+        const b = getAccountBalances(userAddr, normNet as any);
+        if (b[sym.toUpperCase()] !== undefined) return parseFloat(b[sym.toUpperCase()]) || 0;
+      }
+      const t = tokens.find(tok => tok.symbol.toUpperCase() === sym.toUpperCase() && (tok.networkId === normNet || tok.networkId === sellNetworkId));
+      return parseFloat(t?.balance || '0') || 0;
+    };
+
+    list.forEach(t => {
+      const s = t.symbol.toUpperCase();
+      if (!symSet.has(s)) {
+        symSet.add(s);
+        res.push({ symbol: s, name: t.name || s, balance: getBal(s), logoUrl: t.logoUrl });
+      }
+    });
+
+    standardSyms.forEach(s => {
+      if (!symSet.has(s)) {
+        symSet.add(s);
+        res.push({ symbol: s, name: s, balance: getBal(s) });
+      }
+    });
+
+    return res;
+  }, [tokens, sellNetworkId, activeAccount?.address, getAccountBalances]);
+
+  // Synchronized amounts
   const numFiat = parseFloat(fiatAmount) || 0;
   const cryptoEstimated = (numFiat / rateIdrPerUsdt).toFixed(2);
+
+  const sellCryptoAmountNum = useMemo(() => {
+    if (sellInputMode === 'crypto') {
+      return parseFloat(sellCryptoAmount) || 0;
+    } else {
+      return tokenRateIdr > 0 ? parseFloat((numFiat / tokenRateIdr).toFixed(4)) : 0;
+    }
+  }, [sellInputMode, sellCryptoAmount, numFiat, tokenRateIdr]);
+
+  const effectiveFiatAmount = useMemo(() => {
+    if (sellInputMode === 'crypto') {
+      return Math.round(sellCryptoAmountNum * tokenRateIdr);
+    } else {
+      return numFiat;
+    }
+  }, [sellInputMode, sellCryptoAmountNum, tokenRateIdr, numFiat]);
+
+  const isInsufficientBalance = tradeType === 'sell' && (
+    sellCryptoAmountNum > availableBalance || availableBalance <= 0 || sellCryptoAmountNum <= 0
+  );
 
   // Dynamic QRIS EMVCo payload
   const merchantName = qrisConfig?.merchantName || 'ALINA CELL';
@@ -128,7 +252,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
   const currentBank = bankAccounts[selectedDepositBank];
 
   const handleNextStep = () => {
-    if (numFiat < 20000) {
+    if (tradeType === 'buy' && numFiat < 20000) {
       showToast({
         type: 'warning',
         title: isId ? 'Minimal Transaksi' : 'Minimum Amount',
@@ -144,6 +268,26 @@ export const BuyModal: React.FC<BuyModalProps> = ({
     }
 
     if (tradeType === 'sell') {
+      if (sellCryptoAmountNum <= 0) {
+        showToast({
+          type: 'warning',
+          title: isId ? 'Jumlah Belum Diisi' : 'Amount Required',
+          message: isId ? 'Silakan masukkan jumlah token yang ingin dijual.' : 'Please enter the crypto amount to sell.'
+        });
+        return;
+      }
+
+      if (sellCryptoAmountNum > availableBalance) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance',
+          message: isId 
+            ? `Saldo ${sellTokenSymbol} di jaringan ${SUPPORTED_NETWORKS[sellNetworkId]?.name || sellNetworkId} tidak mencukupi. Saldo tersedia: ${availableBalance.toFixed(4)} ${sellTokenSymbol}`
+            : `Insufficient ${sellTokenSymbol} balance. Available: ${availableBalance.toFixed(4)} ${sellTokenSymbol}`
+        });
+        return;
+      }
+
       if (!userAccountNumber.trim() || !userAccountHolder.trim()) {
         showToast({
           type: 'warning',
@@ -187,20 +331,22 @@ export const BuyModal: React.FC<BuyModalProps> = ({
           });
         }
       } else {
-        // Withdrawal / Sell Crypto to IDR
+        // Withdrawal / Sell Crypto to IDR with exact network and token amount!
         if (executeWithdrawal) {
+          const finalTokenAmountStr = sellCryptoAmountNum.toString();
+          const finalFiatNum = effectiveFiatAmount > 0 ? effectiveFiatAmount : Math.round(sellCryptoAmountNum * tokenRateIdr);
           await executeWithdrawal({
-            tokenSymbol: selectedCrypto,
-            tokenAmount: cryptoEstimated,
-            networkId: activeNetworkId || 'base-mainnet',
-            fiatAmount: numFiat,
+            tokenSymbol: sellTokenSymbol,
+            tokenAmount: finalTokenAmountStr,
+            networkId: sellNetworkId,
+            fiatAmount: finalFiatNum,
             fiatCurrency: 'IDR',
             destination: {
               method: 'bank_transfer',
               providerName: userWithdrawBank || 'Bank Transfer',
               accountNumber: userAccountNumber || '-',
               accountHolderName: userAccountHolder || 'User',
-              notes: `Pencairan ${cryptoEstimated} ${selectedCrypto} ke ${userWithdrawBank} (${userAccountNumber} a.n ${userAccountHolder})`
+              notes: `Pencairan ${finalTokenAmountStr} ${sellTokenSymbol} (${SUPPORTED_NETWORKS[sellNetworkId]?.shortName || sellNetworkId}) ke ${userWithdrawBank} (${userAccountNumber} a.n ${userAccountHolder})`
             }
           });
         }
@@ -355,58 +501,311 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </div>
             )}
 
-            {/* Input Amount Calculator */}
-            <div className="p-3.5 bg-[#0d131f] border border-[#1e2a3c] rounded-2xl space-y-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>{tradeType === 'buy' ? (isId ? 'Jumlah Bayar (IDR):' : 'You Pay (IDR):') : (isId ? 'Jumlah Terima (IDR):' : 'You Receive (IDR):')}</span>
-                  <span className="font-mono text-[10px]">Min. Rp 20.000</span>
+            {/* Input Amount Calculator & Form */}
+            {tradeType === 'buy' ? (
+              <div className="p-3.5 bg-[#0d131f] border border-[#1e2a3c] rounded-2xl space-y-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{isId ? 'Jumlah Bayar (IDR):' : 'You Pay (IDR):'}</span>
+                    <span className="font-mono text-[10px]">Min. Rp 20.000</span>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">Rp</span>
+                    <input
+                      type="number"
+                      value={fiatAmount}
+                      onChange={e => setFiatAmount(e.target.value)}
+                      placeholder="100000"
+                      className="w-full pl-10 pr-4 py-2.5 bg-[#141b27] border border-[#222e40] focus:border-[#00f0ff] rounded-xl text-white font-mono text-sm font-bold focus:outline-none"
+                    />
+                  </div>
                 </div>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">Rp</span>
-                  <input
-                    type="number"
-                    value={fiatAmount}
-                    onChange={e => setFiatAmount(e.target.value)}
-                    placeholder="100000"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#141b27] border border-[#222e40] focus:border-[#00f0ff] rounded-xl text-white font-mono text-sm font-bold focus:outline-none"
-                  />
-                </div>
-              </div>
 
-              {/* Quick Pills */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {['50000', '100000', '250000', '500000', '1000000'].map(val => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => {
-                      NativeBridge.hapticFeedback('light');
-                      setFiatAmount(val);
-                    }}
-                    className="px-2 py-1 rounded-lg bg-[#141d2a] hover:bg-[#1b2738] text-[10px] font-mono text-slate-300 border border-[#212d3f]"
-                  >
-                    Rp {(parseInt(val) / 1000).toLocaleString()}k
-                  </button>
-                ))}
-              </div>
+                {/* Quick Pills */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {['50000', '100000', '250000', '500000', '1000000'].map(val => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setFiatAmount(val);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-[#141d2a] hover:bg-[#1b2738] text-[10px] font-mono text-slate-300 border border-[#212d3f]"
+                    >
+                      Rp {(parseInt(val) / 1000).toLocaleString()}k
+                    </button>
+                  ))}
+                </div>
 
-              {/* Estimate crypto */}
-              <div className="p-2.5 rounded-xl bg-[#080d15] border border-[#182333] flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] text-slate-400 block">
-                    {tradeType === 'buy' ? (isId ? 'Estimasi Diterima:' : 'Estimated Receive:') : (isId ? 'Estimasi Dijual:' : 'Estimated Sell:')}
-                  </span>
-                  <span className="text-sm font-black text-emerald-400 font-mono">
-                    ~{cryptoEstimated} {selectedCrypto}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 bg-[#141c28] px-2.5 py-1 rounded-xl border border-[#202c3e]">
-                  <CryptoIcon symbol={selectedCrypto} size={18} />
-                  <span className="text-xs font-bold text-white">{selectedCrypto}</span>
+                {/* Estimate crypto */}
+                <div className="p-2.5 rounded-xl bg-[#080d15] border border-[#182333] flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">
+                      {isId ? 'Estimasi Diterima:' : 'Estimated Receive:'}
+                    </span>
+                    <span className="text-sm font-black text-emerald-400 font-mono">
+                      ~{cryptoEstimated} {selectedCrypto}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-[#141c28] px-2.5 py-1 rounded-xl border border-[#202c3e]">
+                    <CryptoIcon symbol={selectedCrypto} size={18} />
+                    <span className="text-xs font-bold text-white">{selectedCrypto}</span>
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              /* SELL CRYPTO MODE - Full Network & Token Selector with Balance and MAX */
+              <div className="space-y-3 animate-fade-in">
+                {/* 1. Pilih Jaringan Blockchain */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-[#00f0ff]" />
+                      <span>{isId ? 'Pilih Jaringan Blockchain:' : 'Select Blockchain Network:'}</span>
+                    </label>
+                    <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                      {SUPPORTED_NETWORKS[sellNetworkId]?.shortName || sellNetworkId}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { id: 'base-mainnet', name: 'Base', icon: '🔵' },
+                      { id: 'ethereum', name: 'Ethereum', icon: '⟠' },
+                      { id: 'bsc', name: 'BSC', icon: '🟡' },
+                      { id: 'solana', name: 'Solana', icon: '🟣' },
+                      { id: 'arbitrum', name: 'Arbitrum', icon: '🔷' },
+                      { id: 'polygon', name: 'Polygon', icon: '🟣' },
+                      { id: 'optimism', name: 'Optimism', icon: '🔴' },
+                      { id: 'avalanche', name: 'Avalanche', icon: '🔺' }
+                    ].map(net => {
+                      const isSelected = sellNetworkId === net.id || (net.id === 'base-mainnet' && sellNetworkId === 'base');
+                      return (
+                        <button
+                          key={net.id}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('selection');
+                            setSellNetworkId(net.id as NetworkId);
+                          }}
+                          className={`px-2 py-2 rounded-xl border text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#00f0ff]/15 border-[#00f0ff] text-white shadow-md shadow-[#00f0ff]/15'
+                              : 'bg-[#121a27] border-[#1d273a] text-slate-400 hover:text-white hover:border-[#2a384f]'
+                          }`}
+                        >
+                          <span className="text-sm">{net.icon}</span>
+                          <span className="text-[10px] leading-none font-bold truncate max-w-full">{net.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Pilih Token & Tampilkan Saldo Tersedia */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label className="font-semibold text-slate-300 flex items-center gap-1.5">
+                      <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{isId ? 'Pilih Token yang Dijual:' : 'Select Token to Sell:'}</span>
+                    </label>
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {isId ? 'Saldo' : 'Balance'}:{' '}
+                      <strong className="text-white font-bold">{availableBalance.toLocaleString(undefined, { maximumFractionDigits: 4 })} {sellTokenSymbol}</strong>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                    {availableTokensForNetwork.map(t => {
+                      const isSelected = sellTokenSymbol.toUpperCase() === t.symbol.toUpperCase();
+                      return (
+                        <button
+                          key={t.symbol}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('selection');
+                            setSellTokenSymbol(t.symbol);
+                          }}
+                          className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all shrink-0 flex items-center gap-2 cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-500/15 border-emerald-400 text-white shadow-md shadow-emerald-500/10'
+                              : 'bg-[#121a27] border-[#1d273a] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <CryptoIcon symbol={t.symbol} size={18} />
+                          <div className="text-left">
+                            <span className="text-xs font-black block leading-none">{t.symbol}</span>
+                            <span className="text-[9.5px] font-mono text-slate-400 block mt-0.5 leading-none">
+                              {t.balance.toLocaleString(undefined, { maximumFractionDigits: 3 })}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Input Nominal & Tombol MAX */}
+                <div className="p-3.5 bg-[#0d131f] border border-[#1e2a3c] rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between text-[11px] pb-1 border-b border-[#1b2536]">
+                    <span className="text-slate-300 font-semibold">{isId ? 'Mode Input:' : 'Input Mode:'}</span>
+                    <div className="flex items-center gap-1 bg-[#141d2a] p-0.5 rounded-lg border border-[#202b3d]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setSellInputMode('crypto');
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                          sellInputMode === 'crypto'
+                            ? 'bg-emerald-400 text-black shadow-xs'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {sellTokenSymbol}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setSellInputMode('fiat');
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all ${
+                          sellInputMode === 'fiat'
+                            ? 'bg-emerald-400 text-black shadow-xs'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        IDR (Rp)
+                      </button>
+                    </div>
+                  </div>
+
+                  {sellInputMode === 'crypto' ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>{isId ? `Jumlah ${sellTokenSymbol} yang Dijual:` : `Amount of ${sellTokenSymbol} to Sell:`}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('light');
+                            setSellCryptoAmount(availableBalance.toString());
+                          }}
+                          className="text-[10px] font-bold text-emerald-400 hover:underline cursor-pointer"
+                        >
+                          {isId ? 'Gunakan Semua (MAX)' : 'Use Max'}
+                        </button>
+                      </div>
+
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="any"
+                          value={sellCryptoAmount}
+                          onChange={e => setSellCryptoAmount(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full pl-3.5 pr-20 py-2.5 bg-[#141b27] border border-[#222e40] focus:border-emerald-400 rounded-xl text-white font-mono text-sm font-bold focus:outline-none"
+                        />
+                        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              NativeBridge.hapticFeedback('medium');
+                              setSellCryptoAmount(availableBalance.toString());
+                            }}
+                            className="px-2 py-1 rounded-md bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 text-[10px] font-black border border-emerald-500/30 cursor-pointer"
+                          >
+                            MAX
+                          </button>
+                          <span className="text-xs font-bold text-slate-400 font-mono">{sellTokenSymbol}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>{isId ? 'Jumlah Rupiah Diterima (IDR):' : 'Amount to Receive (IDR):'}</span>
+                        <span className="font-mono text-[10px]">Min. Rp 20.000</span>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-xs">Rp</span>
+                        <input
+                          type="number"
+                          value={fiatAmount}
+                          onChange={e => setFiatAmount(e.target.value)}
+                          placeholder="100000"
+                          className="w-full pl-10 pr-4 py-2.5 bg-[#141b27] border border-[#222e40] focus:border-emerald-400 rounded-xl text-white font-mono text-sm font-bold focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Percentage Chips */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {[0.25, 0.5, 0.75, 1.0].map(pct => {
+                      const pctLabel = pct === 1.0 ? '100% (MAX)' : `${pct * 100}%`;
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('light');
+                            const targetVal = parseFloat((availableBalance * pct).toFixed(6));
+                            if (sellInputMode === 'crypto') {
+                              setSellCryptoAmount(targetVal.toString());
+                            } else {
+                              const targetFiat = Math.round(targetVal * tokenRateIdr);
+                              setFiatAmount(targetFiat.toString());
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#141d2a] hover:bg-[#1b2738] text-[10px] font-mono text-slate-300 border border-[#212d3f] active:scale-95 cursor-pointer"
+                        >
+                          {pctLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Conversion Details Card */}
+                  <div className="p-2.5 rounded-xl bg-[#080d15] border border-[#182333] flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">
+                        {isId ? 'Estimasi Diterima Bersih:' : 'Estimated Receive:'}
+                      </span>
+                      <span className="text-sm font-black text-emerald-400 font-mono">
+                        Rp {effectiveFiatAmount.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[9.5px] text-slate-400 block font-mono">
+                        1 {sellTokenSymbol} = Rp {tokenRateIdr.toLocaleString('id-ID')}
+                      </span>
+                      <span className="text-[10px] text-slate-300 font-bold">
+                        {sellCryptoAmountNum} {sellTokenSymbol}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Peringatan Saldo Kurang */}
+                {isInsufficientBalance && (
+                  <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-rose-300 text-xs">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <span className="font-bold block leading-tight">
+                        {isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance'}
+                      </span>
+                      <p className="text-[11px] text-rose-300/90 mt-0.5 leading-relaxed">
+                        {isId
+                          ? `Saldo ${sellTokenSymbol} Anda di jaringan ${SUPPORTED_NETWORKS[sellNetworkId]?.shortName || sellNetworkId} adalah ${availableBalance.toFixed(4)} ${sellTokenSymbol}. Silakan kurangi jumlah token atau pilih jaringan lain.`
+                          : `Your ${sellTokenSymbol} balance on ${SUPPORTED_NETWORKS[sellNetworkId]?.shortName || sellNetworkId} is ${availableBalance.toFixed(4)} ${sellTokenSymbol}.`}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* FORM REKENING PENCAIRAN (FOR SELL CRYPTO MODE) */}
             {tradeType === 'sell' && (
@@ -421,7 +820,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   <select
                     value={userWithdrawBank}
                     onChange={e => setUserWithdrawBank(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#141b27] border border-[#222e40] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-400 font-semibold"
+                    className="w-full px-3 py-2 bg-[#141b27] border border-[#222e40] rounded-xl text-xs text-white focus:outline-none focus:border-emerald-400 font-semibold cursor-pointer"
                   >
                     <option value="BCA">BCA (Bank Central Asia)</option>
                     <option value="Mandiri">Bank Mandiri</option>
@@ -473,11 +872,10 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               </div>
             )}
 
-
             {/* Submit Action Button */}
             <button
               type="button"
-              disabled={isProcessing || numFiat <= 0}
+              disabled={isProcessing || (tradeType === 'sell' ? (isInsufficientBalance || sellCryptoAmountNum <= 0) : numFiat < 20000)}
               onClick={handleNextStep}
               className="w-full py-3.5 bg-gradient-to-r from-emerald-400 via-teal-400 to-[#00f0ff] hover:opacity-90 disabled:opacity-40 text-black font-extrabold text-xs rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-98"
             >
@@ -492,7 +890,9 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   <span>
                     {tradeType === 'buy'
                       ? (isId ? `Lanjut Pembayaran Rp ${numFiat.toLocaleString('id-ID')}` : `Continue Payment Rp ${numFiat.toLocaleString('id-ID')}`)
-                      : (isId ? `Cairkan ${cryptoEstimated} ${selectedCrypto} ke Rekening` : `Confirm Sale of ${cryptoEstimated} ${selectedCrypto}`)}
+                      : isInsufficientBalance
+                      ? (isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance')
+                      : (isId ? `Cairkan ${sellCryptoAmountNum} ${sellTokenSymbol} (~Rp ${effectiveFiatAmount.toLocaleString('id-ID')})` : `Confirm Sale of ${sellCryptoAmountNum} ${sellTokenSymbol}`)}
                   </span>
                 </>
               )}
@@ -747,13 +1147,13 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                     </>
                   ) : (
                     <>
-                      Penarikan sebesar <strong>{cryptoEstimated} {selectedCrypto}</strong> (~Rp {numFiat.toLocaleString('id-ID')}) ke rekening <strong>{userWithdrawBank} ({userAccountNumber} a.n {userAccountHolder})</strong> telah dikirim ke Developer Control. Dana akan ditransfer begitu disetujui.
+                      Penarikan sebesar <strong>{sellCryptoAmountNum} {sellTokenSymbol}</strong> (~Rp {effectiveFiatAmount.toLocaleString('id-ID')}) di jaringan <strong>{SUPPORTED_NETWORKS[sellNetworkId]?.name || sellNetworkId}</strong> ke rekening <strong>{userWithdrawBank} ({userAccountNumber} a.n {userAccountHolder})</strong> telah dikirim ke Developer Control. Dana akan ditransfer begitu disetujui.
                     </>
                   )
                 ) : (
                   tradeType === 'buy'
                     ? `Your deposit request of IDR ${numFiat.toLocaleString('id-ID')} (~${cryptoEstimated} ${selectedCrypto}) is pending confirmation from Developer Control.`
-                    : `Your withdrawal request of ${cryptoEstimated} ${selectedCrypto} to ${userWithdrawBank} (${userAccountNumber}) is pending transfer from Developer Control.`
+                    : `Your withdrawal request of ${sellCryptoAmountNum} ${sellTokenSymbol} (~IDR ${effectiveFiatAmount.toLocaleString('id-ID')}) on ${SUPPORTED_NETWORKS[sellNetworkId]?.name || sellNetworkId} to ${userWithdrawBank} (${userAccountNumber}) is pending transfer from Developer Control.`
                 )}
               </p>
             </div>

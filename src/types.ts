@@ -1090,6 +1090,7 @@ export interface SlotSpinResult {
   initialGrid?: string[][]; // 6x5 initial grid before tumbles
   multiplier: number;
   totalMultiplierSum?: number;
+  baseTumbleWin?: number;
   payoutAmount: number;
   isWin: boolean;
   isJackpot: boolean;

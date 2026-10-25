@@ -234,29 +234,61 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
       );
 
     // ==========================================
-    // 3D FACETED GEMS (OLYMPUS & 5D GAME GEMS - VIBRANT & REFRACTIVE)
+    // 3D REALISTIC VIDEO GAME GEMS (PHOTOREALISTIC CASINO CRYSTALS)
     // ==========================================
     case 'RED_GEM':
     case 'RED_BADGE':
     case 'CHALICE':
       return (
         <LivingSymbolWrapper hasSparkle={true} sparkleColor="#fca5a5" className={className}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(239,68,68,0.7)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_4px_14px_rgba(239,68,68,0.75)]">
             <defs>
-              <linearGradient id="redGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="20%" stopColor="#fca5a5" />
-                <stop offset="50%" stopColor="#ef4444" />
-                <stop offset="80%" stopColor="#b91c1c" />
+              <radialGradient id="rubyCoreGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#ff6b6b" />
+                <stop offset="45%" stopColor="#dc2626" />
+                <stop offset="85%" stopColor="#7f1d1d" />
                 <stop offset="100%" stopColor="#450a0a" />
+              </radialGradient>
+              <linearGradient id="rubyFacetHigh" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
+                <stop offset="50%" stopColor="#fca5a5" stopOpacity="0.6" />
+                <stop offset="100%" stopColor="#ef4444" stopOpacity="0" />
+              </linearGradient>
+              <linearGradient id="goldBezel" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fef08a" />
+                <stop offset="40%" stopColor="#eab308" />
+                <stop offset="80%" stopColor="#ca8a04" />
+                <stop offset="100%" stopColor="#78350f" />
               </linearGradient>
             </defs>
-            {/* 3D Ruby Hexagon Gem with Bevels */}
-            <polygon points="50,6 92,30 92,70 50,94 8,70 8,30" fill="url(#redGem3D)" stroke="#ffffff" strokeWidth="2.5" />
-            <polygon points="50,22 76,38 76,62 50,78 24,62 24,38" fill="#dc2626" stroke="#fecaca" strokeWidth="1.5" opacity="0.95" />
-            <polygon points="50,6 92,30 76,38 50,22" fill="#ffffff" opacity="0.65" />
-            <polygon points="8,30 50,6 50,22 24,38" fill="#ffffff" opacity="0.4" />
-            <polygon points="50,22 50,78 24,62" fill="#b91c1c" opacity="0.6" />
+
+            {/* Heavy Gold Ornate Outer Bezel Ring with Corner Prongs */}
+            <polygon points="50,2 96,28 96,72 50,98 4,72 4,28" fill="url(#goldBezel)" stroke="#78350f" strokeWidth="1.5" />
+            <polygon points="50,6 92,30 92,70 50,94 8,70 8,30" fill="#2d0a0a" />
+
+            {/* Main 3D Ruby Gem Facets */}
+            <polygon points="50,8 90,31 90,69 50,92 10,69 10,31" fill="url(#rubyCoreGlow)" />
+
+            {/* Outer Bevel Facet Triangles */}
+            <polygon points="50,8 90,31 74,38 50,23" fill="#f87171" opacity="0.85" />
+            <polygon points="90,31 90,69 74,62 74,38" fill="#991b1b" opacity="0.9" />
+            <polygon points="90,69 50,92 50,77 74,62" fill="#7f1d1d" opacity="0.95" />
+            <polygon points="50,92 10,69 26,62 50,77" fill="#450a0a" opacity="0.95" />
+            <polygon points="10,69 10,31 26,38 26,62" fill="#b91c1c" opacity="0.8" />
+            <polygon points="10,31 50,8 50,23 26,38" fill="#fca5a5" opacity="0.85" />
+
+            {/* Inner Hexagonal Table Facet */}
+            <polygon points="50,23 74,38 74,62 50,77 26,62 26,38" fill="#ef4444" stroke="#fecaca" strokeWidth="1.2" />
+
+            {/* Specular Light Reflection & Prism Sheen */}
+            <polygon points="50,8 74,38 50,23" fill="url(#rubyFacetHigh)" />
+            <polygon points="26,38 50,8 50,23" fill="#ffffff" opacity="0.65" />
+            <ellipse cx="44" cy="36" rx="9" ry="5" fill="#ffffff" opacity="0.45" transform="rotate(-25 44 36)" />
+
+            {/* Golden Mounting Claws on Vertices */}
+            {[[50,3], [95,29], [95,71], [50,97], [5,71], [5,29]].map(([cx, cy], i) => (
+              <circle key={i} cx={cx} cy={cy} r="2.8" fill="#fef08a" stroke="#78350f" strokeWidth="0.8" />
+            ))}
           </svg>
         </LivingSymbolWrapper>
       );
@@ -265,21 +297,48 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'PINK_BADGE':
       return (
         <LivingSymbolWrapper hasSparkle={true} sparkleColor="#e9d5ff" className={className}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(168,85,247,0.7)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_4px_14px_rgba(168,85,247,0.75)]">
             <defs>
-              <linearGradient id="purpleGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="25%" stopColor="#e9d5ff" />
-                <stop offset="55%" stopColor="#a855f7" />
+              <radialGradient id="amethystCore" cx="45%" cy="40%" r="55%">
+                <stop offset="0%" stopColor="#f3e8ff" />
+                <stop offset="30%" stopColor="#d8b4fe" />
+                <stop offset="60%" stopColor="#9333ea" />
                 <stop offset="85%" stopColor="#6b21a8" />
                 <stop offset="100%" stopColor="#3b0764" />
+              </radialGradient>
+              <linearGradient id="purpleGoldTrim" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fef08a" />
+                <stop offset="50%" stopColor="#eab308" />
+                <stop offset="100%" stopColor="#78350f" />
               </linearGradient>
             </defs>
-            {/* 3D Faceted Amethyst Gem */}
-            <polygon points="50,8 90,38 74,90 26,90 10,38" fill="url(#purpleGem3D)" stroke="#ffffff" strokeWidth="2.5" />
-            <polygon points="50,26 74,44 64,76 36,76 26,44" fill="#9333ea" stroke="#f3e8ff" strokeWidth="1.5" opacity="0.95" />
-            <polygon points="50,8 90,38 74,44 50,26" fill="#ffffff" opacity="0.65" />
-            <polygon points="10,38 50,8 50,26 26,44" fill="#ffffff" opacity="0.45" />
+
+            {/* Ornate Gold Crown Outer Bezel */}
+            <polygon points="50,3 96,36 78,96 22,96 4,36" fill="url(#purpleGoldTrim)" stroke="#581c87" strokeWidth="1.5" />
+            <polygon points="50,7 92,38 75,92 25,92 8,38" fill="#1e0538" />
+
+            {/* 3D Pentagonal Amethyst Body */}
+            <polygon points="50,9 90,39 74,90 26,90 10,39" fill="url(#amethystCore)" />
+
+            {/* Stepped Prismatic Cut Facets */}
+            <polygon points="50,9 90,39 72,46 50,28" fill="#c084fc" opacity="0.8" />
+            <polygon points="90,39 74,90 62,74 72,46" fill="#7e22ce" opacity="0.9" />
+            <polygon points="74,90 26,90 38,74 62,74" fill="#581c87" opacity="0.95" />
+            <polygon points="26,90 10,39 28,46 38,74" fill="#6b21a8" opacity="0.85" />
+            <polygon points="10,39 50,9 50,28 28,46" fill="#e9d5ff" opacity="0.9" />
+
+            {/* Inner Crown Table Star */}
+            <polygon points="50,28 72,46 62,74 38,74 28,46" fill="#a855f7" stroke="#ffffff" strokeWidth="1.2" />
+
+            {/* Specular White Highlights */}
+            <polygon points="50,9 50,28 28,46 10,39" fill="#ffffff" opacity="0.65" />
+            <polygon points="50,9 72,46 50,28" fill="#ffffff" opacity="0.4" />
+            <circle cx="36" cy="38" r="3.5" fill="#ffffff" opacity="0.75" />
+
+            {/* Gold Corner Beads */}
+            {[[50,4], [95,36], [77,95], [23,95], [5,36]].map(([cx, cy], i) => (
+              <circle key={i} cx={cx} cy={cy} r="2.8" fill="#fef08a" stroke="#78350f" strokeWidth="0.8" />
+            ))}
           </svg>
         </LivingSymbolWrapper>
       );
@@ -288,19 +347,52 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'YELLOW_BADGE':
       return (
         <LivingSymbolWrapper hasSparkle={true} sparkleColor="#fef08a" className={className}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(234,179,8,0.75)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_4px_14px_rgba(234,179,8,0.8)]">
             <defs>
-              <linearGradient id="yellowGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
+              <radialGradient id="topazCore" cx="45%" cy="35%" r="60%">
                 <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="25%" stopColor="#fef08a" />
-                <stop offset="55%" stopColor="#eab308" />
-                <stop offset="85%" stopColor="#a16207" />
+                <stop offset="20%" stopColor="#fef08a" />
+                <stop offset="50%" stopColor="#eab308" />
+                <stop offset="80%" stopColor="#a16207" />
+                <stop offset="100%" stopColor="#451a03" />
+              </radialGradient>
+              <linearGradient id="topazGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="35%" stopColor="#fde047" />
+                <stop offset="70%" stopColor="#ca8a04" />
                 <stop offset="100%" stopColor="#713f12" />
               </linearGradient>
             </defs>
-            <polygon points="50,10 90,32 90,68 50,90 10,68 10,32" fill="url(#yellowGem3D)" stroke="#ffffff" strokeWidth="2.5" />
-            <polygon points="50,26 76,40 76,60 50,74 24,60 24,40" fill="#ca8a04" stroke="#ffffff" strokeWidth="1.5" opacity="0.9" />
-            <polygon points="50,10 90,32 76,40 50,26" fill="#ffffff" opacity="0.7" />
+
+            {/* Ornate Gold Outer Octagon Bezel */}
+            <polygon points="32,2 68,2 96,30 96,70 68,98 32,98 4,70 4,30" fill="url(#topazGold)" stroke="#713f12" strokeWidth="1.5" />
+            <polygon points="33,6 67,6 93,32 93,68 67,94 33,94 7,68 7,32" fill="#2d1502" />
+
+            {/* 3D Topaz Crystal Body */}
+            <polygon points="34,8 66,8 91,33 91,67 66,92 34,92 9,67 9,33" fill="url(#topazCore)" />
+
+            {/* Stepped Brilliant Facets */}
+            <polygon points="34,8 66,8 58,24 42,24" fill="#fef08a" opacity="0.9" />
+            <polygon points="66,8 91,33 76,42 58,24" fill="#fde047" opacity="0.85" />
+            <polygon points="91,33 91,67 76,58 76,42" fill="#ca8a04" opacity="0.9" />
+            <polygon points="91,67 66,92 58,76 76,58" fill="#a16207" opacity="0.95" />
+            <polygon points="66,92 34,92 42,76 58,76" fill="#713f12" opacity="0.95" />
+            <polygon points="34,92 9,67 24,58 42,76" fill="#854d0e" opacity="0.9" />
+            <polygon points="9,67 9,33 24,42 24,58" fill="#ca8a04" opacity="0.85" />
+            <polygon points="9,33 34,8 42,24 24,42" fill="#ffffff" opacity="0.85" />
+
+            {/* Central Table Facet */}
+            <polygon points="42,24 58,24 76,42 76,58 58,76 42,76 24,58 24,42" fill="#eab308" stroke="#ffffff" strokeWidth="1.3" />
+
+            {/* High-Reflectance Specular Glints */}
+            <polygon points="34,8 42,24 24,42 9,33" fill="#ffffff" opacity="0.85" />
+            <polygon points="42,24 58,24 50,42" fill="#ffffff" opacity="0.5" />
+            <ellipse cx="38" cy="32" rx="7" ry="4" fill="#ffffff" opacity="0.6" transform="rotate(-30 38 32)" />
+
+            {/* Gold Bezel Studs */}
+            {[[32,3], [68,3], [95,30], [95,70], [68,97], [32,97], [5,70], [5,30]].map(([cx, cy], i) => (
+              <circle key={i} cx={cx} cy={cy} r="2.4" fill="#ffffff" stroke="#713f12" strokeWidth="0.8" />
+            ))}
           </svg>
         </LivingSymbolWrapper>
       );
@@ -309,19 +401,47 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     case 'GREEN_BADGE':
       return (
         <LivingSymbolWrapper hasSparkle={true} sparkleColor="#a7f3d0" className={className}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(16,185,129,0.75)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_4px_14px_rgba(16,185,129,0.8)]">
             <defs>
-              <linearGradient id="greenGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="25%" stopColor="#a7f3d0" />
+              <radialGradient id="emeraldCore" cx="50%" cy="30%" r="65%">
+                <stop offset="0%" stopColor="#ecfdf5" />
+                <stop offset="25%" stopColor="#6ee7b7" />
                 <stop offset="55%" stopColor="#10b981" />
                 <stop offset="85%" stopColor="#047857" />
-                <stop offset="100%" stopColor="#064e3b" />
+                <stop offset="100%" stopColor="#022c22" />
+              </radialGradient>
+              <linearGradient id="emeraldGoldWing" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fef08a" />
+                <stop offset="45%" stopColor="#eab308" />
+                <stop offset="85%" stopColor="#b45309" />
+                <stop offset="100%" stopColor="#78350f" />
               </linearGradient>
             </defs>
-            <polygon points="8,18 92,18 50,90" fill="url(#greenGem3D)" stroke="#fef08a" strokeWidth="2.5" />
-            <polygon points="22,28 78,28 50,74" fill="#059669" stroke="#ffffff" strokeWidth="1.5" opacity="0.95" />
-            <polygon points="8,18 92,18 78,28 22,28" fill="#ffffff" opacity="0.7" />
+
+            {/* Ornate Gold Winged Bezel Mounting */}
+            <polygon points="4,12 96,12 50,98" fill="url(#emeraldGoldWing)" stroke="#064e3b" strokeWidth="1.5" />
+            <polygon points="8,16 92,16 50,94" fill="#022c22" />
+
+            {/* 3D Inverted Triangular Emerald Shield */}
+            <polygon points="10,18 90,18 50,92" fill="url(#emeraldCore)" />
+
+            {/* Stepped Prismatic Cut Facets */}
+            <polygon points="10,18 90,18 76,32 24,32" fill="#a7f3d0" opacity="0.85" />
+            <polygon points="90,18 50,92 50,72 76,32" fill="#047857" opacity="0.9" />
+            <polygon points="50,92 10,18 24,32 50,72" fill="#065f46" opacity="0.85" />
+
+            {/* Central Diamond Table Facet */}
+            <polygon points="24,32 76,32 50,72" fill="#059669" stroke="#ffffff" strokeWidth="1.3" />
+
+            {/* Specular White Highlights & Prism Flash */}
+            <polygon points="10,18 50,18 24,32" fill="#ffffff" opacity="0.8" />
+            <polygon points="24,32 50,32 50,72" fill="#ffffff" opacity="0.4" />
+            <circle cx="32" cy="24" r="3" fill="#ffffff" opacity="0.85" />
+
+            {/* Gold Corner Beads on Shield */}
+            {[[5,13], [95,13], [50,96]].map(([cx, cy], i) => (
+              <circle key={i} cx={cx} cy={cy} r="3.2" fill="#fef08a" stroke="#78350f" strokeWidth="0.8" />
+            ))}
           </svg>
         </LivingSymbolWrapper>
       );
@@ -331,19 +451,48 @@ export const RockySlotIcon: React.FC<SymbolIconProps> = ({ id, className = 'w-12
     default:
       return (
         <LivingSymbolWrapper hasSparkle={true} sparkleColor="#bfdbfe" className={className}>
-          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_10px_rgba(59,130,246,0.75)]">
+          <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_4px_14px_rgba(59,130,246,0.8)]">
             <defs>
-              <linearGradient id="blueGem3D" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#ffffff" />
-                <stop offset="25%" stopColor="#bfdbfe" />
+              <radialGradient id="sapphireCore" cx="45%" cy="40%" r="55%">
+                <stop offset="0%" stopColor="#eff6ff" />
+                <stop offset="25%" stopColor="#93c5fd" />
                 <stop offset="55%" stopColor="#3b82f6" />
                 <stop offset="85%" stopColor="#1d4ed8" />
-                <stop offset="100%" stopColor="#0f172a" />
+                <stop offset="100%" stopColor="#0b132b" />
+              </radialGradient>
+              <linearGradient id="sapphireGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fef08a" />
+                <stop offset="45%" stopColor="#eab308" />
+                <stop offset="85%" stopColor="#ca8a04" />
+                <stop offset="100%" stopColor="#713f12" />
               </linearGradient>
             </defs>
-            <polygon points="50,8 92,50 50,92 8,50" fill="url(#blueGem3D)" stroke="#ffffff" strokeWidth="2.5" />
-            <polygon points="50,24 76,50 50,76 24,50" fill="#1d4ed8" stroke="#ffffff" strokeWidth="1.5" opacity="0.95" />
-            <polygon points="50,8 92,50 76,50 50,24" fill="#ffffff" opacity="0.65" />
+
+            {/* Heavy Gold Ornate Rhombus Frame */}
+            <polygon points="50,2 98,50 50,98 2,50" fill="url(#sapphireGold)" stroke="#1e3a8a" strokeWidth="1.5" />
+            <polygon points="50,6 94,50 50,94 6,50" fill="#081026" />
+
+            {/* 3D Sapphire Diamond Body */}
+            <polygon points="50,8 92,50 50,92 8,50" fill="url(#sapphireCore)" />
+
+            {/* Diamond Cut Facets */}
+            <polygon points="50,8 92,50 74,50 50,26" fill="#60a5fa" opacity="0.85" />
+            <polygon points="92,50 50,92 50,74 74,50" fill="#1e40af" opacity="0.95" />
+            <polygon points="50,92 8,50 26,50 50,74" fill="#172554" opacity="0.95" />
+            <polygon points="8,50 50,8 50,26 26,50" fill="#93c5fd" opacity="0.85" />
+
+            {/* Inner Rhombus Table */}
+            <polygon points="50,26 74,50 50,74 26,50" fill="#2563eb" stroke="#ffffff" strokeWidth="1.3" />
+
+            {/* High-Reflectance Specular Flash */}
+            <polygon points="50,8 50,26 26,50 8,50" fill="#ffffff" opacity="0.75" />
+            <polygon points="26,50 50,26 50,50" fill="#ffffff" opacity="0.45" />
+            <circle cx="36" cy="36" r="3.2" fill="#ffffff" opacity="0.8" />
+
+            {/* Gold Vertex Studs */}
+            {[[50,3], [97,50], [50,97], [3,50]].map(([cx, cy], i) => (
+              <circle key={i} cx={cx} cy={cy} r="2.8" fill="#fef08a" stroke="#713f12" strokeWidth="0.8" />
+            ))}
           </svg>
         </LivingSymbolWrapper>
       );

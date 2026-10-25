@@ -829,9 +829,36 @@ export const slotEngineService = {
 
     // Calculate total multiplier from Orbs
     const totalOrbMultiplier = allMultipliers.reduce((sum, orb) => sum + orb.value, 0);
-    const activeMultiplier = totalOrbMultiplier > 0
-      ? totalOrbMultiplier + (inFreeSpinsMode ? currentGlobalMultiplier : 0)
-      : (inFreeSpinsMode ? currentGlobalMultiplier : 1);
+
+    // Realistic Pragmatic Play Multiplier & Free Spins Math:
+    // In Base Game: Multiplier orbs sum together (e.g. 5x + 10x = 15x) and multiply the round's base win.
+    // If no win occurs in base game, orbs do not apply.
+    // In Free Spins Mode:
+    // When a tumble win occurs:
+    //   - If new multiplier orbs dropped, their sum is ADDED to the persistent global multiplier:
+    //     effectiveMultiplier = (currentGlobalMultiplier > 1 ? currentGlobalMultiplier : (totalOrbMultiplier > 0 ? 0 : 1)) + totalOrbMultiplier;
+    //   - If NO new orbs dropped, the existing currentGlobalMultiplier is used!
+    //   - If NO win occurs, orbs are NOT added to the global multiplier (just like Pragmatic).
+    let activeMultiplier = 1;
+    if (inFreeSpinsMode) {
+      if (cumulativeBaseWin > 0) {
+        if (totalOrbMultiplier > 0) {
+          const prevGlobal = currentGlobalMultiplier && currentGlobalMultiplier > 1 ? currentGlobalMultiplier : 0;
+          activeMultiplier = prevGlobal + totalOrbMultiplier;
+        } else {
+          activeMultiplier = Math.max(1, currentGlobalMultiplier || 1);
+        }
+      } else {
+        activeMultiplier = 1;
+      }
+    } else {
+      activeMultiplier = totalOrbMultiplier > 0 ? totalOrbMultiplier : 1;
+    }
+
+    // Base tumble win (without multiplier applied)
+    const baseWinPayout = isFreeSpin
+      ? (cumulativeBaseWin > 0 ? config.freeSpinRewardBrock * Math.max(1, cumulativeBaseWin / 5) : 0)
+      : betAmount * cumulativeBaseWin;
 
     // Final win calculation
     let finalMultiplier = cumulativeBaseWin > 0 ? (cumulativeBaseWin * activeMultiplier) : 0;
@@ -879,6 +906,7 @@ export const slotEngineService = {
       initialGrid: grid,
       multiplier: finalMultiplier,
       totalMultiplierSum: totalOrbMultiplier,
+      baseTumbleWin: baseWinPayout,
       payoutAmount,
       isWin,
       isJackpot: isMaxWin,

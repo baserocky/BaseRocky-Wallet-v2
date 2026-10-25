@@ -59,13 +59,53 @@ interface SlotMachineModalProps {
 
 // Realistic Casino Engine Loading Sequence
 const CASINO_LOADING_STEPS = [
-  { pct: 15, tag: 'CORE:BOOT', msg: 'INITIALIZING PRAGMATIC TUMBLE ENGINE & 60FPS SHADERS...' },
-  { pct: 32, tag: 'NET:BASE_L2', msg: 'CONNECTING SECURE RPC TO BASE L2 • SMART CONTRACT VERIFIED' },
-  { pct: 50, tag: 'CRYPTO:RNG', msg: 'COMPUTING SHA-256 PROVABLY FAIR SEED HASHES & SECURE ENTROPY...' },
-  { pct: 70, tag: 'ROCKY:3D', msg: 'STREAMING GATES OF ROCKY 3D ASSETS (ROCKY, CROWN, SCATTER, GEMS)...' },
-  { pct: 85, tag: 'AUDIO:3D', msg: 'SYNTHESIZING THUNDERBOLT & TUMBLE CASCADE SOUND ENGINE...' },
-  { pct: 97, tag: 'CONFIG:BET', msg: 'CALIBRATING MIN BET $0.01 & 10.000x MAXWIN THRESHOLD...' },
-  { pct: 100, tag: 'READY', msg: 'GATES OF ROCKY ARENA ONLINE • 100% READY FOR SPINS' }
+  { pct: 15, tag: 'CORE:BOOT', msg: 'MEMUAT ENGINE TUMBLE PRAGMATIC & SHADER 3D...' },
+  { pct: 32, tag: 'NET:BASE_L2', msg: 'MENYAMBUNGKAN ON-CHAIN PROVABLY FAIR BASE L2...' },
+  { pct: 50, tag: 'CRYPTO:RNG', msg: 'MENGALIBRASI SEED ENTROPY SHA-256 ACESSIBLE...' },
+  { pct: 70, tag: 'ROCKY:3D', msg: 'STREAMING ASSET 3D HIGH-DEFINITION GATES OF ROCKY...' },
+  { pct: 85, tag: 'AUDIO:3D', msg: 'MEMASANG SOUND EFFECT PETIR & CASCADE IMPACT...' },
+  { pct: 97, tag: 'CONFIG:BET', msg: 'MENGAKTIFKAN PENGGANDA HINGGA 500x & 10.000x MAXWIN...' },
+  { pct: 100, tag: 'READY', msg: 'ARENA GATES OF ROCKY SIAP! SILAKAN MASUK' }
+];
+
+// Pragmatic Play Style Gameplay Feature Highlights for Loading Showcase
+const LOADING_FEATURES = [
+  {
+    icon: '⚡',
+    badge: 'PENGGANDA PETIR 500x',
+    badgeEn: '500x THUNDER MULTIPLIER',
+    title: 'Pengganda Petir Hingga 500x',
+    titleEn: 'Thunder Multipliers Up To 500x',
+    desc: 'Simbol pengali bersayap emas (2x hingga 500x) disambar petir dari langit Rocky & menggandakan seluruh total kemenangan runtuhan!',
+    descEn: 'Golden winged multiplier orbs (2x to 500x) strike from the heavens and multiply your entire tumble sequence win!'
+  },
+  {
+    icon: '👑',
+    badge: '15 PUTARAN GRATIS',
+    badgeEn: '15 FREE SPINS',
+    title: '15 Free Spins Dengan Akumulator',
+    titleEn: '15 Free Spins With Accumulator',
+    desc: 'Kumpulkan 4+ Mahkota Scatter untuk memicu 15 Free Spins. Seluruh pengali kemenangan diakumulasikan ke Pengali Total tanpa batas!',
+    descEn: 'Land 4+ Scatter Crowns to trigger 15 Free Spins. All winning multipliers are accumulated into the Global Multiplier!'
+  },
+  {
+    icon: '💎',
+    badge: 'BAYAR DI MANA SAJA (6x5)',
+    badgeEn: 'PAY ANYWHERE 6x5',
+    title: 'Sistem Bayar Di Mana Saja',
+    titleEn: 'Pay Anywhere System 6x5',
+    desc: 'Cukup kumpulkan 8+ simbol serupa di posisi mana saja pada grid 6x5 untuk memicu ledakan runtuhan tumble beruntun tanpa payline!',
+    descEn: 'Hit 8+ matching symbols anywhere on the 6x5 grid to explode winning clusters and trigger gravity tumble cascades!'
+  },
+  {
+    icon: '🚀',
+    badge: 'TARUHAN GANDA & BELI SPIN',
+    badgeEn: 'DOUBLE CHANCE & BONUS BUY',
+    title: 'Peluang Ganda & Beli Putaran Langsung',
+    titleEn: 'Double Chance & Instant Bonus Buy',
+    desc: 'Aktifkan Taruhan Ganda (+25%) untuk gandakan peluang Scatter atau beli 15 Free Spins secara langsung seharga 100x taruhan!',
+    descEn: 'Activate Double Chance (+25%) to double your Scatter frequency or buy 15 Free Spins instantly for 100x bet!'
+  }
 ];
 
 export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose, onOpenDeposit }) => {
@@ -138,9 +178,19 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   // Reel spinning / tumble drop states
   const [isSpinning, setIsSpinning] = useState<boolean>(false);
   const [droppingColumns, setDroppingColumns] = useState<boolean[]>([false, false, false, false, false, false]);
+  const [landingColumns, setLandingColumns] = useState<boolean[]>([false, false, false, false, false, false]);
 
-  // Active Multipliers on Screen
+  // Active Multipliers & Calculation Banner
   const [activeOrbs, setActiveOrbs] = useState<MultiplierOrb[]>([]);
+  const [multiplierBannerData, setMultiplierBannerData] = useState<{
+    baseWinAmount: number;
+    sumMultiplier: number;
+    finalWinAmount: number;
+    orbBreakdown: string[];
+  } | null>(null);
+
+  // Loading Screen Feature Carousel Slide
+  const [featureSlide, setFeatureSlide] = useState<number>(0);
 
   // Free Spins State & Auto-Spin in Free Spins
   const [inFreeSpinsRound, setInFreeSpinsRound] = useState<boolean>(false);
@@ -263,6 +313,15 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       return () => clearInterval(interval);
     }
   }, [isOpen]);
+
+  // Auto-cycle feature showcase during loading screen
+  useEffect(() => {
+    if (!isLoadingScreen) return;
+    const interval = setInterval(() => {
+      setFeatureSlide(prev => (prev + 1) % LOADING_FEATURES.length);
+    }, 2800);
+    return () => clearInterval(interval);
+  }, [isLoadingScreen]);
 
   // Sync user data & free spins
   const refreshUserData = () => {
@@ -774,8 +833,22 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           return next;
         });
 
+        setLandingColumns(prev => {
+          const next = [...prev];
+          next[c] = true;
+          return next;
+        });
+
         playSound('reelStop', c);
         NativeBridge.hapticFeedback('selection');
+
+        setTimeout(() => {
+          setLandingColumns(prev => {
+            const next = [...prev];
+            next[c] = false;
+            return next;
+          });
+        }, 480);
       }
 
       setAnticipationCols([false, false, false, false, false, false]);
@@ -866,8 +939,25 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       if (spinResult.isWin && spinResult.multipliers && spinResult.multipliers.length > 0) {
         setCollectingOrbs(true);
         playSound('multiplierCollect');
-        await new Promise(r => setTimeout(r, isTurbo ? 350 : 650));
+        NativeBridge.hapticFeedback('medium');
+
+        const orbValues = spinResult.multipliers.map(o => o.value);
+        const sumOrbs = orbValues.reduce((a, b) => a + b, 0);
+        const effectiveMult = inFreeSpinsRound
+          ? (totalMultiplier > 1 ? totalMultiplier + sumOrbs : sumOrbs)
+          : sumOrbs;
+        const baseWin = spinResult.baseTumbleWin || (spinResult.payoutAmount / Math.max(1, effectiveMult));
+
+        setMultiplierBannerData({
+          baseWinAmount: baseWin,
+          sumMultiplier: effectiveMult,
+          finalWinAmount: spinResult.payoutAmount,
+          orbBreakdown: orbValues.map(v => `${v}x`)
+        });
+
+        await new Promise(r => setTimeout(r, isTurbo ? 650 : isQuickSpin ? 1100 : 1600));
         setCollectingOrbs(false);
+        setTimeout(() => setMultiplierBannerData(null), 1400);
       }
 
       // Ensure rested grid state
@@ -955,7 +1045,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       let nextFreeSpins = freeSpinsRemaining;
       if (inFreeSpinsRound) {
         if (spinResult.totalMultiplierSum && spinResult.totalMultiplierSum > 0 && spinResult.isWin) {
-          setTotalMultiplier(prev => prev + (spinResult.totalMultiplierSum || 0));
+          setTotalMultiplier(prev => (prev > 1 ? prev : 0) + (spinResult.totalMultiplierSum || 0));
         }
         setAccumulatedBonusWin(prev => prev + spinResult.payoutAmount);
         nextFreeSpins = freeSpinsRemaining - 1;
@@ -1011,123 +1101,206 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   if (!isOpen) return null;
 
-  // 1. Realistic Casino Boot Screen
+  // 1. Pragmatic Play / PG Soft Style High-End Casino Loading Screen
   if (isLoadingScreen) {
-    const currentStep = CASINO_LOADING_STEPS[loadingLogIndex] || CASINO_LOADING_STEPS[0];
+    const currentFeature = LOADING_FEATURES[featureSlide] || LOADING_FEATURES[0];
 
     return (
-      <div className="fixed inset-0 z-50 bg-[#05060b] flex flex-col items-center justify-center p-4 select-none overflow-hidden font-sans">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-amber-600/20 via-blue-900/10 to-transparent pointer-events-none" />
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(18,16,16,0)_50%,rgba(0,0,0,0.25)_50%)] bg-[size:100%_4px] pointer-events-none opacity-40" />
+      <div className="fixed inset-0 z-50 bg-[#04060d] flex flex-col items-center justify-between p-3 sm:p-6 select-none overflow-hidden font-sans">
+        {/* Divine Background Glow & Cosmic Rays */}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,_var(--tw-gradient-stops))] from-amber-600/25 via-blue-950/20 to-black pointer-events-none" />
+        <div className="absolute inset-0 bg-[linear-gradient(rgba(245,158,11,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(245,158,11,0.03)_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none" />
 
-        {/* Top Exit Game Button */}
-        <div className="absolute top-4 right-4 z-20">
-          <button
-            onClick={() => {
-              playSound('click');
-              onClose();
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-950/70 hover:bg-red-900/90 border border-red-500/50 text-red-200 hover:text-white text-xs font-bold transition-all shadow-lg shadow-red-950/50 active:scale-95 group cursor-pointer"
-          >
-            <LogOut className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform text-red-400 group-hover:text-white" />
-            <span>{isId ? 'Keluar Game' : 'Exit Game'}</span>
-          </button>
+        {/* Top Header Bar */}
+        <div className="relative z-20 w-full max-w-2xl flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/60 border border-amber-500/40 text-[10px] sm:text-xs font-mono font-bold text-amber-300 backdrop-blur-md shadow-lg shadow-black/80">
+            <span className="w-2 h-2 rounded-full bg-yellow-400 animate-ping" />
+            <span>PRAGMATIC CASINO ENGINE • BASE L2 SECURE</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Audio Toggle */}
+            <button
+              onClick={() => {
+                playSound('click');
+                setSoundEnabled(!soundEnabled);
+              }}
+              className="p-2 rounded-xl bg-black/60 hover:bg-black/90 border border-amber-500/40 text-amber-300 hover:text-white transition-all shadow-lg active:scale-95 cursor-pointer backdrop-blur-md"
+              title={soundEnabled ? 'Mute' : 'Unmute'}
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
+            </button>
+
+            {/* Exit Game */}
+            <button
+              onClick={() => {
+                playSound('click');
+                onClose();
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-500/50 text-red-200 hover:text-white text-xs font-bold transition-all shadow-lg shadow-red-950/60 active:scale-95 cursor-pointer backdrop-blur-md"
+            >
+              <LogOut className="w-3.5 h-3.5 text-red-400" />
+              <span>{isId ? 'Keluar' : 'Exit'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="relative z-10 max-w-lg w-full flex flex-col items-center text-center space-y-4">
-          <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-amber-950/60 border border-amber-500/40 text-[10px] font-mono font-bold text-amber-300 shadow-lg">
-            <span className="w-2 h-2 rounded-full bg-yellow-400 animate-ping" />
-            <span>PRAGMATIC TUMBLE ENGINE v5.0 • BASE L2 SECURE</span>
-          </div>
-
+        {/* Center Container: 3D Golden Logo + Mascot + Feature Carousel */}
+        <div className="relative z-10 max-w-xl w-full flex flex-col items-center text-center my-auto space-y-3 sm:space-y-4">
+          {/* Majestic 3D Golden Title */}
           <div className="space-y-1">
-            <div className="flex items-center justify-center gap-2">
-              <span className="text-3xl filter drop-shadow-[0_0_15px_#facc15] animate-bounce">⚡</span>
-              <h1 className="text-3xl sm:text-4xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-emerald-300 to-yellow-400 filter drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
+            <div className="flex items-center justify-center gap-2 sm:gap-3">
+              <span className="text-2xl sm:text-3xl filter drop-shadow-[0_0_15px_#facc15] animate-bounce">⚡</span>
+              <h1 className="text-3xl sm:text-5xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-b from-yellow-100 via-amber-300 to-yellow-600 drop-shadow-[0_4px_20px_rgba(250,204,21,0.85)] animate-divine-title uppercase">
                 GATES OF ROCKY
               </h1>
-              <span className="text-3xl filter drop-shadow-[0_0_15px_#facc15] animate-bounce">⚡</span>
+              <span className="text-2xl sm:text-3xl filter drop-shadow-[0_0_15px_#facc15] animate-bounce">⚡</span>
             </div>
-            <p className="text-xs font-mono font-black tracking-widest text-amber-300 uppercase">
-              10.000x Maxwin • Pay Anywhere 6x5 • Auto Roll & Free Spins
-            </p>
+            <div className="flex items-center justify-center gap-2">
+              <span className="h-[1px] w-8 sm:w-16 bg-gradient-to-r from-transparent to-amber-400" />
+              <p className="text-[10px] sm:text-xs font-mono font-black tracking-widest text-amber-300 uppercase">
+                10.000x MAX WIN • PAY ANYWHERE 6x5 • SPECIAL EDITION
+              </p>
+              <span className="h-[1px] w-8 sm:w-16 bg-gradient-to-l from-transparent to-amber-400" />
+            </div>
           </div>
 
-          {/* Full Size Rocky 3D Hero */}
-          <div className="py-1">
-            <RockyHeroFullSplash />
-          </div>
-
-          {/* Telemetry Box */}
-          <div className="w-full bg-[#0d111d]/90 border border-amber-500/40 rounded-2xl p-3.5 shadow-2xl space-y-2.5 text-left">
-            <div className="flex items-center justify-between border-b border-amber-900/40 pb-1.5 text-[10px] font-mono text-amber-400 font-bold">
-              <div className="flex items-center gap-1.5">
-                <Terminal className="w-3 h-3 text-yellow-400" />
-                <span>CASINO INITIALIZATION</span>
+          {/* Rocky Emperor 3D Hero with Floating Winged Multipliers */}
+          <div className="relative flex items-center justify-center w-full py-1">
+            {/* Left Floating Multiplier Orb (250x) */}
+            <div className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 flex-col items-center animate-multiplier-pop pointer-events-none">
+              <div className="px-2.5 py-1 rounded-full bg-purple-600/90 border-2 border-purple-300 text-white font-black font-mono text-xs shadow-[0_0_20px_rgba(168,85,247,0.9)] animate-pulse">
+                ⚡ 250x
               </div>
-              <span className="text-yellow-300">MIN BET $0.01 • MAX 10,000x</span>
+              <span className="text-[8px] font-mono text-purple-200 mt-1 uppercase">Winged Orb</span>
             </div>
 
-            <div className="space-y-1 font-mono text-[11px]">
-              <div className="flex items-center gap-2 text-yellow-200">
-                <span className="px-1.5 py-0.2 rounded bg-amber-950 border border-amber-500/50 text-[9px] font-bold">
-                  {currentStep.tag}
+            {/* Right Floating Multiplier Orb (500x) */}
+            <div className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 flex-col items-center animate-multiplier-pop pointer-events-none">
+              <div className="px-2.5 py-1 rounded-full bg-red-600/90 border-2 border-red-300 text-white font-black font-mono text-xs shadow-[0_0_25px_rgba(239,68,68,1)] animate-bounce">
+                🔥 500x
+              </div>
+              <span className="text-[8px] font-mono text-red-200 mt-1 uppercase">Max Multiplier</span>
+            </div>
+
+            {/* Central Mascot */}
+            <div className="transform scale-95 sm:scale-105 transition-transform">
+              <RockyHeroFullSplash />
+            </div>
+          </div>
+
+          {/* Pragmatic Play Feature Showcase Carousel */}
+          <div className="w-full bg-gradient-to-b from-[#121829]/95 via-[#0b101c]/95 to-[#070b14]/95 border-2 border-amber-500/50 rounded-2xl p-3 sm:p-4 shadow-2xl relative overflow-hidden backdrop-blur-md">
+            {/* Subtle Gold Shimmer Sweep */}
+            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-amber-400/5 to-transparent animate-gold-shimmer pointer-events-none" />
+
+            <div className="relative z-10 space-y-2">
+              <div className="flex items-center justify-between border-b border-amber-900/50 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xl">{currentFeature.icon}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-[10px] font-black text-amber-300 uppercase tracking-wider">
+                    {isId ? currentFeature.badge : currentFeature.badgeEn}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {LOADING_FEATURES.map((_, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => setFeatureSlide(idx)}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        featureSlide === idx ? 'w-5 bg-yellow-400 shadow-[0_0_8px_#facc15]' : 'w-1.5 bg-slate-700 hover:bg-slate-500'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="text-left space-y-1 pt-1 min-h-[50px]">
+                <h3 className="text-xs sm:text-sm font-black text-white tracking-wide">
+                  {isId ? currentFeature.title : currentFeature.titleEn}
+                </h3>
+                <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed font-sans">
+                  {isId ? currentFeature.desc : currentFeature.descEn}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Luxury Molten Gold Loading Bar */}
+          <div className="w-full space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-mono font-black text-slate-300 px-1">
+              <span className="flex items-center gap-1.5 text-amber-300 uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5 text-yellow-400 animate-spin" style={{ animationDuration: '6s' }} />
+                <span>
+                  {loadingReady
+                    ? isId ? 'GATES OF ROCKY SIAP DIMAINKAN!' : 'GATES OF ROCKY READY!'
+                    : loadingProgress < 40
+                    ? isId ? 'MEMUAT ASSET 3D & SHADER CASINO...' : 'LOADING 3D ASSETS...'
+                    : loadingProgress < 75
+                    ? isId ? 'MENYIAPKAN PENGGANDA PETIR...' : 'CALIBRATING MULTIPLIERS...'
+                    : isId ? 'MENGALIBRASI FREE SPINS & BASE L2...' : 'PREPARING FREE SPINS...'}
                 </span>
-                <span className="truncate">{currentStep.msg}</span>
-              </div>
+              </span>
+              <span className="text-yellow-400 text-xs font-mono font-black drop-shadow-[0_0_8px_#facc15]">
+                {loadingProgress}%
+              </span>
             </div>
 
-            <div className="space-y-1 pt-1">
-              <div className="flex items-center justify-between text-[11px] font-mono font-black text-slate-300">
-                <span className="flex items-center gap-1 text-amber-400">
-                  <Activity className="w-3 h-3 text-amber-400 animate-pulse" />
-                  LOADING ASSETS
-                </span>
-                <span className="text-amber-300">{loadingProgress}%</span>
-              </div>
-              <div className="w-full h-3.5 bg-[#070a12] rounded-full overflow-hidden border border-amber-500/50 p-0.5 shadow-inner">
-                <div
-                  className="h-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-200 rounded-full transition-all duration-150 shadow-[0_0_12px_#facc15]"
-                  style={{ width: `${loadingProgress}%` }}
-                />
+            {/* Beveled Gold Bar Container */}
+            <div className="w-full h-4 bg-[#070b14] rounded-full overflow-hidden border-2 border-amber-500/70 p-0.5 shadow-[0_0_15px_rgba(245,158,11,0.3)]">
+              <div
+                className="h-full bg-gradient-to-r from-amber-600 via-yellow-400 to-amber-200 rounded-full transition-all duration-150 shadow-[0_0_14px_#facc15] relative overflow-hidden"
+                style={{ width: `${loadingProgress}%` }}
+              >
+                {/* Internal Shimmer Sweep */}
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/50 to-transparent skew-x-12 animate-gold-shimmer" />
               </div>
             </div>
           </div>
 
-          {/* Action Button */}
+          {/* Action CTA Button */}
           {loadingReady ? (
             <button
               onClick={() => {
                 playSound('click');
+                playSound('gameBoot');
+                NativeBridge.hapticFeedback('medium');
                 setIsLoadingScreen(false);
               }}
-              className="w-full py-4 rounded-2xl bg-gradient-to-r from-yellow-500 via-amber-400 to-yellow-500 text-black font-black text-sm uppercase tracking-widest shadow-2xl hover:scale-105 active:scale-95 transition-all border-2 border-yellow-200 animate-pulse flex items-center justify-center gap-2 shadow-amber-500/40 cursor-pointer"
+              className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-yellow-500 via-amber-300 to-yellow-500 hover:from-yellow-400 hover:to-amber-300 text-slate-950 font-black text-sm sm:text-base uppercase tracking-widest shadow-[0_0_35px_rgba(250,204,21,0.85)] border-2 border-yellow-100 hover:scale-[1.03] active:scale-95 transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer animate-pulse"
             >
-              <Play className="w-4 h-4 fill-black" />
-              <span>{isId ? 'MASUK KE GATES OF ROCKY (START)' : 'ENTER GATES OF ROCKY (START)'}</span>
+              <div className="flex items-center gap-2">
+                <Play className="w-5 h-5 fill-slate-950 text-slate-950" />
+                <span>{isId ? 'MAIN SEKARANG (START)' : 'PLAY NOW (START)'}</span>
+                <span className="text-lg">⚡</span>
+              </div>
+              <span className="text-[10px] font-normal tracking-normal text-amber-950 font-sans">
+                {isId ? 'Ketuk untuk memasuki gerbang kemenangan 10.000x' : 'Tap to enter the 10,000x arena'}
+              </span>
             </button>
           ) : (
-            <div className="w-full py-3.5 rounded-2xl bg-[#0b0e18] border border-amber-500/30 text-slate-400 text-xs font-mono font-bold flex items-center justify-center gap-2">
+            <div className="w-full py-3.5 rounded-2xl bg-[#0b101c] border border-amber-500/40 text-slate-300 text-xs font-mono font-bold flex items-center justify-center gap-2 shadow-inner">
               <RotateCw className="w-4 h-4 animate-spin text-amber-400" />
-              <span>{isId ? 'MEMUAT GATES OF ROCKY...' : 'LOADING GATES OF ROCKY...'}</span>
+              <span>{isId ? 'MEMUAT GATES OF ROCKY 3D...' : 'LOADING GATES OF ROCKY 3D...'}</span>
             </div>
           )}
+        </div>
 
-          <div className="text-[10px] font-mono text-slate-400 flex items-center justify-center gap-4 flex-wrap pt-1">
-            <span className="flex items-center gap-1 text-emerald-400">
-              <Wifi className="w-3 h-3" />
-              BASE L2: 12ms
-            </span>
-            <span>•</span>
-            <span className="flex items-center gap-1 text-cyan-400">
-              <Cpu className="w-3 h-3" />
-              60 FPS
-            </span>
-            <span>•</span>
-            <span className="text-amber-300 font-bold">RTP: {config.rtpPercent}%</span>
-            <span>•</span>
-            <span className="text-rose-400 font-bold">VOLATILITY: HIGH ⚡⚡⚡⚡⚡</span>
-          </div>
+        {/* Footer Provider Credentials */}
+        <div className="relative z-10 text-[10px] sm:text-[11px] font-mono text-slate-400 flex items-center justify-center gap-3 sm:gap-6 flex-wrap pt-2">
+          <span className="flex items-center gap-1 text-emerald-400">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            PROVABLY FAIR RNG
+          </span>
+          <span>•</span>
+          <span className="flex items-center gap-1 text-cyan-400">
+            <Zap className="w-3.5 h-3.5" />
+            10.000x MAX WIN
+          </span>
+          <span>•</span>
+          <span className="text-amber-300 font-bold">RTP: {config.rtpPercent}%</span>
+          <span>•</span>
+          <span className="text-rose-400 font-bold">VOLATILITAS TINGGI ⚡⚡⚡⚡⚡</span>
         </div>
       </div>
     );
@@ -1381,7 +1554,11 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               {Array.from({ length: 6 }).map((_, colIdx) => (
                 <div
                   key={colIdx}
-                  className={`flex flex-col gap-1 sm:gap-1.5 ${
+                  className={`flex flex-col gap-1 sm:gap-1.5 transition-transform ${
+                    droppingColumns[colIdx] ? 'animate-reel-spin-blur' : ''
+                  } ${
+                    landingColumns[colIdx] ? 'animate-column-landing' : ''
+                  } ${
                     anticipationCols[colIdx] ? 'animate-anticipation-glow rounded-xl p-0.5' : ''
                   }`}
                   style={{ transform: 'translateZ(0)' }}
@@ -1458,6 +1635,45 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                     ⚡ ({roundMultiplier}x Perkalian)
                   </span>
                 )}
+              </div>
+            )}
+
+            {/* Authentic Pragmatic Multiplier Explosion & Calculation Banner */}
+            {multiplierBannerData && (
+              <div className="absolute inset-x-2 sm:inset-x-6 top-1/2 -translate-y-1/2 z-40 animate-multiplier-banner pointer-events-none">
+                <div className="bg-gradient-to-r from-amber-950/95 via-black/95 to-amber-950/95 border-2 border-yellow-400 rounded-2xl p-3 sm:p-4 shadow-[0_0_40px_rgba(250,204,21,0.85)] text-center space-y-2 backdrop-blur-md">
+                  <div className="flex items-center justify-center gap-2 text-yellow-300 font-black text-xs sm:text-sm tracking-wider uppercase">
+                    <span className="text-xl animate-bounce">⚡</span>
+                    <span>{isId ? 'PENGGANDA PETIR AKTIF!' : 'THUNDER MULTIPLIER ACTIVE!'}</span>
+                    <span className="text-xl animate-bounce">⚡</span>
+                  </div>
+                  <div className="flex items-center justify-center gap-2 flex-wrap text-sm sm:text-base font-black font-mono">
+                    <span className="text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-lg border border-emerald-500/40">
+                      {formatMoney(multiplierBannerData.baseWinAmount)}
+                    </span>
+                    <span className="text-yellow-400 text-lg">×</span>
+                    <span className="text-yellow-300 bg-amber-950/80 px-2.5 py-1 rounded-lg border border-yellow-400/60 shadow-[0_0_15px_rgba(250,204,21,0.6)]">
+                      ⚡ {multiplierBannerData.sumMultiplier}x
+                      {multiplierBannerData.orbBreakdown && multiplierBannerData.orbBreakdown.length > 1 && (
+                        <span className="text-[10px] text-amber-200 block font-normal">
+                          ({multiplierBannerData.orbBreakdown.join(' + ')})
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-white text-lg">=</span>
+                    <span className="text-yellow-300 bg-gradient-to-r from-yellow-500/30 to-amber-500/30 px-3 py-1 rounded-lg border border-yellow-300 shadow-[0_0_20px_rgba(250,204,21,0.9)] text-base sm:text-lg">
+                      {formatMoney(multiplierBannerData.finalWinAmount)}
+                    </span>
+                  </div>
+                  {inFreeSpinsRound && (
+                    <div className="text-[11px] font-mono text-amber-300 font-bold flex items-center justify-center gap-1.5 pt-0.5">
+                      <span className="w-2 h-2 rounded-full bg-yellow-400 animate-ping" />
+                      <span>
+                        {isId ? 'PENGGANDA TOTAL AKUMULASI MENJADI:' : 'GLOBAL MULTIPLIER ACCUMULATED TO:'} ⚡ {totalMultiplier}x
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

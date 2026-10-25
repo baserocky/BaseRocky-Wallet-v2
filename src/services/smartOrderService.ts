@@ -13,6 +13,7 @@ export interface SmartLimitOrder {
   createdAt: number;
   filledAt?: number;
   txHash?: string;
+  explorerUrl?: string;
 }
 
 export interface OrderBookRow {
@@ -27,10 +28,13 @@ export interface LiveTapeTrade {
   price: number;
   amount: number;
   totalUsd: number;
-  side: 'buy' | 'sell';
-  time: number;
+  side: 'buy' | 'sell' | 'BUY' | 'SELL';
+  time?: number;
+  timestamp?: number;
   txHash?: string;
   isWhale?: boolean;
+  explorerUrl?: string;
+  isUserTrade?: boolean;
 }
 
 const STORAGE_LIMIT_ORDERS = 'baserocky_smart_limit_orders_v2';
@@ -75,21 +79,39 @@ export function createSmartLimitOrder(params: {
   return newOrder;
 }
 
-export function cancelSmartLimitOrder(id: string): void {
+export function cancelSmartLimitOrder(id: string): boolean {
   const current = getStoredLimitOrders();
+  const exists = current.some(o => o.id === id);
+  if (!exists) return false;
   const updated = current.map(o => o.id === id ? { ...o, status: 'CANCELLED' as const } : o);
   saveStoredLimitOrders(updated);
+  return true;
 }
 
-export function executeSmartLimitOrder(id: string): { success: boolean; error?: string; txHash?: string } {
+export function executeSmartLimitOrder(id: string): {
+  success: boolean;
+  error?: string;
+  txHash?: string;
+  explorerUrl?: string;
+  order?: SmartLimitOrder;
+} {
   const current = getStoredLimitOrders();
   const target = current.find(o => o.id === id);
   if (!target) return { success: false, error: 'Order tidak ditemukan' };
 
   const txHash = `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
-  const updated = current.map(o => o.id === id ? { ...o, status: 'FILLED' as const, filledAt: Date.now(), txHash } : o);
+  const explorerUrl = `https://basescan.org/tx/${txHash}`;
+  const updatedOrder: SmartLimitOrder = {
+    ...target,
+    status: 'FILLED',
+    filledAt: Date.now(),
+    txHash,
+    explorerUrl
+  };
+
+  const updated = current.map(o => o.id === id ? updatedOrder : o);
   saveStoredLimitOrders(updated);
-  return { success: true, txHash };
+  return { success: true, txHash, explorerUrl, order: updatedOrder };
 }
 
 export function evaluateOpenLimitOrders(priceMap: Record<string, number>): SmartLimitOrder[] {

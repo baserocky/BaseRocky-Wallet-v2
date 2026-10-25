@@ -66,6 +66,8 @@ type ModalType =
 export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   const {
     activeAccount,
+    accounts,
+    deleteAccount,
     settings,
     contacts,
     activeNetworkId,
@@ -198,7 +200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
   const handleRevealSecret = async (type: 'phrase' | 'key') => {
     if (!pinInput) {
-      setError('Masukkan PIN / Passcode Anda.');
+      setError(isId ? 'Masukkan PIN / Passcode Anda.' : 'Enter your PIN / Passcode.');
       return;
     }
     setError('');
@@ -207,17 +209,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
       if (type === 'phrase') {
         const phrase = await exportMnemonic(pinInput);
         if (!phrase) {
-          setError('Dompet ini diimpor via Private Key dan tidak memiliki frasa pemulihan.');
+          setError(
+            isId
+              ? 'Akun ini diimpor menggunakan Kunci Privat (Private Key) individual sehingga tidak terikat pada Frasa Pemulihan bersama.'
+              : 'This account was imported via an individual Private Key and does not have a shared recovery phrase.'
+          );
           return;
         }
         setRevealedSecret(phrase);
       } else if (type === 'key' && activeAccount) {
         const pk = await exportPrivateKey(activeAccount.id, pinInput);
+        if (!pk) {
+          setError(isId ? 'Gagal mendekripsi kunci privat. Periksa PIN Anda.' : 'Failed to decrypt private key. Check your PIN.');
+          return;
+        }
         setRevealedSecret(pk);
       }
       NativeBridge.hapticFeedback('success');
     } catch {
-      setError('PIN / Passcode salah. Silakan coba lagi.');
+      setError(isId ? 'PIN / Passcode salah. Silakan coba lagi.' : 'Incorrect PIN / Passcode. Please try again.');
       NativeBridge.hapticFeedback('error');
     }
   };
@@ -1267,36 +1277,89 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
       {/* Modal: Reset / Delete Wallet */}
       {activeModal === 'reset_wallet' && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#161c24] border border-[#212835] rounded-3xl p-6 space-y-4 shadow-2xl text-center">
             <div className="w-14 h-14 rounded-full bg-[#ff3b69]/10 border border-[#ff3b69]/30 text-[#ff3b69] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-7 h-7" />
             </div>
 
-            <div className="space-y-1">
-              <h3 className="text-base font-bold text-white">{isId ? 'Hapus dompet?' : 'Delete wallet?'}</h3>
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-white">
+                {isId ? 'Opsi Hapus Dompet' : 'Wallet Deletion Options'}
+              </h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                {isId ? 'Jika Anda tidak mencadangkan frasa pemulihan, aset Anda tidak dapat dipulihkan.' : "If you don't back up your seed phrase, your assets will be unrecoverable."}
+                {accounts && accounts.length > 1
+                  ? (isId
+                      ? `Anda memiliki ${accounts.length} akun. Anda dapat menghapus hanya akun aktif ini (${activeAccount?.name || 'Akun'}) tanpa mempengaruhi akun lainnya, atau mereset seluruh data dompet dari perangkat.`
+                      : `You have ${accounts.length} accounts. You can delete just the active account (${activeAccount?.name || 'Account'}) without affecting other accounts, or wipe all wallet data from this device.`)
+                  : (isId
+                      ? 'Ini adalah satu-satunya akun di perangkat Anda. Menghapusnya akan mereset dompet dari perangkat ini.'
+                      : 'This is the only account on this device. Deleting it will reset the wallet from this device.')}
               </p>
             </div>
 
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                onClick={closeModal}
-                className="w-1/2 py-3 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-full"
-              >
-                {t('cancel')}
-              </button>
-              <button
-                onClick={() => {
-                  resetWallet();
-                  closeModal();
-                }}
-                className="w-1/2 py-3 bg-[#ff3b69] hover:bg-[#e02f5a] text-white font-extrabold text-xs rounded-full"
-              >
-                {isId ? 'Konfirmasi Hapus' : 'Confirm Delete'}
-              </button>
-            </div>
+            {accounts && accounts.length > 1 ? (
+              <div className="space-y-2 pt-2">
+                {/* Delete active account only */}
+                <button
+                  onClick={async () => {
+                    if (activeAccount?.id) {
+                      await deleteAccount(activeAccount.id);
+                    }
+                    closeModal();
+                  }}
+                  className="w-full py-3 px-4 bg-[#ff3b69]/20 hover:bg-[#ff3b69]/30 border border-[#ff3b69]/40 text-[#ff3b69] font-bold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>
+                    {isId
+                      ? `Hapus Akun Ini Saja (${activeAccount?.name || 'Akun'})`
+                      : `Delete Active Account Only (${activeAccount?.name || 'Account'})`}
+                  </span>
+                </button>
+
+                {/* Reset all accounts */}
+                <button
+                  onClick={() => {
+                    resetWallet();
+                    closeModal();
+                  }}
+                  className="w-full py-3 px-4 bg-[#1c2430] hover:bg-[#ff3b69]/20 hover:border-[#ff3b69]/50 text-slate-300 hover:text-[#ff3b69] font-semibold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all border border-[#2b3749]"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                  <span>
+                    {isId
+                      ? `Hapus Seluruh Dompet (${accounts.length} Akun)`
+                      : `Reset Entire Wallet (${accounts.length} Accounts)`}
+                  </span>
+                </button>
+
+                <button
+                  onClick={closeModal}
+                  className="w-full py-2.5 text-xs font-semibold text-slate-400 hover:text-white transition-colors"
+                >
+                  {t('cancel')}
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  onClick={closeModal}
+                  className="w-1/2 py-3 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-full"
+                >
+                  {t('cancel')}
+                </button>
+                <button
+                  onClick={() => {
+                    resetWallet();
+                    closeModal();
+                  }}
+                  className="w-1/2 py-3 bg-[#ff3b69] hover:bg-[#e02f5a] text-white font-extrabold text-xs rounded-full"
+                >
+                  {isId ? 'Konfirmasi Hapus' : 'Confirm Delete'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

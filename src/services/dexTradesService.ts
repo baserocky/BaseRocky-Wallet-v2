@@ -447,6 +447,7 @@ export async function fetchRealGeckoTerminalKline(
       }
 
       return {
+        time: ts,
         timestamp: ts,
         timeLabel,
         open: parseFloat(item[1]),

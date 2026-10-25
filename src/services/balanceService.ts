@@ -83,14 +83,16 @@ async function withTimeout<T>(promise: Promise<T>, ms: number = 7000, fallback: 
 }
 
 export const MAIN_SCAN_NETWORKS: NetworkId[] = [
+  'base-mainnet',
   'ethereum',
   'bsc',
-  'base-mainnet',
-  'polygon',
   'arbitrum',
+  'polygon',
   'optimism',
   'solana',
-  'avalanche'
+  'avalanche',
+  'morph',
+  'robinhood-chain'
 ];
 
 /**
@@ -215,12 +217,12 @@ export async function fetchAccountBalancesOptimized(
     if (isSolana) {
       // --- SOLANA HIGH SPEED FETCH ---
       const [nativeResult, splResults] = await Promise.allSettled([
-        withTimeout(fetchSolanaNativeBalance(effectiveAddress), 5000, null),
+        withTimeout<string | null>(fetchSolanaNativeBalance(effectiveAddress), 5000, null),
         Promise.allSettled(
           tokenList
             .filter(t => !t.isNative && t.address && t.address.length >= 32)
             .map(async (token) => {
-              const res = await withTimeout(
+              const res = await withTimeout<{ balance: string | number } | null>(
                 fetchSolanaSplTokenBalance(token.address, effectiveAddress),
                 5000,
                 null
@@ -253,14 +255,14 @@ export async function fetchAccountBalancesOptimized(
       const network = SUPPORTED_NETWORKS[networkId] || SUPPORTED_NETWORKS['ethereum'];
       
       // Fetch Native Balance with fallback and rapid timeout
-      const nativePromise = withTimeout(
-        executeWithRpcFallback(networkId, async (provider) => {
+      const nativePromise = withTimeout<string | null>(
+        executeWithRpcFallback<string>(networkId, async (provider) => {
           const cleanOwner = ethers.isAddress(effectiveAddress) ? ethers.getAddress(effectiveAddress.toLowerCase()) : effectiveAddress;
           const bal = await provider.getBalance(cleanOwner);
           const val = ethers.formatEther(bal);
           return formatBalancePrecise(val);
-        }, 3200).catch(() => null),
-        4500,
+        }).catch(() => null),
+        5000,
         null
       );
 
@@ -271,11 +273,11 @@ export async function fetchAccountBalancesOptimized(
         try {
           const cleanAddr = ethers.getAddress(tok.address.toLowerCase());
           const cleanOwner = ethers.isAddress(effectiveAddress) ? ethers.getAddress(effectiveAddress.toLowerCase()) : effectiveAddress;
-          const formatted = await executeWithRpcFallback(networkId, async (provider) => {
+          const formatted = await executeWithRpcFallback<string>(networkId, async (provider) => {
             const contract = new ethers.Contract(cleanAddr, ERC20_MINIMAL_ABI, provider);
             const balRaw: bigint = await contract.balanceOf(cleanOwner);
             return ethers.formatUnits(balRaw, tok.decimals || 18);
-          }, 2800);
+          });
 
           return {
             symbol: tok.symbol.toUpperCase(),
@@ -293,7 +295,7 @@ export async function fetchAccountBalancesOptimized(
       ]);
 
       if (nativeRes.status === 'fulfilled' && nativeRes.value !== null) {
-        nativeBalance = nativeRes.value;
+        nativeBalance = String(nativeRes.value);
         tokenBalances[network.currencySymbol.toUpperCase()] = nativeBalance;
         querySucceeded = true;
       }

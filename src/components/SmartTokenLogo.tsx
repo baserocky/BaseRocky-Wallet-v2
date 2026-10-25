@@ -125,7 +125,20 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
     );
   }
 
-  const chainInfo = getChainSlug(networkId);
+  const chainSlug = getChainSlug(networkId);
+  const chainInfo = useMemo(() => {
+    switch (chainSlug) {
+      case 'base': return { name: 'Base', badgeColor: '#0052FF' };
+      case 'ethereum': return { name: 'Ethereum', badgeColor: '#627EEA' };
+      case 'bsc': return { name: 'BSC', badgeColor: '#F3BA2F' };
+      case 'arbitrum': return { name: 'Arbitrum', badgeColor: '#28A0F0' };
+      case 'polygon': return { name: 'Polygon', badgeColor: '#8247E5' };
+      case 'optimism': return { name: 'Optimism', badgeColor: '#FF0420' };
+      case 'solana': return { name: 'Solana', badgeColor: '#14F195' };
+      case 'avalanche': return { name: 'Avalanche', badgeColor: '#E84142' };
+      default: return { name: 'Ethereum', badgeColor: '#627EEA' };
+    }
+  }, [chainSlug]);
   const gradient = getDeterministicGradient(cleanSym || name || 'COIN');
   const initials = cleanSym.slice(0, 3) || 'TOK';
 

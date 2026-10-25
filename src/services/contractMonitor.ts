@@ -248,7 +248,7 @@ class ContractMonitorService {
         symbol: sym,
         decimals,
         totalSupply: supply,
-        rawTotalSupply: meta?.rawTotalSupply || '1000000000000000',
+        rawTotalSupply: (meta as any)?.rawTotalSupply || '1000000000000000',
         deployerAddress: trimmed,
         detectedAt: Date.now(),
         isERC20: true,
@@ -508,7 +508,7 @@ class ContractMonitorService {
     } catch (e: any) {
       // Retry once with fallback provider
       try {
-        const p2 = getProviderForNetwork(network.id, 1);
+        const p2 = getProviderForNetwork(network.id);
         code = await p2.getCode(checksumAddress);
       } catch {}
     }

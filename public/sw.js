@@ -1,8 +1,12 @@
-const CACHE_NAME = 'baserocky-wallet-v4-eth';
+const CACHE_NAME = 'baserocky-wallet-v6-logo';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
+  '/notification-logo.png',
+  '/notification-icon-192.png',
+  '/notification-badge-96.png',
+  '/notification-badge-transparent.png',
   '/baserocky.png',
   '/baserocky-192.png',
   '/baserocky-512.png'
@@ -70,17 +74,19 @@ self.addEventListener('push', (event) => {
     try {
       data = event.data.json();
     } catch {
-      data = { title: 'BTC breaks out', body: event.data.text() };
+      data = { title: 'BaseRocky Wallet', body: event.data.text() };
     }
   }
 
-  const title = data.title || 'BTC breaks out';
-  const body = data.body || 'BTC breaks above $81,000, now at $81,014.';
+  const title = data.title || 'BaseRocky Wallet';
+  const body = data.body || 'Notifikasi transaksi baru di BaseRocky.';
+  const iconUrl = new URL(data.icon || '/notification-logo.png', self.location.origin).href;
+  const badgeUrl = new URL(data.badge || '/notification-badge-96.png', self.location.origin).href;
 
   const options = {
     body: body,
-    icon: '/baserocky-192.png',
-    badge: '/baserocky-192.png',
+    icon: iconUrl,
+    badge: badgeUrl,
     silent: false,
     vibrate: [300, 100, 300, 100, 400],
     tag: data.tag || 'baserocky-push-' + Date.now(),
@@ -96,10 +102,33 @@ self.addEventListener('push', (event) => {
       console.warn('[SW] showNotification error, falling back to minimal notification:', err);
       return self.registration.showNotification(title, {
         body: body,
-        icon: '/baserocky-192.png'
+        icon: iconUrl,
+        badge: badgeUrl
       });
     })
   );
+});
+
+// Background Sync / Periodic Sync ketika HP berada di latar belakang
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'baserocky-background-check') {
+    event.waitUntil(
+      fetch('/api/push/pending-alerts')
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.alerts && data.alerts.length > 0) {
+            const alert = data.alerts[0];
+            return self.registration.showNotification(alert.title, {
+              body: alert.body,
+              icon: new URL('/notification-logo.png', self.location.origin).href,
+              badge: new URL('/notification-badge-96.png', self.location.origin).href,
+              tag: 'sync-' + Date.now()
+            });
+          }
+        })
+        .catch(() => {})
+    );
+  }
 });
 
 // Listener untuk pesan internal dari aplikasi (misal: Tes Notifikasi Latar Belakang / Status Bar HP)
@@ -107,9 +136,12 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
     const { title, options } = event.data;
     const finalTitle = title || 'BaseRocky Wallet';
+    const iconUrl = new URL(options?.icon || '/notification-logo.png', self.location.origin).href;
+    const badgeUrl = new URL(options?.badge || '/notification-badge-96.png', self.location.origin).href;
+
     const finalOptions = {
-      icon: '/baserocky-192.png',
-      badge: '/baserocky-192.png',
+      icon: iconUrl,
+      badge: badgeUrl,
       vibrate: [200, 100, 200],
       silent: false,
       requireInteraction: true,
@@ -119,7 +151,9 @@ self.addEventListener('message', (event) => {
         url: '/',
         timestamp: Date.now()
       },
-      ...options
+      ...options,
+      icon: iconUrl,
+      badge: badgeUrl
     };
 
     event.waitUntil(

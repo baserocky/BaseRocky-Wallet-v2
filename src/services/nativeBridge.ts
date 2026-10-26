@@ -251,6 +251,10 @@ export const NativeBridge = {
       if (perm === 'granted') {
         try {
           localStorage.setItem('baserocky_force_notifications_enabled', 'true');
+          // Auto-daftarkan perangkat ke server Web Push VAPID agar notifikasi tetap masuk saat aplikasi ditutup
+          import('./webPushService').then((m) => {
+            m.WebPushService.subscribeUser().catch(() => {});
+          });
         } catch {}
       }
 
@@ -331,6 +335,12 @@ export const NativeBridge = {
           .register('/sw.js', { scope: '/' })
           .then((registration) => {
             console.log('[BaseRocky SW] Registered with scope:', registration.scope);
+            // Daftarkan push otomatis ke server jika izin sudah granted
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              import('./webPushService').then((m) => {
+                m.WebPushService.subscribeUser().catch(() => {});
+              });
+            }
           })
           .catch((err) => {
             console.warn('[BaseRocky SW] Registration failed:', err);
@@ -354,7 +364,9 @@ export const NativeBridge = {
       return false;
     }
 
-    const defaultIcon = icon || '/baserocky-192.png';
+    const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    const defaultIcon = icon || (origin ? `${origin}/notification-logo.png` : '/notification-logo.png');
+    const defaultBadge = origin ? `${origin}/notification-badge-96.png` : '/notification-badge-96.png';
     const finalBody = body || 'BaseRocky Web3 Notification';
 
     // 1. Android Native APK / Capacitor: Tembakkan langsung ke Android NotificationManager asli
@@ -367,6 +379,9 @@ export const NativeBridge = {
               title,
               body: finalBody,
               schedule: { at: new Date(Date.now() + 100) },
+              smallIcon: 'notification_icon',
+              largeIcon: defaultIcon,
+              iconColor: '#0055ff',
               sound: undefined,
               actionTypeId: '',
               extra: null
@@ -396,9 +411,11 @@ export const NativeBridge = {
           new Notification(title, {
             body: finalBody,
             icon: defaultIcon,
-            badge: defaultIcon,
+            badge: defaultBadge,
+            image: defaultIcon,
+            tag: 'baserocky-' + Date.now(),
             silent: false
-          });
+          } as any);
           return true;
         }
       } catch (e) {
@@ -417,7 +434,7 @@ export const NativeBridge = {
             options: {
               body: finalBody,
               icon: defaultIcon,
-              badge: defaultIcon,
+              badge: defaultBadge,
               vibrate: [200, 100, 200]
             }
           });
@@ -430,7 +447,8 @@ export const NativeBridge = {
             return registration.showNotification(title, {
               body: finalBody,
               icon: defaultIcon,
-              badge: defaultIcon,
+              badge: defaultBadge,
+              image: defaultIcon,
               silent: false,
               vibrate: [200, 100, 200],
               tag: 'baserocky-' + Date.now(),

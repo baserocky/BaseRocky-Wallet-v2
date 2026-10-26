@@ -73,12 +73,19 @@ function savePushSubscriptions() {
   }
 }
 
-async function broadcastPushNotification(payload: { title: string; body: string; url?: string; tag?: string }) {
+async function broadcastPushNotification(payload: { title: string; body: string; url?: string; tag?: string; icon?: string; badge?: string }) {
   if (!pushSubscriptions.length) {
     console.log('[WebPush] No active push subscriptions on server.');
     return { sent: 0, failed: 0 };
   }
-  const payloadString = JSON.stringify(payload);
+  const fullPayload = {
+    icon: '/notification-logo.png',
+    badge: '/notification-badge-96.png',
+    url: '/',
+    tag: 'push-' + Date.now(),
+    ...payload
+  };
+  const payloadString = JSON.stringify(fullPayload);
   const staleEndpoints: string[] = [];
   let sentCount = 0;
 
@@ -1270,6 +1277,15 @@ async function startServer() {
     });
   });
 
+  // Background Periodic Sync endpoint
+  app.get('/api/push/pending-alerts', (_req, res) => {
+    const recentWd = serverWithdrawalOrders.slice(0, 3).map(o => ({
+      title: o.status === 'completed' ? `Penarikan Selesai! (#${o.orderId})` : (o.status === 'processing' ? `Penarikan Diproses (#${o.orderId})` : `Penarikan (#${o.orderId}): ${o.status}`),
+      body: `Order ${o.orderId}: ${o.destination?.providerName || 'Transfer'} IDR ${Number(o.fiatAmount || 0).toLocaleString('id-ID')}`
+    }));
+    res.json({ success: true, alerts: recentWd });
+  });
+
   // App version & OTA Live update endpoint
   const SERVER_START_TIME = Date.now();
   const APP_VERSION = '6.4.0';
@@ -1522,6 +1538,15 @@ async function startServer() {
     }
     serverConfig.updatedAt = Date.now();
     saveDatabase();
+
+    // Broadcast notification to device status bar
+    broadcastPushNotification({
+      title: 'Menunggu Pembayaran QRIS',
+      body: `Order deposit IDR ${Number(order.fiatAmount || 0).toLocaleString('id-ID')} dibuat (#${order.orderId || order.id}). Segera selesaikan pembayaran.`,
+      url: '/',
+      tag: `dep-created-${order.orderId || order.id}`
+    }).catch(() => {});
+
     res.json({ success: true, order });
   });
 
@@ -1568,6 +1593,20 @@ async function startServer() {
 
     serverConfig.updatedAt = Date.now();
     saveDatabase();
+
+    // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
+    const depTitle = action === 'approve' ? 'Deposit QRIS Selesai!' : 'Deposit QRIS Ditolak';
+    const depBody = action === 'approve'
+      ? `Deposit sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil diverifikasi. Saldo kripto telah masuk ke dompet.`
+      : `Deposit IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} ditolak: ${target.adminNote || 'Ditolak oleh admin'}.`;
+
+    broadcastPushNotification({
+      title: depTitle,
+      body: depBody,
+      url: '/',
+      tag: `dep-review-${target.orderId || orderId}`
+    }).catch(err => console.warn('[WebPush] Deposit review broadcast error:', err));
+
     res.json({ success: true, order: target, allOrders: serverDepositOrders, balances: serverAccountBalances });
   });
 
@@ -1604,6 +1643,17 @@ async function startServer() {
     }
     serverConfig.updatedAt = Date.now();
     saveDatabase();
+
+    // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
+    const wdAmtText = order.tokenAmount ? `-${order.tokenAmount} ${order.tokenSymbol || 'BROCK'}` : `IDR ${Number(order.fiatAmount || 0).toLocaleString('id-ID')}`;
+    const wdDestText = order.destination?.providerName ? ` ke ${order.destination.providerName}` : '';
+    broadcastPushNotification({
+      title: `Permintaan Penarikan: ${wdAmtText}`,
+      body: `Permintaan transfer${wdDestText} sebesar IDR ${Number(order.fiatAmount || 0).toLocaleString('id-ID')} sedang diproses.`,
+      url: '/',
+      tag: `wd-create-${order.orderId || order.id}`
+    }).catch(() => {});
+
     res.json({ success: true, order });
   });
 
@@ -1651,6 +1701,24 @@ async function startServer() {
 
     serverConfig.updatedAt = Date.now();
     saveDatabase();
+
+    // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP (bahkan jika aplikasi sedang DITUTUP)
+    const wdTitle = action === 'approve'
+      ? `Penarikan Selesai! (#${target.orderId || orderId})`
+      : (action === 'process' ? `Penarikan Diproses (#${target.orderId || orderId})` : `Penarikan Ditolak (#${target.orderId || orderId})`);
+    const wdBody = action === 'approve'
+      ? `Transfer sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} telah berhasil dikirim ke ${target.destination?.providerName || 'rekening Anda'}.`
+      : (action === 'process'
+          ? `Permintaan transfer sebesar IDR ${Number(target.fiatAmount || 0).toLocaleString('id-ID')} sedang ditransfer oleh admin.`
+          : `Penarikan ditolak: ${target.adminNote || 'Saldo kripto telah dikembalikan ke dompet'}.`);
+
+    broadcastPushNotification({
+      title: wdTitle,
+      body: wdBody,
+      url: '/',
+      tag: `wd-review-${target.orderId || orderId}`
+    }).catch(err => console.warn('[WebPush] Withdrawal review broadcast error:', err));
+
     res.json({ success: true, order: target, allOrders: serverWithdrawalOrders, balances: serverAccountBalances });
   });
 

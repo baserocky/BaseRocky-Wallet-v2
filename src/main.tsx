@@ -16,6 +16,11 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       .register('/sw.js', { scope: '/' })
       .then((reg) => {
         console.log('[BaseRocky SW] Service worker active:', reg.scope);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          import('./services/webPushService').then((m) => {
+            m.WebPushService.subscribeUser().catch(() => {});
+          });
+        }
       })
       .catch((err) => {
         console.log('[BaseRocky SW] Registration notice:', err);

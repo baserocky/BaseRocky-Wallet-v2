@@ -1208,10 +1208,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setLivePrices({ ...prices });
     });
 
-    // Real-time micro-tick every 2.5 seconds so user sees live prices actively updating
+    // Real-time micro-tick every 1.5 seconds for responsive, aggressive live market updates
     const tickInterval = setInterval(() => {
       applyLivePriceMicroTick();
-    }, 2500);
+    }, 1500);
 
     // Full external API re-sync every 8 seconds
     const apiInterval = setInterval(() => {

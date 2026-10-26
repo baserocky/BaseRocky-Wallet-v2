@@ -1177,14 +1177,10 @@ async function startServer() {
   const distPath = path.join(process.cwd(), 'dist');
   const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
 
-  // Detect production vs AI Studio development container:
-  // In AI Studio dev container, NGINX reverse proxy listens on 8080 and forwards to 3000,
-  // so dev server must bind to port 3000 and mount Vite middlewares.
-  // In Cloud Run (or any deployed production), NGINX_PORT is NOT present, so the container
-  // must run in production mode and bind directly to process.env.PORT (e.g. 8080) on 0.0.0.0.
-  const isDevContainer = Boolean(process.env.NGINX_PORT) && process.env.NODE_ENV !== 'production' && process.env.npm_lifecycle_event !== 'start';
-  const isProduction = !isDevContainer;
-  const PORT = isDevContainer ? 3000 : (Number(process.env.PORT) || 8080);
+  // In AI Studio development, dev server must run on port 3000 with Vite middlewares.
+  // In production (Cloud Run deployment), it listens on process.env.PORT (e.g. 8080) and serves static dist files.
+  const isProduction = process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
+  const PORT = isProduction ? (Number(process.env.PORT) || 8080) : 3000;
 
   app.use(express.json());
 

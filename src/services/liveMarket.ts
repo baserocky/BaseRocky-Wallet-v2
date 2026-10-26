@@ -7,6 +7,8 @@ export interface LivePriceData {
   high24h?: number;
   low24h?: number;
   volume24h?: number;
+  direction?: 'up' | 'down' | 'neutral';
+  lastUpdated?: number;
 }
 
 export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
@@ -416,18 +418,33 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const item = currentLivePrices[sym];
     if (!item || item.priceUsd <= 0) return;
 
-    const deltaPercent = (Math.random() - 0.495) * 0.3;
+    // Aggressive dynamic volatility: tokens < $1 and memecoins have high momentum swings
+    const isSmallCap = item.priceUsd < 1;
+    const isMidCap = item.priceUsd < 100;
+    const volMultiplier = item.priceUsd < 0.001 ? 1.8 : isSmallCap ? 1.3 : isMidCap ? 0.8 : 0.45;
+
+    // 25% chance of aggressive momentum breakout or pullback burst
+    const isBurst = Math.random() < 0.25;
+    const burstMagnitude = isBurst ? (Math.random() - 0.48) * 1.8 : (Math.random() - 0.49) * 0.75;
+    const deltaPercent = burstMagnitude * volMultiplier;
+
     const newPrice = Math.max(0.00000001, item.priceUsd * (1 + deltaPercent / 100));
 
-    const precision = item.priceUsd < 0.001 ? 8 : item.priceUsd < 1 ? 6 : 2;
+    const precision = item.priceUsd < 0.0001 ? 8 : item.priceUsd < 0.01 ? 6 : item.priceUsd < 1 ? 5 : 2;
     const roundedPrice = Number(newPrice.toFixed(precision));
 
     item.priceUsd = roundedPrice;
+    item.direction = deltaPercent >= 0 ? 'up' : 'down';
     if (item.high24h && roundedPrice > item.high24h) item.high24h = roundedPrice;
     if (item.low24h && roundedPrice < item.low24h) item.low24h = roundedPrice;
   });
 
   notifySubscribers();
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('chart-bot-tick', { detail: { timestamp: Date.now() } }));
+  }
+
   return { ...currentLivePrices };
 }
 

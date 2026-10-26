@@ -198,51 +198,108 @@ export function generateDeterministicPriceSeries(
   const now = Date.now();
   const startTime = now - targetCount * stepMs;
 
-  const result: ChartCandle[] = [];
-
-  // Volatility scale tuned to price size
-  const volPct = safeBase < 0.0001 ? 0.025 : safeBase < 1 ? 0.015 : 0.008;
-  const netTrend = (change24h / 100) / targetCount;
-
-  // Derive starting price from net 24h change
-  let currentClose = safeBase / (1 + (change24h / 100) * 0.7);
-  if (currentClose <= 0 || isNaN(currentClose)) currentClose = safeBase * 0.96;
-
   // Deterministic seed based on symbol name
   const seed = symbol.split('').reduce((acc, char, i) => acc + char.charCodeAt(0) * (i + 1) * 31, 1337);
 
+  // Pseudo-random deterministic generator with seed
+  const seededRand = (idx: number, salt: number = 0): number => {
+    const v = Math.sin((idx + 1) * 12.9898 + (seed + salt) * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+
+  // Determine starting price from net 24h change and timeframe scale
+  const tfMins = tfMinutesMap[timeframe] || 15;
+  const totalChartMins = targetCount * tfMins;
+  const timeScale = Math.min(2.5, Math.max(0.4, Math.sqrt(totalChartMins / 1440)));
+  const scaledChange = Math.max(-95, Math.min(800, change24h * timeScale));
+
+  const startPrice = Math.max(safeBase * 0.05, safeBase / (1 + scaledChange / 100));
+  const endPrice = safeBase;
+  const totalLogReturn = Math.log(endPrice / startPrice);
+
+  // Dynamic volatility tuning for aggressive market moves
+  // Small-cap / memecoin / low-price tokens get aggressive 2.2% - 4.5% step volatility
+  const baseStepVol = safeBase < 0.001
+    ? 0.038
+    : safeBase < 1
+    ? 0.024
+    : safeBase < 100
+    ? 0.016
+    : 0.009;
+
+  // Generate intermediate returns with realistic wave cycles, micro-trends, and pullbacks
+  const numSteps = targetCount - 1;
+  const rawReturns: number[] = [];
+
+  for (let i = 0; i < numSteps; i++) {
+    const progress = i / numSteps;
+
+    // Macro wave cycle (3-4 alternating market swing cycles across the chart)
+    const wave1 = Math.sin(progress * Math.PI * 4 + (seed % 19) * 0.3) * 0.65;
+    const wave2 = Math.cos(progress * Math.PI * 7.5 + (seed % 31) * 0.4) * 0.35;
+    const swingFactor = wave1 + wave2;
+
+    // Pseudo-random Gaussian-like noise for realistic market chop & breakout impulses
+    const r1 = seededRand(i, 11);
+    const r2 = seededRand(i, 23);
+    const noise = (r1 + r2 - 1.0) * 1.8; // Centered around 0, range roughly [-1.8, 1.8]
+
+    // Trend drift component
+    const trendDrift = totalLogReturn / numSteps;
+
+    // Aggressive candle return with alternating runs (creates natural green/red distribution)
+    const stepReturn = (trendDrift * 0.7) + (swingFactor * baseStepVol * 1.4) + (noise * baseStepVol * 1.25);
+    rawReturns.push(stepReturn);
+  }
+
+  // Brownian Bridge correction: Distribute discrepancy evenly so sum of returns EXACTLY hits endPrice
+  const sumRawReturns = rawReturns.reduce((acc, r) => acc + r, 0);
+  const discrepancy = totalLogReturn - sumRawReturns;
+  const bridgeAdjustedReturns = rawReturns.map(r => r + discrepancy / numSteps);
+
+  // Build price sequence
+  const prices: number[] = [startPrice];
+  for (let i = 0; i < numSteps; i++) {
+    const nextPrice = Math.max(0.00000001, prices[prices.length - 1] * Math.exp(bridgeAdjustedReturns[i]));
+    prices.push(nextPrice);
+  }
+
+  // Force exact end price on last point (already virtually exact via Brownian bridge)
+  prices[prices.length - 1] = endPrice;
+
+  // Generate candles with continuous open/close and realistic wicks
+  const result: ChartCandle[] = [];
+  const baseVol = safeBase >= 1000 ? 120 : safeBase >= 1 ? 3500 : 120000;
+
   for (let i = 0; i < targetCount; i++) {
     const candleTime = startTime + i * stepMs;
+    const open = i === 0 ? startPrice : prices[i - 1];
+    const close = prices[i];
 
-    // Harmonic multi-frequency waves
-    const sin1 = Math.sin((i + seed % 100) * 0.42);
-    const sin2 = Math.cos((i * 1.618 + seed % 73) * 0.35);
-    const sin3 = Math.sin((i * 0.18 + seed % 37) * 0.2);
+    const bodySpread = Math.abs(close - open);
+    const bodyTop = Math.max(open, close);
+    const bodyBottom = Math.min(open, close);
 
-    const waveComponent = (sin1 * 0.5 + sin2 * 0.35 + sin3 * 0.15) * volPct;
-    const stepChange = waveComponent + netTrend;
+    // Realistic wicks (hammer, shooting star, liquidity sweep wicks)
+    const randWickUp = seededRand(i, 47);
+    const randWickDown = seededRand(i, 83);
 
-    const open = currentClose;
-    let close = Math.max(open * 0.000001, open * (1 + stepChange));
+    // Occasional aggressive wick rejection (e.g. 1 in 7 candles sweeps liquidity)
+    const isBigWickCandle = (i + seed) % 7 === 0;
+    const wickUpMultiplier = isBigWickCandle ? 1.8 + randWickUp * 1.2 : 0.3 + randWickUp * 0.7;
+    const wickDownMultiplier = isBigWickCandle ? 1.8 + randWickDown * 1.2 : 0.3 + randWickDown * 0.7;
 
-    // Force final candle to hit exact safeBase (live market price)
-    if (i === targetCount - 1) {
-      close = safeBase;
-    } else if (i === targetCount - 2) {
-      close = safeBase * (1 - (stepChange * 0.5));
-    }
+    const minWick = open * baseStepVol * 0.25;
+    const upperWickHeight = Math.max(minWick, bodySpread * wickUpMultiplier);
+    const lowerWickHeight = Math.max(minWick, bodySpread * wickDownMultiplier);
 
-    const candleSpread = Math.abs(close - open);
-    const wickHighMul = 0.2 + Math.abs(Math.sin((i + seed) * 17.3) * 0.6);
-    const wickLowMul = 0.2 + Math.abs(Math.cos((i + seed) * 23.7) * 0.6);
+    const high = bodyTop + upperWickHeight;
+    const low = Math.max(0.00000001, bodyBottom - lowerWickHeight);
 
-    const high = Math.max(open, close) + Math.max(candleSpread * wickHighMul, open * volPct * 0.3);
-    const low = Math.max(0.00000001, Math.min(open, close) - Math.max(candleSpread * wickLowMul, open * volPct * 0.3));
-
-    // Realistic volume distribution
-    const baseVol = safeBase >= 1000 ? 80 : safeBase >= 1 ? 2500 : 85000;
-    const volNoise = Math.abs(Math.sin(i * 3.7 + seed)) * 1.8 + 0.3;
-    const volume = Math.round(baseVol * volNoise * (1 + (candleSpread / open) * 10));
+    // Volume dynamically correlates with candle body size and volatility
+    const volNoise = seededRand(i, 97) * 2.2 + 0.4;
+    const spreadFactor = 1 + (bodySpread / open) * 18;
+    const volume = Math.round(baseVol * volNoise * spreadFactor);
 
     result.push({
       time: candleTime,
@@ -252,8 +309,6 @@ export function generateDeterministicPriceSeries(
       close,
       volume
     });
-
-    currentClose = close;
   }
 
   return enrichWithIndicators(result);

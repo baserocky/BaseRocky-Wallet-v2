@@ -138,19 +138,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const last = prev[prev.length - 1];
       if (last.close === currentPrice) return prev;
 
-      const ratio = last.close > 0 ? currentPrice / last.close : 1;
-      // If price changed significantly (> 3%), smoothly scale the whole series to preserve the visual wave
-      if (ratio > 1.03 || ratio < 0.97) {
-        const scaled = prev.map(c => ({
-          ...c,
-          open: c.open * ratio,
-          high: c.high * ratio,
-          low: c.low * ratio,
-          close: c.close * ratio
-        }));
-        return enrichWithIndicators(scaled);
-      }
-
+      // Update the active live candle dynamically
       const updatedLast: ChartCandle = {
         ...last,
         close: currentPrice,
@@ -689,8 +677,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <div
               className="absolute pointer-events-none text-[9px] font-mono font-bold text-emerald-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-emerald-500/30 shadow-sm flex items-center gap-0.5 z-10"
               style={{
-                left: `${Math.min(chartAreaWidth - 85, Math.max(12, points[highestIndex].x - 20))}px`,
-                top: `${Math.max(4, points[highestIndex].highY - 18)}px`
+                left: `${Math.min(chartAreaWidth - 80, Math.max(8, points[highestIndex].x - 22))}px`,
+                top: `${Math.max(4, Math.min(chartActualHeight - 32, points[highestIndex].highY - 18))}px`
               }}
             >
               <span>▲ H:</span>
@@ -702,7 +690,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <div
               className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-rose-500/30 shadow-sm flex items-center gap-0.5 z-10"
               style={{
-                left: `${Math.min(chartAreaWidth - 85, Math.max(12, points[lowestIndex].x - 20))}px`,
+                left: `${Math.min(chartAreaWidth - 80, Math.max(8, points[lowestIndex].x - 22))}px`,
                 top: `${points[lowestIndex].lowY > chartActualHeight - 55 ? Math.max(4, points[lowestIndex].lowY - 20) : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)}px`
               }}
             >
@@ -850,14 +838,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               </>
             )}
 
-            {/* CANDLESTICK MODE (Authentic Pump.fun Candlesticks) */}
+            {/* CANDLESTICK MODE (Authentic Dynamic Candlesticks) */}
             {chartType === 'candle' &&
               points.map((p, idx) => {
-                const candleW = Math.min(7.5, Math.max(2.5, (chartAreaWidth / Math.max(35, points.length)) * 0.72));
+                const spacing = points.length > 1 ? (chartAreaWidth - 16) / (points.length - 1) : 10;
+                const candleW = Math.max(3.5, Math.min(10.5, spacing * 0.74));
                 const topY = Math.min(p.openY, p.y);
                 const botY = Math.max(p.openY, p.y);
                 const bodyHeight = Math.max(2, botY - topY);
                 const candleColor = p.isUp ? '#00ffa3' : '#ff3b69';
+                const isLiveCandle = idx === points.length - 1;
 
                 return (
                   <g key={`candle-${idx}`}>
@@ -868,7 +858,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       x2={p.x}
                       y2={p.lowY}
                       stroke={candleColor}
-                      strokeWidth="1.5"
+                      strokeWidth={isLiveCandle ? "2" : "1.5"}
                       strokeLinecap="round"
                     />
                     {/* Candle Body */}
@@ -879,9 +869,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       height={bodyHeight}
                       fill={candleColor}
                       stroke={candleColor}
-                      strokeWidth="0.5"
+                      strokeWidth={isLiveCandle ? "1" : "0.5"}
                       rx="1"
                     />
+                    {/* Active Live Candle Pulse Beacon */}
+                    {isLiveCandle && (
+                      <g>
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r="6"
+                          fill={candleColor}
+                          opacity="0.3"
+                          className="animate-ping"
+                        />
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r="2.5"
+                          fill="#ffffff"
+                        />
+                      </g>
+                    )}
                   </g>
                 );
               })}

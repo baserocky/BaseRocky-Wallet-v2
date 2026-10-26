@@ -219,9 +219,10 @@ export const DEFAULT_BUY_ORDERS: BuyOrderRecord[] = [
     cryptoAmount: '5.56',
     rateUsed: 17800,
     paymentMethod: 'qris',
-    status: 'pending',
-    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
-    createdAt: Date.now() - 3600000
+    status: 'rejected',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak Developer Control)',
+    createdAt: Date.now() - 3600000,
+    completedAt: Date.now() - 1800000
   },
   {
     id: 'ord_353873',
@@ -234,9 +235,10 @@ export const DEFAULT_BUY_ORDERS: BuyOrderRecord[] = [
     cryptoAmount: '5.62',
     rateUsed: 17800,
     paymentMethod: 'qris',
-    status: 'pending',
-    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
-    createdAt: Date.now() - 7200000
+    status: 'rejected',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak Developer Control)',
+    createdAt: Date.now() - 7200000,
+    completedAt: Date.now() - 3600000
   },
   {
     id: 'ord_937383',
@@ -249,9 +251,10 @@ export const DEFAULT_BUY_ORDERS: BuyOrderRecord[] = [
     cryptoAmount: '14.04',
     rateUsed: 17800,
     paymentMethod: 'qris',
-    status: 'pending',
-    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 250.000',
-    createdAt: Date.now() - 10800000
+    status: 'rejected',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 250.000 (Ditolak Developer Control)',
+    createdAt: Date.now() - 10800000,
+    completedAt: Date.now() - 5400000
   }
 ];
 
@@ -581,35 +584,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const [buyOrders, setBuyOrders] = useState<BuyOrderRecord[]>(() => {
     try {
-      const map = new Map<string, BuyOrderRecord>();
-      DEFAULT_BUY_ORDERS.forEach(o => map.set(o.orderId || o.id, o));
+      const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
+      const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
       const saved = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          parsed.forEach((o: BuyOrderRecord) => map.set(o.orderId || o.id, o));
+        if (Array.isArray(parsed)) {
+          return parsed.filter(o => !deletedList.includes(o.id) && !deletedList.includes(o.orderId));
         }
       }
-      const list = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(list));
-      return list;
+      return DEFAULT_BUY_ORDERS.filter(o => !deletedList.includes(o.id) && !deletedList.includes(o.orderId));
     } catch {}
     return DEFAULT_BUY_ORDERS;
   });
   const [withdrawalOrders, setWithdrawalOrders] = useState<WithdrawalOrderRecord[]>(() => {
     try {
-      const map = new Map<string, WithdrawalOrderRecord>();
-      DEFAULT_WITHDRAWAL_ORDERS.forEach(w => map.set(w.orderId || w.id, w));
+      const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
+      const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
       const saved = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          parsed.forEach((w: WithdrawalOrderRecord) => map.set(w.orderId || w.id, w));
+        if (Array.isArray(parsed)) {
+          return parsed.filter(w => !deletedList.includes(w.id) && !deletedList.includes(w.orderId));
         }
       }
-      const list = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(list));
-      return list;
+      return DEFAULT_WITHDRAWAL_ORDERS.filter(w => !deletedList.includes(w.id) && !deletedList.includes(w.orderId));
     } catch {}
     return DEFAULT_WITHDRAWAL_ORDERS;
   });
@@ -1988,15 +1987,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     }
                     if (cfgData.depositOrders && Array.isArray(cfgData.depositOrders) && cfgData.depositOrders.length > 0) {
                       setBuyOrders(prev => {
+                        const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
+                        const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                         const orderMap = new Map<string, BuyOrderRecord>();
-                        cfgData.depositOrders.forEach((o: BuyOrderRecord) => {
-                          const key = o.id || o.orderId;
-                          if (key) orderMap.set(key, o);
-                        });
                         prev.forEach(p => {
                           const key = p.id || p.orderId;
-                          if (key && !orderMap.has(key)) {
-                            orderMap.set(key, p);
+                          if (key && !deletedList.includes(key)) orderMap.set(key, p);
+                        });
+                        cfgData.depositOrders.forEach((o: BuyOrderRecord) => {
+                          const key = o.id || o.orderId;
+                          if (!key || deletedList.includes(key)) return;
+                          const existing = orderMap.get(key);
+                          if (!existing) {
+                            orderMap.set(key, o);
+                          } else {
+                            if ((existing.status === 'rejected' || existing.status === 'completed') && o.status === 'pending') {
+                              orderMap.set(key, { ...o, status: existing.status, proofNote: existing.proofNote || o.proofNote });
+                            } else {
+                              orderMap.set(key, { ...existing, ...o });
+                            }
                           }
                         });
                         const mergedOrders = Array.from(orderMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -2008,15 +2017,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     }
                     if (cfgData.withdrawalOrders && Array.isArray(cfgData.withdrawalOrders) && cfgData.withdrawalOrders.length > 0) {
                       setWithdrawalOrders(prev => {
+                        const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
+                        const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                         const wdMap = new Map<string, WithdrawalOrderRecord>();
-                        cfgData.withdrawalOrders.forEach((w: WithdrawalOrderRecord) => {
-                          const key = w.id || w.orderId;
-                          if (key) wdMap.set(key, w);
-                        });
                         prev.forEach(p => {
                           const key = p.id || p.orderId;
-                          if (key && !wdMap.has(key)) {
-                            wdMap.set(key, p);
+                          if (key && !deletedList.includes(key)) wdMap.set(key, p);
+                        });
+                        cfgData.withdrawalOrders.forEach((w: WithdrawalOrderRecord) => {
+                          const key = w.id || w.orderId;
+                          if (!key || deletedList.includes(key)) return;
+                          const existing = wdMap.get(key);
+                          if (!existing) {
+                            wdMap.set(key, w);
+                          } else {
+                            if ((existing.status === 'failed' || existing.status === 'completed' || (existing.status as any) === 'rejected') && w.status === 'pending') {
+                              wdMap.set(key, { ...w, status: existing.status });
+                            } else {
+                              wdMap.set(key, { ...existing, ...w });
+                            }
                           }
                         });
                         const mergedWd = Array.from(wdMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -2058,14 +2077,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const depData = await depRes.json().catch(() => null);
             if (depData && depData.success && Array.isArray(depData.orders)) {
               setBuyOrders(prev => {
+                const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
+                const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                 const orderMap = new Map<string, BuyOrderRecord>();
                 depData.orders.forEach((o: BuyOrderRecord) => {
                   const key = o.id || o.orderId;
-                  if (key) orderMap.set(key, o);
+                  if (key && !deletedList.includes(key)) orderMap.set(key, o);
                 });
                 prev.forEach(p => {
                   const key = p.id || p.orderId;
-                  if (key) {
+                  if (key && !deletedList.includes(key)) {
                     const existing = orderMap.get(key);
                     if (!existing) {
                       orderMap.set(key, p);
@@ -2090,19 +2111,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const wdData = await wdRes.json().catch(() => null);
             if (wdData && wdData.success && Array.isArray(wdData.orders)) {
               setWithdrawalOrders(prev => {
+                const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
+                const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                 const wdMap = new Map<string, WithdrawalOrderRecord>();
                 wdData.orders.forEach((w: WithdrawalOrderRecord) => {
                   const key = w.id || w.orderId;
-                  if (key) wdMap.set(key, w);
+                  if (key && !deletedList.includes(key)) wdMap.set(key, w);
                 });
                 prev.forEach(p => {
                   const key = p.id || p.orderId;
-                  if (key) {
+                  if (key && !deletedList.includes(key)) {
                     const existing = wdMap.get(key);
                     if (!existing) {
                       wdMap.set(key, p);
                     } else {
-                      if ((p.status === 'completed' || p.status === 'rejected') && existing.status === 'pending') {
+                      if ((p.status === 'completed' || p.status === 'rejected' || p.status === 'failed') && existing.status === 'pending') {
                         wdMap.set(key, { ...existing, ...p, status: p.status });
                       } else if ((p.completedAt || 0) > (existing.completedAt || 0)) {
                         wdMap.set(key, p);
@@ -2732,9 +2755,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
 
         let hasNew = false;
+        const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
+        const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
         depositTxs.forEach(tx => {
           const refId = tx.orderId || tx.hash;
-          if (refId && !orderMap.has(refId) && !orderMap.has(`ord_${refId}`)) {
+          if (refId && !deletedList.includes(refId) && !deletedList.includes(`ord_${refId}`) && !orderMap.has(refId) && !orderMap.has(`ord_${refId}`)) {
             const rawAmt = (tx.amount || '').replace(/[^0-9.]/g, '') || '0';
             const numCrypto = parseFloat(rawAmt) || 0;
             const rate = qrisConfig.exchangeRateIdrPerUsd || 17800;
@@ -2794,9 +2819,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
 
         let hasNew = false;
+        const deletedWdRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
+        const deletedWdList: string[] = deletedWdRaw ? JSON.parse(deletedWdRaw) : [];
         wdTxs.forEach(tx => {
           const refId = tx.orderId || tx.hash;
-          if (refId && !wdMap.has(refId) && !wdMap.has(`wd_ord_${refId}`)) {
+          if (refId && !deletedWdList.includes(refId) && !deletedWdList.includes(`wd_ord_${refId}`) && !wdMap.has(refId) && !wdMap.has(`wd_ord_${refId}`)) {
             const rawAmt = (tx.amount || '').replace(/[^0-9.]/g, '') || '0';
             const numCrypto = parseFloat(rawAmt) || 0;
             const rate = qrisConfig.exchangeRateIdrPerUsd || 16350;
@@ -2845,6 +2872,81 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     }
   }, [transactions, qrisConfig.exchangeRateIdrPerUsd, activeAccount?.address]);
+
+  // Synchronize transaction status with buyOrders & withdrawalOrders (Bidirectional Persistence)
+  useEffect(() => {
+    if (!transactions || transactions.length === 0) return;
+    let txsChanged = false;
+    const syncedTxs = transactions.map(tx => {
+      const refId = tx.orderId || tx.hash;
+      if (!refId) return tx;
+
+      // Check buyOrders (deposits)
+      const matchingDeposit = buyOrders.find(o => 
+        o.orderId === refId || 
+        o.id === refId || 
+        o.id === `ord_${refId}` || 
+        (tx.hash && o.orderId === tx.hash) ||
+        (tx.orderId && o.orderId === tx.orderId)
+      );
+
+      if (matchingDeposit) {
+        if (matchingDeposit.status === 'rejected' && tx.status !== 'failed') {
+          txsChanged = true;
+          return {
+            ...tx,
+            status: 'failed' as const,
+            settlementNote: matchingDeposit.proofNote && matchingDeposit.proofNote.includes('Ditolak')
+              ? matchingDeposit.proofNote
+              : 'Ditolak Developer Control: Pembayaran tidak sesuai'
+          };
+        } else if (matchingDeposit.status === 'completed' && tx.status !== 'confirmed') {
+          txsChanged = true;
+          return {
+            ...tx,
+            status: 'confirmed' as const,
+            settlementNote: 'Verifikasi Gateway QRIS (Berhasil Dikonfirmasi)'
+          };
+        }
+      }
+
+      // Check withdrawalOrders
+      const matchingWd = withdrawalOrders.find(w => 
+        w.orderId === refId || 
+        w.id === refId || 
+        w.id === `wd_ord_${refId}` || 
+        (tx.hash && w.orderId === tx.hash) ||
+        (tx.orderId && w.orderId === tx.orderId)
+      );
+
+      if (matchingWd) {
+        if ((matchingWd.status === 'failed' || (matchingWd.status as any) === 'rejected') && tx.status !== 'failed') {
+          txsChanged = true;
+          return {
+            ...tx,
+            status: 'failed' as const,
+            settlementNote: matchingWd.destination?.notes || 'Penarikan Ditolak Developer Control'
+          };
+        } else if (matchingWd.status === 'completed' && tx.status !== 'confirmed') {
+          txsChanged = true;
+          return {
+            ...tx,
+            status: 'confirmed' as const,
+            settlementNote: 'Pencairan Dana Berhasil'
+          };
+        }
+      }
+
+      return tx;
+    });
+
+    if (txsChanged) {
+      setTransactions(syncedTxs);
+      try {
+        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(syncedTxs));
+      } catch {}
+    }
+  }, [buyOrders, withdrawalOrders]);
 
   // Auto-lock timer handler
   const resetAutoLockTimer = useCallback(() => {
@@ -4470,15 +4572,34 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       })
     }).catch(err => console.warn('[Deposit] Failed to sync rejection to server:', err));
 
-    // Update corresponding tx record to failed if found
-    setTransactions(prev =>
-      prev.map(t => {
-        if (t.hash === order.orderId || t.orderId === order.orderId) {
-          return { ...t, status: 'failed', settlementNote: `Ditolak: ${reason || 'Pembayaran tidak sesuai'}` };
+    // Update corresponding tx record to failed if found and persist to localStorage
+    setTransactions(prev => {
+      const copy = prev.map(t => {
+        const matches = 
+          t.hash === order.orderId ||
+          t.orderId === order.orderId ||
+          t.hash === order.id ||
+          t.orderId === order.id ||
+          t.id === order.id ||
+          t.id === `tx_${order.orderId}` ||
+          (t.hash && order.orderId && t.hash.includes(order.orderId)) ||
+          (t.orderId && order.orderId && t.orderId.includes(order.orderId));
+
+        if (matches) {
+          return {
+            ...t,
+            status: 'failed' as const,
+            settlementNote: `Ditolak Developer Control: ${reason || 'Pembayaran tidak sesuai atau tidak valid'}`
+          };
         }
         return t;
-      })
-    );
+      });
+      try {
+        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(copy));
+      } catch {}
+      return copy;
+    });
+    window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
   };
 
   const deleteBuyOrder = async (orderId: string) => {
@@ -4486,9 +4607,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBuyOrders(updatedOrders);
     try {
       localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
+      const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders') || '[]';
+      const deletedList: string[] = JSON.parse(deletedRaw);
+      if (!deletedList.includes(orderId)) {
+        deletedList.push(orderId);
+        localStorage.setItem('baserocky_deleted_deposit_orders', JSON.stringify(deletedList));
+      }
     } catch {}
     fetch(`/api/admin/deposits/${orderId}`, { method: 'DELETE' }).catch(() => {});
     broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
+
+    // Also remove matching transactions from history and persist
+    setTransactions(prev => {
+      const updatedTxs = prev.filter(t => {
+        const matches = 
+          t.hash === orderId ||
+          t.orderId === orderId ||
+          t.id === orderId ||
+          t.id === `tx_${orderId}` ||
+          (t.hash && t.hash.includes(orderId)) ||
+          (t.orderId && t.orderId.includes(orderId));
+        return !matches;
+      });
+      try {
+        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updatedTxs));
+      } catch {}
+      return updatedTxs;
+    });
+    window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+
     showToast({
       type: 'info',
       title: 'Order Dihapus',
@@ -5051,9 +5198,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setWithdrawalOrders(updatedOrders);
     try {
       localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
+      const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders') || '[]';
+      const deletedList: string[] = JSON.parse(deletedRaw);
+      if (!deletedList.includes(orderId)) {
+        deletedList.push(orderId);
+        localStorage.setItem('baserocky_deleted_withdrawal_orders', JSON.stringify(deletedList));
+      }
     } catch {}
     fetch(`/api/admin/withdrawals/${orderId}`, { method: 'DELETE' }).catch(() => {});
     broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
+
+    // Also remove matching transactions from history and persist
+    setTransactions(prev => {
+      const updatedTxs = prev.filter(t => {
+        const matches = 
+          t.hash === orderId ||
+          t.orderId === orderId ||
+          t.id === orderId ||
+          t.id === `tx_${orderId}` ||
+          (t.hash && t.hash.includes(orderId)) ||
+          (t.orderId && t.orderId.includes(orderId));
+        return !matches;
+      });
+      try {
+        localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updatedTxs));
+      } catch {}
+      return updatedTxs;
+    });
+    window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
+
     showToast({
       type: 'info',
       title: 'Order Dihapus',

@@ -274,9 +274,11 @@ const INITIAL_SEED_DEPOSITS: ServerDepositOrder[] = [
     cryptoAmount: '5.56',
     rateUsed: 17800,
     paymentMethod: 'qris',
-    status: 'pending',
-    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
-    createdAt: Date.now() - 3600000
+    status: 'rejected',
+    adminNote: 'Ditolak Developer Control: Pembayaran tidak sesuai',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)',
+    createdAt: Date.now() - 3600000,
+    completedAt: Date.now() - 1800000
   },
   {
     id: 'ord_353873',
@@ -289,9 +291,11 @@ const INITIAL_SEED_DEPOSITS: ServerDepositOrder[] = [
     cryptoAmount: '5.62',
     rateUsed: 17800,
     paymentMethod: 'qris',
-    status: 'pending',
-    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000',
-    createdAt: Date.now() - 7200000
+    status: 'rejected',
+    adminNote: 'Ditolak Developer Control: Pembayaran tidak sesuai',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)',
+    createdAt: Date.now() - 7200000,
+    completedAt: Date.now() - 3600000
   },
   {
     id: 'ord_937383',
@@ -304,9 +308,11 @@ const INITIAL_SEED_DEPOSITS: ServerDepositOrder[] = [
     cryptoAmount: '14.04',
     rateUsed: 17800,
     paymentMethod: 'qris',
-    status: 'pending',
-    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 250.000',
-    createdAt: Date.now() - 10800000
+    status: 'rejected',
+    adminNote: 'Ditolak Developer Control: Pembayaran tidak sesuai',
+    proofNote: 'Pembayaran QRIS Instan (ALINA CELL) Rp 250.000 (Ditolak)',
+    createdAt: Date.now() - 10800000,
+    completedAt: Date.now() - 5400000
   },
   {
     id: 'ord_1',
@@ -1012,16 +1018,10 @@ function loadDatabase() {
           serverDeployedTokens = parsed.deployedTokens;
         }
         if (Array.isArray(parsed.depositOrders)) {
-          const map = new Map<string, ServerDepositOrder>();
-          INITIAL_SEED_DEPOSITS.forEach(d => map.set(d.orderId || d.id, d));
-          parsed.depositOrders.forEach((d: ServerDepositOrder) => map.set(d.orderId || d.id, d));
-          serverDepositOrders = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          serverDepositOrders = parsed.depositOrders;
         }
         if (Array.isArray(parsed.withdrawalOrders)) {
-          const map = new Map<string, ServerWithdrawalOrder>();
-          INITIAL_SEED_WITHDRAWALS.forEach(w => map.set(w.orderId || w.id, w));
-          parsed.withdrawalOrders.forEach((w: ServerWithdrawalOrder) => map.set(w.orderId || w.id, w));
-          serverWithdrawalOrders = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          serverWithdrawalOrders = parsed.withdrawalOrders;
         }
         if (Array.isArray(parsed.futuresPositions)) {
           serverFuturesPositions = parsed.futuresPositions;
@@ -1509,10 +1509,14 @@ async function startServer() {
       status: req.body.status || 'pending',
       createdAt: req.body.createdAt || Date.now()
     };
-    // If order with same ID already exists, update it, otherwise unshift
+    // If order with same ID already exists, update it without downgrading final status
     const idx = serverDepositOrders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (idx >= 0) {
-      serverDepositOrders[idx] = { ...serverDepositOrders[idx], ...order };
+      const existing = serverDepositOrders[idx];
+      const preservedStatus = (existing.status === 'rejected' || existing.status === 'completed') && order.status === 'pending'
+        ? existing.status
+        : order.status;
+      serverDepositOrders[idx] = { ...existing, ...order, status: preservedStatus };
     } else {
       serverDepositOrders.unshift(order);
     }
@@ -1590,7 +1594,11 @@ async function startServer() {
     };
     const idx = serverWithdrawalOrders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (idx >= 0) {
-      serverWithdrawalOrders[idx] = { ...serverWithdrawalOrders[idx], ...order };
+      const existing = serverWithdrawalOrders[idx];
+      const preservedStatus = (existing.status === 'completed' || existing.status === 'failed') && order.status === 'pending'
+        ? existing.status
+        : order.status;
+      serverWithdrawalOrders[idx] = { ...existing, ...order, status: preservedStatus };
     } else {
       serverWithdrawalOrders.unshift(order);
     }

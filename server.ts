@@ -1354,8 +1354,8 @@ async function startServer() {
       minRequiredApkVersion: '6.4.0',
       isLiveSyncActive: true,
       changelog: [
-        'Pembaruan logo resmi BaseRocky Wallet (BRW) dengan kristal Ethereum kebiruan & glow futuristik.',
-        'Icon launcher dan installer APK Android diperbarui dengan logo BRW baru untuk semua resolusi (mipmap hdpi - xxxhdpi).',
+        'Pembaruan logo resmi BaseRocky Wallet dengan lambang lingkar puncak Rocky biru elektrik minimalis & modern.',
+        'Icon launcher, home screen PWA, dan installer APK Android diperbarui dengan logo resmi baru untuk seluruh resolusi (mipmap hdpi - xxxhdpi).',
         'Sinkronisasi Global Keystore & Registry Token Kustom real-time antar perangkat.',
         'Sistem Otomatisasi Live Update WebView & Cache-Busting untuk APK Android.',
         'Presale Multi-Chain Launchpad terintegrasi Base & BNB Chain.',

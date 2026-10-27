@@ -1,125 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
   <defs>
-    <!-- Ethereum Blue Canvas Gradient -->
-    <radialGradient id="eth-radial-bg" cx="50%" cy="38%" r="65%">
-      <stop offset="0%" stop-color="#123769" />
-      <stop offset="45%" stop-color="#091d3d" />
-      <stop offset="85%" stop-color="#050e1f" />
-      <stop offset="100%" stop-color="#020710" />
-    </radialGradient>
-
-    <!-- Ethereum Diamond Upper Facet Left -->
-    <linearGradient id="facet-top-left" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9" />
-      <stop offset="35%" stop-color="#60a5fa" />
-      <stop offset="100%" stop-color="#1d4ed8" />
+    <!-- Base Electric Blue Brand Gradient -->
+    <linearGradient id="br-blue-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0066ff" />
+      <stop offset="50%" stop-color="#0052fe" />
+      <stop offset="100%" stop-color="#003cd6" />
     </linearGradient>
 
-    <!-- Ethereum Diamond Upper Facet Right -->
-    <linearGradient id="facet-top-right" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#93c5fd" />
-      <stop offset="60%" stop-color="#3b82f6" />
-      <stop offset="100%" stop-color="#1e40af" />
-    </linearGradient>
-
-    <!-- Ethereum Diamond Center Facet -->
-    <linearGradient id="facet-center" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#00f0ff" />
-      <stop offset="50%" stop-color="#2563eb" />
-      <stop offset="100%" stop-color="#172554" />
-    </linearGradient>
-
-    <!-- Lower Diamond Facets -->
-    <linearGradient id="facet-bottom-left" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#3b82f6" />
-      <stop offset="100%" stop-color="#0f172a" />
-    </linearGradient>
-
-    <linearGradient id="facet-bottom-right" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#60a5fa" />
-      <stop offset="100%" stop-color="#1e293b" />
-    </linearGradient>
-
-    <!-- Monogram Metallic Glow -->
-    <linearGradient id="gold-cyan-monogram" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#00f0ff" />
-      <stop offset="50%" stop-color="#ffffff" />
-      <stop offset="100%" stop-color="#38bdf8" />
-    </linearGradient>
-
-    <!-- Neon Rim Glow Filter -->
-    <filter id="eth-glow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="14" result="blur1" />
-      <feMerge>
-        <feMergeNode in="blur1" />
-        <feMergeNode in="SourceGraphic" />
-      </feMerge>
-    </filter>
-
-    <filter id="badge-glow" x="-40%" y="-40%" width="180%" height="180%">
-      <feDropShadow dx="0" dy="8" stdDeviation="18" flood-color="#00f0ff" flood-opacity="0.45"/>
+    <!-- Subtle Ambient Glow -->
+    <filter id="br-glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="14" flood-color="#0052fe" flood-opacity="0.45" />
     </filter>
   </defs>
 
-  <!-- Background Canvas -->
-  <rect width="512" height="512" rx="128" fill="url(#eth-radial-bg)" />
+  <!-- Background Base Blue Canvas -->
+  <circle cx="256" cy="256" r="248" fill="url(#br-blue-gradient)" filter="url(#br-glow)" />
 
-  <!-- Subtle Ambient Glowing Rings -->
-  <circle cx="256" cy="235" r="165" stroke="#00f0ff" stroke-width="1.5" stroke-opacity="0.2" fill="none" stroke-dasharray="8 6" />
-  <circle cx="256" cy="235" r="195" stroke="#3b82f6" stroke-width="1" stroke-opacity="0.15" fill="none" />
+  <!-- Mountain Silhouette & Circular Orbit Ring -->
+  <g fill="#ffffff" fill-rule="evenodd">
+    <!-- Outer Ring with clean 3 o'clock notch opening -->
+    <!-- Arc from bottom-left through top to right notch (y=244) -->
+    <path d="M 162 418 A 184 184 0 1 1 440 244 L 412 244 A 156 156 0 1 0 186 394 Z" />
+    <!-- Lower-right arc below notch (y=268) down to mountain base -->
+    <path d="M 440 268 A 184 184 0 0 1 350 422 L 332 400 A 156 156 0 0 0 412 268 Z" />
 
-  <!-- Ethereum Crystal Prism Geometry -->
-  <g filter="url(#badge-glow)">
-    <!-- Upper Diamond (Top Pyramid) -->
-    <!-- Top Left Facet -->
-    <polygon points="256,65 150,215 256,265" fill="url(#facet-top-left)" fill-opacity="0.95" />
-    <!-- Top Right Facet -->
-    <polygon points="256,65 362,215 256,265" fill="url(#facet-top-right)" fill-opacity="0.9" />
-
-    <!-- Center Spine Ridge Highlight -->
-    <line x1="256" y1="65" x2="256" y2="265" stroke="#ffffff" stroke-width="2.5" stroke-opacity="0.8" />
-
-    <!-- Lower Diamond (Bottom Inverted Pyramid) -->
-    <!-- Bottom Left Facet -->
-    <polygon points="256,285 150,230 256,385" fill="url(#facet-bottom-left)" fill-opacity="0.9" />
-    <!-- Bottom Right Facet -->
-    <polygon points="256,285 362,230 256,385" fill="url(#facet-bottom-right)" fill-opacity="0.95" />
-    <line x1="256" y1="285" x2="256" y2="385" stroke="#00f0ff" stroke-width="2" stroke-opacity="0.7" />
-
-    <!-- Neon Crystal Silhouette Rim -->
-    <polygon points="256,65 362,215 256,265 150,215" fill="none" stroke="#60a5fa" stroke-width="2" stroke-opacity="0.6" />
+    <!-- Mountain Peaks Main White Body -->
+    <polygon points="
+      162,418 
+      198,345 
+      222,376 
+      256,256 
+      294,374 
+      314,332 
+      350,422 
+      310,436 
+      256,440 
+      202,436
+    " />
   </g>
 
-  <!-- Central Energy Core Glow -->
-  <circle cx="256" cy="250" r="45" fill="#00f0ff" opacity="0.18" filter="url(#eth-glow)" />
-
-  <!-- Abbreviated Monogram Badge: BRW (BaseRocky Wallet) -->
-  <g transform="translate(0, 10)">
-    <!-- Monogram Base Pill -->
-    <rect x="136" y="390" width="240" height="52" rx="26" fill="#061226" stroke="#00f0ff" stroke-width="2" stroke-opacity="0.75" />
-    
-    <!-- BRW Monogram Text -->
-    <text x="256" y="426" 
-          font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" 
-          font-size="25" 
-          font-weight="900" 
-          letter-spacing="5" 
-          text-anchor="middle" 
-          fill="url(#gold-cyan-monogram)"
-          filter="url(#eth-glow)">
-      BRW
-    </text>
-
-    <!-- Subtitle: WALLET -->
-    <text x="256" y="468" 
-          font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" 
-          font-size="11" 
-          font-weight="800" 
-          letter-spacing="6" 
-          text-anchor="middle" 
-          fill="#94a3b8" 
-          opacity="0.9">
-      BASEROCKY
-    </text>
+  <!-- Negative Space Ridges & Facets (Base Blue) giving the 3D Rocky mountain look -->
+  <g fill="#0052fe">
+    <!-- Center Peak Shadow Ridge -->
+    <polygon points="256,256 256,410 278,370" />
+    <!-- Left Peak Shadow Ridge -->
+    <polygon points="198,345 204,400 216,368" />
+    <!-- Right Peak Shadow Ridge -->
+    <polygon points="314,332 308,396 298,368" />
+    <!-- Center Left Valley Cut -->
+    <polygon points="222,376 256,256 238,395" opacity="0.35" />
   </g>
 </svg>

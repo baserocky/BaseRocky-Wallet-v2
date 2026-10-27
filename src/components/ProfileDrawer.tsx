@@ -449,8 +449,8 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 </div>
                 <div>
                   {settings.language === 'id'
-                    ? '3. Ikon resmi BaseRocky Wallet (Monogram BRW dengan latar biru kristal Ethereum) akan langsung tampil di layar utama HP Anda!'
-                    : '3. The official BaseRocky Wallet logo (BRW Monogram with Ethereum Crystal Blue background) will appear directly on your home screen!'}
+                    ? '3. Ikon resmi BaseRocky Wallet (Lambang Puncak Rocky Biru Elektrik) akan langsung tampil di layar utama HP Anda!'
+                    : '3. The official BaseRocky Wallet logo (Electric Blue Rocky Mountain emblem) will appear directly on your home screen!'}
                 </div>
               </div>
             </div>

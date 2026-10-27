@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "🚀 [BaseRocky] Injecting official Cyber Shiba mascot assets into Android APK project..."
+echo "🚀 [BaseRocky] Injecting official BaseRocky Rocky Mountain logo assets into Android APK project..."
 
 RES_DIR="android/app/src/main/res"
 
@@ -13,7 +13,7 @@ fi
 
 # 2. Copy pre-scaled launcher icons dan splash dari android-assets/ jika tersedia
 if [ -d "android-assets" ]; then
-  echo "📦 Copying pre-rendered Cyber Shiba icons from android-assets/..."
+  echo "📦 Copying pre-rendered BaseRocky Rocky Mountain icons from android-assets/..."
   cp -r android-assets/* "$RES_DIR/"
 fi
 
@@ -40,20 +40,20 @@ if [ -f "public/splash.png" ]; then
   done
 fi
 
-# 4. Ganti Background Color di Android Values menjadi Dark #0a0d14
+# 4. Ganti Background Color di Android Values menjadi Dark #081426 & Brand #0052fe
 VALUES_DIR="$RES_DIR/values"
 if [ -d "$VALUES_DIR" ]; then
   mkdir -p "$VALUES_DIR"
   cat << 'EOF' > "$VALUES_DIR/colors.xml"
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#00f0ff</color>
-    <color name="colorPrimaryDark">#0a0d14</color>
-    <color name="colorAccent">#00f0ff</color>
-    <color name="splash_background">#0a0d14</color>
-    <color name="windowBackground">#0a0d14</color>
+    <color name="colorPrimary">#0052fe</color>
+    <color name="colorPrimaryDark">#081426</color>
+    <color name="colorAccent">#0066ff</color>
+    <color name="splash_background">#081426</color>
+    <color name="windowBackground">#081426</color>
 </resources>
 EOF
 fi
 
-echo "✅ [BaseRocky] Android assets successfully injected with official Cyber Shiba mascot & dark splash!"
+echo "✅ [BaseRocky] Android assets successfully injected with official BaseRocky mountain logo & splash!"

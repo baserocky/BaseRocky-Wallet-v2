@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baserocky-wallet-v6-logo';
+const CACHE_NAME = 'baserocky-wallet-v10-mountain-logo';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -9,7 +9,12 @@ const STATIC_ASSETS = [
   '/notification-badge-transparent.png',
   '/baserocky.png',
   '/baserocky-192.png',
-  '/baserocky-512.png'
+  '/baserocky-512.png',
+  '/pwa-maskable-192.png',
+  '/pwa-maskable-512.png',
+  '/baserocky.svg',
+  '/favicon.png',
+  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

@@ -20,9 +20,10 @@ import {
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
 let db: any = null;
 try {
-  db = getFirestore(app);
+  db = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
 } catch (e) {
   console.warn('[Global Dev Sync] Firestore init warning:', e);
 }

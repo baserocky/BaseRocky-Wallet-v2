@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import webpush from 'web-push';
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getFirestore, doc, getDoc, setDoc, onSnapshot, type Firestore } from 'firebase/firestore';
 
 // Server-side persistent disk store path (survives process reboots and container restarts)
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -987,6 +989,336 @@ interface ServerUserLiquidityPosition {
 let serverUserLiquidityPositions: ServerUserLiquidityPosition[] = [];
 
 // Database loading & persistence logic
+let dbInstance: Firestore | null = null;
+function getDb(): Firestore | null {
+  if (dbInstance) return dbInstance;
+  try {
+    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) {
+      console.warn('[Server Firestore] firebase-applet-config.json not found');
+      return null;
+    }
+    const configRaw = fs.readFileSync(configPath, 'utf-8');
+    const config = JSON.parse(configRaw);
+    const app = !getApps().length ? initializeApp(config) : getApp();
+    const dbId = config.firestoreDatabaseId || config.databaseId;
+    dbInstance = dbId ? getFirestore(app, dbId) : getFirestore(app);
+    return dbInstance;
+  } catch (err) {
+    console.error('[Server Firestore] Failed to initialize Firestore:', err);
+    return null;
+  }
+}
+
+async function loadStateFromFirestore(): Promise<any | null> {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const [
+      devDocSnap,
+      presaleSnap,
+      depSnap,
+      wdSnap,
+      tokensSnap,
+      qrisSnap,
+      featSnap,
+      tokenFeesSnap,
+      protoFeeSnap
+    ] = await Promise.all([
+      getDoc(doc(db, 'system_config', 'developer_control')),
+      getDoc(doc(db, 'system_config', 'presale_campaigns')),
+      getDoc(doc(db, 'system_config', 'deposit_orders')),
+      getDoc(doc(db, 'system_config', 'withdrawal_orders')),
+      getDoc(doc(db, 'system_config', 'custom_tokens')),
+      getDoc(doc(db, 'system_config', 'qris')),
+      getDoc(doc(db, 'system_config', 'system_features')),
+      getDoc(doc(db, 'system_config', 'token_creation_fees')),
+      getDoc(doc(db, 'system_config', 'protocol_fee'))
+    ]);
+
+    const result: any = {};
+    let hasCloudData = false;
+
+    if (devDocSnap.exists()) {
+      hasCloudData = true;
+      const data = devDocSnap.data();
+      if (Array.isArray(data.campaigns) && data.campaigns.length > 0) result.campaigns = data.campaigns;
+      if (data.activeCampaignId) result.activeCampaignId = data.activeCampaignId;
+      if (Array.isArray(data.customTokens) && data.customTokens.length > 0) result.customTokens = data.customTokens;
+      if (Array.isArray(data.depositOrders) && data.depositOrders.length > 0) result.depositOrders = data.depositOrders;
+      if (Array.isArray(data.withdrawalOrders) && data.withdrawalOrders.length > 0) result.withdrawalOrders = data.withdrawalOrders;
+      if (data.accountBalances && typeof data.accountBalances === 'object') result.accountBalances = data.accountBalances;
+      if (data.priceOverrides && typeof data.priceOverrides === 'object') result.priceOverrides = data.priceOverrides;
+      if (data.config && typeof data.config === 'object') result.config = data.config;
+    }
+
+    if (presaleSnap.exists()) {
+      hasCloudData = true;
+      const pData = presaleSnap.data();
+      if (Array.isArray(pData.campaigns) && pData.campaigns.length > 0) result.campaigns = pData.campaigns;
+      if (pData.activeCampaignId) result.activeCampaignId = pData.activeCampaignId;
+    }
+
+    if (depSnap.exists()) {
+      hasCloudData = true;
+      const depData = depSnap.data();
+      if (Array.isArray(depData.orders) && depData.orders.length > 0) result.depositOrders = depData.orders;
+    }
+
+    if (wdSnap.exists()) {
+      hasCloudData = true;
+      const wdData = wdSnap.data();
+      if (Array.isArray(wdData.orders) && wdData.orders.length > 0) result.withdrawalOrders = wdData.orders;
+    }
+
+    if (tokensSnap.exists()) {
+      hasCloudData = true;
+      const tData = tokensSnap.data();
+      if (Array.isArray(tData.tokens) && tData.tokens.length > 0) result.customTokens = tData.tokens;
+    }
+
+    if (qrisSnap.exists()) {
+      hasCloudData = true;
+      const qData = qrisSnap.data();
+      if (qData && qData.merchantName) result.config = { ...result.config, qrisConfig: qData };
+    }
+
+    if (featSnap.exists()) {
+      hasCloudData = true;
+      const fData = featSnap.data();
+      const features = fData.features || fData;
+      if (features) result.config = { ...result.config, systemFeatures: features };
+    }
+
+    if (tokenFeesSnap.exists()) {
+      hasCloudData = true;
+      const tfData = tokenFeesSnap.data();
+      const fees = tfData.fees || tfData.tokenCreationFees;
+      if (fees) {
+        result.tokenCreationFees = fees;
+        result.config = { ...result.config, tokenCreationFees: fees };
+      }
+    }
+
+    if (protoFeeSnap.exists()) {
+      hasCloudData = true;
+      const pfData = protoFeeSnap.data();
+      const fee = pfData.protocolFee || pfData.fee;
+      if (fee) result.config = { ...result.config, protocolFee: fee };
+    }
+
+    if (hasCloudData) {
+      console.log(`[Server Firestore] Restored cloud state successfully.`);
+      return result;
+    }
+    return null;
+  } catch (err) {
+    console.error('[Server Firestore] Error loading state from cloud:', err);
+    return null;
+  }
+}
+
+async function saveStateToFirestore(data: any): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  try {
+    const tasks: Promise<any>[] = [];
+    const timestamp = Date.now();
+
+    const mainRef = doc(db, 'system_config', 'developer_control');
+    const mainPayload: any = { updatedAt: timestamp, savedAt: timestamp };
+    if (data.campaigns) mainPayload.campaigns = data.campaigns;
+    if (data.activeCampaignId) mainPayload.activeCampaignId = data.activeCampaignId;
+    if (data.customTokens) mainPayload.customTokens = data.customTokens;
+    if (data.depositOrders) mainPayload.depositOrders = data.depositOrders;
+    if (data.withdrawalOrders) mainPayload.withdrawalOrders = data.withdrawalOrders;
+    if (data.priceOverrides) mainPayload.priceOverrides = data.priceOverrides;
+    if (data.accountBalances) mainPayload.accountBalances = data.accountBalances;
+    if (data.config?.qrisConfig) mainPayload.qrisConfig = data.config.qrisConfig;
+    if (data.config?.systemFeatures) mainPayload.systemFeatures = data.config.systemFeatures;
+    if (data.config?.protocolFee) mainPayload.protocolFee = data.config.protocolFee;
+    if (data.config?.futuresConfig) mainPayload.futuresConfig = data.config.futuresConfig;
+    if (data.tokenCreationFees || data.config?.tokenCreationFees) {
+      mainPayload.tokenCreationFees = data.tokenCreationFees || data.config?.tokenCreationFees;
+    }
+    tasks.push(setDoc(mainRef, mainPayload, { merge: true }));
+
+    if (data.campaigns && Array.isArray(data.campaigns)) {
+      const presaleRef = doc(db, 'system_config', 'presale_campaigns');
+      tasks.push(setDoc(presaleRef, {
+        campaigns: data.campaigns,
+        activeCampaignId: data.activeCampaignId || null,
+        updatedAt: timestamp
+      }, { merge: true }));
+    }
+
+    if (data.depositOrders && Array.isArray(data.depositOrders)) {
+      const depRef = doc(db, 'system_config', 'deposit_orders');
+      tasks.push(setDoc(depRef, { orders: data.depositOrders, updatedAt: timestamp }, { merge: true }));
+    }
+
+    if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders)) {
+      const wdRef = doc(db, 'system_config', 'withdrawal_orders');
+      tasks.push(setDoc(wdRef, { orders: data.withdrawalOrders, updatedAt: timestamp }, { merge: true }));
+    }
+
+    if (data.customTokens && Array.isArray(data.customTokens)) {
+      const tokRef = doc(db, 'system_config', 'custom_tokens');
+      tasks.push(setDoc(tokRef, { tokens: data.customTokens, updatedAt: timestamp }, { merge: true }));
+    }
+
+    if (data.config?.qrisConfig) {
+      const qrisRef = doc(db, 'system_config', 'qris');
+      tasks.push(setDoc(qrisRef, { ...data.config.qrisConfig, updatedAt: timestamp }, { merge: true }));
+    }
+
+    if (data.config?.systemFeatures) {
+      const featRef = doc(db, 'system_config', 'system_features');
+      tasks.push(setDoc(featRef, { features: data.config.systemFeatures, updatedAt: timestamp }, { merge: true }));
+    }
+
+    if (data.accountBalances && typeof data.accountBalances === 'object') {
+      const balRef = doc(db, 'system_config', 'account_balances');
+      tasks.push(setDoc(balRef, { balances: data.accountBalances, updatedAt: timestamp }, { merge: true }));
+    }
+
+    await Promise.allSettled(tasks);
+  } catch (err) {
+    console.warn('[Server Firestore] Save state error:', err);
+  }
+}
+
+function setupFirestoreServerListener(onUpdate: (field: string, data: any) => void): (() => void) {
+  const db = getDb();
+  if (!db) return () => {};
+  const unsubs: (() => void)[] = [];
+  try {
+    const presaleRef = doc(db, 'system_config', 'presale_campaigns');
+    unsubs.push(
+      onSnapshot(presaleRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d.campaigns)) onUpdate('presale', { campaigns: d.campaigns, activeCampaignId: d.activeCampaignId });
+        }
+      }, () => {})
+    );
+
+    const tokRef = doc(db, 'system_config', 'custom_tokens');
+    unsubs.push(
+      onSnapshot(tokRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d.tokens)) onUpdate('customTokens', d.tokens);
+        }
+      }, () => {})
+    );
+
+    const depRef = doc(db, 'system_config', 'deposit_orders');
+    unsubs.push(
+      onSnapshot(depRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d.orders)) onUpdate('depositOrders', d.orders);
+        }
+      }, () => {})
+    );
+
+    const wdRef = doc(db, 'system_config', 'withdrawal_orders');
+    unsubs.push(
+      onSnapshot(wdRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d.orders)) onUpdate('withdrawalOrders', d.orders);
+        }
+      }, () => {})
+    );
+
+    const qrisRef = doc(db, 'system_config', 'qris');
+    unsubs.push(
+      onSnapshot(qrisRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (d && d.merchantName) onUpdate('qris', d);
+        }
+      }, () => {})
+    );
+  } catch (err) {
+    console.warn('[Server Firestore] Listener setup error:', err);
+  }
+  return () => { unsubs.forEach(u => { try { u(); } catch {} }); };
+}
+
+async function syncFromCloudFirestore() {
+  try {
+    const cloudState = await loadStateFromFirestore();
+    if (cloudState) {
+      if (Array.isArray(cloudState.campaigns) && cloudState.campaigns.length > 0) {
+        serverCampaigns = cloudState.campaigns;
+      }
+      if (cloudState.activeCampaignId) {
+        serverActiveCampaignId = cloudState.activeCampaignId;
+      }
+      if (Array.isArray(cloudState.customTokens) && cloudState.customTokens.length > 0) {
+        const map = new Map<string, ServerCustomToken>();
+        DEFAULT_CUSTOM_TOKENS.forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+        cloudState.customTokens.forEach((t: ServerCustomToken) => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+        serverCustomTokens = Array.from(map.values());
+      }
+      if (Array.isArray(cloudState.depositOrders) && cloudState.depositOrders.length > 0) {
+        serverDepositOrders = cloudState.depositOrders;
+      }
+      if (Array.isArray(cloudState.withdrawalOrders) && cloudState.withdrawalOrders.length > 0) {
+        serverWithdrawalOrders = cloudState.withdrawalOrders;
+      }
+      if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object') {
+        serverAccountBalances = { ...serverAccountBalances, ...cloudState.accountBalances };
+      }
+      if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object') {
+        serverPriceOverrides = { ...serverPriceOverrides, ...cloudState.priceOverrides };
+      }
+      if (cloudState.config && typeof cloudState.config === 'object') {
+        serverConfig = {
+          ...serverConfig,
+          ...cloudState.config,
+          qrisConfig: cloudState.config.qrisConfig || serverConfig.qrisConfig,
+          systemFeatures: cloudState.config.systemFeatures || serverConfig.systemFeatures,
+          protocolFee: cloudState.config.protocolFee || serverConfig.protocolFee,
+          futuresConfig: cloudState.config.futuresConfig || serverConfig.futuresConfig,
+          tokenCreationFees: cloudState.config.tokenCreationFees || serverConfig.tokenCreationFees
+        };
+      }
+      console.log(`[Database] Cloud Firestore state merged into server memory: ${serverCampaigns.length} campaigns, ${serverCustomTokens.length} tokens, ${serverDepositOrders.length} deposits, ${serverWithdrawalOrders.length} withdrawals.`);
+      saveDatabase(false);
+    }
+  } catch (err) {
+    console.warn('[Database] Cloud Firestore initial sync error:', err);
+  }
+
+  try {
+    setupFirestoreServerListener((field, val) => {
+      if (field === 'presale' && val?.campaigns) {
+        serverCampaigns = val.campaigns;
+        if (val.activeCampaignId) serverActiveCampaignId = val.activeCampaignId;
+        saveDatabase(false);
+      } else if (field === 'customTokens' && Array.isArray(val)) {
+        serverCustomTokens = val;
+        saveDatabase(false);
+      } else if (field === 'depositOrders' && Array.isArray(val)) {
+        serverDepositOrders = val;
+        saveDatabase(false);
+      } else if (field === 'withdrawalOrders' && Array.isArray(val)) {
+        serverWithdrawalOrders = val;
+        saveDatabase(false);
+      } else if (field === 'qris' && val?.merchantName) {
+        serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...val };
+        saveDatabase(false);
+      }
+    });
+  } catch (e) {
+    console.warn('[Database] Cloud Firestore listener setup error:', e);
+  }
+}
+
 function loadDatabase() {
   try {
     if (fs.existsSync(DB_FILE_PATH)) {
@@ -994,7 +1326,6 @@ function loadDatabase() {
       if (raw.trim()) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.campaigns) && parsed.campaigns.length > 0) {
-          // User-saved campaigns are authoritative
           serverCampaigns = parsed.campaigns;
         }
         if (parsed.activeCampaignId && typeof parsed.activeCampaignId === 'string') {
@@ -1096,19 +1427,20 @@ function loadDatabase() {
           serverVerifiedMerchants = [...INITIAL_VERIFIED_MERCHANTS];
         }
         serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
-        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverP2POffers.length} P2P offers, ${serverVerifiedMerchants.length} verified merchants, ${serverPresaleReferrals.length} presale referrals from disk.`);
-        return;
+        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns from disk cache.`);
       }
     }
   } catch (err) {
     console.error('[Database] Failed to read database from disk, using defaults:', err);
   }
-  // If not existing, create initial file
-  serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
-  saveDatabase();
+
+  // Trigger cloud sync to pull live Firestore records
+  syncFromCloudFirestore();
 }
 
-function saveDatabase() {
+let saveCloudDebounceTimeout: NodeJS.Timeout | null = null;
+
+function saveDatabase(syncToCloud = true) {
   try {
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     const data = {
@@ -1162,6 +1494,16 @@ function saveDatabase() {
       };
       fs.writeFileSync(publicConfigPath, JSON.stringify(publicData, null, 2), 'utf-8');
     } catch {}
+
+    // Persist to Cloud Firestore so state survives all container restarts and broadcasts globally
+    if (syncToCloud) {
+      if (saveCloudDebounceTimeout) clearTimeout(saveCloudDebounceTimeout);
+      saveCloudDebounceTimeout = setTimeout(() => {
+        saveStateToFirestore(data).catch(err => {
+          console.warn('[Database] Background save to Firestore failed:', err);
+        });
+      }, 300);
+    }
   } catch (err) {
     console.error('[Database] Failed to save database to disk:', err);
   }

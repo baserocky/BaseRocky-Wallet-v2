@@ -4,9 +4,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { QRISMerchantConfig } from '../types';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
 let db: any = null;
 try {
-  db = getFirestore(app);
+  db = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
 } catch (e) {
   console.warn('[QRIS Sync] Firestore initialization warning:', e);
 }

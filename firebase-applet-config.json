@@ -3,6 +3,7 @@
   "appId": "1:327262537448:web:b1717a5932e2577e6f6b5d",
   "apiKey": "AIzaSyCt7CjOdrOgYPU5Z1tKqQP2s6v_nbdzelc",
   "authDomain": "gen-lang-client-0572903414.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-baserockywallet-ca9e1749-4981-4833-b281-65e87c03c072",
   "storageBucket": "gen-lang-client-0572903414.firebasestorage.app",
   "messagingSenderId": "327262537448",
   "measurementId": "",

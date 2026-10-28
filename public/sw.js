@@ -1,8 +1,9 @@
-const CACHE_NAME = 'baserocky-wallet-v10-mountain-logo';
+const CACHE_NAME = 'baserocky-wallet-v12-bitget-splash';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
+  '/splash.png',
   '/notification-logo.png',
   '/notification-icon-192.png',
   '/notification-badge-96.png',

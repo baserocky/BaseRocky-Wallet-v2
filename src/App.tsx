@@ -41,6 +41,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
 import { NativeBridge } from './services/nativeBridge';
 import { BaseRockyLogo } from './components/BaseRockyLogo';
+import { BitgetLoadingScreen } from './components/BitgetLoadingScreen';
 import {
   Compass,
   TrendingUp,
@@ -156,14 +157,7 @@ const WalletAppContent: React.FC = () => {
 
   // Still initializing local storage
   if (!isInitialized) {
-    return (
-      <div className="min-h-screen bg-[#0d1117] flex items-center justify-center text-slate-400 text-xs">
-        <div className="flex flex-col items-center gap-3">
-          <BaseRockyLogo size={56} showGlow={true} className="animate-pulse" />
-          <span className="font-mono text-slate-300 font-semibold tracking-wide">Loading BaseRocky Wallet...</span>
-        </div>
-      </div>
-    );
+    return <BitgetLoadingScreen />;
   }
 
   // 1. First time user / No vault exists

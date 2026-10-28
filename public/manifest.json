@@ -1,14 +1,26 @@
 {
+  "id": "/",
   "name": "BaseRocky Wallet",
   "short_name": "BaseRocky",
   "description": "Dompet Web3 non-custodial tercepat untuk trading DEX, perpetual futures, dan auto-sniper on-chain.",
   "start_url": "/?pwa=1",
   "scope": "/",
-  "id": "/",
-  "display": "standalone",
+  "display": "fullscreen",
+  "display_override": [
+    "fullscreen",
+    "standalone",
+    "window-controls-overlay"
+  ],
   "background_color": "#040814",
   "theme_color": "#0052fe",
   "orientation": "portrait",
+  "lang": "id",
+  "dir": "ltr",
+  "categories": [
+    "finance",
+    "utilities"
+  ],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/baserocky-192.png",
@@ -39,6 +51,27 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/splash.png",
+      "sizes": "1080x2400",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "BaseRocky Wallet Splash Screen"
     }
   ]
 }

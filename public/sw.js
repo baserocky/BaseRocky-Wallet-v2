@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baserocky-wallet-v12-bitget-splash';
+const CACHE_NAME = 'baserocky-wallet-v13-fullscreen-pwa';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

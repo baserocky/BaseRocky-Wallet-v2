@@ -1629,11 +1629,8 @@ async function startServer() {
   const APP_VERSION = '6.4.0';
   const BUILD_NUMBER = '2026.09.11.01';
 
-  // Privatize browser access to /wallet: redirect browser traffic directly to /?download=apk
-  app.get('/wallet', (req, res, next) => {
-    if (req.accepts('html') && req.query.dev_wallet !== 'true') {
-      return res.redirect(302, '/?download=apk');
-    }
+  // Allow direct browser & PWA access to /wallet
+  app.get('/wallet', (_req, _res, next) => {
     next();
   });
 

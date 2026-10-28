@@ -606,9 +606,8 @@ const MainAppRouter: React.FC = () => {
     return <DeveloperPortalView />;
   }
 
-  // Wallet is ONLY accessible inside Native Android APK (or explicit dev_wallet parameter):
-  // Privatized on Web Browser: Web visitors cannot open the wallet in browser and must download the official APK
-  if (isNative || (currentRoute === 'wallet' && isDevWallet)) {
+  // Wallet is accessible inside Native Android APK, PWA standalone, or directly via /wallet
+  if (isNative || currentRoute === 'wallet' || isDevWallet) {
     return <WalletAppContent />;
   }
 

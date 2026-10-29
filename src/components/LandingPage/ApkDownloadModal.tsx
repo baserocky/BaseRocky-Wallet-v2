@@ -193,6 +193,54 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
 
             {/* APK Package Specs Card */}
             <div className="p-4 bg-[#141a24] rounded-2xl border border-[#212b3d] space-y-3">
+              {/* One-Click Fast PWA Install (100% Bebas Blokir Play Protect / ColorOS) */}
+              <div className="p-3 bg-gradient-to-r from-emerald-950/70 via-slate-900 to-[#06241a] border border-emerald-500/40 rounded-2xl space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wide flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                    Pasang Cepat (100% Bebas Blokir HP)
+                  </span>
+                  <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                    Rekomendasi
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-snug">
+                  Pasang langsung ke layar utama ponsel melalui browser Google Chrome tanpa perlu file APK dan tidak akan diblokir oleh sistem HP.
+                </p>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      NativeBridge.hapticFeedback('success');
+                      const accepted = await NativeBridge.promptInstallPWA();
+                      if (!accepted) {
+                        alert('Untuk memasang di Chrome:\n1. Ketuk ikon titik tiga (⋮) di pojok kanan atas Chrome.\n2. Pilih "Instal aplikasi" atau "Tambahkan ke Layar Utama".');
+                      }
+                    }}
+                    className="py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/30 transition-transform active:scale-95 cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>Pasang di HP</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('light');
+                      onClose();
+                      if (onLaunchWebApp) {
+                        onLaunchWebApp();
+                      } else {
+                        window.location.href = '/wallet';
+                      }
+                    }}
+                    className="py-2.5 px-3 bg-[#182333] hover:bg-[#202e42] border border-[#2e405a] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[#00f0ff]" />
+                    <span>Buka Web Wallet</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
                 <div className="p-2.5 bg-[#0d1219] rounded-xl border border-[#1b2331]">
                   <span className="text-[10px] text-slate-500 block uppercase font-mono">{t.modal.packageLabel}</span>

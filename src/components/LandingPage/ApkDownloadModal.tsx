@@ -36,6 +36,7 @@ interface ApkDownloadModalProps {
 export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
   isOpen,
   onClose,
+  onLaunchWebApp,
   autoDownload = false,
   walletRedirectNotice = false
 }) => {
@@ -314,34 +315,41 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
               </button>
 
               {showPlayProtectGuide && (
-                <div className="pt-2 text-xs text-slate-300 space-y-2.5 border-t border-slate-800 animate-fade-in">
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Android 14+ / Realme / Oppo / Xiaomi secara otomatis memblokir file APK dari luar Play Store. Gunakan salah satu dari 2 cara mudah ini:
-                  </p>
-
-                  {/* Cara 1: Rekomendasi PWA */}
-                  <div className="p-2.5 bg-[#0b1017] rounded-xl border border-emerald-500/30 space-y-1">
-                    <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wide flex items-center gap-1">
-                      <Sparkles className="w-3 h-3" />
-                      Cara 1 (Paling Mudah & 100% Bebas Blokir):
+                <div className="pt-2 text-xs text-slate-300 space-y-3 border-t border-slate-800 animate-fade-in">
+                  <div className="p-3 bg-gradient-to-r from-emerald-950/80 via-slate-900 to-[#06241a] border border-emerald-500/50 rounded-xl space-y-1.5 shadow-lg">
+                    <span className="text-[11px] font-extrabold text-emerald-400 uppercase tracking-wide flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
+                      Solusi Terbaik: Pasang Tanpa APK (100% Berhasil)
                     </span>
                     <p className="text-[11px] text-slate-200 leading-relaxed">
-                      Ketuk menu <b>titik tiga (⋮)</b> di pojok kanan atas browser Chrome Anda, lalu pilih <b>"Instal aplikasi"</b> atau <b>"Tambahkan ke Layar Utama"</b>. Aplikasi langsung terpasang di HP Anda tanpa peringatan apapun!
+                      BaseRocky Wallet adalah <b>Progressive Web App (PWA)</b> resmi Google. Anda <b>tidak perlu mendownload APK</b>!
                     </p>
+                    <div className="bg-[#0a1210] p-2 rounded-lg border border-emerald-500/20 text-[11px] text-emerald-200 space-y-1">
+                      <p>1. Buka website ini di browser <b>Google Chrome</b> di HP Anda.</p>
+                      <p>2. Ketuk ikon <b>titik tiga (⋮)</b> di kanan atas Chrome.</p>
+                      <p>3. Pilih <b>"Instal aplikasi"</b> atau <b>"Tambahkan ke Layar Utama"</b>.</p>
+                      <p className="text-emerald-400 font-semibold">✓ Aplikasi langsung terpasang di layar HP tanpa peringatan Play Protect!</p>
+                    </div>
                   </div>
 
-                  {/* Cara 2: Nonaktifkan Play Protect */}
-                  <div className="p-2.5 bg-[#0b1017] rounded-xl border border-blue-500/20 space-y-1">
-                    <span className="text-[10px] font-bold text-blue-400 uppercase tracking-wide">
-                      Cara 2 (Untuk Melanjutkan File APK):
+                  <div className="p-3 bg-[#0d1420] rounded-xl border border-amber-500/30 space-y-2">
+                    <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wide flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                      Jika Tetap Ingin Memasang File APK (Realme / Oppo / Android 14):
                     </span>
-                    <ol className="list-decimal pl-4 text-[11px] text-slate-300 space-y-1 leading-relaxed">
-                      <li>Buka aplikasi <b>Google Play Store</b> di ponsel Anda.</li>
-                      <li>Ketuk <b>ikon profil akun Google</b> di pojok kanan atas.</li>
-                      <li>Pilih menu <b>Play Protect</b>.</li>
-                      <li>Ketuk ikon <b>Gerigi Pengaturan (⚙️)</b> di kanan atas.</li>
-                      <li>Nonaktifkan <b>"Pindai aplikasi dengan Play Protect"</b>.</li>
-                      <li>Buka kembali file APK yang sudah diunduh lalu klik <b>Instal / Tetap Pasang</b>.</li>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      Jika Play Protect sudah dimatikan namun tetap muncul pesan <i>"Aplikasi dari developer yang tidak terverifikasi tidak diinstal"</i> dan hanya ada tombol <b>"Tutup"</b>:
+                    </p>
+                    <ol className="list-decimal pl-4 text-[11px] text-slate-300 space-y-1.5 leading-relaxed">
+                      <li>
+                        <b>Gunakan "Files by Google" atau "ZArchiver":</b> Pengelola file bawaan HP Realme/Oppo sengaja menyembunyikan tombol "Tetap Instal". Unduh <i>Files by Google</i> di Play Store, lalu buka file APK dari sana.
+                      </li>
+                      <li>
+                        <b>Aktifkan Izin Sumber Tidak Dikenal:</b> Buka <b>Pengaturan HP</b> &gt; <b>Keamanan & Privasi</b> &gt; <b>Instal aplikasi yang tidak dikenal</b> &gt; Aktifkan izin untuk <b>Chrome</b> dan <b>Pengelola File</b>.
+                      </li>
+                      <li>
+                        <b>Matikan Pemeriksaan Keamanan Sistem (ColorOS/Realme):</b> Buka Pengaturan &gt; Keamanan &gt; matikan <i>"Pemeriksaan Keamanan Aplikasi"</i>.
+                      </li>
                     </ol>
                   </div>
                 </div>

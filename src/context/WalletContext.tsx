@@ -709,7 +709,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Toast auto-dismiss timer registry
   const toastTimersRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
   // Tracks the latest developer control & QRIS timestamp from Firestore to prevent stale server polling overwrites
-  const lastDeveloperControlTimestampRef = useRef<number>(0);
+  const lastDeveloperControlTimestampRef = useRef<number>((() => {
+    try {
+      return Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+    } catch {
+      return 0;
+    }
+  })());
   const lastLocalUserModificationTimestampRef = useRef<number>(0);
 
   const removeToast = useCallback((id: string) => {
@@ -1598,12 +1604,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
                 const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                if (lastLocalDevChange > 0 && serverTs > 0 && serverTs < lastLocalDevChange) {
+                if (lastLocalDevChange > 0 && serverTs <= lastLocalDevChange) {
                   continue;
                 }
-                // Guard: Only accept if server has a valid timestamp and is not older than our last update
-                if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
-                  if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
+                // Guard: Only accept if server has a valid timestamp and is strictly newer than our last update
+                if (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current) {
+                  lastDeveloperControlTimestampRef.current = serverTs;
                   if (data.systemFeatures) {
                     setSettings(prev => {
                       const updatedFeatures = { ...prev.systemFeatures, ...data.systemFeatures };
@@ -1959,12 +1965,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = cfgData.updatedAt || 0;
                   const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                  if (lastLocalDevChange > 0 && serverTs > 0 && serverTs < lastLocalDevChange) {
+                  if (lastLocalDevChange > 0 && serverTs <= lastLocalDevChange) {
                     continue;
                   }
-                  // Guard: only apply if server timestamp is valid and not older than what we received or updated
-                  if (lastDeveloperControlTimestampRef.current === 0 || (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current)) {
-                    if (serverTs > 0) lastDeveloperControlTimestampRef.current = serverTs;
+                  // Guard: only apply if server timestamp is valid and strictly newer than our last update
+                  if (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current) {
+                    lastDeveloperControlTimestampRef.current = serverTs;
                     if (cfgData.qrisConfig) {
                       setQrisConfig(prev => {
                         const currentStr = JSON.stringify(prev);
@@ -7499,11 +7505,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (newSettings.language) {
       setStoredAppLanguage(newSettings.language);
     }
-    lastLocalUserModificationTimestampRef.current = Date.now();
+    const nowTs = Date.now();
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    lastDeveloperControlTimestampRef.current = nowTs;
+    localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+
     if (newSettings.systemFeatures) {
-      lastDeveloperControlTimestampRef.current = Date.now();
       try {
         localStorage.setItem('baserocky_system_features_v1', JSON.stringify(newSettings.systemFeatures));
+        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: newSettings.systemFeatures }));
+      } catch {}
+    }
+    if (newSettings.protocolFee) {
+      try {
+        localStorage.setItem('baserocky_protocol_fee_v1', JSON.stringify(newSettings.protocolFee));
+        window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: newSettings.protocolFee }));
       } catch {}
     }
 

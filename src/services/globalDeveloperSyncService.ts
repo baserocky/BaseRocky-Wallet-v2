@@ -470,8 +470,8 @@ export const subscribeToDeveloperControl = (
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
-            // Guard: Never overwrite local settings if local modifications on this device are newer than the server
-            if (lastLocalDevChange > 0 && incomingUpdatedAt > 0 && incomingUpdatedAt < lastLocalDevChange) {
+            // Guard: Never overwrite local settings if local modifications on this device are newer or equal to the server
+            if (lastLocalDevChange > 0 && incomingUpdatedAt <= lastLocalDevChange) {
               continue;
             }
 
@@ -621,7 +621,10 @@ export const subscribeToDeveloperControl = (
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
           if (data) {
-            onUpdate(data);
+            const snapUpdatedAt = Number(data.updatedAt || 0);
+            if (!(lastLocalDevChange > 0 && snapUpdatedAt > 0 && snapUpdatedAt <= lastLocalDevChange)) {
+              onUpdate(data);
+            }
           }
         }
         if (presaleSnap.exists()) {
@@ -1096,10 +1099,10 @@ export const broadcastDeveloperControlGlobally = async (
     syncTasks.push(firestorePromise);
   }
 
-  // 4. Ensure network sync has sufficient time to complete (up to 800ms) before UI returns
+  // 4. Ensure network sync has sufficient time to complete (up to 2500ms) before UI returns
   await Promise.race([
     Promise.allSettled(syncTasks),
-    new Promise((resolve) => setTimeout(resolve, 800))
+    new Promise((resolve) => setTimeout(resolve, 2500))
   ]);
 };
 

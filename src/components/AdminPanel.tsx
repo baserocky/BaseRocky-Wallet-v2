@@ -18,7 +18,7 @@ import {
   setTokenPriceLock,
   isTokenPriceLocked
 } from '../services/liveMarket';
-import { globalDeveloperSyncService, broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
+import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
 import { buildValidQrisPayload } from '../services/qrisService';
 import {
@@ -1420,9 +1420,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [qrisSaved, setQrisSaved] = useState<boolean>(false);
   const [isUploadingQrisImage, setIsUploadingQrisImage] = useState<boolean>(false);
 
+  const prevIsOpenRef = useRef<boolean>(false);
+
   // Sync QRIS inputs only when modal opens or when external config changes and user is not actively editing
   useEffect(() => {
-    if (qrisConfig && (!qrisEditedByUserRef.current || isOpen)) {
+    const justOpened = !prevIsOpenRef.current && isOpen;
+    prevIsOpenRef.current = isOpen;
+
+    if (qrisConfig && (justOpened || !qrisEditedByUserRef.current)) {
       setMerchantName(qrisConfig.merchantName || '');
       setBankName(qrisConfig.bankName || '');
       setAccountNumber(qrisConfig.accountNumber || '');
@@ -2276,15 +2281,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // Filtered withdrawals with defensive property access and localStorage fallback
   const safeWithdrawalOrders = React.useMemo(() => {
-    if (withdrawalOrders && withdrawalOrders.length > 0) return withdrawalOrders;
+    let localList: WithdrawalOrderRecord[] = [];
     try {
-      const raw = localStorage.getItem('baserocky_withdraw_orders_v2');
+      const raw = localStorage.getItem('baserocky_withdraw_orders_v2') || localStorage.getItem('baserocky_withdraw_orders_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) localList = parsed;
       }
     } catch {}
-    return [];
+    return safeMergeWithdrawalOrders(withdrawalOrders || [], localList);
   }, [withdrawalOrders]);
   const filteredWithdrawals = safeWithdrawalOrders.filter(order => {
     const dest = order.destination || ({} as any);
@@ -2313,6 +2318,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       await approveWithdrawalOrder(order.id || order.orderId, txRef);
       setApproveWithdrawModal(null);
       setApproveWithdrawTxRef('');
+      showToast({
+        type: 'success',
+        title: 'Penarikan Disetujui & Selesai!',
+        message: `Order #${order.orderId} berhasil diselesaikan. Status telah tersinkronisasi.`
+      });
     } catch (err: any) {
       console.error('Failed to approve withdrawal:', err);
       showToast({
@@ -2327,6 +2337,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       NativeBridge.hapticFeedback('light');
       await processWithdrawalOrder(order.id || order.orderId);
+      showToast({
+        type: 'info',
+        title: 'Status: Sedang Ditransfer',
+        message: `Order #${order.orderId} ditandai sedang diproses transfer ke ${order.destination?.providerName || 'Bank'}.`
+      });
     } catch (err: any) {
       console.error('Failed to mark withdrawal as processing:', err);
       showToast({
@@ -2370,15 +2385,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // Filtered deposits with defensive property access and localStorage fallback
   const safeBuyOrders = React.useMemo(() => {
-    if (buyOrders && buyOrders.length > 0) return buyOrders;
+    let localList: BuyOrderRecord[] = [];
     try {
-      const raw = localStorage.getItem('baserocky_buy_orders_v2');
+      const raw = localStorage.getItem('baserocky_buy_orders_v2') || localStorage.getItem('baserocky_buy_orders_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) localList = parsed;
       }
     } catch {}
-    return [];
+    return safeMergeDepositOrders(buyOrders || [], localList);
   }, [buyOrders]);
   const filteredDeposits = safeBuyOrders.filter(order => {
     const search = depositSearch.trim().toLowerCase();
@@ -2504,7 +2519,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setTimeout(() => setSavedSuccess(false), 3000);
   };
 
-  const handleSaveQRIS = () => {
+  const handleSaveQRIS = async () => {
     NativeBridge.hapticFeedback('success');
     qrisEditedByUserRef.current = false;
     const effectiveMerchant = merchantName.trim() || qrisConfig.merchantName || 'ALINA CELL';
@@ -2527,8 +2542,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
 
     updateQRISConfig(newConfig);
+    try {
+      await saveQRISConfigGlobally(newConfig);
+    } catch {}
+    fetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ qrisConfig: newConfig })
+    }).catch(() => {});
+
     setQrisSaved(true);
-    confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+    try {
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+    } catch {}
     showToast({
       type: 'success',
       title: 'Pengaturan QRIS Tersimpan',

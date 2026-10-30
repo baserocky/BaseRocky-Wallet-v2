@@ -108,6 +108,54 @@ export const robustJsonParse = (raw: string): any => {
   return null;
 };
 
+export const safeMergeWithdrawalOrders = (incoming: WithdrawalOrderRecord[], current: WithdrawalOrderRecord[] = []): WithdrawalOrderRecord[] => {
+  const map = new Map<string, WithdrawalOrderRecord>();
+  current.forEach(c => {
+    const k = c.id || c.orderId;
+    if (k) map.set(k, c);
+  });
+  incoming.forEach(inc => {
+    const k = inc.id || inc.orderId;
+    if (!k) return;
+    const cur = map.get(k);
+    if (!cur) {
+      map.set(k, inc);
+    } else {
+      if (cur.status === 'completed' || cur.status === 'failed') {
+        map.set(k, { ...inc, status: cur.status, completedAt: cur.completedAt || inc.completedAt, txHash: cur.txHash || inc.txHash, adminNote: cur.adminNote || inc.adminNote });
+      } else if (cur.status === 'processing' && inc.status === 'pending') {
+        map.set(k, { ...inc, status: 'processing', adminNote: cur.adminNote || inc.adminNote });
+      } else {
+        map.set(k, { ...cur, ...inc });
+      }
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+};
+
+export const safeMergeDepositOrders = (incoming: BuyOrderRecord[], current: BuyOrderRecord[] = []): BuyOrderRecord[] => {
+  const map = new Map<string, BuyOrderRecord>();
+  current.forEach(c => {
+    const k = c.id || c.orderId;
+    if (k) map.set(k, c);
+  });
+  incoming.forEach(inc => {
+    const k = inc.id || inc.orderId;
+    if (!k) return;
+    const cur = map.get(k);
+    if (!cur) {
+      map.set(k, inc);
+    } else {
+      if ((cur.status === 'completed' || cur.status === 'rejected') && inc.status === 'pending') {
+        map.set(k, { ...inc, status: cur.status, completedAt: cur.completedAt || inc.completedAt, proofNote: cur.proofNote || inc.proofNote });
+      } else {
+        map.set(k, { ...cur, ...inc });
+      }
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+};
+
 export const subscribeToDeveloperControl = (
   onUpdate: (data: GlobalDeveloperControlPayload) => void
 ): (() => void) => {
@@ -303,9 +351,15 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const depData = snapshot.data();
             if (depData && Array.isArray(depData.orders)) {
-              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(depData.orders));
-              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: depData.orders }));
-              onUpdate({ depositOrders: depData.orders, updatedAt: depData.updatedAt });
+              let currentOrders: BuyOrderRecord[] = [];
+              try {
+                const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+                if (raw) currentOrders = JSON.parse(raw);
+              } catch {}
+              const merged = safeMergeDepositOrders(depData.orders, currentOrders);
+              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
+              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
+              onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
             }
           }
         },
@@ -320,9 +374,15 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const wdData = snapshot.data();
             if (wdData && Array.isArray(wdData.orders)) {
-              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(wdData.orders));
-              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: wdData.orders }));
-              onUpdate({ withdrawalOrders: wdData.orders, updatedAt: wdData.updatedAt });
+              let currentOrders: WithdrawalOrderRecord[] = [];
+              try {
+                const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+                if (raw) currentOrders = JSON.parse(raw);
+              } catch {}
+              const merged = safeMergeWithdrawalOrders(wdData.orders, currentOrders);
+              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
+              onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
             }
           }
         },
@@ -358,8 +418,17 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const qData = snapshot.data() as QRISMerchantConfig;
             if (qData && qData.merchantName) {
-              localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(qData));
-              onUpdate({ qrisConfig: qData, updatedAt: (qData as any).updatedAt || Date.now() });
+              const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+              const qrisTs = Number((qData as any).updatedAt || 0);
+              if (lastLocalDevChange > 0 && qrisTs > 0 && qrisTs <= lastLocalDevChange) {
+                return;
+              }
+              const qrisStr = JSON.stringify(qData);
+              localStorage.setItem(STORAGE_QRIS_KEY, qrisStr);
+              localStorage.setItem('baserocky_qris_config_v1', qrisStr);
+              localStorage.setItem('baserocky_qris_config_v2', qrisStr);
+              window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qData }));
+              onUpdate({ qrisConfig: qData, updatedAt: qrisTs || Date.now() });
             }
           }
         },
@@ -374,9 +443,15 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const fData = snapshot.data();
             if (fData && (fData.features || fData.depositEnabled !== undefined)) {
+              const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+              const featTs = Number(fData.updatedAt || 0);
+              if (lastLocalDevChange > 0 && featTs > 0 && featTs <= lastLocalDevChange) {
+                return;
+              }
               const feat = (fData.features || fData) as SystemFeatureFlags;
               localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(feat));
-              onUpdate({ systemFeatures: feat, updatedAt: fData.updatedAt || Date.now() });
+              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: feat }));
+              onUpdate({ systemFeatures: feat, updatedAt: featTs || Date.now() });
             }
           }
         },
@@ -550,12 +625,24 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
             }
             if (Array.isArray(data.depositOrders)) {
-              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.depositOrders));
-              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: data.depositOrders }));
+              let currentOrders: BuyOrderRecord[] = [];
+              try {
+                const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+                if (raw) currentOrders = JSON.parse(raw);
+              } catch {}
+              const merged = safeMergeDepositOrders(data.depositOrders, currentOrders);
+              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
+              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
             }
             if (Array.isArray(data.withdrawalOrders)) {
-              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(data.withdrawalOrders));
-              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: data.withdrawalOrders }));
+              let currentOrders: WithdrawalOrderRecord[] = [];
+              try {
+                const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+                if (raw) currentOrders = JSON.parse(raw);
+              } catch {}
+              const merged = safeMergeWithdrawalOrders(data.withdrawalOrders, currentOrders);
+              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
             }
             onUpdate({
               systemFeatures: data.systemFeatures,
@@ -677,17 +764,29 @@ export const subscribeToDeveloperControl = (
         if (depSnap.exists()) {
           const depData = depSnap.data();
           if (depData && Array.isArray(depData.orders)) {
-            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(depData.orders));
-            window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: depData.orders }));
-            onUpdate({ depositOrders: depData.orders, updatedAt: depData.updatedAt });
+            let currentOrders: BuyOrderRecord[] = [];
+            try {
+              const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+              if (raw) currentOrders = JSON.parse(raw);
+            } catch {}
+            const merged = safeMergeDepositOrders(depData.orders, currentOrders);
+            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
+            window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
+            onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
           }
         }
         if (wdSnap.exists()) {
           const wdData = wdSnap.data();
           if (wdData && Array.isArray(wdData.orders)) {
-            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(wdData.orders));
-            window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: wdData.orders }));
-            onUpdate({ withdrawalOrders: wdData.orders, updatedAt: wdData.updatedAt });
+            let currentOrders: WithdrawalOrderRecord[] = [];
+            try {
+              const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+              if (raw) currentOrders = JSON.parse(raw);
+            } catch {}
+            const merged = safeMergeWithdrawalOrders(wdData.orders, currentOrders);
+            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+            window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
+            onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
           }
         }
         if (balSnap.exists()) {
@@ -705,16 +804,27 @@ export const subscribeToDeveloperControl = (
         if (qrisSnap.exists()) {
           const qData = qrisSnap.data() as QRISMerchantConfig;
           if (qData && qData.merchantName) {
-            localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(qData));
-            onUpdate({ qrisConfig: qData, updatedAt: (qData as any).updatedAt || Date.now() });
+            const qrisTs = Number((qData as any).updatedAt || 0);
+            if (!(lastLocalDevChange > 0 && qrisTs > 0 && qrisTs <= lastLocalDevChange)) {
+              const qrisStr = JSON.stringify(qData);
+              localStorage.setItem(STORAGE_QRIS_KEY, qrisStr);
+              localStorage.setItem('baserocky_qris_config_v1', qrisStr);
+              localStorage.setItem('baserocky_qris_config_v2', qrisStr);
+              window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qData }));
+              onUpdate({ qrisConfig: qData, updatedAt: qrisTs || Date.now() });
+            }
           }
         }
         if (featSnap.exists()) {
           const fData = featSnap.data();
           if (fData && (fData.features || fData.depositEnabled !== undefined)) {
-            const feat = (fData.features || fData) as SystemFeatureFlags;
-            localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(feat));
-            onUpdate({ systemFeatures: feat, updatedAt: fData.updatedAt || Date.now() });
+            const featTs = Number(fData.updatedAt || 0);
+            if (!(lastLocalDevChange > 0 && featTs > 0 && featTs <= lastLocalDevChange)) {
+              const feat = (fData.features || fData) as SystemFeatureFlags;
+              localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(feat));
+              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: feat }));
+              onUpdate({ systemFeatures: feat, updatedAt: featTs || Date.now() });
+            }
           }
         }
         if (tokenFeesSnap.exists()) {
@@ -1106,7 +1216,12 @@ export const broadcastDeveloperControlGlobally = async (
   ]);
 };
 
+export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promise<void> => {
+  return broadcastDeveloperControlGlobally({ qrisConfig: config });
+};
+
 export const globalDeveloperSyncService = {
   broadcastUpdate: broadcastDeveloperControlGlobally,
-  subscribe: subscribeToDeveloperControl
+  subscribe: subscribeToDeveloperControl,
+  saveQRIS: saveQRISConfigGlobally
 };

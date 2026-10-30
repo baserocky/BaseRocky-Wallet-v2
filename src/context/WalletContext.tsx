@@ -116,8 +116,11 @@ import {
   robustJsonParse,
   STORAGE_ACTIVE_PRESALE_ID_KEY,
   STORAGE_TOKEN_CREATION_FEES_KEY,
-  TOKEN_CREATION_FEES_UPDATED_EVENT
+  TOKEN_CREATION_FEES_UPDATED_EVENT,
+  safeMergeWithdrawalOrders,
+  safeMergeDepositOrders
 } from '../services/globalDeveloperSyncService';
+import { saveQRISConfigGlobally } from '../services/qrisSyncService';
 import { safeSavePresaleCampaignsToStorage } from '../services/imageCompressor';
 import confetti from 'canvas-confetti';
 
@@ -1995,26 +1998,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       setBuyOrders(prev => {
                         const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
                         const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
-                        const orderMap = new Map<string, BuyOrderRecord>();
-                        prev.forEach(p => {
-                          const key = p.id || p.orderId;
-                          if (key && !deletedList.includes(key)) orderMap.set(key, p);
-                        });
-                        cfgData.depositOrders.forEach((o: BuyOrderRecord) => {
-                          const key = o.id || o.orderId;
-                          if (!key || deletedList.includes(key)) return;
-                          const existing = orderMap.get(key);
-                          if (!existing) {
-                            orderMap.set(key, o);
-                          } else {
-                            if ((existing.status === 'rejected' || existing.status === 'completed') && o.status === 'pending') {
-                              orderMap.set(key, { ...o, status: existing.status, proofNote: existing.proofNote || o.proofNote });
-                            } else {
-                              orderMap.set(key, { ...existing, ...o });
-                            }
-                          }
-                        });
-                        const mergedOrders = Array.from(orderMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                        const validIncoming = cfgData.depositOrders.filter((o: BuyOrderRecord) => !deletedList.includes(o.id || o.orderId));
+                        const mergedOrders = safeMergeDepositOrders(validIncoming, prev);
                         try {
                           localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(mergedOrders));
                         } catch {}
@@ -2025,26 +2010,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       setWithdrawalOrders(prev => {
                         const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
                         const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
-                        const wdMap = new Map<string, WithdrawalOrderRecord>();
-                        prev.forEach(p => {
-                          const key = p.id || p.orderId;
-                          if (key && !deletedList.includes(key)) wdMap.set(key, p);
-                        });
-                        cfgData.withdrawalOrders.forEach((w: WithdrawalOrderRecord) => {
-                          const key = w.id || w.orderId;
-                          if (!key || deletedList.includes(key)) return;
-                          const existing = wdMap.get(key);
-                          if (!existing) {
-                            wdMap.set(key, w);
-                          } else {
-                            if ((existing.status === 'failed' || existing.status === 'completed' || (existing.status as any) === 'rejected') && w.status === 'pending') {
-                              wdMap.set(key, { ...w, status: existing.status });
-                            } else {
-                              wdMap.set(key, { ...existing, ...w });
-                            }
-                          }
-                        });
-                        const mergedWd = Array.from(wdMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                        const validIncoming = cfgData.withdrawalOrders.filter((w: WithdrawalOrderRecord) => !deletedList.includes(w.id || w.orderId));
+                        const mergedWd = safeMergeWithdrawalOrders(validIncoming, prev);
                         try {
                           localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(mergedWd));
                         } catch {}
@@ -2085,27 +2052,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               setBuyOrders(prev => {
                 const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
                 const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
-                const orderMap = new Map<string, BuyOrderRecord>();
-                depData.orders.forEach((o: BuyOrderRecord) => {
-                  const key = o.id || o.orderId;
-                  if (key && !deletedList.includes(key)) orderMap.set(key, o);
-                });
-                prev.forEach(p => {
-                  const key = p.id || p.orderId;
-                  if (key && !deletedList.includes(key)) {
-                    const existing = orderMap.get(key);
-                    if (!existing) {
-                      orderMap.set(key, p);
-                    } else {
-                      if ((p.status === 'completed' || p.status === 'rejected') && existing.status === 'pending') {
-                        orderMap.set(key, { ...existing, ...p, status: p.status });
-                      } else if ((p.completedAt || 0) > (existing.completedAt || 0)) {
-                        orderMap.set(key, p);
-                      }
-                    }
-                  }
-                });
-                const mergedOrders = Array.from(orderMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                const validIncoming = depData.orders.filter((o: BuyOrderRecord) => !deletedList.includes(o.id || o.orderId));
+                const mergedOrders = safeMergeDepositOrders(validIncoming, prev);
                 try {
                   localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(mergedOrders));
                 } catch {}
@@ -2119,27 +2067,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               setWithdrawalOrders(prev => {
                 const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
                 const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
-                const wdMap = new Map<string, WithdrawalOrderRecord>();
-                wdData.orders.forEach((w: WithdrawalOrderRecord) => {
-                  const key = w.id || w.orderId;
-                  if (key && !deletedList.includes(key)) wdMap.set(key, w);
-                });
-                prev.forEach(p => {
-                  const key = p.id || p.orderId;
-                  if (key && !deletedList.includes(key)) {
-                    const existing = wdMap.get(key);
-                    if (!existing) {
-                      wdMap.set(key, p);
-                    } else {
-                      if ((p.status === 'completed' || p.status === 'rejected' || p.status === 'failed') && existing.status === 'pending') {
-                        wdMap.set(key, { ...existing, ...p, status: p.status });
-                      } else if ((p.completedAt || 0) > (existing.completedAt || 0)) {
-                        wdMap.set(key, p);
-                      }
-                    }
-                  }
-                });
-                const mergedWd = Array.from(wdMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                const validIncoming = wdData.orders.filter((w: WithdrawalOrderRecord) => !deletedList.includes(w.id || w.orderId));
+                const mergedWd = safeMergeWithdrawalOrders(validIncoming, prev);
                 try {
                   localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(mergedWd));
                 } catch {}
@@ -4374,9 +4303,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const updated: QRISMerchantConfig = { ...qrisConfig, ...newConfig } as QRISMerchantConfig;
     setQrisConfig(updated);
 
+    const nowTs = Date.now();
+    lastDeveloperControlTimestampRef.current = nowTs;
+    lastLocalUserModificationTimestampRef.current = nowTs;
+
     try {
       localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(updated));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
+      localStorage.setItem('baserocky_qris_config_v1', JSON.stringify(updated));
+      localStorage.setItem('baserocky_qris_config_v2', JSON.stringify(updated));
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
       window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: updated }));
     } catch {}
 
@@ -4393,6 +4328,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
       } catch {}
       return { ...prev, systemFeatures: merged };
+    });
+
+    saveQRISConfigGlobally(updated).catch(err => {
+      console.warn('[QRIS] Failed to save QRIS globally:', err);
     });
 
     broadcastDeveloperControlGlobally({
@@ -4485,6 +4424,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       txHash: order.txHash || order.orderId
     };
 
+    const nowTs = Date.now();
+    lastDeveloperControlTimestampRef.current = nowTs;
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+    } catch {}
+
     const currentList = buyOrders.length > 0 ? [...buyOrders] : [updatedOrder];
     const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (targetIdx >= 0) {
@@ -4496,20 +4442,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBuyOrders(currentList);
     try {
       localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(currentList));
+      localStorage.setItem('baserocky_buy_orders_v2', JSON.stringify(currentList));
+      window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: currentList }));
     } catch {}
     broadcastDeveloperControlGlobally({ depositOrders: currentList }).catch(() => {});
 
     // Persist approval to server with full order backup
-    fetch('/api/admin/deposits/review', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: order.orderId || order.id,
-        action: 'approve',
-        txHash: updatedOrder.txHash,
-        order: updatedOrder
-      })
-    }).catch(err => console.warn('[Deposit] Failed to sync approval to server:', err));
+    try {
+      await fetch('/api/admin/deposits/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          action: 'approve',
+          txHash: updatedOrder.txHash,
+          order: updatedOrder
+        })
+      });
+    } catch (err) {
+      console.warn('[Deposit] Failed to sync approval to server:', err);
+    }
 
     // Credit balance truthfully as approved gateway deposit
     await manualAdjustUserBalance(
@@ -4552,6 +4504,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       proofNote: reason ? `${order.proofNote || ''} (Ditolak: ${reason})` : order.proofNote
     };
 
+    const nowTs = Date.now();
+    lastDeveloperControlTimestampRef.current = nowTs;
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+    } catch {}
+
     const currentList = buyOrders.length > 0 ? [...buyOrders] : [updatedOrder];
     const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (targetIdx >= 0) {
@@ -4563,20 +4522,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBuyOrders(currentList);
     try {
       localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(currentList));
+      localStorage.setItem('baserocky_buy_orders_v2', JSON.stringify(currentList));
+      window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: currentList }));
     } catch {}
     broadcastDeveloperControlGlobally({ depositOrders: currentList }).catch(() => {});
 
     // Persist rejection to server with full order backup
-    fetch('/api/admin/deposits/review', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: order.orderId || order.id,
-        action: 'reject',
-        adminNote: reason,
-        order: updatedOrder
-      })
-    }).catch(err => console.warn('[Deposit] Failed to sync rejection to server:', err));
+    try {
+      await fetch('/api/admin/deposits/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          action: 'reject',
+          adminNote: reason,
+          order: updatedOrder
+        })
+      });
+    } catch (err) {
+      console.warn('[Deposit] Failed to sync rejection to server:', err);
+    }
 
     // Update corresponding tx record to failed if found and persist to localStorage
     setTransactions(prev => {
@@ -4943,6 +4908,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       txHash: txRef || order.txHash || order.orderId
     };
 
+    const nowTs = Date.now();
+    lastDeveloperControlTimestampRef.current = nowTs;
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+    } catch {}
+
     const currentList = withdrawalOrders.length > 0 ? [...withdrawalOrders] : [updatedOrder];
     const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (targetIdx >= 0) {
@@ -4954,20 +4926,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setWithdrawalOrders(currentList);
     try {
       localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(currentList));
+      localStorage.setItem('baserocky_withdraw_orders_v2', JSON.stringify(currentList));
+      window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: currentList }));
     } catch {}
     broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
 
     // Persist approval to server with full order backup
-    fetch('/api/admin/withdrawals/review', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: order.orderId || order.id,
-        action: 'approve',
-        txHash: updatedOrder.txHash,
-        order: updatedOrder
-      })
-    }).catch(err => console.warn('[Withdrawal] Failed to sync approval to server:', err));
+    try {
+      await fetch('/api/admin/withdrawals/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          action: 'approve',
+          txHash: updatedOrder.txHash,
+          order: updatedOrder
+        })
+      });
+    } catch (err) {
+      console.warn('[Withdrawal] Failed to sync approval to server:', err);
+    }
 
     // Update corresponding transaction record to confirmed
     setTransactions(prev => {
@@ -5038,6 +5016,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       status: 'processing'
     };
 
+    const nowTs = Date.now();
+    lastDeveloperControlTimestampRef.current = nowTs;
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+    } catch {}
+
     const currentList = withdrawalOrders.length > 0 ? [...withdrawalOrders] : [updatedOrder];
     const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (targetIdx >= 0) {
@@ -5049,19 +5034,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setWithdrawalOrders(currentList);
     try {
       localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(currentList));
+      localStorage.setItem('baserocky_withdraw_orders_v2', JSON.stringify(currentList));
+      window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: currentList }));
     } catch {}
     broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
 
     // Persist processing to server with full order backup
-    fetch('/api/admin/withdrawals/review', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: order.orderId || order.id,
-        action: 'process',
-        order: updatedOrder
-      })
-    }).catch(err => console.warn('[Withdrawal] Failed to sync processing to server:', err));
+    try {
+      await fetch('/api/admin/withdrawals/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          action: 'process',
+          order: updatedOrder
+        })
+      });
+    } catch (err) {
+      console.warn('[Withdrawal] Failed to sync processing to server:', err);
+    }
 
     // Update tx record
     setTransactions(prev => {
@@ -5123,6 +5114,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     };
 
+    const nowTs = Date.now();
+    lastDeveloperControlTimestampRef.current = nowTs;
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+    } catch {}
+
     const currentList = withdrawalOrders.length > 0 ? [...withdrawalOrders] : [updatedOrder];
     const targetIdx = currentList.findIndex(o => o.id === order.id || o.orderId === order.orderId);
     if (targetIdx >= 0) {
@@ -5134,20 +5132,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setWithdrawalOrders(currentList);
     try {
       localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(currentList));
+      localStorage.setItem('baserocky_withdraw_orders_v2', JSON.stringify(currentList));
+      window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: currentList }));
     } catch {}
     broadcastDeveloperControlGlobally({ withdrawalOrders: currentList }).catch(() => {});
 
     // Persist rejection to server with full order backup
-    fetch('/api/admin/withdrawals/review', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        orderId: order.orderId || order.id,
-        action: 'reject',
-        adminNote: reason,
-        order: updatedOrder
-      })
-    }).catch(err => console.warn('[Withdrawal] Failed to sync rejection to server:', err));
+    try {
+      await fetch('/api/admin/withdrawals/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.orderId || order.id,
+          action: 'reject',
+          adminNote: reason,
+          order: updatedOrder
+        })
+      });
+    } catch (err) {
+      console.warn('[Withdrawal] Failed to sync rejection to server:', err);
+    }
 
     // Refund deducted crypto balance back to the user wallet immediately!
     const refundAmount = parseFloat(order.tokenAmount);
@@ -5670,23 +5674,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
         setBuyOrders(prev => {
-          const map = new Map<string, BuyOrderRecord>();
-          data.orders.forEach((o: BuyOrderRecord) => {
-            const k = o.id || o.orderId;
-            if (k) map.set(k, o);
-          });
-          prev.forEach(p => {
-            const k = p.id || p.orderId;
-            if (k) {
-              const existing = map.get(k);
-              if (!existing) {
-                map.set(k, p);
-              } else if (p.status !== 'pending' && existing.status === 'pending') {
-                map.set(k, { ...existing, ...p, status: p.status });
-              }
-            }
-          });
-          const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          const deletedRaw = localStorage.getItem('baserocky_deleted_deposit_orders');
+          const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
+          const validIncoming = data.orders.filter((o: BuyOrderRecord) => !deletedList.includes(o.id || o.orderId));
+          const merged = safeMergeDepositOrders(validIncoming, prev);
           try {
             localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
           } catch {}
@@ -5704,23 +5695,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
         setWithdrawalOrders(prev => {
-          const map = new Map<string, WithdrawalOrderRecord>();
-          data.orders.forEach((w: WithdrawalOrderRecord) => {
-            const k = w.id || w.orderId;
-            if (k) map.set(k, w);
-          });
-          prev.forEach(p => {
-            const k = p.id || p.orderId;
-            if (k) {
-              const existing = map.get(k);
-              if (!existing) {
-                map.set(k, p);
-              } else if (p.status !== 'pending' && existing.status === 'pending') {
-                map.set(k, { ...existing, ...p, status: p.status });
-              }
-            }
-          });
-          const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          const deletedRaw = localStorage.getItem('baserocky_deleted_withdrawal_orders');
+          const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
+          const validIncoming = data.orders.filter((w: WithdrawalOrderRecord) => !deletedList.includes(w.id || w.orderId));
+          const merged = safeMergeWithdrawalOrders(validIncoming, prev);
           try {
             localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
           } catch {}

@@ -908,6 +908,7 @@ export interface WithdrawalOrderRecord {
   createdAt: number;
   completedAt?: number;
   txHash?: string;
+  adminNote?: string;
 }
 
 export interface GlobalKeystoreStatus {

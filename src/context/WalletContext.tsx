@@ -712,13 +712,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Toast auto-dismiss timer registry
   const toastTimersRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
   // Tracks the latest developer control & QRIS timestamp from Firestore to prevent stale server polling overwrites
-  const lastDeveloperControlTimestampRef = useRef<number>((() => {
-    try {
-      return Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-    } catch {
-      return 0;
-    }
-  })());
+  const lastDeveloperControlTimestampRef = useRef<number>(0);
   const lastLocalUserModificationTimestampRef = useRef<number>(0);
 
   const removeToast = useCallback((id: string) => {
@@ -1465,32 +1459,109 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
+      // Immediate Server Hydration on Startup (Ensures Phone A, Phone B, and newly installed APKs get fresh global state)
+      fetch('/api/config')
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.success) {
+            if (data.systemFeatures) {
+              setSettings(prev => {
+                const merged = { ...prev.systemFeatures, ...data.systemFeatures };
+                try {
+                  localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
+                } catch {}
+                return { ...prev, systemFeatures: merged };
+              });
+            }
+            if (data.qrisConfig) {
+              setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
+              try {
+                localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(data.qrisConfig));
+              } catch {}
+            }
+            if (data.protocolFee) {
+              setSettings(prev => ({ ...prev, protocolFee: { ...prev.protocolFee, ...data.protocolFee } }));
+            }
+            if (data.futuresConfig) {
+              setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+            }
+            if (Array.isArray(data.campaigns) && data.campaigns.length > 0) {
+              setPresaleCampaigns(data.campaigns);
+              try {
+                localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(data.campaigns));
+              } catch {}
+            }
+            if (data.activeCampaignId) {
+              setActiveCampaignIdState(data.activeCampaignId);
+              try {
+                localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
+              } catch {}
+            }
+            if (Array.isArray(data.withdrawalOrders) && data.withdrawalOrders.length > 0) {
+              setWithdrawalOrders(prev => {
+                const merged = safeMergeWithdrawalOrders(data.withdrawalOrders, prev);
+                try {
+                  localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+                  localStorage.setItem('baserocky_withdraw_orders_v2', JSON.stringify(merged));
+                } catch {}
+                return merged;
+              });
+            }
+            if (Array.isArray(data.depositOrders) && data.depositOrders.length > 0) {
+              setBuyOrders(prev => {
+                const merged = safeMergeDepositOrders(data.depositOrders, prev);
+                try {
+                  localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
+                } catch {}
+                return merged;
+              });
+            }
+          }
+        })
+        .catch(err => console.warn('[WalletContext] Server config startup fetch error:', err));
+
+      fetch('/api/withdrawals')
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.success && Array.isArray(data.orders)) {
+            setWithdrawalOrders(prev => {
+              const merged = safeMergeWithdrawalOrders(data.orders, prev);
+              try {
+                localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
+                localStorage.setItem('baserocky_withdraw_orders_v2', JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
+          }
+        })
+        .catch(() => {});
+
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
-        // Guard against stale incoming payload reverting fresh user actions
-        if (updateTs > 0 && updateTs < lastDeveloperControlTimestampRef.current) {
+        const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+        const isRecentLocalEdit = (lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000)) ||
+                                  (Date.now() - (lastLocalUserModificationTimestampRef.current || 0) < 4000);
+
+        // Guard against stale incoming payload ONLY during active local editing window (4 seconds)
+        if (isRecentLocalEdit && updateTs > 0 && updateTs < Math.max(lastDeveloperControlTimestampRef.current, lastLocalDevChange)) {
           return;
         }
-        if (updateTs > 0 && updateTs > lastDeveloperControlTimestampRef.current) {
-          lastDeveloperControlTimestampRef.current = updateTs;
+        if (updateTs > 0) {
+          lastDeveloperControlTimestampRef.current = Math.max(lastDeveloperControlTimestampRef.current, updateTs);
         }
 
         if (latest.systemFeatures) {
-          // If the user modified settings locally on this device within the last 5 seconds, don't revert immediately unless server timestamp is strictly newer
-          const isRecentlyModifiedLocally = (Date.now() - (lastLocalUserModificationTimestampRef.current || 0)) < 5000;
-          if (!isRecentlyModifiedLocally || (updateTs > (lastLocalUserModificationTimestampRef.current || 0))) {
-            setSettings(prev => {
-              const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
-              try {
-                localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
-              } catch {}
-              return {
-                ...prev,
-                systemFeatures: merged
-              };
-            });
-          }
+          setSettings(prev => {
+            const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
+            try {
+              localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
+            } catch {}
+            return {
+              ...prev,
+              systemFeatures: merged
+            };
+          });
         }
         if (latest.qrisConfig) {
           setQrisConfig(prev => {

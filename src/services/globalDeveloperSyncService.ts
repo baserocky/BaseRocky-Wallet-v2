@@ -419,8 +419,9 @@ export const subscribeToDeveloperControl = (
             const qData = snapshot.data() as QRISMerchantConfig;
             if (qData && qData.merchantName) {
               const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+              const isRecentLocalEdit = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
               const qrisTs = Number((qData as any).updatedAt || 0);
-              if (lastLocalDevChange > 0 && qrisTs > 0 && qrisTs <= lastLocalDevChange) {
+              if (isRecentLocalEdit && qrisTs > 0 && qrisTs < lastLocalDevChange) {
                 return;
               }
               const qrisStr = JSON.stringify(qData);
@@ -444,8 +445,9 @@ export const subscribeToDeveloperControl = (
             const fData = snapshot.data();
             if (fData && (fData.features || fData.depositEnabled !== undefined)) {
               const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+              const isRecentLocalEdit = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
               const featTs = Number(fData.updatedAt || 0);
-              if (lastLocalDevChange > 0 && featTs > 0 && featTs <= lastLocalDevChange) {
+              if (isRecentLocalEdit && featTs > 0 && featTs < lastLocalDevChange) {
                 return;
               }
               const feat = (fData.features || fData) as SystemFeatureFlags;
@@ -545,8 +547,9 @@ export const subscribeToDeveloperControl = (
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
-            // Guard: Never overwrite local settings if local modifications on this device are newer or equal to the server
-            if (lastLocalDevChange > 0 && incomingUpdatedAt <= lastLocalDevChange) {
+            // Guard: Only skip if user made an in-flight local edit within the last 4 seconds on this exact device and server data is older
+            const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
+            if (isRecentLocal && incomingUpdatedAt > 0 && incomingUpdatedAt < lastLocalDevChange) {
               continue;
             }
 
@@ -708,8 +711,9 @@ export const subscribeToDeveloperControl = (
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
           if (data) {
-            const snapUpdatedAt = Number(data.updatedAt || 0);
-            if (!(lastLocalDevChange > 0 && snapUpdatedAt > 0 && snapUpdatedAt <= lastLocalDevChange)) {
+            const isRecentSnap = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
+            const snapUpdatedAt = data.updatedAt || 0;
+            if (!(isRecentSnap && snapUpdatedAt > 0 && snapUpdatedAt < lastLocalDevChange)) {
               onUpdate(data);
             }
           }

@@ -228,38 +228,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [slotSavedSuccess, setSlotSavedSuccess] = useState<boolean>(false);
 
   // --- Real-time Feature Toggles State (Sync to APK) ---
-  const [featureFlags, setFeatureFlags] = useState<SystemFeatureFlags>(() => ({
-    depositEnabled: settings.systemFeatures?.depositEnabled ?? true,
-    withdrawEnabled: settings.systemFeatures?.withdrawEnabled ?? true,
-    swapEnabled: settings.systemFeatures?.swapEnabled ?? true,
-    presaleEnabled: settings.systemFeatures?.presaleEnabled ?? true,
-    futuresEnabled: settings.systemFeatures?.futuresEnabled ?? true,
-    dappsEnabled: settings.systemFeatures?.dappsEnabled ?? true,
-    qrisEnabled: settings.systemFeatures?.qrisEnabled ?? true,
-    sendEnabled: settings.systemFeatures?.sendEnabled ?? true,
-    slotEngineEnabled: settings.systemFeatures?.slotEngineEnabled ?? true,
-    p2pEnabled: settings.systemFeatures?.p2pEnabled ?? true,
-    p2pWhitelistOnly: settings.systemFeatures?.p2pWhitelistOnly ?? true,
-    p2pWhitelistedWallets: settings.systemFeatures?.p2pWhitelistedWallets || [
-      '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
-    ],
-    p2pVerifiedMerchants: settings.systemFeatures?.p2pVerifiedMerchants || [
-      {
-        walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-        name: 'BaseRocky Official Desk',
-        badge: 'gold',
-        ordersCompleted: 1250,
-        completionRate: 100.0,
-        isActive: true,
-        createdAt: Date.now()
-      }
-    ],
-    maintenanceMode: settings.systemFeatures?.maintenanceMode ?? false,
-    maintenanceNotice: settings.systemFeatures?.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
-    announcementNotice: settings.systemFeatures?.announcementNotice || '',
-    minDepositUsd: settings.systemFeatures?.minDepositUsd ?? 1.0,
-    minWithdrawUsd: settings.systemFeatures?.minWithdrawUsd ?? 2.0,
-  }));
+  const [featureFlags, setFeatureFlags] = useState<SystemFeatureFlags>(() => {
+    let localStored: Partial<SystemFeatureFlags> = {};
+    try {
+      const raw = localStorage.getItem('baserocky_system_features_v1');
+      if (raw) localStored = JSON.parse(raw);
+    } catch {}
+    const src = { ...localStored, ...(settings.systemFeatures || {}) };
+    return {
+      depositEnabled: src.depositEnabled ?? true,
+      withdrawEnabled: src.withdrawEnabled ?? true,
+      swapEnabled: src.swapEnabled ?? true,
+      presaleEnabled: src.presaleEnabled ?? true,
+      futuresEnabled: src.futuresEnabled ?? true,
+      dappsEnabled: src.dappsEnabled ?? true,
+      qrisEnabled: src.qrisEnabled ?? true,
+      sendEnabled: src.sendEnabled ?? true,
+      slotEngineEnabled: src.slotEngineEnabled ?? true,
+      p2pEnabled: src.p2pEnabled ?? true,
+      p2pWhitelistOnly: src.p2pWhitelistOnly ?? true,
+      p2pWhitelistedWallets: src.p2pWhitelistedWallets || [
+        '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+      ],
+      p2pVerifiedMerchants: src.p2pVerifiedMerchants || [
+        {
+          walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+          name: 'BaseRocky Official Desk',
+          badge: 'gold',
+          ordersCompleted: 1250,
+          completionRate: 100.0,
+          isActive: true,
+          createdAt: Date.now()
+        }
+      ],
+      maintenanceMode: src.maintenanceMode ?? false,
+      maintenanceNotice: src.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
+      announcementNotice: src.announcementNotice || '',
+      minDepositUsd: src.minDepositUsd ?? 1.0,
+      minWithdrawUsd: src.minWithdrawUsd ?? 2.0,
+    };
+  });
   const [isSavingFeatures, setIsSavingFeatures] = useState<boolean>(false);
   const [featureSavedSuccess, setFeatureSavedSuccess] = useState<boolean>(false);
 
@@ -293,7 +301,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       // Immediately write to local storage as fallback
       try {
         localStorage.setItem('baserocky_system_features_v1', JSON.stringify(featureFlags));
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
       } catch {}
+
+      // Direct POST to server endpoints for immediate disk & database save
+      try {
+        await fetch('/api/admin/features', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ systemFeatures: featureFlags })
+        });
+        await fetch('/api/admin/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ systemFeatures: featureFlags })
+        });
+      } catch (postErr) {
+        console.warn('[AdminPanel] Direct server POST error:', postErr);
+      }
 
       await globalDeveloperSyncService.broadcastUpdate({
         systemFeatures: featureFlags
@@ -327,9 +352,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     // 2. Immediately persist to localStorage for instant local reactivity
     try {
       localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
       window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
     } catch {}
-    // 3. Broadcast globally to Firestore and server so Wallet A, Wallet B, and all APKs update in real-time
+    // 3. Direct POST to server so it saves immediately to server_db.json
+    try {
+      fetch('/api/admin/features', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ systemFeatures: updated })
+      }).catch(() => {});
+      fetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ systemFeatures: updated })
+      }).catch(() => {});
+    } catch (err) {
+      console.warn('[AdminPanel] Direct server POST failed:', err);
+    }
+    // 4. Broadcast globally to Firestore and server so Wallet A, Wallet B, and all APKs update in real-time
     try {
       await globalDeveloperSyncService.broadcastUpdate({
         systemFeatures: updated
@@ -2283,7 +2324,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const safeWithdrawalOrders = React.useMemo(() => {
     let localList: WithdrawalOrderRecord[] = [];
     try {
-      const raw = localStorage.getItem('baserocky_withdraw_orders_v2') || localStorage.getItem('baserocky_withdraw_orders_v1');
+      const raw = localStorage.getItem('baserocky_withdraw_orders') || localStorage.getItem('baserocky_withdraw_orders_v2') || localStorage.getItem('baserocky_withdraw_orders_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) localList = parsed;

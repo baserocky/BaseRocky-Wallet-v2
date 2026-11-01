@@ -2583,14 +2583,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
 
     updateQRISConfig(newConfig);
-    try {
-      await saveQRISConfigGlobally(newConfig);
-    } catch {}
-    fetch('/api/admin/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ qrisConfig: newConfig })
-    }).catch(() => {});
+    await Promise.allSettled([
+      saveQRISConfigGlobally(newConfig).catch(() => {}),
+      fetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrisConfig: newConfig }),
+        keepalive: true
+      }).catch(() => {}),
+      fetch('/api/admin/qris/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qrisConfig: newConfig }),
+        keepalive: true
+      }).catch(() => {})
+    ]);
 
     setQrisSaved(true);
     try {

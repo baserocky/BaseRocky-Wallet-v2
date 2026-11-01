@@ -5563,7 +5563,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    // 1. Background server and global broadcast sync (non-blocking for instant 0ms UI reactivity)
+    // 1. Server and global broadcast sync
     const backgroundTasks: Promise<any>[] = [
       broadcastDeveloperControlGlobally({
         presaleCampaigns: updated,
@@ -5583,11 +5583,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }).catch(() => null)
     ];
 
-    // Ultra-fast return so modal closes and toast displays immediately (< 40ms)
-    await Promise.race([
-      Promise.allSettled(backgroundTasks),
-      new Promise(resolve => setTimeout(resolve, 80))
-    ]);
+    await Promise.allSettled(backgroundTasks);
   };
 
   const deletePresaleCampaign = async (id: string) => {
@@ -5607,17 +5603,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveCampaignId(updated[0].id);
     }
 
-    // Background delete on server and update bulk list
+    // Delete on server and update bulk list
     const deletePromise = Promise.allSettled([
       fetch(`/api/admin/presale/campaigns/${id}`, {
         method: 'DELETE',
-        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+        keepalive: true
       }).catch(() => null),
       fetch('/api/admin/presale/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ campaigns: updated, activeCampaignId: nextActiveId }),
-        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+        keepalive: true
       }).catch(() => null),
       broadcastDeveloperControlGlobally({
         presaleCampaigns: updated,
@@ -5625,10 +5621,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }).catch(() => null)
     ]);
 
-    await Promise.race([
-      deletePromise,
-      new Promise(resolve => setTimeout(resolve, 80))
-    ]);
+    await deletePromise;
   };
 
   const approvePresaleCampaign = async (id: string) => {
@@ -7572,7 +7565,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    // Global real-time broadcast for Developer Control parameters
+    // Global real-time broadcast and server sync for Developer Control parameters
     if (newSettings.protocolFee || typeof newSettings.hideDeveloperMode === 'boolean' || newSettings.systemFeatures) {
       broadcastDeveloperControlGlobally({
         protocolFee: updated.protocolFee,
@@ -7583,6 +7576,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }).catch(err => {
         console.warn('[Developer Control] Failed to broadcast settings globally:', err);
       });
+
+      fetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          protocolFee: updated.protocolFee,
+          hideDeveloperMode: updated.hideDeveloperMode,
+          masterDeveloperPin: updated.protocolFee?.ownerMasterPin,
+          systemFeatures: updated.systemFeatures,
+          tokenCreationFees: getTokenCreationFees()
+        }),
+        keepalive: true
+      }).catch(() => null);
+
+      fetch('/api/admin/features', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemFeatures: updated.systemFeatures
+        }),
+        keepalive: true
+      }).catch(() => null);
     }
   };
 

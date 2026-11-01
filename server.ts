@@ -1138,8 +1138,22 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (cfg && cfg.maxLeverage) result.config.futuresConfig = cfg;
     }
 
+    const timestamps = [
+      devDocSnap.exists() ? (devDocSnap.data()?.updatedAt || devDocSnap.data()?.savedAt) : 0,
+      presaleSnap.exists() ? (presaleSnap.data()?.updatedAt || presaleSnap.data()?.savedAt) : 0,
+      depSnap.exists() ? (depSnap.data()?.updatedAt || depSnap.data()?.savedAt) : 0,
+      wdSnap.exists() ? (wdSnap.data()?.updatedAt || wdSnap.data()?.savedAt) : 0,
+      tokensSnap.exists() ? (tokensSnap.data()?.updatedAt || tokensSnap.data()?.savedAt) : 0,
+      qrisSnap.exists() ? (qrisSnap.data()?.updatedAt || qrisSnap.data()?.savedAt) : 0,
+      featSnap.exists() ? (featSnap.data()?.updatedAt || featSnap.data()?.savedAt) : 0,
+      tokenFeesSnap.exists() ? (tokenFeesSnap.data()?.updatedAt || tokenFeesSnap.data()?.savedAt) : 0,
+      protoFeeSnap.exists() ? (protoFeeSnap.data()?.updatedAt || protoFeeSnap.data()?.savedAt) : 0,
+      futConfigSnap && futConfigSnap.exists() ? (futConfigSnap.data()?.updatedAt || futConfigSnap.data()?.savedAt) : 0,
+    ].map(t => Number(t) || 0);
+    result.updatedAt = Math.max(...timestamps, result.updatedAt || 0);
+
     if (hasCloudData) {
-      console.log(`[Server Firestore] Restored cloud state successfully.`);
+      console.log(`[Server Firestore] Restored cloud state successfully (ts: ${result.updatedAt}).`);
       return result;
     }
     return null;
@@ -1369,7 +1383,30 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
 async function syncFromCloudFirestore() {
   try {
     const cloudState = await loadStateFromFirestore();
-    if (cloudState) {
+    const localTs = Number(serverConfig.updatedAt || 0);
+    const cloudTs = Number(cloudState?.updatedAt || 0);
+
+    console.log(`[Database] Cloud sync comparison: localTs=${localTs}, cloudTs=${cloudTs}`);
+
+    // If local disk data is strictly newer than Cloud Firestore, sync local state UP to cloud!
+    if (localTs > cloudTs && localTs > 0) {
+      console.log(`[Database] Local disk data is newer (${localTs} > ${cloudTs}). Uploading local state to Cloud Firestore.`);
+      await saveStateToFirestore({
+        campaigns: serverCampaigns,
+        activeCampaignId: serverActiveCampaignId,
+        customTokens: serverCustomTokens,
+        depositOrders: serverDepositOrders,
+        withdrawalOrders: serverWithdrawalOrders,
+        customFuturesPairs: serverCustomFuturesPairs,
+        accountBalances: serverAccountBalances,
+        priceOverrides: serverPriceOverrides,
+        config: serverConfig,
+        tokenCreationFees: serverConfig.tokenCreationFees
+      });
+      return;
+    }
+
+    if (cloudState && cloudTs >= localTs) {
       if (Array.isArray(cloudState.campaigns) && cloudState.campaigns.length > 0) {
         serverCampaigns = cloudState.campaigns;
       }
@@ -1422,6 +1459,12 @@ async function syncFromCloudFirestore() {
 
   try {
     setupFirestoreServerListener((field, val) => {
+      const incomingTs = Number(val?.updatedAt || val?.savedAt || 0);
+      if (incomingTs > 0 && incomingTs < (serverConfig.updatedAt || 0)) {
+        // Discard stale incoming Firestore snapshot
+        return;
+      }
+
       let changed = false;
       if (field === 'developer_control' && val) {
         if (val.systemFeatures) {
@@ -1965,7 +2008,7 @@ async function startServer() {
       serverActiveCampaignId = campaign.id;
     }
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       campaign,
@@ -1984,7 +2027,7 @@ async function startServer() {
       serverActiveCampaignId = activeCampaignId;
     }
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       campaigns: serverCampaigns,
@@ -1998,7 +2041,7 @@ async function startServer() {
     if (campaignId && typeof campaignId === 'string') {
       serverActiveCampaignId = campaignId;
       serverConfig.updatedAt = Date.now();
-      saveDatabase();
+      saveDatabase(true, true);
       return res.json({
         success: true,
         activeCampaignId: serverActiveCampaignId,
@@ -2012,7 +2055,7 @@ async function startServer() {
     const { id } = req.params;
     serverCampaigns = serverCampaigns.filter(c => c.id !== id);
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       allCampaigns: serverCampaigns,
@@ -2031,7 +2074,7 @@ async function startServer() {
         updatedAt: Date.now()
       };
       serverConfig.updatedAt = Date.now();
-      saveDatabase();
+      saveDatabase(true, true);
       return res.json({
         success: true,
         campaign: serverCampaigns[idx],
@@ -2055,7 +2098,7 @@ async function startServer() {
         updatedAt: Date.now()
       };
       serverConfig.updatedAt = Date.now();
-      saveDatabase();
+      saveDatabase(true, true);
       return res.json({
         success: true,
         campaign: serverCampaigns[idx],
@@ -2091,7 +2134,7 @@ async function startServer() {
       serverDepositOrders.unshift(order);
     }
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
 
     // Broadcast notification to device status bar
     broadcastPushNotification({
@@ -2168,7 +2211,7 @@ async function startServer() {
     const id = req.params.id;
     serverDepositOrders = serverDepositOrders.filter(o => o.id !== id && o.orderId !== id);
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, orders: serverDepositOrders });
   });
 
@@ -2196,7 +2239,7 @@ async function startServer() {
       serverWithdrawalOrders.unshift(order);
     }
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
     const wdAmtText = order.tokenAmount ? `-${order.tokenAmount} ${order.tokenSymbol || 'BROCK'}` : `IDR ${Number(order.fiatAmount || 0).toLocaleString('id-ID')}`;
@@ -2280,7 +2323,7 @@ async function startServer() {
     const id = req.params.id;
     serverWithdrawalOrders = serverWithdrawalOrders.filter(o => o.id !== id && o.orderId !== id);
     serverConfig.updatedAt = Date.now();
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, orders: serverWithdrawalOrders });
   });
 
@@ -2293,7 +2336,8 @@ async function startServer() {
     const { futuresConfig } = req.body;
     if (futuresConfig) {
       serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
-      saveDatabase();
+      serverConfig.updatedAt = Date.now();
+      saveDatabase(true, true);
     }
     res.json({ success: true, futuresConfig: serverConfig.futuresConfig, stats: serverFuturesStats });
   });
@@ -2695,7 +2739,8 @@ async function startServer() {
       };
     }
 
-    saveDatabase();
+    serverConfig.updatedAt = Date.now();
+    saveDatabase(true, true);
     res.json({ success: true, token: tokenObj, allTokens: serverCustomTokens });
   });
 
@@ -2710,7 +2755,8 @@ async function startServer() {
       return !(matchAddr && matchNet);
     });
 
-    saveDatabase();
+    serverConfig.updatedAt = Date.now();
+    saveDatabase(true, true);
     res.json({ success: true, allTokens: serverCustomTokens });
   });
 
@@ -2731,7 +2777,8 @@ async function startServer() {
           updatedAt: Date.now()
         };
       });
-      saveDatabase();
+      serverConfig.updatedAt = Date.now();
+      saveDatabase(true, true);
     } else if (symbol) {
       const sym = String(symbol).toUpperCase().trim();
       serverPriceOverrides[sym] = {
@@ -2740,7 +2787,8 @@ async function startServer() {
         isLocked: isLocked !== undefined ? Boolean(isLocked) : true,
         updatedAt: Date.now()
       };
-      saveDatabase();
+      serverConfig.updatedAt = Date.now();
+      saveDatabase(true, true);
     }
     res.json({ success: true, overrides: serverPriceOverrides });
   });

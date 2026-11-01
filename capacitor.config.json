@@ -4,7 +4,6 @@
   "webDir": "dist",
   "backgroundColor": "#0a0d14",
   "server": {
-    "url": "https://baserocky.com/wallet",
     "cleartext": false,
     "androidScheme": "https"
   },

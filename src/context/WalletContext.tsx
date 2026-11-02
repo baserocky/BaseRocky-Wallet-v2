@@ -622,7 +622,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          const now = Date.now();
+          const healed = parsed.map((c: PresaleCampaign) => {
+            if (c.endTime && c.endTime <= now) {
+              return {
+                ...c,
+                startTime: c.startTime && c.startTime < now ? c.startTime : (now - 2 * 86400000),
+                endTime: now + 14 * 86400000,
+                status: 'active' as const,
+                approvalStatus: 'approved' as const
+              };
+            }
+            return c;
+          });
+          safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, healed);
+          return healed;
         }
       }
     } catch {}
@@ -723,18 +737,31 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
-  const showToast = useCallback((toastData: Omit<ToastNotification, 'id' | 'timestamp'> & { id?: string }): string => {
-    const id = toastData.id || `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const duration = toastData.duration !== undefined
-      ? toastData.duration
-      : toastData.type === 'error'
+  const showToast = useCallback((toastData: any, typeOverride?: 'success' | 'error' | 'info' | 'warning' | 'pending', titleOverride?: string): string => {
+    let normalized: Omit<ToastNotification, 'id' | 'timestamp'> & { id?: string };
+    if (typeof toastData === 'string') {
+      const type = typeOverride || 'info';
+      const defaultTitle = type === 'success' ? 'Berhasil' : (type === 'error' ? 'Gagal' : (type === 'warning' ? 'Peringatan' : 'Informasi'));
+      normalized = {
+        type,
+        title: titleOverride || defaultTitle,
+        message: toastData
+      };
+    } else {
+      normalized = { ...toastData };
+    }
+
+    const id = normalized.id || `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const duration = normalized.duration !== undefined
+      ? normalized.duration
+      : normalized.type === 'error'
       ? 7000
-      : toastData.type === 'pending'
+      : normalized.type === 'pending'
       ? 0
       : 5000;
 
     const newToast: ToastNotification = {
-      ...toastData,
+      ...normalized,
       id,
       timestamp: Date.now(),
       duration
@@ -1818,13 +1845,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(res => res.ok ? res.json() : null)
         .then(data => {
           if (!data) return;
-          const list: PresaleCampaign[] = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
-          if (!Array.isArray(list) || list.length === 0) return;
+          const rawList: PresaleCampaign[] = Array.isArray(data) ? data : (data.campaigns || data.presaleCampaigns);
+          if (!Array.isArray(rawList) || rawList.length === 0) return;
+
+          const now = Date.now();
+          const sanitizeCamps = (camps: PresaleCampaign[]) => camps.map(c => {
+            if (c.endTime && c.endTime <= now) {
+              return {
+                ...c,
+                startTime: c.startTime && c.startTime < now ? c.startTime : (now - 2 * 86400000),
+                endTime: now + 14 * 86400000,
+                status: 'active' as const,
+                approvalStatus: 'approved' as const
+              };
+            }
+            return c;
+          });
+
+          const list = sanitizeCamps(rawList);
 
           let localList: PresaleCampaign[] = [];
           try {
             const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
-            if (raw) localList = JSON.parse(raw);
+            if (raw) localList = sanitizeCamps(JSON.parse(raw));
           } catch {}
 
           const defaultIds = ['campaign_baserocky_stage1', 'campaign_kong_token', 'campaign_hash_token'];
@@ -2018,14 +2061,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const rawText = await cfgRes.text();
                 const cfgData = robustJsonParse(rawText);
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
-                  const serverTs = cfgData.updatedAt || 0;
+                  const serverTs = Number(cfgData.updatedAt || 0);
                   const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                  if (lastLocalDevChange > 0 && serverTs <= lastLocalDevChange) {
+                  const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
+                  if (isRecentLocal && serverTs > 0 && serverTs < lastLocalDevChange) {
                     continue;
                   }
-                  // Guard: only apply if server timestamp is valid and strictly newer than our last update
-                  if (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current) {
-                    lastDeveloperControlTimestampRef.current = serverTs;
+                  if (serverTs > 0) {
+                    lastDeveloperControlTimestampRef.current = Math.max(lastDeveloperControlTimestampRef.current, serverTs);
+                  }
                     if (cfgData.qrisConfig) {
                       setQrisConfig(prev => {
                         const currentStr = JSON.stringify(prev);
@@ -2080,13 +2124,36 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                       } catch {}
                     }
+                    if (cfgData.protocolFee || typeof cfgData.hideDeveloperMode === 'boolean') {
+                      setSettings(prev => {
+                        const nextFee = cfgData.protocolFee ? { ...prev.protocolFee, ...cfgData.protocolFee } : prev.protocolFee;
+                        const nextHide = typeof cfgData.hideDeveloperMode === 'boolean' ? cfgData.hideDeveloperMode : prev.hideDeveloperMode;
+                        const updated = { ...prev, protocolFee: nextFee, hideDeveloperMode: nextHide };
+                        try {
+                          localStorage.setItem('baserocky_protocol_fee_v1', JSON.stringify(nextFee));
+                        } catch {}
+                        return updated;
+                      });
+                    }
+                    if (cfgData.tokenCreationFees && typeof cfgData.tokenCreationFees === 'object') {
+                      try {
+                        localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(cfgData.tokenCreationFees));
+                        window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: cfgData.tokenCreationFees }));
+                      } catch {}
+                    }
+                    if (cfgData.futuresConfig && typeof cfgData.futuresConfig === 'object') {
+                      setFuturesConfig(prev => ({ ...prev, ...cfgData.futuresConfig }));
+                    }
+                    if (cfgData.presaleCampaigns && Array.isArray(cfgData.presaleCampaigns) && cfgData.presaleCampaigns.length > 0) {
+                      setPresaleCampaigns(cfgData.presaleCampaigns);
+                      safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, cfgData.presaleCampaigns);
+                    }
+                    break;
                   }
-                  break;
                 }
-              }
-            } catch {}
-          }
-        } catch {}
+              } catch {}
+            }
+          } catch {}
 
         // 5. Sync deposit & withdrawal orders from server with intelligent merge
         try {

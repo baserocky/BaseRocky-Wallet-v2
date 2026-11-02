@@ -36,6 +36,16 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       networkId: 'base-mainnet'
     },
     {
+      address: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'base-mainnet'
+    },
+    {
       address: '0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb',
       symbol: 'DAI',
       name: 'Dai Stablecoin',

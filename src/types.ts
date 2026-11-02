@@ -799,7 +799,7 @@ export interface ContractMonitorState {
   totalContractsFound: number;
 }
 
-export type ToastType = 'pending' | 'success' | 'error' | 'info';
+export type ToastType = 'pending' | 'success' | 'error' | 'info' | 'warning';
 
 export interface ToastNotification {
   id: string;

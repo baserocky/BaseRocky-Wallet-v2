@@ -227,7 +227,7 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
 function sanitizeCampaigns(campaigns: ServerPresaleCampaign[]): ServerPresaleCampaign[] {
   const now = Date.now();
   return campaigns.map(c => {
-    if ((c.status === 'active' || c.approvalStatus === 'approved') && c.endTime && c.endTime <= now) {
+    if (c.endTime && c.endTime <= now) {
       return {
         ...c,
         startTime: c.startTime && c.startTime < now ? c.startTime : (now - 2 * 86400000),

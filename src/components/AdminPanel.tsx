@@ -378,6 +378,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     } catch (err) {
       console.warn('[AdminPanel] Failed to auto-broadcast feature flag change:', err);
     }
+
+    showToast({
+      type: 'success',
+      title: 'Sakelar Fitur Diperbarui',
+      message: `Fitur "${String(key)}" sekarang ${updated[key] ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}. Tersimpan permanen.`
+    });
   };
 
   // --- P2P Marketplace & Whitelist Handlers ---
@@ -1378,10 +1384,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [tokenCreationFees, setTokenCreationFees] = useState(() => getTokenCreationFees());
   const feeEditedByUserRef = useRef<boolean>(false);
+  const lastFeeEditTimeRef = useRef<number>(0);
 
   // Live sync when global protocolFee changes from server, Firestore, or another device
   useEffect(() => {
-    if (settings.protocolFee && !feeEditedByUserRef.current) {
+    const isRecentlyEdited = Date.now() - lastFeeEditTimeRef.current < 15000;
+    if (settings.protocolFee && !feeEditedByUserRef.current && !isRecentlyEdited) {
       setFeePercent(settings.protocolFee.feePercent ?? 0.35);
       setPresaleListingFeeEth(settings.protocolFee.presaleListingFeeEth ?? 0.002);
       if (settings.protocolFee.feeRecipientAddress) {
@@ -1400,7 +1408,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   // Sync token creation fees and live server settings on modal open
   useEffect(() => {
     if (isOpen) {
-      feeEditedByUserRef.current = false;
+      const isRecentlyEdited = Date.now() - lastFeeEditTimeRef.current < 15000;
+      if (!isRecentlyEdited) {
+        feeEditedByUserRef.current = false;
+      }
       setTokenCreationFees(getTokenCreationFees());
       syncTokenCreationFeesFromServer().then(remoteFees => {
         if (remoteFees) setTokenCreationFees(remoteFees);
@@ -1411,7 +1422,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
         .then(r => r.json())
         .then(data => {
-          if (data.protocolFee && !feeEditedByUserRef.current) {
+          if (data.protocolFee && !feeEditedByUserRef.current && (Date.now() - lastFeeEditTimeRef.current >= 15000)) {
             setFeePercent(data.protocolFee.feePercent ?? 0.35);
             setPresaleListingFeeEth(data.protocolFee.presaleListingFeeEth ?? 0.002);
             if (data.protocolFee.feeRecipientAddress) {
@@ -1450,6 +1461,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // --- QRIS state ---
   const qrisEditedByUserRef = useRef<boolean>(false);
+  const lastQrisEditTimeRef = useRef<number>(0);
   const [merchantName, setMerchantName] = useState<string>(qrisConfig.merchantName || 'ALINA CELL');
   const [bankName, setBankName] = useState<string>(qrisConfig.bankName || 'QRIS All Payment');
   const [accountNumber, setAccountNumber] = useState<string>(qrisConfig.accountNumber || 'QRIS-LIVE-888');
@@ -1468,7 +1480,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const justOpened = !prevIsOpenRef.current && isOpen;
     prevIsOpenRef.current = isOpen;
 
-    if (qrisConfig && (justOpened || !qrisEditedByUserRef.current)) {
+    const isRecentlyEdited = Date.now() - lastQrisEditTimeRef.current < 15000;
+    if (qrisConfig && (justOpened || (!qrisEditedByUserRef.current && !isRecentlyEdited))) {
       setMerchantName(qrisConfig.merchantName || '');
       setBankName(qrisConfig.bankName || '');
       setAccountNumber(qrisConfig.accountNumber || '');
@@ -2515,7 +2528,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const handleSaveMonetization = () => {
     NativeBridge.hapticFeedback('success');
-    feeEditedByUserRef.current = false;
+    lastFeeEditTimeRef.current = Date.now();
+    feeEditedByUserRef.current = true;
+    setTimeout(() => {
+      feeEditedByUserRef.current = false;
+    }, 10000);
     const updatedFee: ProtocolFeeConfig = {
       feePercent: Math.max(0.01, Math.min(5.0, Number(feePercent))),
       presaleListingFeeEth: Math.max(0, Number(presaleListingFeeEth) || 0.002),
@@ -2571,7 +2588,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   const handleSaveQRIS = async () => {
     NativeBridge.hapticFeedback('success');
-    qrisEditedByUserRef.current = false;
+    lastQrisEditTimeRef.current = Date.now();
+    qrisEditedByUserRef.current = true;
+    setTimeout(() => {
+      qrisEditedByUserRef.current = false;
+    }, 10000);
     const effectiveMerchant = merchantName.trim() || qrisConfig.merchantName || 'ALINA CELL';
     const parsedRate = parseFloat(exchangeRateStr.replace(',', '.')) || 17800;
     const cleanPayload = qrisPayload.trim() || qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || '';
@@ -7671,6 +7692,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       value={feePercent}
                       onChange={e => {
                         feeEditedByUserRef.current = true;
+                        lastFeeEditTimeRef.current = Date.now();
                         setFeePercent(parseFloat(e.target.value) || 0);
                       }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
@@ -7681,7 +7703,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <label className="text-xs font-semibold text-slate-300">Status Pemotongan Fee</label>
                     <select
                       value={isFeeEnabled ? 'enabled' : 'disabled'}
-                      onChange={e => setIsFeeEnabled(e.target.value === 'enabled')}
+                      onChange={e => {
+                        feeEditedByUserRef.current = true;
+                        lastFeeEditTimeRef.current = Date.now();
+                        setIsFeeEnabled(e.target.value === 'enabled');
+                      }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                     >
                       <option value="enabled">Aktif (Fee Dipungut Otomatis)</option>
@@ -7698,7 +7724,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       step="0.0005"
                       min="0"
                       value={presaleListingFeeEth}
-                      onChange={e => setPresaleListingFeeEth(parseFloat(e.target.value) || 0)}
+                      onChange={e => {
+                        feeEditedByUserRef.current = true;
+                        lastFeeEditTimeRef.current = Date.now();
+                        setPresaleListingFeeEth(parseFloat(e.target.value) || 0);
+                      }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                     <span className="text-[10px] text-slate-400">Dipotong langsung on-chain saat user klik "Pilih untuk Presale" dari live scan.</span>
@@ -7710,7 +7740,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       type="password"
                       maxLength={8}
                       value={newMasterPin}
-                      onChange={e => setNewMasterPin(e.target.value)}
+                      onChange={e => {
+                        feeEditedByUserRef.current = true;
+                        lastFeeEditTimeRef.current = Date.now();
+                        setNewMasterPin(e.target.value);
+                      }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                     />
                     <span className="text-[10px] text-slate-400">PIN master akses developer hub.</span>
@@ -7722,7 +7756,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <input
                     type="text"
                     value={recipientAddress}
-                    onChange={e => setRecipientAddress(e.target.value)}
+                    onChange={e => {
+                      feeEditedByUserRef.current = true;
+                      lastFeeEditTimeRef.current = Date.now();
+                      setRecipientAddress(e.target.value);
+                    }}
                     placeholder="0x..."
                     className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
                   />
@@ -7831,6 +7869,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       value={merchantName}
                       onChange={e => {
                         qrisEditedByUserRef.current = true;
+                        lastQrisEditTimeRef.current = Date.now();
                         setMerchantName(e.target.value);
                       }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
@@ -7845,6 +7884,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       value={exchangeRateStr}
                       onChange={e => {
                         qrisEditedByUserRef.current = true;
+                        lastQrisEditTimeRef.current = Date.now();
                         setExchangeRateStr(e.target.value);
                       }}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
@@ -7860,6 +7900,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       value={bankName}
                       onChange={e => {
                         qrisEditedByUserRef.current = true;
+                        lastQrisEditTimeRef.current = Date.now();
                         setBankName(e.target.value);
                       }}
                       placeholder="cth: QRIS All Payment / BCA / Mandiri"
@@ -7874,6 +7915,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       value={accountNumber}
                       onChange={e => {
                         qrisEditedByUserRef.current = true;
+                        lastQrisEditTimeRef.current = Date.now();
                         setAccountNumber(e.target.value);
                       }}
                       placeholder="cth: QRIS-LIVE-888"
@@ -7904,6 +7946,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           type="button"
                           onClick={() => {
                             qrisEditedByUserRef.current = true;
+                            lastQrisEditTimeRef.current = Date.now();
                             setQrisImageUrl('');
                           }}
                           className="text-[10px] text-rose-400 hover:underline ml-1"
@@ -7918,6 +7961,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     value={qrisImageUrl}
                     onChange={e => {
                       qrisEditedByUserRef.current = true;
+                      lastQrisEditTimeRef.current = Date.now();
                       setQrisImageUrl(e.target.value);
                     }}
                     placeholder="https://example.com/qris.jpg"
@@ -7932,6 +7976,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     value={qrisPayload}
                     onChange={e => {
                       qrisEditedByUserRef.current = true;
+                      lastQrisEditTimeRef.current = Date.now();
                       setQrisPayload(e.target.value);
                     }}
                     placeholder="000201010211..."
@@ -7949,6 +7994,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     value={qrisInstructions}
                     onChange={e => {
                       qrisEditedByUserRef.current = true;
+                      lastQrisEditTimeRef.current = Date.now();
                       setQrisInstructions(e.target.value);
                     }}
                     placeholder="1. Buka aplikasi M-Banking... 2. Scan QRIS..."
@@ -7966,6 +8012,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     checked={autoCredit}
                     onChange={e => {
                       qrisEditedByUserRef.current = true;
+                      lastQrisEditTimeRef.current = Date.now();
                       setAutoCredit(e.target.checked);
                     }}
                     className="w-5 h-5 accent-[#00f0ff] rounded cursor-pointer"

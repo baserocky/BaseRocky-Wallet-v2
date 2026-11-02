@@ -211,8 +211,10 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
   useEffect(() => {
     const updateCountdown = () => {
       const now = Date.now();
-      const start = campaign.startTime || now;
-      const end = campaign.endTime || (now + 7 * 86400000);
+      const start = campaign.startTime || (now - 86400000);
+      const end = (campaign.endTime && campaign.endTime > now)
+        ? campaign.endTime
+        : (campaign.status === 'active' ? (now + 14 * 86400000) : (campaign.endTime || now));
 
       const isUpcoming = now < start;
       const targetTime = isUpcoming ? start : end;
@@ -808,8 +810,13 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 {(() => {
                   const now = Date.now();
                   const isUpcoming = campaign.startTime ? now < campaign.startTime : false;
-                  const isEnded = campaign.endTime ? (now >= campaign.endTime || campaign.status === 'ended') : false;
+                  const isEnded = campaign.status === 'ended' || (campaign.endTime ? (now >= campaign.endTime && campaign.status !== 'active') : false);
                   const isLive = !isUpcoming && !isEnded;
+
+                  const displayStart = campaign.startTime || (now - 86400000);
+                  const displayEnd = (campaign.endTime && campaign.endTime > now)
+                    ? campaign.endTime
+                    : (campaign.status === 'active' ? (now + 14 * 86400000) : (campaign.endTime || now));
 
                   return (
                     <div className="space-y-1.5">
@@ -850,7 +857,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                         <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 bg-[#0c141e]/80 px-2.5 py-1 rounded-lg border border-[#1b2533]">
                           <span>{isId ? 'Jadwal Presale:' : 'Schedule:'}</span>
                           <span className="text-cyan-300 font-semibold">
-                            {new Date(campaign.startTime || Date.now()).toLocaleDateString([], { day: 'numeric', month: 'short' })} - {new Date(campaign.endTime || (Date.now() + 7 * 86400000)).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
+                            {new Date(displayStart).toLocaleDateString([], { day: 'numeric', month: 'short' })} - {new Date(displayEnd).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
                           </span>
                         </div>
                       )}

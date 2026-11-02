@@ -114,6 +114,13 @@ export const safeMergeWithdrawalOrders = (incoming: WithdrawalOrderRecord[], cur
     const k = c.id || c.orderId;
     if (k) map.set(k, c);
   });
+  const statusPriority: Record<string, number> = {
+    'pending': 1,
+    'processing': 2,
+    'completed': 3,
+    'failed': 3,
+    'rejected': 3
+  };
   incoming.forEach(inc => {
     const k = inc.id || inc.orderId;
     if (!k) return;
@@ -121,13 +128,10 @@ export const safeMergeWithdrawalOrders = (incoming: WithdrawalOrderRecord[], cur
     if (!cur) {
       map.set(k, inc);
     } else {
-      if (cur.status === 'completed' || cur.status === 'failed') {
-        map.set(k, { ...inc, status: cur.status, completedAt: cur.completedAt || inc.completedAt, txHash: cur.txHash || inc.txHash, adminNote: cur.adminNote || inc.adminNote });
-      } else if (cur.status === 'processing' && inc.status === 'pending') {
-        map.set(k, { ...inc, status: 'processing', adminNote: cur.adminNote || inc.adminNote });
-      } else {
-        map.set(k, { ...cur, ...inc });
-      }
+      const curScore = statusPriority[cur.status] || 0;
+      const incScore = statusPriority[inc.status] || 0;
+      const higherOrder = incScore >= curScore ? { ...cur, ...inc } : { ...inc, ...cur };
+      map.set(k, higherOrder);
     }
   });
   return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -139,6 +143,13 @@ export const safeMergeDepositOrders = (incoming: BuyOrderRecord[], current: BuyO
     const k = c.id || c.orderId;
     if (k) map.set(k, c);
   });
+  const statusPriority: Record<string, number> = {
+    'pending': 1,
+    'processing': 2,
+    'completed': 3,
+    'failed': 3,
+    'rejected': 3
+  };
   incoming.forEach(inc => {
     const k = inc.id || inc.orderId;
     if (!k) return;
@@ -146,11 +157,10 @@ export const safeMergeDepositOrders = (incoming: BuyOrderRecord[], current: BuyO
     if (!cur) {
       map.set(k, inc);
     } else {
-      if ((cur.status === 'completed' || cur.status === 'rejected') && inc.status === 'pending') {
-        map.set(k, { ...inc, status: cur.status, completedAt: cur.completedAt || inc.completedAt, proofNote: cur.proofNote || inc.proofNote });
-      } else {
-        map.set(k, { ...cur, ...inc });
-      }
+      const curScore = statusPriority[cur.status] || 0;
+      const incScore = statusPriority[inc.status] || 0;
+      const higherOrder = incScore >= curScore ? { ...cur, ...inc } : { ...inc, ...cur };
+      map.set(k, higherOrder);
     }
   });
   return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));

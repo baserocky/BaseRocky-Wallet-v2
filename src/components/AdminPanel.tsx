@@ -2004,6 +2004,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       } catch {}
     }
 
+    const now = Date.now();
+    const effectiveStartTime = campaignForm.startTime || (now - 86400000);
+    const effectiveEndTime = (campaignForm.endTime && campaignForm.endTime > now)
+      ? campaignForm.endTime
+      : (now + 14 * 86400000);
+
     const updatedCampaign: PresaleCampaign = {
       ...campaignForm,
       bannerImageUrl: finalBannerUrl,
@@ -2015,7 +2021,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       listingPriceUsd: listingPrice,
       hardCapEth: hardCap,
       totalRaisedEth: totalRaised,
-      status: campaignForm.status || 'active'
+      startTime: effectiveStartTime,
+      endTime: effectiveEndTime,
+      status: campaignForm.status || 'active',
+      approvalStatus: 'approved'
     };
 
     try {
@@ -5126,6 +5135,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       onChange={e => setCampaignForm({ ...campaignForm, description: e.target.value })}
                       className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                     />
+                  </div>
+
+                  {/* Jadwal & Durasi Presale */}
+                  <div className="p-3.5 rounded-xl bg-[#0c1622] border border-cyan-500/30 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-[#00f0ff]" />
+                        <span className="text-xs font-bold text-white">Jadwal & Waktu Presale (Countdown)</span>
+                      </div>
+                      <span className="text-[10px] text-cyan-300 font-mono">
+                        {campaignForm.endTime && campaignForm.endTime > Date.now()
+                          ? `Selesai: ${new Date(campaignForm.endTime).toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' })}`
+                          : 'Live (Diperpanjang Otomatis)'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Pilih masa aktif presale agar status presale tidak berakhir (SELESAI) dan countdown menghitung mundur secara langsung:
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                      {[
+                        { label: '+7 Hari', days: 7 },
+                        { label: '+14 Hari', days: 14 },
+                        { label: '+30 Hari', days: 30 },
+                        { label: '+60 Hari', days: 60 }
+                      ].map(d => (
+                        <button
+                          key={d.days}
+                          type="button"
+                          onClick={() => {
+                            const now = Date.now();
+                            setCampaignForm(prev => ({
+                              ...prev,
+                              startTime: prev.startTime || (now - 86400000),
+                              endTime: now + d.days * 86400000,
+                              status: 'active'
+                            }));
+                            NativeBridge.hapticFeedback('light');
+                            showToast?.(`Jadwal presale diset +${d.days} hari`, 'info');
+                          }}
+                          className="py-1.5 px-2 rounded-lg bg-[#141e2c] hover:bg-[#00f0ff] hover:text-black border border-[#223042] text-slate-300 text-[11px] font-mono font-bold transition-all text-center"
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {/* PENGATURAN AIRDROP DALAM FORM PRESALE */}

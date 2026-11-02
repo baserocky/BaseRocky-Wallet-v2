@@ -224,7 +224,23 @@ const DEFAULT_CAMPAIGNS: ServerPresaleCampaign[] = [
   }
 ];
 
-let serverCampaigns: ServerPresaleCampaign[] = [...DEFAULT_CAMPAIGNS];
+function sanitizeCampaigns(campaigns: ServerPresaleCampaign[]): ServerPresaleCampaign[] {
+  const now = Date.now();
+  return campaigns.map(c => {
+    if ((c.status === 'active' || c.approvalStatus === 'approved') && c.endTime && c.endTime <= now) {
+      return {
+        ...c,
+        startTime: c.startTime && c.startTime < now ? c.startTime : (now - 2 * 86400000),
+        endTime: now + 14 * 86400000,
+        status: 'active',
+        approvalStatus: 'approved'
+      };
+    }
+    return c;
+  });
+}
+
+let serverCampaigns: ServerPresaleCampaign[] = sanitizeCampaigns([...DEFAULT_CAMPAIGNS]);
 let serverActiveCampaignId: string = 'campaign_baserocky_stage1';
 
 interface ServerDepositOrder {
@@ -1408,7 +1424,7 @@ async function syncFromCloudFirestore() {
 
     if (cloudState && cloudTs >= localTs) {
       if (Array.isArray(cloudState.campaigns) && cloudState.campaigns.length > 0) {
-        serverCampaigns = cloudState.campaigns;
+        serverCampaigns = sanitizeCampaigns(cloudState.campaigns);
       }
       if (cloudState.activeCampaignId) {
         serverActiveCampaignId = cloudState.activeCampaignId;
@@ -1496,7 +1512,7 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (Array.isArray(val.campaigns) && val.campaigns.length > 0) {
-          serverCampaigns = val.campaigns;
+          serverCampaigns = sanitizeCampaigns(val.campaigns);
           changed = true;
         }
         if (val.activeCampaignId) {
@@ -1533,7 +1549,7 @@ async function syncFromCloudFirestore() {
         serverConfig.updatedAt = Date.now();
         changed = true;
       } else if (field === 'presale' && val?.campaigns) {
-        serverCampaigns = val.campaigns;
+        serverCampaigns = sanitizeCampaigns(val.campaigns);
         if (val.activeCampaignId) serverActiveCampaignId = val.activeCampaignId;
         serverConfig.updatedAt = Date.now();
         changed = true;
@@ -1987,7 +2003,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
     res.json({
       success: true,
-      campaigns: serverCampaigns,
+      campaigns: sanitizeCampaigns(serverCampaigns),
       activeCampaignId: serverActiveCampaignId,
       updatedAt: serverConfig.updatedAt || Date.now()
     });
@@ -2445,7 +2461,7 @@ async function startServer() {
       qrisConfig: serverConfig.qrisConfig,
       hideDeveloperMode: serverConfig.hideDeveloperMode,
       masterDeveloperPin: serverConfig.masterDeveloperPin,
-      campaigns: serverCampaigns,
+      campaigns: sanitizeCampaigns(serverCampaigns),
       activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
       customFuturesPairs: serverCustomFuturesPairs,
@@ -2569,7 +2585,7 @@ async function startServer() {
     if (masterDeveloperPin) serverConfig.masterDeveloperPin = masterDeveloperPin;
     const incomingCampaigns = presaleCampaigns || campaigns;
     if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
-      serverCampaigns = incomingCampaigns;
+      serverCampaigns = sanitizeCampaigns(incomingCampaigns);
     }
     if (activeCampaignId && typeof activeCampaignId === 'string') {
       serverActiveCampaignId = activeCampaignId;

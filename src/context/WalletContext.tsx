@@ -1516,6 +1516,33 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 return merged;
               });
             }
+            if (data.accountBalances && typeof data.accountBalances === 'object') {
+              try {
+                const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+                let currentParsed: any = {};
+                if (currentRaw) {
+                  try { currentParsed = JSON.parse(currentRaw); } catch {}
+                }
+                const merged = { ...currentParsed };
+                Object.entries(data.accountBalances).forEach(([acc, netObj]: [string, any]) => {
+                  if (typeof netObj === 'object' && netObj) {
+                    if (!merged[acc]) merged[acc] = {};
+                    Object.entries(netObj).forEach(([net, tokObj]: [string, any]) => {
+                      if (typeof tokObj === 'object' && tokObj) {
+                        if (!merged[acc][net]) merged[acc][net] = {};
+                        Object.entries(tokObj).forEach(([sym, bal]) => {
+                          merged[acc][net][sym] = String(bal);
+                        });
+                      }
+                    });
+                  }
+                });
+                localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
+                window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: {} }));
+              } catch (e) {
+                console.warn('[WalletContext] Failed to merge server accountBalances:', e);
+              }
+            }
           }
         })
         .catch(err => console.warn('[WalletContext] Server config startup fetch error:', err));
@@ -1824,37 +1851,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      // Sync server deposit orders in background (MERGE SAFELY - NEVER OVERWRITE LOCAL)
+      // Sync server deposit orders in background (MERGE SAFELY - NEVER OVERWRITE COMPLETED/PROCESSING)
       fetch('/api/deposits')
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
             setBuyOrders(prev => {
-              const map = new Map<string, BuyOrderRecord>();
-              // Add server orders
-              data.orders.forEach((o: BuyOrderRecord) => {
-                const k = o.orderId || o.id;
-                if (k) map.set(k, o);
-              });
-              // Local orders take precedence and must never be lost
-              prev.forEach(p => {
-                const k = p.orderId || p.id;
-                if (k) {
-                  const existing = map.get(k);
-                  if (!existing) {
-                    map.set(k, p);
-                    // Push local-only order to server
-                    fetch('/api/deposits/create', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(p)
-                    }).catch(() => {});
-                  } else {
-                    map.set(k, { ...existing, ...p });
-                  }
-                }
-              });
-              const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              const merged = safeMergeDepositOrders(data.orders, prev);
               try {
                 localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
               } catch {}
@@ -1864,35 +1867,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      // Sync server withdrawal orders in background (MERGE SAFELY - NEVER OVERWRITE LOCAL)
+      // Sync server withdrawal orders in background (MERGE SAFELY - NEVER OVERWRITE COMPLETED/PROCESSING)
       fetch('/api/withdrawals')
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
             setWithdrawalOrders(prev => {
-              const map = new Map<string, WithdrawalOrderRecord>();
-              data.orders.forEach((w: WithdrawalOrderRecord) => {
-                const k = w.orderId || w.id;
-                if (k) map.set(k, w);
-              });
-              prev.forEach(p => {
-                const k = p.orderId || p.id;
-                if (k) {
-                  const existing = map.get(k);
-                  if (!existing) {
-                    map.set(k, p);
-                    // Push local-only withdrawal to server
-                    fetch('/api/withdrawals/create', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(p)
-                    }).catch(() => {});
-                  } else {
-                    map.set(k, { ...existing, ...p });
-                  }
-                }
-              });
-              const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              const merged = safeMergeWithdrawalOrders(data.orders, prev);
               try {
                 localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
               } catch {}
@@ -2458,6 +2439,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }));
         } catch {}
         broadcastDeveloperControlGlobally({ accountBalances: parsed }).catch(() => {});
+        fetch('/api/admin/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accountBalances: parsed }),
+          keepalive: true
+        }).catch(() => {});
       }
     } catch (e) {
       console.warn('Failed to save account balance:', e);

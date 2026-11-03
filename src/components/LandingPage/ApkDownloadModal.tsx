@@ -332,6 +332,28 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Solusi Khusus 'Penginstalan Gagal' */}
+                  <div className="p-3 bg-[#131b26] rounded-xl border border-rose-500/40 space-y-2">
+                    <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wide flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                      Muncul Pesan "Penginstalan gagal. Coba lagi"?
+                    </span>
+                    <p className="text-[11px] text-slate-200 leading-relaxed font-semibold">
+                      Ini terjadi karena ada versi BaseRocky Wallet lama yang masih terpasang di HP Anda (bentrok sertifikat aplikasi baru).
+                    </p>
+                    <ol className="list-decimal pl-4 text-[11px] text-slate-300 space-y-1.5 leading-relaxed">
+                      <li>
+                        <b>Copot / Hapus Instalan (Uninstall) Versi Lama:</b> Cari ikon BaseRocky Wallet di menu HP Anda, tekan & tahan, lalu pilih <b>"Hapus Instalan" / "Uninstall"</b>.
+                      </li>
+                      <li>
+                        <b>Buka Kembali File APK:</b> Setelah aplikasi lama terhapus, buka file APK dari folder Download dan ketuk <b>"Instal"</b>. Aplikasi akan langsung sukses terpasang 100%!
+                      </li>
+                      <li>
+                        <b>Pastikan Memori Cukup:</b> Pastikan memori internal HP memiliki ruang kosong minimal 500 MB.
+                      </li>
+                    </ol>
+                  </div>
+
                   <div className="p-3 bg-[#0d1420] rounded-xl border border-amber-500/30 space-y-2">
                     <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wide flex items-center gap-1">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />

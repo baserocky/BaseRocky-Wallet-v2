@@ -9,6 +9,7 @@ import {
   DAppItem,
   Token,
   SystemFeatureFlags,
+  DEFAULT_SYSTEM_FEATURES,
   BotDevFeeConfig,
   FuturesMarketPair,
   BuyOrderRecord,
@@ -460,10 +461,20 @@ export const subscribeToDeveloperControl = (
               if (isRecentLocalEdit && featTs > 0 && featTs < lastLocalDevChange) {
                 return;
               }
-              const feat = (fData.features || fData) as SystemFeatureFlags;
-              localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(feat));
-              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: feat }));
-              onUpdate({ systemFeatures: feat, updatedAt: featTs || Date.now() });
+              const rawIncoming = ((fData.features || fData) || {}) as Partial<SystemFeatureFlags>;
+              let curParsed: Partial<SystemFeatureFlags> = {};
+              try {
+                const curRaw = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
+                if (curRaw) curParsed = robustJsonParse(curRaw) || {};
+              } catch {}
+              const mergedFeatures: SystemFeatureFlags = {
+                ...DEFAULT_SYSTEM_FEATURES,
+                ...curParsed,
+                ...rawIncoming
+              };
+              localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(mergedFeatures));
+              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: mergedFeatures }));
+              onUpdate({ systemFeatures: mergedFeatures, updatedAt: featTs || Date.now() });
             }
           }
         },
@@ -1028,6 +1039,15 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.supportTickets && Array.isArray(payload.supportTickets)) {
       localStorage.setItem(STORAGE_SUPPORT_TICKETS_KEY, JSON.stringify(payload.supportTickets));
       window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: payload.supportTickets } }));
+    }
+    if (payload.accountBalances && typeof payload.accountBalances === 'object') {
+      try {
+        const curRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+        const curParsed = curRaw ? JSON.parse(curRaw) : {};
+        const merged = { ...curParsed, ...payload.accountBalances };
+        localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
+        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+      } catch {}
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}

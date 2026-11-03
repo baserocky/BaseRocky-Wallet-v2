@@ -1422,6 +1422,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
         .then(r => r.json())
         .then(data => {
+          if (data.systemFeatures && typeof data.systemFeatures === 'object' && (Date.now() - lastUserToggleTimeRef.current >= 4000)) {
+            setFeatureFlags(prev => ({ ...prev, ...data.systemFeatures }));
+          }
           if (data.protocolFee && !feeEditedByUserRef.current && (Date.now() - lastFeeEditTimeRef.current >= 15000)) {
             setFeePercent(data.protocolFee.feePercent ?? 0.35);
             setPresaleListingFeeEth(data.protocolFee.presaleListingFeeEth ?? 0.002);

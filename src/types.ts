@@ -673,6 +673,56 @@ export interface SystemFeatureFlags {
   [key: string]: any;
 }
 
+export const DEFAULT_SYSTEM_FEATURES: SystemFeatureFlags = {
+  depositEnabled: true,
+  withdrawEnabled: true,
+  swapEnabled: true,
+  futuresEnabled: true,
+  presaleEnabled: true,
+  maintenanceMode: false,
+  maintenanceNotice: 'Sistem BaseRocky sedang dalam pemeliharaan terencana.',
+  announcementNotice: '',
+  depositBankName: 'QRIS / BCA / Mandiri',
+  depositAccountNumber: 'QRIS-LIVE-888',
+  depositAccountHolder: 'ALINA CELL / BaseRocky Foundation',
+  depositCryptoAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+  depositMinIdr: 50000,
+  depositMaxIdr: 50000000,
+  withdrawMinUsd: 10,
+  dappsEnabled: true,
+  qrisEnabled: true,
+  sendEnabled: true,
+  receiveEnabled: true,
+  minDepositUsd: 1.0,
+  minWithdrawUsd: 2.0,
+  p2pEnabled: true,
+  p2pWhitelistOnly: false,
+  p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
+  p2pVerifiedMerchants: [
+    {
+      walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+      name: 'StakeStore Official',
+      badge: 'gold',
+      depositBondUsd: 5000,
+      completionRate: 100.0,
+      ordersCompleted: 1250,
+      isActive: true,
+      joinedAt: 1704067200000
+    },
+    {
+      walletAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
+      name: 'ALINA CELL Merchant',
+      badge: 'gold',
+      depositBondUsd: 10000,
+      completionRate: 99.8,
+      ordersCompleted: 3420,
+      isActive: true,
+      joinedAt: 1704067200000
+    }
+  ],
+  slotEngineEnabled: true
+};
+
 export interface WalletSettings {
   autoLockMinutes: number;
   language: Language;

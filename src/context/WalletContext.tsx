@@ -1732,7 +1732,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
                 const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                if (lastLocalDevChange > 0 && serverTs <= lastLocalDevChange) {
+                const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
+                if (isRecentLocal && serverTs > 0 && serverTs < lastLocalDevChange) {
                   continue;
                 }
                 // Guard: Only accept if server has a valid timestamp and is strictly newer than our last update
@@ -7847,7 +7848,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           Object.entries(balanceResponse.multiNetworkBalances).forEach(([netId, tokenMap]) => {
             const castNetId = netId as NetworkId;
             Object.entries(tokenMap).forEach(([sym, balStr]) => {
-              saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
+              const rpcVal = parseFloat(balStr || '0');
+              const savedMap = getAccountBalances(accKey, castNetId);
+              const existingVal = parseFloat(savedMap[sym.toUpperCase()] || savedMap[sym] || '0');
+              if (rpcVal > 0 || existingVal <= 0) {
+                saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
+              }
             });
           });
         }
@@ -7856,19 +7862,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (effectiveNetworkId !== 'all') {
           const netDef = SUPPORTED_NETWORKS[effectiveNetworkId];
           if (netDef && balanceResponse.nativeBalance !== undefined) {
-            saveAccountTokenBalance(
-              accKey,
-              effectiveNetworkId,
-              netDef.currencySymbol,
-              balanceResponse.nativeBalance,
-              false
-            );
+            const rpcNativeVal = parseFloat(balanceResponse.nativeBalance || '0');
+            const savedMap = getAccountBalances(accKey, effectiveNetworkId);
+            const existingVal = parseFloat(savedMap[netDef.currencySymbol.toUpperCase()] || savedMap[netDef.currencySymbol] || '0');
+            if (rpcNativeVal > 0 || existingVal <= 0) {
+              saveAccountTokenBalance(
+                accKey,
+                effectiveNetworkId,
+                netDef.currencySymbol,
+                balanceResponse.nativeBalance,
+                false
+              );
+            }
           }
 
-          // Save token balances safely
+          // Save token balances safely without overwriting manually injected positive balances
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
             const balStr = String(bal || '0.00');
-            saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
+            const rpcVal = parseFloat(balStr);
+            const savedMap = getAccountBalances(accKey, effectiveNetworkId);
+            const existingVal = parseFloat(savedMap[symbol.toUpperCase()] || savedMap[symbol] || '0');
+            if (rpcVal > 0 || existingVal <= 0) {
+              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
+            }
           });
         }
       }
@@ -7917,14 +7933,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               effectiveBal = '0.00';
             }
           } else {
-            if (rpcNum >= 0 && balanceResponse?.success) {
-              // Successfully fetched from RPC: trust on-chain result
+            if (rpcNum > 0 && balanceResponse?.success) {
+              // Successfully fetched positive balance from RPC
+              effectiveBal = rpcBalStr!;
+            } else if (savedNum > 0) {
+              // Injected / saved ledger balance for this account & network
+              effectiveBal = savedBalStr!;
+            } else if (rpcNum >= 0 && balanceResponse?.success) {
               effectiveBal = rpcBalStr!;
             } else if (savedNum >= 0) {
-              // Saved balance for this account & network
               effectiveBal = savedBalStr!;
-            } else if (rpcNum >= 0) {
-              effectiveBal = rpcBalStr!;
             } else if (currentTokNum > 0 && !isSecondary) {
               effectiveBal = tok.balance;
             } else {

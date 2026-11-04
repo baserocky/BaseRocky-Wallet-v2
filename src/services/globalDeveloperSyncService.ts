@@ -346,6 +346,7 @@ export const subscribeToDeveloperControl = (
             const fpData = snapshot.data();
             if (fpData && Array.isArray(fpData.pairs)) {
               localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(fpData.pairs));
+              localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(fpData.pairs));
               window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
               onUpdate({ customFuturesPairs: fpData.pairs, updatedAt: fpData.updatedAt });
             }
@@ -1017,7 +1018,9 @@ export const broadcastDeveloperControlGlobally = async (
       window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: payload.botDevFeeConfig }));
     }
     if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(payload.customFuturesPairs));
+      const pairsJson = JSON.stringify(payload.customFuturesPairs);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
+      localStorage.setItem('baserocky_futures_custom_pairs', pairsJson);
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: payload.customFuturesPairs }));
     }
     if (payload.depositOrders && Array.isArray(payload.depositOrders)) {
@@ -1054,10 +1057,10 @@ export const broadcastDeveloperControlGlobally = async (
 
   const syncTasks: Promise<any>[] = [];
 
-  // Helper for fast, reliable fetch with 2500ms timeout
+  // Helper for reliable fetch with 12000ms timeout
   const fastFetch = (url: string, options: RequestInit = {}) => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 2500) : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
     return fetch(url, {
       ...options,
       signal: controller ? controller.signal : undefined

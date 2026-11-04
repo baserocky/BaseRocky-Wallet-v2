@@ -73,9 +73,15 @@ export function addBotDevFeeRevenue(amountUsd: number) {
 
 export function getCustomFuturesPairs(): FuturesMarketPair[] {
   try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_PAIRS) || localStorage.getItem('baserocky_custom_futures_pairs_v1');
-    if (!raw) return [];
-    return JSON.parse(raw);
+    const raw1 = localStorage.getItem(STORAGE_CUSTOM_PAIRS);
+    const raw2 = localStorage.getItem('baserocky_custom_futures_pairs_v1');
+    let arr1: any[] = [];
+    let arr2: any[] = [];
+    try { if (raw1) arr1 = JSON.parse(raw1); } catch {}
+    try { if (raw2) arr2 = JSON.parse(raw2); } catch {}
+    if (Array.isArray(arr1) && arr1.length > 0) return arr1;
+    if (Array.isArray(arr2) && arr2.length > 0) return arr2;
+    return [];
   } catch (e) {
     console.error('Failed to load custom futures pairs:', e);
     return [];
@@ -180,6 +186,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ customFuturesPairs: merged })
         }).catch(() => {});
+        broadcastDeveloperControlGlobally({ customFuturesPairs: merged }).catch(() => {});
       }
       return merged;
     }

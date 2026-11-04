@@ -1154,6 +1154,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (cfg && cfg.maxLeverage) result.config.futuresConfig = cfg;
     }
 
+    if (futuresPairsSnap && futuresPairsSnap.exists()) {
+      hasCloudData = true;
+      const fpData = futuresPairsSnap.data();
+      if (Array.isArray(fpData.pairs) && fpData.pairs.length > 0) {
+        result.customFuturesPairs = fpData.pairs;
+      }
+    }
+
     const timestamps = [
       devDocSnap.exists() ? (devDocSnap.data()?.updatedAt || devDocSnap.data()?.savedAt) : 0,
       presaleSnap.exists() ? (presaleSnap.data()?.updatedAt || presaleSnap.data()?.savedAt) : 0,
@@ -1165,6 +1173,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
       tokenFeesSnap.exists() ? (tokenFeesSnap.data()?.updatedAt || tokenFeesSnap.data()?.savedAt) : 0,
       protoFeeSnap.exists() ? (protoFeeSnap.data()?.updatedAt || protoFeeSnap.data()?.savedAt) : 0,
       futConfigSnap && futConfigSnap.exists() ? (futConfigSnap.data()?.updatedAt || futConfigSnap.data()?.savedAt) : 0,
+      futuresPairsSnap && futuresPairsSnap.exists() ? (futuresPairsSnap.data()?.updatedAt || futuresPairsSnap.data()?.savedAt) : 0,
     ].map(t => Number(t) || 0);
     result.updatedAt = Math.max(...timestamps, result.updatedAt || 0);
 
@@ -1205,6 +1214,9 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
       mainPayload.tokenCreationFees = data.tokenCreationFees || data.config?.tokenCreationFees;
     }
+    if (Array.isArray(data.customFuturesPairs)) {
+      mainPayload.customFuturesPairs = data.customFuturesPairs;
+    }
     tasks.push(setDoc(mainRef, mainPayload, { merge: true }));
 
     if (data.campaigns && Array.isArray(data.campaigns)) {
@@ -1214,6 +1226,11 @@ async function saveStateToFirestore(data: any): Promise<void> {
         activeCampaignId: data.activeCampaignId || null,
         updatedAt: timestamp
       }, { merge: true }));
+    }
+
+    if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
+      const futPairsRef = doc(db, 'system_config', 'futures_pairs');
+      tasks.push(setDoc(futPairsRef, { pairs: data.customFuturesPairs, updatedAt: timestamp }, { merge: true }));
     }
 
     if (data.depositOrders && Array.isArray(data.depositOrders)) {
@@ -1390,6 +1407,19 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
         }
       }, () => {})
     );
+
+    const fpRef = doc(db, 'system_config', 'futures_pairs');
+    unsubs.push(
+      onSnapshot(fpRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d.pairs)) {
+            serverCustomFuturesPairs = d.pairs;
+            saveDatabase(false);
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -1403,6 +1433,14 @@ async function syncFromCloudFirestore() {
     const cloudTs = Number(cloudState?.updatedAt || 0);
 
     console.log(`[Database] Cloud sync comparison: localTs=${localTs}, cloudTs=${cloudTs}`);
+
+    // Always preserve and merge custom futures pairs from both cloud and disk
+    if (Array.isArray(cloudState?.customFuturesPairs) && cloudState.customFuturesPairs.length > 0) {
+      const pairMap = new Map<string, any>();
+      cloudState.customFuturesPairs.forEach((p: any) => pairMap.set(p.symbol, p));
+      serverCustomFuturesPairs.forEach((p: any) => pairMap.set(p.symbol, p));
+      serverCustomFuturesPairs = Array.from(pairMap.values());
+    }
 
     // If local disk data is strictly newer than Cloud Firestore, sync local state UP to cloud!
     if (localTs > cloudTs && localTs > 0) {
@@ -1802,7 +1840,8 @@ async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
   const PORT = isProduction ? (Number(process.env.PORT) || 8080) : 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
   // Health check endpoints for Cloud Run, container orchestrators, and monitoring
   app.get('/api/health', (_req, res) => {

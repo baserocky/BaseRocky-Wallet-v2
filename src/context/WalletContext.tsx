@@ -1594,10 +1594,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
         const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-        const isRecentLocalEdit = (lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000)) ||
-                                  (Date.now() - (lastLocalUserModificationTimestampRef.current || 0) < 4000);
+        const isRecentLocalEdit = (lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 30000)) ||
+                                  (Date.now() - (lastLocalUserModificationTimestampRef.current || 0) < 30000);
 
-        // Guard against stale incoming payload ONLY during active local editing window (4 seconds)
+        // Guard against stale incoming payload ONLY during active local editing window (30 seconds)
         if (isRecentLocalEdit && updateTs > 0 && updateTs < Math.max(lastDeveloperControlTimestampRef.current, lastLocalDevChange)) {
           return;
         }
@@ -1732,7 +1732,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
                 const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
+                const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 30000);
                 if (isRecentLocal && serverTs > 0 && serverTs < lastLocalDevChange) {
                   continue;
                 }
@@ -2064,7 +2064,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = Number(cfgData.updatedAt || 0);
                   const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                  const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
+                  const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 30000);
+                  if (serverTs > 0 && serverTs < lastDeveloperControlTimestampRef.current) {
+                    continue;
+                  }
                   if (isRecentLocal && serverTs > 0 && serverTs < lastLocalDevChange) {
                     continue;
                   }

@@ -282,7 +282,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   useEffect(() => {
     // Prevent external sync/polling from reverting recently toggled switches
-    if (Date.now() - lastUserToggleTimeRef.current < 10000) return;
+    if (Date.now() - lastUserToggleTimeRef.current < 30000) return;
     if (settings.systemFeatures && !isSavingFeatures) {
       setFeatureFlags(prev => ({
         ...prev,

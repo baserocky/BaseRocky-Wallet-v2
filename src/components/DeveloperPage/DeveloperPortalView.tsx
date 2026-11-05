@@ -47,9 +47,13 @@ import {
   atomicAddCustomFuturesPair,
   atomicDeleteCustomFuturesPair,
   atomicSavePresaleCampaign,
+  atomicDeletePresaleCampaign,
   atomicUpdateProtocolFee,
   atomicUpdateFuturesConfig,
   atomicUpdateTokenCreationFees,
+  atomicAddCustomToken,
+  atomicDeleteCustomToken,
+  atomicSaveDApp,
   atomicSaveDeveloperControl
 } from '../../services/adminFirestoreAtomicService';
 
@@ -197,9 +201,13 @@ export const DeveloperPortalView: React.FC = () => {
       addFuturesPairAtomic: (pair) => wrapAtomic(() => atomicAddCustomFuturesPair(pair)),
       deleteFuturesPairAtomic: (sym) => wrapAtomic(() => atomicDeleteCustomFuturesPair(sym)),
       savePresaleCampaignAtomic: (campaign, makeActive) => wrapAtomic(() => atomicSavePresaleCampaign(campaign, makeActive)),
+      deletePresaleCampaignAtomic: (id) => wrapAtomic(() => atomicDeletePresaleCampaign(id)),
       updateProtocolFeeAtomic: (fee) => wrapAtomic(() => atomicUpdateProtocolFee(fee)),
       updateFuturesConfigAtomic: (cfg) => wrapAtomic(() => atomicUpdateFuturesConfig(cfg)),
       updateTokenCreationFeesAtomic: (fees) => wrapAtomic(() => atomicUpdateTokenCreationFees(fees)),
+      addCustomTokenAtomic: (token) => wrapAtomic(() => atomicAddCustomToken(token)),
+      deleteCustomTokenAtomic: (addr, net) => wrapAtomic(() => atomicDeleteCustomToken(addr, net)),
+      saveDAppAtomic: (dapp) => wrapAtomic(() => atomicSaveDApp(dapp)),
       saveDeveloperControlAtomic: (payload) => wrapAtomic(() => atomicSaveDeveloperControl(payload)),
       testConnection
     };

@@ -1799,13 +1799,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   incomingPresale = presaleTs >= genericTs ? presaleList : genericList;
                 }
 
+                const lastLocalDevChangeForPresale = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+                const isRecentPresaleLocal = (lastLocalDevChangeForPresale > 0 && Date.now() - lastLocalDevChangeForPresale < 120000) ||
+                                             (lastPresaleSave > 0 && Date.now() - lastPresaleSave < 120000);
+
                 if (Array.isArray(incomingPresale) && incomingPresale.length > 0) {
-                  setPresaleCampaigns(incomingPresale);
-                  try {
-                    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
-                  } catch {}
+                  setPresaleCampaigns(prev => {
+                    if (isRecentPresaleLocal) {
+                      const map = new Map<string, PresaleCampaign>();
+                      incomingPresale.forEach(inc => map.set(inc.id, inc));
+                      (prev || []).forEach(local => {
+                        const inc = map.get(local.id);
+                        if (!inc || (local.updatedAt || 0) >= (inc.updatedAt || 0)) {
+                          map.set(local.id, local);
+                        }
+                      });
+                      const merged = Array.from(map.values());
+                      try {
+                        localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(merged));
+                      } catch {}
+                      return merged;
+                    }
+                    try {
+                      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(incomingPresale));
+                    } catch {}
+                    return incomingPresale;
+                  });
                 }
-                if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
+                if (!isRecentPresaleLocal && data.activeCampaignId && typeof data.activeCampaignId === 'string') {
                   setActiveCampaignIdState(data.activeCampaignId);
                   try {
                     localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
@@ -2022,7 +2044,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
 
-        // 2. Sync presale campaigns (with user customization protection)
+        // 2. Sync presale campaigns (with robust user customization & timestamp protection)
         let campData: any = null;
         try {
           const campRes = await fetch('/api/presale/campaigns', { cache: 'no-store' });
@@ -2030,12 +2052,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             campData = await campRes.json();
             const presaleList = Array.isArray(campData?.presaleCampaigns) && campData.presaleCampaigns.length > 0 ? campData.presaleCampaigns : null;
             const genericList = Array.isArray(campData?.campaigns) && campData.campaigns.length > 0 ? campData.campaigns : null;
-            const list: PresaleCampaign[] = Array.isArray(campData) ? campData : (presaleList || genericList || []);
-            if (Array.isArray(list) && list.length > 0) {
-              setPresaleCampaigns(list);
-              safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, list);
+            const incomingList: PresaleCampaign[] = Array.isArray(campData) ? campData : (presaleList || genericList || []);
+
+            const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+            const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+            const isRecentLocal = (lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000) ||
+                                  (lastPresaleSave > 0 && Date.now() - lastPresaleSave < 120000);
+
+            if (Array.isArray(incomingList) && incomingList.length > 0) {
+              setPresaleCampaigns(prev => {
+                if (isRecentLocal) {
+                  // Merge retaining any locally edited campaign with a newer or equal timestamp
+                  const map = new Map<string, PresaleCampaign>();
+                  incomingList.forEach(inc => map.set(inc.id, inc));
+                  (prev || []).forEach(local => {
+                    const inc = map.get(local.id);
+                    if (!inc || (local.updatedAt || 0) >= (inc.updatedAt || 0)) {
+                      map.set(local.id, local);
+                    }
+                  });
+                  const merged = Array.from(map.values());
+                  safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, merged);
+                  return merged;
+                } else {
+                  safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, incomingList);
+                  return incomingList;
+                }
+              });
             }
-            if (campData && campData.activeCampaignId && typeof campData.activeCampaignId === 'string') {
+            if (!isRecentLocal && campData && campData.activeCampaignId && typeof campData.activeCampaignId === 'string') {
               setActiveCampaignIdState(campData.activeCampaignId);
               try {
                 localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, campData.activeCampaignId);
@@ -2149,8 +2194,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       setFuturesConfig(prev => ({ ...prev, ...cfgData.futuresConfig }));
                     }
                     if (cfgData.presaleCampaigns && Array.isArray(cfgData.presaleCampaigns) && cfgData.presaleCampaigns.length > 0) {
-                      setPresaleCampaigns(cfgData.presaleCampaigns);
-                      safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, cfgData.presaleCampaigns);
+                      const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                      const isRecentLocal = lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000;
+                      if (!isRecentLocal) {
+                        setPresaleCampaigns(cfgData.presaleCampaigns);
+                        safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, cfgData.presaleCampaigns);
+                      }
                     }
                     break;
                   }

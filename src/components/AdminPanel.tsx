@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket, FuturesConfig } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress } from '../services/crypto';
@@ -121,8 +121,13 @@ import {
   atomicAddCustomFuturesPair,
   atomicDeleteCustomFuturesPair,
   atomicSavePresaleCampaign,
+  atomicDeletePresaleCampaign,
   atomicUpdateProtocolFee,
-  atomicUpdateFuturesConfig
+  atomicUpdateFuturesConfig,
+  atomicUpdateTokenCreationFees,
+  atomicAddCustomToken,
+  atomicDeleteCustomToken,
+  atomicSaveDApp
 } from '../services/adminFirestoreAtomicService';
 
 interface AdminPanelProps {
@@ -1266,6 +1271,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         treasuryRecipientAddress: airdropTreasuryInput.trim() || activeAirdropCampaign.treasuryRecipientAddress
       };
 
+      if (atomicController) {
+        await atomicController.savePresaleCampaignAtomic(updatedCampaign, true).catch(() => {});
+      } else {
+        await atomicSavePresaleCampaign(updatedCampaign, true).catch(() => {});
+      }
       await savePresaleCampaign(updatedCampaign, true);
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       showToast({
@@ -1654,6 +1664,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     setCustomDAppsList(updated);
     saveCustomDApps(updated);
+    if (atomicController) {
+      atomicController.saveDAppAtomic(itemToSave).catch(() => {});
+    } else {
+      atomicSaveDApp(itemToSave).catch(() => {});
+    }
     setIsEditingDApp(false);
     setDappSavedSuccess(true);
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
@@ -1671,6 +1686,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       ...currentFeeConfig,
       ownerMasterPin: newMasterPin.trim() || '888888'
     };
+
+    if (atomicController) {
+      atomicController.updateProtocolFeeAtomic(updatedProtocolFee).catch(() => {});
+    } else {
+      atomicUpdateProtocolFee(updatedProtocolFee).catch(() => {});
+    }
 
     updateSettings({
       hideDeveloperMode,
@@ -1829,14 +1850,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const handleSaveFuturesConfig = async () => {
     NativeBridge.hapticFeedback('medium');
-    await updateFuturesConfig({
+    const newFutConfig: FuturesConfig = {
+      liquidationFeePercent: futuresConfig?.liquidationFeePercent ?? 0.50,
+      supportedPairs: futuresConfig?.supportedPairs ?? ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'BROCK/USDT', 'BNB/USDT', 'DOGE/USDT', 'XAUT/USDT', 'ARB/USDT'],
+      ...(futuresConfig || {}),
       tradingFeePercent: futuresFeePercent,
       feeRecipientAddress: futuresFeeRecipient,
       maxLeverage: futuresMaxLeverage,
       minMarginUsd: futuresMinMarginUsd,
       maintenanceMarginPercent: futuresMaintenanceMargin,
       enabled: futuresEnabled
-    });
+    };
+
+    if (atomicController) {
+      await atomicController.updateFuturesConfigAtomic(newFutConfig).catch(() => {});
+    } else {
+      await atomicUpdateFuturesConfig(newFutConfig).catch(() => {});
+    }
+
+    await updateFuturesConfig(newFutConfig);
     setFuturesSavedSuccess(true);
     setTimeout(() => setFuturesSavedSuccess(false), 3000);
     showToast({
@@ -2050,6 +2082,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     try {
       setIsSavingCampaign(true);
+      if (atomicController) {
+        await atomicController.savePresaleCampaignAtomic(updatedCampaign, setAsActiveBanner).catch(() => {});
+      } else {
+        await atomicSavePresaleCampaign(updatedCampaign, setAsActiveBanner).catch(() => {});
+      }
       await savePresaleCampaign(updatedCampaign, setAsActiveBanner);
       if (setAsActiveBanner) {
         setActiveCampaignId(updatedCampaign.id);
@@ -2079,6 +2116,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const handleDeleteCampaign = async (id: string, symbol: string) => {
     if (confirm(`Yakin ingin menghapus presale campaign ${symbol}?`)) {
+      if (atomicController) {
+        await atomicController.deletePresaleCampaignAtomic(id).catch(() => {});
+      } else {
+        await atomicDeletePresaleCampaign(id).catch(() => {});
+      }
       await deletePresaleCampaign(id);
       showToast({
         type: 'info',
@@ -2210,6 +2252,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       );
 
       if (savedTok) {
+        if (atomicController) {
+          atomicController.addCustomTokenAtomic(savedTok).catch(() => {});
+        } else {
+          atomicAddCustomToken(savedTok).catch(() => {});
+        }
         setPanelCustomTokens(prev => {
           const filtered = prev.filter(t => !(t.address.toLowerCase() === savedTok.address.toLowerCase() && t.networkId === savedTok.networkId));
           const next = [...filtered, savedTok];
@@ -2555,6 +2602,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
       window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: updatedFee }));
     } catch {}
+
+    if (atomicController) {
+      atomicController.updateProtocolFeeAtomic(updatedFee).catch(() => {});
+      atomicController.updateTokenCreationFeesAtomic(tokenCreationFees).catch(() => {});
+    } else {
+      atomicUpdateProtocolFee(updatedFee).catch(() => {});
+      atomicUpdateTokenCreationFees(tokenCreationFees).catch(() => {});
+    }
 
     saveTokenCreationFees(tokenCreationFees);
     updateSettings({
@@ -9545,6 +9600,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               <button
                                 onClick={() => {
                                   if (confirm(`Hapus token ${ct.symbol} (${ct.name}) dari wallet?`)) {
+                                    if (atomicController) {
+                                      atomicController.deleteCustomTokenAtomic(ct.address, ct.networkId).catch(() => {});
+                                    } else {
+                                      atomicDeleteCustomToken(ct.address, ct.networkId).catch(() => {});
+                                    }
                                     deleteCustomToken(ct.address, ct.networkId);
                                     setPanelCustomTokens(prev => prev.filter(t => !(t.address.toLowerCase() === ct.address.toLowerCase() && t.networkId === ct.networkId)));
                                   }

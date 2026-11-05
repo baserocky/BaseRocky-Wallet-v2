@@ -657,6 +657,212 @@ export async function atomicSaveDeveloperControl(
   }
 }
 
+const STORAGE_CUSTOM_TOKENS_KEY = 'baserocky_custom_tokens_v2';
+const STORAGE_DAPPS_KEY = 'baserocky_custom_dapps_v2';
+
+/**
+ * 11. ATOMIC CUSTOM TOKEN ADD / UPDATE
+ * Commits token directly to Cloud Firestore system_config/custom_tokens and developer_control.
+ * This guarantees the token (e.g. SG) appears globally across all user devices.
+ */
+export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/custom_tokens';
+
+  if (!db) {
+    let current: Token[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const filtered = current.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
+    const next = [...filtered, token];
+    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(next));
+    await syncServerAndLocal({ customTokens: next }, nowTs);
+    return next;
+  }
+
+  try {
+    const tokensRef = doc(db, 'system_config', 'custom_tokens');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const resultTokens = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(tokensRef);
+      let current: Token[] = [];
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.tokens)) current = d.tokens;
+      }
+      const filtered = current.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
+      const next = [...filtered, token];
+
+      tx.set(tokensRef, { tokens: next, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customTokens: next, updatedAt: nowTs }, { merge: true });
+
+      return next;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(resultTokens));
+      window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: resultTokens }));
+    } catch {}
+    await syncServerAndLocal({ customTokens: resultTokens }, nowTs);
+
+    return resultTokens;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 12. ATOMIC CUSTOM TOKEN DELETE
+ */
+export async function atomicDeleteCustomToken(address: string, networkId: string): Promise<Token[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/custom_tokens';
+
+  if (!db) {
+    let current: Token[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const next = current.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId));
+    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(next));
+    await syncServerAndLocal({ customTokens: next }, nowTs);
+    return next;
+  }
+
+  try {
+    const tokensRef = doc(db, 'system_config', 'custom_tokens');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const resultTokens = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(tokensRef);
+      let current: Token[] = [];
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.tokens)) current = d.tokens;
+      }
+      const next = current.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId));
+
+      tx.set(tokensRef, { tokens: next, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customTokens: next, updatedAt: nowTs }, { merge: true });
+
+      return next;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(resultTokens));
+      window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: resultTokens }));
+    } catch {}
+    await syncServerAndLocal({ customTokens: resultTokens }, nowTs);
+
+    return resultTokens;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 13. ATOMIC PRESALE DELETE
+ */
+export async function atomicDeletePresaleCampaign(id: string): Promise<PresaleCampaign[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/presale_campaigns';
+
+  if (!db) {
+    let current: PresaleCampaign[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const next = current.filter(c => c.id !== id);
+    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(next));
+    await syncServerAndLocal({ presaleCampaigns: next }, nowTs);
+    return next;
+  }
+
+  try {
+    const presaleRef = doc(db, 'system_config', 'presale_campaigns');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(presaleRef);
+      let current: PresaleCampaign[] = [];
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.campaigns)) current = d.campaigns;
+      }
+      const next = current.filter(c => c.id !== id);
+      tx.set(presaleRef, { campaigns: next, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { campaigns: next, presaleCampaigns: next, updatedAt: nowTs }, { merge: true });
+      return next;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(result));
+      window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: result }));
+    } catch {}
+    await syncServerAndLocal({ presaleCampaigns: result }, nowTs);
+    return result;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 14. ATOMIC DAPP ADD / UPDATE
+ */
+export async function atomicSaveDApp(dapp: any): Promise<any[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/dapps';
+
+  if (!db) {
+    let current: any[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_DAPPS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const filtered = current.filter(d => d.id !== dapp.id);
+    const next = [...filtered, dapp];
+    localStorage.setItem(STORAGE_DAPPS_KEY, JSON.stringify(next));
+    await syncServerAndLocal({ customDApps: next }, nowTs);
+    return next;
+  }
+
+  try {
+    const dappsRef = doc(db, 'system_config', 'dapps');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(dappsRef);
+      let current: any[] = [];
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.dapps)) current = d.dapps;
+      }
+      const filtered = current.filter(d => d.id !== dapp.id);
+      const next = [...filtered, dapp];
+      tx.set(dappsRef, { dapps: next, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customDApps: next, dapps: next, updatedAt: nowTs }, { merge: true });
+      return next;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_DAPPS_KEY, JSON.stringify(result));
+    } catch {}
+    await syncServerAndLocal({ customDApps: result }, nowTs);
+    return result;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export interface AdminAtomicPersistenceController {
   isSaving: boolean;
   activeTxCount: number;
@@ -668,9 +874,13 @@ export interface AdminAtomicPersistenceController {
   addFuturesPairAtomic: (pair: FuturesMarketPair) => Promise<FuturesMarketPair[]>;
   deleteFuturesPairAtomic: (pairSymbol: string) => Promise<FuturesMarketPair[]>;
   savePresaleCampaignAtomic: (campaign: PresaleCampaign, makeActive?: boolean) => Promise<PresaleCampaign[]>;
+  deletePresaleCampaignAtomic: (id: string) => Promise<PresaleCampaign[]>;
   updateProtocolFeeAtomic: (protocolFee: ProtocolFeeConfig) => Promise<ProtocolFeeConfig>;
   updateFuturesConfigAtomic: (futuresConfig: FuturesConfig) => Promise<FuturesConfig>;
   updateTokenCreationFeesAtomic: (fees: Record<string, any>) => Promise<Record<string, any>>;
+  addCustomTokenAtomic: (token: Token) => Promise<Token[]>;
+  deleteCustomTokenAtomic: (address: string, networkId: string) => Promise<Token[]>;
+  saveDAppAtomic: (dapp: any) => Promise<any[]>;
   saveDeveloperControlAtomic: (payload: Partial<GlobalDeveloperControlPayload>) => Promise<void>;
   testConnection: () => Promise<boolean>;
 }

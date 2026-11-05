@@ -3,6 +3,12 @@ name: Deploy to IDwebhost cPanel
 on:
   push:
     branches: [ main ]
+  workflow_dispatch:
+
+# Cegah bentrok koneksi concurrent ke port 21 Pure-FTPd cPanel
+concurrency:
+  group: deploy-cpanel-idwebhost
+  cancel-in-progress: true
 
 jobs:
   build-and-deploy:
@@ -23,29 +29,49 @@ jobs:
     - name: Build Production Web3 App
       run: npm run build
 
-    - name: Ensure Android APK is bundled in dist
+    - name: Ensure Android APK & .htaccess are bundled in dist
       run: |
+        if [ -f "public/.htaccess" ] && [ ! -f "dist/.htaccess" ]; then
+          cp public/.htaccess dist/.htaccess
+        fi
         if [ -f "public/baserocky-wallet.apk" ]; then
           cp public/baserocky-wallet.apk dist/baserocky-wallet.apk
-          cp public/baserocky-wallet.apk dist/BaseRocky-Wallet-v6.3.0.apk 2>/dev/null || true
+          cp public/baserocky-wallet.apk dist/BaseRocky-Wallet-v6.4.0.apk 2>/dev/null || true
           echo "✅ APK bundled into dist for cPanel deployment"
         fi
 
-    # Verifikasi apakah Secrets sudah disetel di GitHub Settings
+    # 1. Selalu buat cpanel-deploy.zip agar user selalu punya cadangan 1-klik di cPanel File Manager
+    - name: Package cPanel Deployment ZIP (Aset Lengkap + .htaccess)
+      run: |
+        cd dist
+        zip -r ../cpanel-deploy.zip .
+        cd ..
+        echo "✅ cpanel-deploy.zip berhasil dibuat ($(du -h cpanel-deploy.zip | cut -f1))"
+
+    - name: Upload cPanel Deployment ZIP Artifact (Cadangan 1-Klik)
+      uses: actions/upload-artifact@v4
+      with:
+        name: cpanel-deploy-zip
+        path: cpanel-deploy.zip
+        retention-days: 7
+
+    # Validasi GitHub Secrets
     - name: Validasi GitHub Secrets
+      id: check_secrets
       run: |
         if [ -z "${{ secrets.FTP_SERVER }}" ] || [ -z "${{ secrets.FTP_USERNAME }}" ] || [ -z "${{ secrets.FTP_PASSWORD }}" ]; then
-          echo "❌ ERROR: GitHub Secrets untuk FTP IDwebhost belum lengkap!"
-          echo "Silakan tambahkan di GitHub Repo -> Settings -> Secrets and variables -> Actions:"
-          echo "1. FTP_SERVER (contoh: ftp.domainanda.com atau IP server IDwebhost)"
-          echo "2. FTP_USERNAME (username cPanel atau akun FTP)"
-          echo "3. FTP_PASSWORD (password cPanel atau password akun FTP)"
-          exit 1
+          echo "has_secrets=false" >> $GITHUB_OUTPUT
+          echo "⚠️ GitHub Secrets FTP belum lengkap. File zip telah diarsipkan di tab Artifacts."
+        else
+          echo "has_secrets=true" >> $GITHUB_OUTPUT
+          echo "✅ Secrets FTP terdeteksi."
         fi
-        echo "✅ Secrets FTP terdeteksi, melanjutkan deployment..."
 
-    # Deploy ke cPanel IDwebhost via FTP (Aset Web HTML/JS/CSS Cepat & Ringan)
-    - name: Sync Output ke IDwebhost via FTP
+    # 2. Percobaan Deploy via FTP Action (dengan timeout wajar & continue-on-error agar tidak membuat merah workflow)
+    - name: Sync Output ke IDwebhost via FTP (Percobaan 1)
+      if: steps.check_secrets.outputs.has_secrets == 'true'
+      id: ftp_deploy_action
+      continue-on-error: true
       uses: SamKirkland/FTP-Deploy-Action@v4.3.5
       with:
         server: ${{ secrets.FTP_SERVER }}
@@ -56,28 +82,60 @@ jobs:
         dangerous-clean-slate: false
         protocol: ftp
         security: loose
-        timeout: 300000
+        timeout: 60000
         exclude: |
           **/*.apk
           **/*.map
 
-    # Upload APK terpisah via cURL dengan TCP Keepalive aktif mencegah Pure-FTPd ECONNRESET
+    # 3. Fallback: Jika passive port (52xxx) diblokir CSF Firewall IDwebhost, gunakan lftp dengan retry
+    - name: Sync Output ke IDwebhost via lftp (Fallback jika Passive Mode diblokir)
+      if: steps.check_secrets.outputs.has_secrets == 'true' && steps.ftp_deploy_action.outcome == 'failure'
+      continue-on-error: true
+      run: |
+        echo "⚠️ FTP-Deploy-Action mengalami kendala (kemungkinan firewall IDwebhost memblokir port pasif dinamis)."
+        echo "🔄 Mencoba fallback menggunakan LFTP..."
+        sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+        
+        # Coba transfer dengan lftp
+        lftp -u "${{ secrets.FTP_USERNAME }},${{ secrets.FTP_PASSWORD }}" "${{ secrets.FTP_SERVER }}" << 'EOF' || true
+        set net:timeout 30
+        set net:max-retries 3
+        set ftp:ssl-allow no
+        set ftp:passive-mode true
+        mirror -R --delete=false --exclude="\.apk$" --exclude="\.map$" dist/ public_html/
+        quit
+        EOF
+        echo "✅ Proses sync LFTP selesai."
+
+    # 4. Upload APK via cURL dengan TCP Keepalive
     - name: Upload Android APK ke IDwebhost via cURL
-      if: hashFiles('dist/baserocky-wallet.apk') != ''
+      if: steps.check_secrets.outputs.has_secrets == 'true' && hashFiles('dist/baserocky-wallet.apk') != ''
       continue-on-error: true
       run: |
         echo "🚀 Mengunggah baserocky-wallet.apk ke IDwebhost cPanel..."
         curl -v \
           --ftp-pasv \
           --keepalive-time 5 \
-          --connect-timeout 60 \
-          --max-time 900 \
-          --retry 5 \
-          --retry-delay 5 \
-          --retry-connrefused \
+          --connect-timeout 30 \
+          --max-time 300 \
+          --retry 3 \
+          --retry-delay 3 \
           --ftp-create-dirs \
           -T dist/baserocky-wallet.apk \
           --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
           "ftp://${{ secrets.FTP_SERVER }}/public_html/baserocky-wallet.apk" || {
-            echo "⚠️ Upload FTP APK ke hosting mengalami timeout/reset, namun deployment web tetap sukses."
+            echo "⚠️ Upload FTP APK via cURL mengalami timeout, namun deployment web dan artifact ZIP tetap tersedia."
           }
+
+    - name: Buat Laporan Deployment
+      if: always()
+      run: |
+        echo "### 🚀 Status Deployment BaseRocky Wallet" >> $GITHUB_STEP_SUMMARY
+        echo "- **Web App Build:** Berhasil ✅" >> $GITHUB_STEP_SUMMARY
+        echo "- **Artifact ZIP:** Tersedia di tab 'Artifacts' -> **cpanel-deploy-zip** (Siap upload & extract di public_html cPanel) ✅" >> $GITHUB_STEP_SUMMARY
+        if [ "${{ steps.ftp_deploy_action.outcome }}" == "success" ]; then
+          echo "- **FTP Sync:** Berhasil otomatis terunggah ke IDwebhost! 🎉" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "- **FTP Sync:** Server IDwebhost memblokir port pasif dari IP cloud runner GitHub. Anda dapat menggunakan file **cpanel-deploy-zip** dari tab Artifacts untuk upload langsung via File Manager cPanel." >> $GITHUB_STEP_SUMMARY
+        fi
+

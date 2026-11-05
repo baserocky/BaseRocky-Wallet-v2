@@ -7,6 +7,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -108,23 +112,7 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    # Automatically Deploy the Web App Assets to IDwebhost cPanel (Lightweight Web Sync)
-    - name: Deploy Web Assets to IDwebhost cPanel
-      if: env.FTP_SERVER != '' && env.FTP_USERNAME != ''
-      uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-      with:
-        server: ${{ secrets.FTP_SERVER }}
-        username: ${{ secrets.FTP_USERNAME }}
-        password: ${{ secrets.FTP_PASSWORD }}
-        local-dir: ./dist/
-        server-dir: public_html/
-        dangerous-clean-slate: false
-        protocol: ftp
-        security: loose
-        timeout: 300000
-        exclude: |
-          **/*.apk
-          **/*.map
+    # Upload APK to IDwebhost via cURL with keep-alive (Optional: non-blocking, deployment web sudah ditangani deploy-idwebhost.yml)
 
     # Dedicated Large File Transfer: Upload APK using native cURL with TCP Keep-Alive & Auto-Retry
     # This completely prevents Pure-FTPd ECONNRESET (control socket) idle timeouts on IDwebhost!

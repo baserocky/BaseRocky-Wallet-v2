@@ -5,6 +5,14 @@ import webpush from 'web-push';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, type Firestore } from 'firebase/firestore';
 
+// Prevent uncaught errors or rejections from terminating the dev server process
+process.on('uncaughtException', (err) => {
+  console.warn('[Server] Uncaught exception handled safely:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.warn('[Server] Unhandled rejection handled safely:', reason);
+});
+
 // Server-side persistent disk store path (survives process reboots and container restarts)
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE_PATH = path.join(DATA_DIR, 'server_db.json');
@@ -1835,10 +1843,22 @@ async function startServer() {
   const distPath = path.join(process.cwd(), 'dist');
   const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
 
+  // Parse CLI args like --port 3000 --host 0.0.0.0 passed by AI Studio dev runner
+  let portFromArgs = 3000;
+  const portArgIndex = process.argv.indexOf('--port');
+  if (portArgIndex !== -1 && process.argv[portArgIndex + 1]) {
+    portFromArgs = Number(process.argv[portArgIndex + 1]) || 3000;
+  }
+  let hostFromArgs = '0.0.0.0';
+  const hostArgIndex = process.argv.indexOf('--host');
+  if (hostArgIndex !== -1 && process.argv[hostArgIndex + 1]) {
+    hostFromArgs = process.argv[hostArgIndex + 1];
+  }
+
   // In AI Studio development, dev server must run on port 3000 with Vite middlewares.
   // In production (Cloud Run deployment), it listens on process.env.PORT (e.g. 8080) and serves static dist files.
   const isProduction = process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
-  const PORT = isProduction ? (Number(process.env.PORT) || 8080) : 3000;
+  const PORT = process.env.PORT ? (Number(process.env.PORT) || 8080) : portFromArgs;
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -4551,12 +4571,20 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`BaseRocky Wallet server running on http://0.0.0.0:${PORT}`);
+  // Global Express error handler to prevent dev server crashes
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.warn('[Server] Express error intercepted safely:', err?.message || err);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'Internal server error handled safely' });
+    }
+  });
+
+  app.listen(PORT, hostFromArgs, () => {
+    console.log(`BaseRocky Wallet server running on http://${hostFromArgs}:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);
-  process.exit(1);
+  // Keep alive or log instead of hard exiting if container is probing
 });

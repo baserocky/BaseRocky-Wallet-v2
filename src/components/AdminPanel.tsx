@@ -113,12 +113,25 @@ import {
 import { getLocalDeployedTokens } from '../services/tokenDeployer';
 import { FuturesMarketPair, ChartBotConfig, BotDevFeeConfig, CustomFuturesPairInput } from '../types';
 
+import {
+  AdminAtomicPersistenceController,
+  atomicToggleFeatureFlag,
+  atomicUpdateFeatureFlags,
+  atomicUpdateQRISConfig,
+  atomicAddCustomFuturesPair,
+  atomicDeleteCustomFuturesPair,
+  atomicSavePresaleCampaign,
+  atomicUpdateProtocolFee,
+  atomicUpdateFuturesConfig
+} from '../services/adminFirestoreAtomicService';
+
 interface AdminPanelProps {
   isOpen: boolean;
   onClose: () => void;
+  atomicController?: AdminAtomicPersistenceController;
 }
 
-export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
+export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicController }) => {
   const {
     settings,
     updateSettings,
@@ -295,40 +308,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     NativeBridge.hapticFeedback('success');
     setIsSavingFeatures(true);
     try {
-      updateSettings({
-        systemFeatures: featureFlags
-      });
-      // Immediately write to local storage as fallback
-      try {
-        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(featureFlags));
-        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
-      } catch {}
+      let savedFeatures: SystemFeatureFlags = featureFlags;
 
-      // Direct POST to server endpoints for immediate disk & database save
-      try {
-        await fetch('/api/admin/features', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ systemFeatures: featureFlags })
-        });
-        await fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ systemFeatures: featureFlags })
-        });
-      } catch (postErr) {
-        console.warn('[AdminPanel] Direct server POST error:', postErr);
+      if (atomicController) {
+        savedFeatures = await atomicController.updateFeaturesAtomic(featureFlags);
+      } else {
+        savedFeatures = await atomicUpdateFeatureFlags(featureFlags);
       }
 
-      await globalDeveloperSyncService.broadcastUpdate({
-        systemFeatures: featureFlags
+      setFeatureFlags(savedFeatures);
+      updateSettings({
+        systemFeatures: savedFeatures
       });
+
       setFeatureSavedSuccess(true);
-      showToast?.('Fitur berhasil disimpan & disinkronkan langsung ke seluruh APK!', 'success');
+      showToast?.('Fitur tersimpan langsung via transaksi atomik Firestore!', 'success');
       setTimeout(() => setFeatureSavedSuccess(false), 3000);
     } catch (err) {
-      console.error('Failed to broadcast feature flags:', err);
-      showToast?.('Fitur tersimpan di perangkat lokal. Sinkronisasi cloud berjalan.', 'info');
+      console.error('Failed to atomically save feature flags:', err);
+      updateSettings({ systemFeatures: featureFlags });
+      showToast?.('Tersimpan di lokal & sinkronisasi cloud berjalan.', 'info');
       setFeatureSavedSuccess(true);
       setTimeout(() => setFeatureSavedSuccess(false), 3000);
     } finally {
@@ -336,53 +335,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
   };
 
-  // Instant auto-save & auto-broadcast whenever a feature flag is toggled
+  // Instant atomic save & transaction whenever a feature flag is toggled
   const toggleFeatureFlag = async (key: keyof SystemFeatureFlags) => {
     NativeBridge.hapticFeedback('selection');
     lastUserToggleTimeRef.current = Date.now();
-    const updated: SystemFeatureFlags = {
+    const desiredVal = !featureFlags[key];
+    const optimistic: SystemFeatureFlags = {
       ...featureFlags,
-      [key]: !featureFlags[key]
+      [key]: desiredVal
     };
-    setFeatureFlags(updated);
-    // 1. Immediately apply to local settings context
-    updateSettings({
-      systemFeatures: updated
-    });
-    // 2. Immediately persist to localStorage for instant local reactivity
+    setFeatureFlags(optimistic);
+    updateSettings({ systemFeatures: optimistic });
+
     try {
-      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
-      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
-    } catch {}
-    // 3. Direct POST to server so it saves immediately to server_db.json
-    try {
+      let result: SystemFeatureFlags;
+      if (atomicController) {
+        result = await atomicController.toggleFeatureAtomic(key, desiredVal);
+      } else {
+        result = await atomicToggleFeatureFlag(key, desiredVal);
+      }
+      setFeatureFlags(result);
+      updateSettings({ systemFeatures: result });
+    } catch (err) {
+      console.warn('[AdminPanel] Atomic toggle transaction fallback:', err);
+      // Fallback local and background sync
+      try {
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(optimistic));
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
+        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: optimistic }));
+      } catch {}
       fetch('/api/admin/features', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ systemFeatures: updated })
+        body: JSON.stringify({ systemFeatures: optimistic })
       }).catch(() => {});
-      fetch('/api/admin/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ systemFeatures: updated })
-      }).catch(() => {});
-    } catch (err) {
-      console.warn('[AdminPanel] Direct server POST failed:', err);
-    }
-    // 4. Broadcast globally to Firestore and server so Wallet A, Wallet B, and all APKs update in real-time
-    try {
-      await globalDeveloperSyncService.broadcastUpdate({
-        systemFeatures: updated
-      });
-    } catch (err) {
-      console.warn('[AdminPanel] Failed to auto-broadcast feature flag change:', err);
+      globalDeveloperSyncService.broadcastUpdate({ systemFeatures: optimistic }).catch(() => {});
     }
 
     showToast({
       type: 'success',
       title: 'Sakelar Fitur Diperbarui',
-      message: `Fitur "${String(key)}" sekarang ${updated[key] ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}. Tersimpan permanen.`
+      message: `Fitur "${String(key)}" sekarang ${optimistic[key] ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}. Tersimpan permanen via transaksi atomik.`
     });
   };
 
@@ -1069,6 +1062,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       logoUrl: listingForm.logoUrl?.trim() || undefined
     });
 
+    // Atomic transaction directly to Cloud Firestore
+    if (atomicController) {
+      atomicController.addFuturesPairAtomic(added).catch(() => {});
+    } else {
+      atomicAddCustomFuturesPair(added).catch(() => {});
+    }
+
     setListedPairs(getAllFuturesPairs());
     setIsListingFormOpen(false);
     setListingForm({
@@ -1087,12 +1087,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       priceMovementMode: 'locked'
     });
     confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
-    showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif untuk seluruh pengguna.`, 'success');
+    showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif secara atomik di Cloud Firestore & seluruh pengguna.`, 'success');
   };
 
   const handleDeletePair = (pairSymbol: string) => {
     NativeBridge.hapticFeedback('warning');
     removeCustomFuturesPair(pairSymbol);
+    if (atomicController) {
+      atomicController.deleteFuturesPairAtomic(pairSymbol).catch(() => {});
+    } else {
+      atomicDeleteCustomFuturesPair(pairSymbol).catch(() => {});
+    }
     const updated = getAllFuturesPairs();
     setListedPairs(updated);
     broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
@@ -2616,6 +2621,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
 
     updateQRISConfig(newConfig);
+
+    if (atomicController) {
+      await atomicController.updateQRISAtomic(newConfig).catch(() => {});
+    } else {
+      await atomicUpdateQRISConfig(newConfig).catch(() => {});
+    }
+
     await Promise.allSettled([
       saveQRISConfigGlobally(newConfig).catch(() => {}),
       fetch('/api/admin/config', {

@@ -1,0 +1,677 @@
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import {
+  getFirestore,
+  doc,
+  runTransaction,
+  writeBatch,
+  onSnapshot,
+  getDoc,
+  setDoc,
+  Firestore
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  SystemFeatureFlags,
+  DEFAULT_SYSTEM_FEATURES,
+  QRISMerchantConfig,
+  ProtocolFeeConfig,
+  FuturesConfig,
+  PresaleCampaign,
+  FuturesMarketPair,
+  BotDevFeeConfig,
+  Token
+} from '../types';
+import { GlobalDeveloperControlPayload } from './globalDeveloperSyncService';
+
+// Initialize Firebase App & Firestore with explicit database ID
+const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
+
+let dbInstance: Firestore | null = null;
+try {
+  dbInstance = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
+} catch (err) {
+  console.warn('[Admin Atomic Firestore] Firestore initialization error:', err);
+}
+
+export const getAdminFirestoreDb = (): Firestore | null => dbInstance;
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: null,
+      email: null,
+      emailVerified: null,
+      isAnonymous: null,
+      tenantId: null,
+      providerInfo: []
+    },
+    operationType,
+    path
+  };
+  console.error('[Admin Firestore Error]:', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+// Local Storage Keys for fast local reactivity
+const STORAGE_SYSTEM_FEATURES_KEY = 'baserocky_system_features_v1';
+const STORAGE_QRIS_KEY = 'baserocky_qris_config_v2';
+const STORAGE_DEV_TS_KEY = 'baserocky_dev_control_local_timestamp_v1';
+const STORAGE_CUSTOM_FUTURES_PAIRS_KEY = 'baserocky_custom_futures_pairs_v1';
+const STORAGE_FUTURES_PAIRS_LOCAL_KEY = 'baserocky_futures_custom_pairs';
+const STORAGE_PRESALE_CAMPAIGNS_KEY = 'baserocky_presale_campaigns_v2';
+const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v1';
+const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
+const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
+const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
+
+// Helper to notify Express backend & broadcast locally
+async function syncServerAndLocal(patch: Partial<GlobalDeveloperControlPayload>, nowTs: number) {
+  try {
+    localStorage.setItem(STORAGE_DEV_TS_KEY, nowTs.toString());
+    window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { ...patch, updatedAt: nowTs } }));
+
+    // Send to Express server in background
+    fetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...patch, updatedAt: nowTs }),
+      keepalive: true
+    }).catch(() => {});
+  } catch {}
+}
+
+/**
+ * 1. ATOMIC FEATURE FLAG TOGGLE
+ * Performs an atomic Firestore transaction to read the current state directly
+ * from Cloud Firestore, inverts or updates the requested flag, and writes it back atomically.
+ * This mathematically eliminates update gaps, race conditions, and polling reverts.
+ */
+export async function atomicToggleFeatureFlag(
+  key: keyof SystemFeatureFlags,
+  explicitValue?: boolean
+): Promise<SystemFeatureFlags> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/system_features';
+
+  if (!db) {
+    console.warn('[Admin Firestore] Firestore not available, falling back to local storage.');
+    let curFeatures: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
+    try {
+      const stored = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
+      if (stored) curFeatures = { ...curFeatures, ...JSON.parse(stored) };
+    } catch {}
+    curFeatures[key] = explicitValue !== undefined ? explicitValue : !curFeatures[key];
+    localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(curFeatures));
+    await syncServerAndLocal({ systemFeatures: curFeatures }, nowTs);
+    return curFeatures;
+  }
+
+  try {
+    const featRef = doc(db, 'system_config', 'system_features');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const updatedFeatures = await runTransaction(db, async (transaction) => {
+      const featSnap = await transaction.get(featRef);
+      const devSnap = await transaction.get(devDocRef);
+
+      let currentFeatures: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
+
+      if (featSnap.exists()) {
+        const data = featSnap.data();
+        const existing = (data.features || data) as Partial<SystemFeatureFlags>;
+        currentFeatures = { ...currentFeatures, ...existing };
+      } else if (devSnap.exists()) {
+        const devData = devSnap.data();
+        if (devData.systemFeatures) {
+          currentFeatures = { ...currentFeatures, ...devData.systemFeatures };
+        }
+      }
+
+      const nextVal = explicitValue !== undefined ? explicitValue : !currentFeatures[key];
+      const nextFeatures: SystemFeatureFlags = {
+        ...currentFeatures,
+        [key]: nextVal
+      };
+
+      // Atomic multi-doc write inside the transaction
+      transaction.set(
+        featRef,
+        {
+          features: nextFeatures,
+          ...nextFeatures,
+          updatedAt: nowTs
+        },
+        { merge: true }
+      );
+
+      transaction.set(
+        devDocRef,
+        {
+          systemFeatures: nextFeatures,
+          updatedAt: nowTs
+        },
+        { merge: true }
+      );
+
+      return nextFeatures;
+    });
+
+    // Mirror to local cache and server
+    try {
+      localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(updatedFeatures));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updatedFeatures }));
+    } catch {}
+    await syncServerAndLocal({ systemFeatures: updatedFeatures }, nowTs);
+
+    return updatedFeatures;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 2. ATOMIC FULL FEATURE FLAGS UPDATE
+ * Writes the whole feature flags record atomically across both system_features and developer_control.
+ */
+export async function atomicUpdateFeatureFlags(
+  features: Partial<SystemFeatureFlags>
+): Promise<SystemFeatureFlags> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/system_features';
+
+  if (!db) {
+    let cur: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
+    try {
+      const stored = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
+      if (stored) cur = { ...cur, ...JSON.parse(stored) };
+    } catch {}
+    const merged = { ...cur, ...features };
+    localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(merged));
+    await syncServerAndLocal({ systemFeatures: merged }, nowTs);
+    return merged;
+  }
+
+  try {
+    const featRef = doc(db, 'system_config', 'system_features');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const result = await runTransaction(db, async (tx) => {
+      const featSnap = await tx.get(featRef);
+      let currentFeatures: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
+
+      if (featSnap.exists()) {
+        const d = featSnap.data();
+        const existing = (d.features || d) as Partial<SystemFeatureFlags>;
+        currentFeatures = { ...currentFeatures, ...existing };
+      }
+
+      const merged: SystemFeatureFlags = {
+        ...currentFeatures,
+        ...features
+      };
+
+      tx.set(featRef, { features: merged, ...merged, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { systemFeatures: merged, updatedAt: nowTs }, { merge: true });
+
+      return merged;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(result));
+      window.dispatchEvent(new CustomEvent('system-features-updated', { detail: result }));
+    } catch {}
+    await syncServerAndLocal({ systemFeatures: result }, nowTs);
+
+    return result;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 3. ATOMIC QRIS CONFIGURATION UPDATE
+ * Atomic write to system_config/qris and system_config/developer_control
+ */
+export async function atomicUpdateQRISConfig(
+  qrisConfig: QRISMerchantConfig
+): Promise<QRISMerchantConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/qris';
+
+  if (!db) {
+    localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(qrisConfig));
+    await syncServerAndLocal({ qrisConfig }, nowTs);
+    return qrisConfig;
+  }
+
+  try {
+    const qrisRef = doc(db, 'system_config', 'qris');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(qrisRef, { ...qrisConfig, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { qrisConfig, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    try {
+      localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(qrisConfig));
+      window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qrisConfig }));
+    } catch {}
+    await syncServerAndLocal({ qrisConfig }, nowTs);
+
+    return qrisConfig;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 4. ATOMIC CUSTOM FUTURES PAIR ADDITION
+ * Reads system_config/futures_pairs atomically, unshifts or updates the pair, and commits atomically.
+ */
+export async function atomicAddCustomFuturesPair(
+  pair: FuturesMarketPair
+): Promise<FuturesMarketPair[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/futures_pairs';
+
+  if (!db) {
+    let current: FuturesMarketPair[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const filtered = current.filter(p => p.symbol.toUpperCase() !== pair.symbol.toUpperCase());
+    filtered.unshift(pair);
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(filtered));
+    localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(filtered));
+    await syncServerAndLocal({ customFuturesPairs: filtered }, nowTs);
+    return filtered;
+  }
+
+  try {
+    const pairsRef = doc(db, 'system_config', 'futures_pairs');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const resultPairs = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(pairsRef);
+      let currentPairs: FuturesMarketPair[] = [];
+
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.pairs)) currentPairs = d.pairs;
+      }
+
+      const filtered = currentPairs.filter(
+        p => (p.symbol || '').toUpperCase().trim() !== (pair.symbol || '').toUpperCase().trim()
+      );
+      filtered.unshift({ ...pair, createdAt: pair.createdAt || nowTs });
+
+      tx.set(pairsRef, { pairs: filtered, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customFuturesPairs: filtered, updatedAt: nowTs }, { merge: true });
+
+      return filtered;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(resultPairs));
+      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(resultPairs));
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
+    } catch {}
+    await syncServerAndLocal({ customFuturesPairs: resultPairs }, nowTs);
+
+    return resultPairs;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 5. ATOMIC CUSTOM FUTURES PAIR DELETION
+ * Atomically removes a pair from Firestore.
+ */
+export async function atomicDeleteCustomFuturesPair(
+  pairSymbol: string
+): Promise<FuturesMarketPair[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/futures_pairs';
+  const cleanSym = (pairSymbol || '').toUpperCase().trim();
+
+  if (!db) {
+    let current: FuturesMarketPair[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const filtered = current.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanSym);
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(filtered));
+    localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(filtered));
+    await syncServerAndLocal({ customFuturesPairs: filtered }, nowTs);
+    return filtered;
+  }
+
+  try {
+    const pairsRef = doc(db, 'system_config', 'futures_pairs');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const resultPairs = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(pairsRef);
+      let currentPairs: FuturesMarketPair[] = [];
+
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.pairs)) currentPairs = d.pairs;
+      }
+
+      const filtered = currentPairs.filter(
+        p => (p.symbol || '').toUpperCase().trim() !== cleanSym
+      );
+
+      tx.set(pairsRef, { pairs: filtered, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customFuturesPairs: filtered, updatedAt: nowTs }, { merge: true });
+
+      return filtered;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(resultPairs));
+      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(resultPairs));
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
+    } catch {}
+    await syncServerAndLocal({ customFuturesPairs: resultPairs }, nowTs);
+
+    return resultPairs;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 6. ATOMIC PRESALE CAMPAIGN SAVE
+ * Atomically merges or inserts a campaign record into presale_campaigns.
+ */
+export async function atomicSavePresaleCampaign(
+  campaign: PresaleCampaign,
+  makeActive: boolean = true
+): Promise<PresaleCampaign[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/presale_campaigns';
+
+  if (!db) {
+    let current: PresaleCampaign[] = [];
+    try {
+      const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {}
+    const idx = current.findIndex(c => c.id === campaign.id);
+    if (idx >= 0) current[idx] = campaign;
+    else current.unshift(campaign);
+    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(current));
+    await syncServerAndLocal({ presaleCampaigns: current, activeCampaignId: makeActive ? campaign.id : undefined }, nowTs);
+    return current;
+  }
+
+  try {
+    const presaleRef = doc(db, 'system_config', 'presale_campaigns');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const resultCampaigns = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(presaleRef);
+      let current: PresaleCampaign[] = [];
+
+      if (snap.exists()) {
+        const d = snap.data();
+        if (Array.isArray(d.campaigns)) current = d.campaigns;
+      }
+
+      const idx = current.findIndex(c => c.id === campaign.id);
+      if (idx >= 0) {
+        current[idx] = { ...current[idx], ...campaign, updatedAt: nowTs };
+      } else {
+        current.unshift({ ...campaign, updatedAt: nowTs });
+      }
+
+      const payload: any = { campaigns: current, updatedAt: nowTs };
+      if (makeActive) payload.activeCampaignId = campaign.id;
+
+      tx.set(presaleRef, payload, { merge: true });
+      tx.set(devDocRef, {
+        campaigns: current,
+        presaleCampaigns: current,
+        ...(makeActive ? { activeCampaignId: campaign.id } : {}),
+        updatedAt: nowTs
+      }, { merge: true });
+
+      return current;
+    });
+
+    try {
+      localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(resultCampaigns));
+      window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: resultCampaigns }));
+    } catch {}
+    await syncServerAndLocal({ presaleCampaigns: resultCampaigns, activeCampaignId: makeActive ? campaign.id : undefined }, nowTs);
+
+    return resultCampaigns;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 7. ATOMIC PROTOCOL FEE & MONETIZATION
+ */
+export async function atomicUpdateProtocolFee(
+  protocolFee: ProtocolFeeConfig
+): Promise<ProtocolFeeConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/protocol_fee';
+
+  if (!db) {
+    localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(protocolFee));
+    await syncServerAndLocal({ protocolFee }, nowTs);
+    return protocolFee;
+  }
+
+  try {
+    const feeRef = doc(db, 'system_config', 'protocol_fee');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(feeRef, { protocolFee, fee: protocolFee, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { protocolFee, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    try {
+      localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(protocolFee));
+      window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: protocolFee }));
+    } catch {}
+    await syncServerAndLocal({ protocolFee }, nowTs);
+
+    return protocolFee;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 8. ATOMIC FUTURES CONFIG
+ */
+export async function atomicUpdateFuturesConfig(
+  futuresConfig: FuturesConfig
+): Promise<FuturesConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/futures_config';
+
+  if (!db) {
+    localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(futuresConfig));
+    await syncServerAndLocal({ futuresConfig }, nowTs);
+    return futuresConfig;
+  }
+
+  try {
+    const futRef = doc(db, 'system_config', 'futures_config');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(futRef, { futuresConfig, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { futuresConfig, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    try {
+      localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(futuresConfig));
+      window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: futuresConfig }));
+    } catch {}
+    await syncServerAndLocal({ futuresConfig }, nowTs);
+
+    return futuresConfig;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 9. ATOMIC TOKEN CREATION FEES
+ */
+export async function atomicUpdateTokenCreationFees(
+  fees: Record<string, any>
+): Promise<Record<string, any>> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/token_creation_fees';
+
+  if (!db) {
+    localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
+    await syncServerAndLocal({ tokenCreationFees: fees }, nowTs);
+    return fees;
+  }
+
+  try {
+    const feeRef = doc(db, 'system_config', 'token_creation_fees');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(feeRef, { fees, tokenCreationFees: fees, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { tokenCreationFees: fees, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    try {
+      localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
+      window.dispatchEvent(new CustomEvent('token_creation_fees_updated', { detail: fees }));
+    } catch {}
+    await syncServerAndLocal({ tokenCreationFees: fees }, nowTs);
+
+    return fees;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 10. ATOMIC GENERAL DEVELOPER CONTROL BATCH / TRANSACTION
+ * Commits a comprehensive multi-field atomic write across Firestore documents
+ */
+export async function atomicSaveDeveloperControl(
+  payload: Partial<GlobalDeveloperControlPayload>
+): Promise<void> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/developer_control';
+
+  if (!db) {
+    await syncServerAndLocal(payload, nowTs);
+    return;
+  }
+
+  try {
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+    const batch = writeBatch(db);
+
+    batch.set(devDocRef, { ...payload, updatedAt: nowTs }, { merge: true });
+
+    if (payload.systemFeatures) {
+      batch.set(doc(db, 'system_config', 'system_features'), { features: payload.systemFeatures, updatedAt: nowTs }, { merge: true });
+    }
+    if (payload.qrisConfig) {
+      batch.set(doc(db, 'system_config', 'qris'), { ...payload.qrisConfig, updatedAt: nowTs }, { merge: true });
+    }
+    if (payload.protocolFee) {
+      batch.set(doc(db, 'system_config', 'protocol_fee'), { protocolFee: payload.protocolFee, fee: payload.protocolFee, updatedAt: nowTs }, { merge: true });
+    }
+    if (payload.futuresConfig) {
+      batch.set(doc(db, 'system_config', 'futures_config'), { futuresConfig: payload.futuresConfig, updatedAt: nowTs }, { merge: true });
+    }
+    if (payload.customFuturesPairs) {
+      batch.set(doc(db, 'system_config', 'futures_pairs'), { pairs: payload.customFuturesPairs, updatedAt: nowTs }, { merge: true });
+    }
+    if (payload.presaleCampaigns) {
+      batch.set(doc(db, 'system_config', 'presale_campaigns'), {
+        campaigns: payload.presaleCampaigns,
+        ...(payload.activeCampaignId ? { activeCampaignId: payload.activeCampaignId } : {}),
+        updatedAt: nowTs
+      }, { merge: true });
+    }
+    if (payload.tokenCreationFees) {
+      batch.set(doc(db, 'system_config', 'token_creation_fees'), { fees: payload.tokenCreationFees, updatedAt: nowTs }, { merge: true });
+    }
+
+    await batch.commit();
+    await syncServerAndLocal(payload, nowTs);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export interface AdminAtomicPersistenceController {
+  isSaving: boolean;
+  activeTxCount: number;
+  lastTxSuccessAt: number | null;
+  lastTxError: string | null;
+  toggleFeatureAtomic: (key: keyof SystemFeatureFlags, explicitValue?: boolean) => Promise<SystemFeatureFlags>;
+  updateFeaturesAtomic: (features: Partial<SystemFeatureFlags>) => Promise<SystemFeatureFlags>;
+  updateQRISAtomic: (qrisConfig: QRISMerchantConfig) => Promise<QRISMerchantConfig>;
+  addFuturesPairAtomic: (pair: FuturesMarketPair) => Promise<FuturesMarketPair[]>;
+  deleteFuturesPairAtomic: (pairSymbol: string) => Promise<FuturesMarketPair[]>;
+  savePresaleCampaignAtomic: (campaign: PresaleCampaign, makeActive?: boolean) => Promise<PresaleCampaign[]>;
+  updateProtocolFeeAtomic: (protocolFee: ProtocolFeeConfig) => Promise<ProtocolFeeConfig>;
+  updateFuturesConfigAtomic: (futuresConfig: FuturesConfig) => Promise<FuturesConfig>;
+  updateTokenCreationFeesAtomic: (fees: Record<string, any>) => Promise<Record<string, any>>;
+  saveDeveloperControlAtomic: (payload: Partial<GlobalDeveloperControlPayload>) => Promise<void>;
+  testConnection: () => Promise<boolean>;
+}
+

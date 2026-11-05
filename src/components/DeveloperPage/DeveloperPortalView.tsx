@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Code2,
   ShieldCheck,
@@ -19,8 +19,13 @@ import {
   Sparkles,
   Zap,
   ArrowRight,
-  Users
+  Users,
+  Database,
+  Activity,
+  Check,
+  Radio
 } from 'lucide-react';
+import { doc, onSnapshot, getDoc } from 'firebase/firestore';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { AdminPanel } from '../AdminPanel';
 import { DeveloperWalletWhitelistModal } from './DeveloperWalletWhitelistModal';
@@ -33,6 +38,20 @@ import {
   MASTER_DEVELOPER_WALLET,
   getAuthorizedDeveloperWallets
 } from '../../services/developerAuth';
+import {
+  getAdminFirestoreDb,
+  AdminAtomicPersistenceController,
+  atomicToggleFeatureFlag,
+  atomicUpdateFeatureFlags,
+  atomicUpdateQRISConfig,
+  atomicAddCustomFuturesPair,
+  atomicDeleteCustomFuturesPair,
+  atomicSavePresaleCampaign,
+  atomicUpdateProtocolFee,
+  atomicUpdateFuturesConfig,
+  atomicUpdateTokenCreationFees,
+  atomicSaveDeveloperControl
+} from '../../services/adminFirestoreAtomicService';
 
 const DEV_AUTH_SESSION_KEY = 'baserocky_developer_session_auth';
 const DEV_LOCKOUT_UNTIL_KEY = 'baserocky_dev_lockout_until';
@@ -83,6 +102,108 @@ export const DeveloperPortalView: React.FC = () => {
 
   // Inactivity tracking
   const lastActivityRef = useRef<number>(Date.now());
+
+  // Atomic Firestore Persistence States
+  const [firestoreStatus, setFirestoreStatus] = useState<'connected' | 'syncing' | 'offline' | 'checking'>('checking');
+  const [activeTxCount, setActiveTxCount] = useState<number>(0);
+  const [lastTxSuccessAt, setLastTxSuccessAt] = useState<number | null>(null);
+  const [lastTxError, setLastTxError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isTestingConn, setIsTestingConn] = useState<boolean>(false);
+
+  // Direct Firestore Snapshot Listener for Real-time Developer Portal State
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const db = getAdminFirestoreDb();
+    if (!db) {
+      setFirestoreStatus('offline');
+      return;
+    }
+
+    setFirestoreStatus('checking');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+    const unsubscribe = onSnapshot(
+      devDocRef,
+      (snapshot) => {
+        setFirestoreStatus('connected');
+        if (snapshot.exists()) {
+          const data = snapshot.data();
+          if (data?.updatedAt) {
+            setLastTxSuccessAt(Number(data.updatedAt));
+          }
+        }
+      },
+      (err) => {
+        console.warn('[DeveloperPortalView] Firestore snapshot listener warning:', err);
+        setFirestoreStatus('offline');
+      }
+    );
+
+    return () => unsubscribe();
+  }, [isAuthenticated]);
+
+  const testConnection = useCallback(async (): Promise<boolean> => {
+    setIsTestingConn(true);
+    const db = getAdminFirestoreDb();
+    if (!db) {
+      setFirestoreStatus('offline');
+      setIsTestingConn(false);
+      showToast('Firestore offline / belum terkonfigurasi', 'error');
+      return false;
+    }
+    try {
+      await getDoc(doc(db, 'system_config', 'developer_control'));
+      setFirestoreStatus('connected');
+      showToast('Koneksi Cloud Firestore Terverifikasi Aktif (ACID Transactions Ready)', 'success');
+      return true;
+    } catch (err: any) {
+      setFirestoreStatus('offline');
+      showToast('Gagal memvalidasi koneksi Firestore: ' + (err?.message || 'Error'), 'error');
+      return false;
+    } finally {
+      setIsTestingConn(false);
+    }
+  }, [showToast]);
+
+  const atomicController = useMemo<AdminAtomicPersistenceController>(() => {
+    const wrapAtomic = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      setActiveTxCount(c => c + 1);
+      setIsSaving(true);
+      setFirestoreStatus('syncing');
+      try {
+        const result = await fn();
+        setLastTxSuccessAt(Date.now());
+        setLastTxError(null);
+        setFirestoreStatus('connected');
+        return result;
+      } catch (err: any) {
+        setLastTxError(err?.message || 'Transaction failed');
+        setFirestoreStatus('connected');
+        throw err;
+      } finally {
+        setActiveTxCount(c => Math.max(0, c - 1));
+        setIsSaving(false);
+      }
+    };
+
+    return {
+      isSaving,
+      activeTxCount,
+      lastTxSuccessAt,
+      lastTxError,
+      toggleFeatureAtomic: (key, explicitValue) => wrapAtomic(() => atomicToggleFeatureFlag(key, explicitValue)),
+      updateFeaturesAtomic: (features) => wrapAtomic(() => atomicUpdateFeatureFlags(features)),
+      updateQRISAtomic: (qris) => wrapAtomic(() => atomicUpdateQRISConfig(qris)),
+      addFuturesPairAtomic: (pair) => wrapAtomic(() => atomicAddCustomFuturesPair(pair)),
+      deleteFuturesPairAtomic: (sym) => wrapAtomic(() => atomicDeleteCustomFuturesPair(sym)),
+      savePresaleCampaignAtomic: (campaign, makeActive) => wrapAtomic(() => atomicSavePresaleCampaign(campaign, makeActive)),
+      updateProtocolFeeAtomic: (fee) => wrapAtomic(() => atomicUpdateProtocolFee(fee)),
+      updateFuturesConfigAtomic: (cfg) => wrapAtomic(() => atomicUpdateFuturesConfig(cfg)),
+      updateTokenCreationFeesAtomic: (fees) => wrapAtomic(() => atomicUpdateTokenCreationFees(fees)),
+      saveDeveloperControlAtomic: (payload) => wrapAtomic(() => atomicSaveDeveloperControl(payload)),
+      testConnection
+    };
+  }, [isSaving, activeTxCount, lastTxSuccessAt, lastTxError, testConnection]);
 
   // Master PIN validation sources & Wallet Whitelist Verification
   const configuredMasterPin = settings.protocolFee?.ownerMasterPin;
@@ -733,7 +854,7 @@ export const DeveloperPortalView: React.FC = () => {
                     </span>
                   </div>
                   <span className="text-slate-400">
-                    Konfigurasi tersinkronisasi otomatis secara global dengan latensi rendah.
+                    Konfigurasi tersinkronisasi otomatis secara global via ACID Transactions Firestore.
                   </span>
                 </div>
               </div>
@@ -757,13 +878,96 @@ export const DeveloperPortalView: React.FC = () => {
               </div>
             </div>
 
-            {/* Render Standalone AdminPanel Fullscreen Component */}
+            {/* Cloud Firestore ACID Transaction & Atomic Persistence Engine Bar */}
+            <div className="p-4 bg-[#0d131c] border border-[#1e2a3a] rounded-2xl space-y-3 shadow-lg">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#182230]">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] flex items-center justify-center">
+                    <Database className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-white">Firestore Atomic Persistence Engine</span>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                        firestoreStatus === 'connected'
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                          : firestoreStatus === 'syncing'
+                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 animate-pulse'
+                          : 'bg-red-500/10 text-red-400 border-red-500/30'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${
+                          firestoreStatus === 'connected' ? 'bg-emerald-400' : firestoreStatus === 'syncing' ? 'bg-amber-400' : 'bg-red-400'
+                        }`} />
+                        <span>
+                          {firestoreStatus === 'connected' ? 'Online ACID Active' : firestoreStatus === 'syncing' ? 'Atomically Writing...' : 'Offline Fallback'}
+                        </span>
+                      </span>
+                      {activeTxCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30 text-[10px] font-mono flex items-center gap-1">
+                          <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                          <span>{activeTxCount} Transaksi Aktif</span>
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      Database: ai-studio-baserockywallet-ca9e1749-4981-4833-b281-65e87c03c072
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={testConnection}
+                    disabled={isTestingConn}
+                    className="px-2.5 py-1.5 bg-[#141c28] hover:bg-[#1a2536] border border-[#223145] text-slate-300 hover:text-white rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 text-[#00f0ff] ${isTestingConn ? 'animate-spin' : ''}`} />
+                    <span>{isTestingConn ? 'Menguji...' : 'Uji Koneksi Firestore'}</span>
+                  </button>
+
+                  {lastTxSuccessAt && (
+                    <span className="text-[10px] text-slate-500 font-mono hidden sm:inline">
+                      Sinkron: {new Date(lastTxSuccessAt).toLocaleTimeString()}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                <div className="p-2.5 rounded-xl bg-[#101722] border border-[#1a2332] flex items-center gap-2">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-200 block">Transaksi ACID Langsung</span>
+                    <span className="text-[10px] text-slate-500">Mencegah race condition & overwriting</span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-[#101722] border border-[#1a2332] flex items-center gap-2">
+                  <Radio className="w-3.5 h-3.5 text-[#00f0ff] shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-200 block">Real-time Cloud Push</span>
+                    <span className="text-[10px] text-slate-500">Tersinkron instan ke seluruh APK</span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-[#101722] border border-[#1a2332] flex items-center gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-slate-200 block">Dual Redundancy</span>
+                    <span className="text-[10px] text-slate-500">Firestore + Local Storage Cache</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Render Standalone AdminPanel with Atomic Controller */}
             <div className="relative">
               <AdminPanel
                 isOpen={true}
                 onClose={() => {
                   navigate('wallet');
                 }}
+                atomicController={atomicController}
               />
             </div>
           </div>

@@ -627,7 +627,7 @@ const DEFAULT_PRICE_OVERRIDES: Record<string, { priceUsd: number; change24h: num
   HASH: { priceUsd: 0.00005, change24h: 5.2, updatedAt: Date.now() }
 };
 
-let serverPriceOverrides: Record<string, { priceUsd: number; change24h: number; updatedAt: number; isLocked?: boolean }> = {
+let serverPriceOverrides: Record<string, { priceUsd: number; change24h: number; updatedAt: number; isLocked?: boolean; isPriceLocked?: boolean }> = {
   ...DEFAULT_PRICE_OVERRIDES
 };
 
@@ -2845,10 +2845,17 @@ async function startServer() {
     if (overrides && typeof overrides === 'object') {
       Object.entries(overrides).forEach(([symKey, val]: [string, any]) => {
         const sym = String(symKey).toUpperCase().trim();
+        const existing: any = serverPriceOverrides[sym] || {};
+        const newLocked = val?.isLocked !== undefined
+          ? Boolean(val.isLocked)
+          : val?.isPriceLocked !== undefined
+            ? Boolean(val.isPriceLocked)
+            : false;
         serverPriceOverrides[sym] = {
-          priceUsd: Number(val?.priceUsd) || 0,
-          change24h: Number(val?.change24h) || 0,
-          isLocked: val?.isLocked !== undefined ? Boolean(val.isLocked) : true,
+          priceUsd: typeof val?.priceUsd === 'number' ? val.priceUsd : (Number(val?.priceUsd) || existing.priceUsd || 0),
+          change24h: typeof val?.change24h === 'number' ? val.change24h : (Number(val?.change24h) || existing.change24h || 0),
+          isLocked: newLocked,
+          isPriceLocked: newLocked,
           updatedAt: Date.now()
         };
       });
@@ -2856,10 +2863,24 @@ async function startServer() {
       saveDatabase(true, true);
     } else if (symbol) {
       const sym = String(symbol).toUpperCase().trim();
+      const existing: any = serverPriceOverrides[sym] || {};
+      const newPrice = typeof priceUsd === 'number' && !isNaN(priceUsd) && priceUsd > 0
+        ? priceUsd
+        : (Number(priceUsd) || existing.priceUsd || 0);
+      const newChange = typeof change24h === 'number' && !isNaN(change24h)
+        ? change24h
+        : (Number(change24h) || existing.change24h || 0);
+      const newLocked = isLocked !== undefined
+        ? Boolean(isLocked)
+        : req.body?.isPriceLocked !== undefined
+          ? Boolean(req.body.isPriceLocked)
+          : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
+
       serverPriceOverrides[sym] = {
-        priceUsd: Number(priceUsd) || 0,
-        change24h: Number(change24h) || 0,
-        isLocked: isLocked !== undefined ? Boolean(isLocked) : true,
+        priceUsd: newPrice,
+        change24h: newChange,
+        isLocked: newLocked,
+        isPriceLocked: newLocked,
         updatedAt: Date.now()
       };
       serverConfig.updatedAt = Date.now();

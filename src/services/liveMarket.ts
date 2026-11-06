@@ -115,16 +115,23 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
   USDC: { symbol: 'USDC', priceUsd: 1.00, change24h: -0.01, high24h: 1.001, low24h: 0.999, volume24h: 8000000000 }
 };
 
-const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
+export const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
+export const STORAGE_PRICE_LOCKS_KEY = 'baserocky_token_price_locks_v1';
 
 // In-memory runtime state
 const currentLivePrices: Record<string, LivePriceData> = { ...DEFAULT_PRICES };
 const lockedPrices: Record<string, boolean> = {};
 
-// Initialize state from localStorage
+// Initialize state from localStorage with explicit persistent lock support
 function initFromStorage(): void {
   if (typeof window === 'undefined') return;
   try {
+    let explicitLocks: Record<string, boolean> = {};
+    try {
+      const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+      if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+    } catch {}
+
     const saved = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
@@ -133,7 +140,13 @@ function initFromStorage(): void {
           const upperSym = sym.toUpperCase().trim();
           const price = typeof data?.priceUsd === 'number' ? data.priceUsd : Number(data) || 0;
           const change = typeof data?.change24h === 'number' ? data.change24h : 0;
-          const isLocked = data?.isLocked !== undefined ? !!data.isLocked : true;
+          const isLocked = explicitLocks[upperSym] !== undefined
+            ? Boolean(explicitLocks[upperSym])
+            : data?.isLocked !== undefined
+              ? Boolean(data.isLocked)
+              : data?.isPriceLocked !== undefined
+                ? Boolean(data.isPriceLocked)
+                : false;
 
           currentLivePrices[upperSym] = {
             symbol: upperSym,
@@ -144,12 +157,15 @@ function initFromStorage(): void {
             volume24h: currentLivePrices[upperSym]?.volume24h || 1000000
           };
 
-          if (isLocked) {
-            lockedPrices[upperSym] = true;
-          }
+          lockedPrices[upperSym] = isLocked;
         });
       }
     }
+
+    // Apply any explicit unlock/lock preferences
+    Object.entries(explicitLocks).forEach(([sym, lk]) => {
+      lockedPrices[sym.toUpperCase().trim()] = Boolean(lk);
+    });
   } catch (err) {
     console.error('Error loading custom token prices from localStorage:', err);
   }
@@ -175,6 +191,12 @@ function notifySubscribers(): void {
 export function getCustomPriceOverrides(): Record<string, { priceUsd: number; change24h: number; isLocked?: boolean }> {
   if (typeof window === 'undefined') return {};
   try {
+    let explicitLocks: Record<string, boolean> = {};
+    try {
+      const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+      if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+    } catch {}
+
     const saved = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
@@ -182,10 +204,20 @@ export function getCustomPriceOverrides(): Record<string, { priceUsd: number; ch
         const result: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean }> = {};
         Object.entries(parsed).forEach(([key, val]: [string, any]) => {
           const sym = key.toUpperCase().trim();
+          const isLocked = explicitLocks[sym] !== undefined
+            ? Boolean(explicitLocks[sym])
+            : val?.isLocked !== undefined
+              ? Boolean(val.isLocked)
+              : val?.isPriceLocked !== undefined
+                ? Boolean(val.isPriceLocked)
+                : lockedPrices[sym] !== undefined
+                  ? Boolean(lockedPrices[sym])
+                  : false;
+
           result[sym] = {
             priceUsd: typeof val?.priceUsd === 'number' ? val.priceUsd : Number(val) || 0,
             change24h: typeof val?.change24h === 'number' ? val.change24h : 0,
-            isLocked: !!val?.isLocked
+            isLocked
           };
         });
         return result;
@@ -208,9 +240,7 @@ export function setCustomTokenPrice(
   const validChange = typeof change24h === 'number' && !isNaN(change24h) ? change24h : 0;
   const isLocked = lock !== false;
 
-  if (isLocked) {
-    lockedPrices[sym] = true;
-  }
+  lockedPrices[sym] = isLocked;
 
   currentLivePrices[sym] = {
     symbol: sym,
@@ -224,6 +254,14 @@ export function setCustomTokenPrice(
   // Persist to localStorage
   if (typeof window !== 'undefined') {
     try {
+      let explicitLocks: Record<string, boolean> = {};
+      try {
+        const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+        if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+      } catch {}
+      explicitLocks[sym] = isLocked;
+      localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
+
       const overrides = getCustomPriceOverrides();
       overrides[sym] = {
         priceUsd: validPrice,
@@ -241,7 +279,7 @@ export function setCustomTokenPrice(
     fetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbol: sym, priceUsd: validPrice, change24h: validChange, isLocked })
+      body: JSON.stringify({ symbol: sym, priceUsd: validPrice, change24h: validChange, isLocked, isPriceLocked: isLocked })
     }).catch(() => {});
   }
 
@@ -262,6 +300,14 @@ export function removeCustomTokenPrice(symbol: string): void {
 
   if (typeof window !== 'undefined') {
     try {
+      let explicitLocks: Record<string, boolean> = {};
+      try {
+        const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+        if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+      } catch {}
+      delete explicitLocks[sym];
+      localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
+
       const overrides = getCustomPriceOverrides();
       delete overrides[sym];
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
@@ -294,21 +340,55 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
 
   lockedPrices[sym] = locked;
 
+  let currentPrice = currentLivePrices[sym]?.priceUsd || DEFAULT_PRICES[sym]?.priceUsd || 0;
+  let currentChange = currentLivePrices[sym]?.change24h || DEFAULT_PRICES[sym]?.change24h || 0;
+
   if (typeof window !== 'undefined') {
     try {
+      // 1. Update explicit locks map
+      let explicitLocks: Record<string, boolean> = {};
+      try {
+        const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+        if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+      } catch {}
+      explicitLocks[sym] = locked;
+      localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
+
+      // 2. Update custom price overrides map
       const overrides = getCustomPriceOverrides();
       if (overrides[sym]) {
         overrides[sym].isLocked = locked;
+        currentPrice = overrides[sym].priceUsd;
+        currentChange = overrides[sym].change24h;
       } else {
-        const cur = currentLivePrices[sym] || DEFAULT_PRICES[sym];
         overrides[sym] = {
-          priceUsd: cur?.priceUsd || 0,
-          change24h: cur?.change24h || 0,
+          priceUsd: currentPrice,
+          change24h: currentChange,
           isLocked: locked
         };
       }
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
-    } catch {}
+
+      // 3. Immediately sync to server backend so server never reverts lock on reboot/exit
+      fetch('/api/prices/overrides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: sym,
+          priceUsd: currentPrice,
+          change24h: currentChange,
+          isLocked: locked,
+          isPriceLocked: locked
+        })
+      }).catch(e => console.warn('Failed to sync price lock to server:', e));
+
+      // 4. Dispatch event for instant multi-component reactivity
+      window.dispatchEvent(new CustomEvent('price-lock-changed', {
+        detail: { symbol: sym, isLocked: locked, timestamp: Date.now() }
+      }));
+    } catch (e) {
+      console.warn('Error in setTokenPriceLock:', e);
+    }
   }
 
   notifySubscribers();
@@ -316,7 +396,29 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
 
 export function isTokenPriceLocked(symbol: string): boolean {
   const sym = (symbol || '').toUpperCase().trim();
-  return !!lockedPrices[sym];
+  if (!sym) return false;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+      if (rawLocks) {
+        const parsed = JSON.parse(rawLocks);
+        if (parsed && parsed[sym] !== undefined) {
+          const val = Boolean(parsed[sym]);
+          lockedPrices[sym] = val;
+          return val;
+        }
+      }
+      const overrides = getCustomPriceOverrides();
+      if (overrides[sym] && overrides[sym].isLocked !== undefined) {
+        const val = Boolean(overrides[sym].isLocked);
+        lockedPrices[sym] = val;
+        return val;
+      }
+    } catch {}
+  }
+
+  return lockedPrices[sym] !== undefined ? Boolean(lockedPrices[sym]) : false;
 }
 
 export function getCachedPrice(symbol: string): LivePriceData | null {
@@ -385,7 +487,12 @@ export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceD
               low24h: currentLivePrices[upperSym]?.low24h || item.priceUsd * 0.98,
               volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
             };
-            lockedPrices[upperSym] = true;
+            const isItemLocked = item?.isLocked !== undefined
+              ? Boolean(item.isLocked)
+              : item?.isPriceLocked !== undefined
+                ? Boolean(item.isPriceLocked)
+                : false;
+            lockedPrices[upperSym] = isItemLocked;
           }
         });
       }
@@ -465,9 +572,12 @@ export async function syncServerPriceOverrides(): Promise<void> {
             low24h: currentLivePrices[upperSym]?.low24h || item.priceUsd * 0.98,
             volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
           };
-          if (item?.isLocked) {
-            lockedPrices[upperSym] = true;
-          }
+          const isItemLocked = item?.isLocked !== undefined
+            ? Boolean(item.isLocked)
+            : item?.isPriceLocked !== undefined
+              ? Boolean(item.isPriceLocked)
+              : false;
+          lockedPrices[upperSym] = isItemLocked;
         }
       });
       notifySubscribers();

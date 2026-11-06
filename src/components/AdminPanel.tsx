@@ -1486,6 +1486,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     return () => window.removeEventListener(TOKEN_CREATION_FEES_UPDATED_EVENT, handleFeeUpdate);
   }, []);
 
+  useEffect(() => {
+    const handlePriceLock = () => {
+      setPriceOverridesMap(getCustomPriceOverrides());
+    };
+    window.addEventListener('price-lock-changed', handlePriceLock);
+    return () => window.removeEventListener('price-lock-changed', handlePriceLock);
+  }, []);
+
   // --- QRIS state ---
   const qrisEditedByUserRef = useRef<boolean>(false);
   const lastQrisEditTimeRef = useRef<number>(0);
@@ -2390,19 +2398,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
   };
 
-  // Toggle price lock on/off
+  // Toggle price lock on/off with persistent atomic sync across backend & Firestore
   const handleTogglePriceLock = (symbol: string) => {
     const sym = (symbol || '').toUpperCase().trim();
     if (!sym) return;
     const currentlyLocked = isTokenPriceLocked(sym);
-    setTokenPriceLock(sym, !currentlyLocked);
-    setPriceOverridesMap(getCustomPriceOverrides());
+    const newLockedState = !currentlyLocked;
+
+    // 1. Update live market service state and persist to localStorage + backend
+    setTokenPriceLock(sym, newLockedState);
+    const updatedOverrides = getCustomPriceOverrides();
+    setPriceOverridesMap({ ...updatedOverrides });
+
+    // 2. Broadcast to Firestore and server database so exiting/reopening app never resets lock state
+    try {
+      if (typeof broadcastDeveloperControlGlobally === 'function') {
+        broadcastDeveloperControlGlobally({
+          priceOverrides: updatedOverrides
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to broadcast updated price overrides:', err);
+    }
+
     showToast({
       type: 'info',
-      title: !currentlyLocked ? '🔒 Harga Berhasil Dikunci' : '🔓 Kunci Harga Dibuka',
-      message: !currentlyLocked
+      title: newLockedState ? '🔒 Harga Berhasil Dikunci' : '🔓 Kunci Harga Dibuka',
+      message: newLockedState
         ? `Harga token $${sym} sekarang terkunci statis dan tidak akan naik/turun otomatis oleh sistem/bot.`
-        : `Harga token $${sym} sekarang dapat bergerak kembali sesuai fluktuasi pasar.`
+        : `Harga token $${sym} sekarang dapat bergerak fluktuasi pasar dan tersimpan permanen.`
     });
   };
 

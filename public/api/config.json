@@ -1,33 +1,15 @@
 {
   "success": true,
   "protocolFee": {
-    "presaleListingFeeEth": 0.005,
-    "feePercent": 0.45,
+    "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
     "enabled": true,
-    "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435"
+    "feePercent": 0.45,
+    "presaleListingFeeEth": 0.005
   },
   "hideDeveloperMode": false,
   "masterDeveloperPin": "888888",
   "systemFeatures": {
-    "p2pWhitelistOnly": false,
-    "futuresEnabled": true,
-    "depositMaxIdr": 50000000,
-    "receiveEnabled": true,
-    "sendEnabled": true,
-    "presaleEnabled": true,
-    "announcementNotice": "",
-    "qrisEnabled": true,
-    "minDepositUsd": 1,
-    "swapEnabled": true,
-    "p2pWhitelistedWallets": [
-      "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "0x395b00F298F2fA982C944c688c2227d8961726aA"
-    ],
-    "withdrawEnabled": true,
-    "minWithdrawUsd": 2,
-    "depositEnabled": true,
-    "slotEngineEnabled": true,
-    "maintenanceNotice": "Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.",
+    "depositAccountHolder": "ALINA CELL / BaseRocky Foundation",
     "p2pVerifiedMerchants": [
       {
         "walletAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
@@ -50,21 +32,41 @@
         "joinedAt": 1704067200000
       }
     ],
+    "withdrawFiatEnabled": true,
+    "withdrawEnabled": true,
+    "sendEnabled": true,
+    "p2pWhitelistedWallets": [
+      "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+      "0x395b00F298F2fA982C944c688c2227d8961726aA"
+    ],
+    "minWithdrawUsd": 2,
+    "swapEnabled": true,
+    "receiveEnabled": true,
+    "maintenanceNotice": "Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.",
+    "dexSwapEnabled": true,
     "depositCryptoAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-    "depositBankName": "QRIS / BCA / Mandiri",
-    "dappsEnabled": true,
-    "depositAccountHolder": "ALINA CELL / BaseRocky Foundation",
-    "p2pEnabled": true,
-    "withdrawMinUsd": 10,
-    "depositMinIdr": 50000,
-    "depositAccountNumber": "QRIS-LIVE-888",
     "maintenanceMode": false,
-    "futuresTrading": true
+    "qrisEnabled": true,
+    "withdrawMinUsd": 10,
+    "dappsEnabled": true,
+    "p2pWhitelistOnly": false,
+    "depositMinIdr": 50000,
+    "depositBankName": "QRIS / BCA / Mandiri",
+    "slotEngineEnabled": true,
+    "presaleEnabled": true,
+    "futuresTrading": true,
+    "minDepositUsd": 1,
+    "announcementNotice": "",
+    "depositMaxIdr": 50000000,
+    "p2pEnabled": true,
+    "qrisDepositEnabled": true,
+    "depositAccountNumber": "QRIS-LIVE-888",
+    "depositEnabled": true,
+    "futuresEnabled": true
   },
   "futuresConfig": {
-    "maintenanceMarginPercent": 0.5,
-    "feeRecipientAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-    "tradingFeePercent": 0.08,
+    "liquidationFeePercent": 0.5,
+    "enabled": true,
     "supportedPairs": [
       "BTC/USDT",
       "ETH/USDT",
@@ -79,246 +81,249 @@
       "SUI/USDT",
       "AVAX/USDT"
     ],
-    "minMarginUsd": 1,
-    "enabled": true,
     "maxLeverage": 100,
-    "liquidationFeePercent": 0.5
+    "minMarginUsd": 1,
+    "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+    "tradingFeePercent": 50,
+    "maintenanceMarginPercent": 0.5
   },
   "qrisConfig": {
-    "autoCreditEnabled": false,
-    "bankName": "QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO",
-    "qrisRawPayload": "00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5910ALINA CELL6007JAKARTA6304954F",
-    "updatedAt": 1793263040905,
-    "qrisPayload": "00020101021126580014ID.LINKAJA.WWW01189360000000000000005204581253033605802ID5910ALINA CELL6007JAKARTA6304954F",
-    "exchangeRateIdrPerUsd": 18155,
-    "accountNumber": "QRIS-LIVE-888",
-    "merchantName": "ALINA CELL",
-    "instructions": "1. Buka aplikasi M-Banking/E-Wallet\n2. Scan QRIS\n3. Masukkan nominal tepat\n4. Simpan bukti transfer",
     "enabled": true,
+    "merchantName": "ALINA CELL",
+    "qrisRawPayload": "00020101021126570011ID.DANA.WWW011893600915380380092002098038009200303UMI51440014ID.CO.QRIS.WWW0215ID10243638173610303UMI5204481453033605802ID5910Alina Cell6014Kab. Kepahiang61053937363049AA4",
+    "accountNumber": "QRIS-LIVE-888",
+    "accountHolderName": "ALINA CELL / BaseRocky Treasury",
+    "bankName": "QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO",
+    "updatedAt": 1793263040905,
     "qrisImageUrl": "",
-    "accountHolderName": "ALINA CELL / BaseRocky Treasury"
+    "instructions": "1. Buka aplikasi M-Banking/E-Wallet\n2. Scan QRIS\n3. Masukkan nominal tepat\n4. Simpan bukti transfer",
+    "autoCreditEnabled": false,
+    "qrisPayload": "00020101021126570011ID.DANA.WWW011893600915380380092002098038009200303UMI51440014ID.CO.QRIS.WWW0215ID10243638173610303UMI5204481453033605802ID5910Alina Cell6014Kab. Kepahiang61053937363049AA4",
+    "exchangeRateIdrPerUsd": 18155
   },
   "campaigns": [
     {
-      "logoUrl": "/baserocky.png",
-      "presalePriceUsd": 8e-7,
-      "hardCapEth": 10,
-      "totalSupply": "100,000,000,000 BROCK",
-      "totalRaisedEth": 0.895,
-      "tokenSymbol": "BROCK",
-      "tokenContractAddress": "0xc72Ff2428533D20225AaBa77bEB368844dfd7898",
-      "id": "campaign_baserocky_stage1",
-      "listingPriceUsd": 0.000002,
-      "softCapEth": 2,
-      "tokenDecimals": 18,
-      "approvalStatus": "approved",
-      "updatedAt": 1793699711758,
       "startTime": 1793440511758,
-      "endTime": 1794909311758,
-      "tokenName": "BaseRocky",
-      "status": "active",
-      "maxBuyEth": 10,
+      "logoUrl": "/baserocky.png",
+      "updatedAt": 1793877180310,
+      "treasuryRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
       "presaleContractAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-      "minBuyEth": 0.01,
-      "isVerifiedOnChain": true,
+      "totalRaisedEth": 0.895,
+      "softCapEth": 2,
+      "maxBuyEth": 10,
       "networkId": "base-mainnet",
+      "minBuyEth": 0.01,
+      "tokenSymbol": "BROCK",
+      "totalSupply": "100,000,000,000 BROCK",
+      "endTime": 1796469173447,
+      "isVerifiedOnChain": true,
+      "presalePriceUsd": 8e-7,
+      "status": "active",
+      "tokenName": "BaseRocky",
+      "approvalStatus": "approved",
+      "airdropFeeEth": 0.001,
+      "tokenDecimals": 18,
       "description": "Official BaseRocky Native Ecosystem Token on Base Network with automated liquidity lock & yield distribution.",
-      "treasuryRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435"
+      "tokenContractAddress": "0xc72Ff2428533D20225AaBa77bEB368844dfd7898",
+      "listingPriceUsd": 0.000002,
+      "hardCapEth": 10,
+      "bannerImageUrl": "",
+      "id": "campaign_baserocky_stage1"
     }
   ],
   "activeCampaignId": "campaign_baserocky_stage1",
   "customTokens": [
     {
-      "networkId": "base",
-      "logoUrl": "/tokens/sg.png",
-      "change24h": 0,
-      "symbol": "SG",
-      "decimals": 18,
-      "isCustom": true,
-      "name": "SG",
-      "priceUsd": 0.005,
-      "address": "0x5347000000000000000000000000000000000053"
-    },
-    {
-      "address": "0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900",
       "networkId": "base-mainnet",
-      "totalSupply": "1,000,000,000 BROCK",
-      "change24h": 12.4,
       "decimals": 18,
       "symbol": "BROCK",
-      "verified": true,
-      "addedAt": 1788080830608,
-      "priceUsd": 0.0000536,
       "name": "BaseRocky Token",
-      "logoUrl": "/baserocky.png"
+      "totalSupply": "1,000,000,000 BROCK",
+      "verified": true,
+      "priceUsd": 0.0000536,
+      "change24h": 12.4,
+      "logoUrl": "/baserocky.png",
+      "addedAt": 1788080830608,
+      "address": "0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900"
     },
     {
+      "change24h": 8.5,
       "name": "King Kong",
-      "addedAt": 1788340030608,
+      "decimals": 18,
+      "symbol": "KONG",
+      "totalSupply": "75,000,000,000 KONG",
+      "verified": true,
+      "priceUsd": 0.00005,
       "logoUrl": "",
       "networkId": "base-mainnet",
-      "priceUsd": 0.00005,
-      "address": "0x395b00F298F2fA982C944c688c2227d8961726aA",
-      "decimals": 18,
-      "change24h": 8.5,
-      "totalSupply": "75,000,000,000 KONG",
-      "symbol": "KONG",
-      "verified": true
+      "addedAt": 1788340030608,
+      "address": "0x395b00F298F2fA982C944c688c2227d8961726aA"
     },
     {
-      "priceUsd": 0.00005,
-      "address": "0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398",
-      "totalSupply": "1,000,000,000 HASH",
+      "symbol": "HASH",
+      "networkId": "bsc",
       "decimals": 18,
       "verified": true,
-      "addedAt": 1788340030608,
+      "name": "Hash Token",
+      "priceUsd": 0.00005,
+      "totalSupply": "1,000,000,000 HASH",
       "change24h": 5.2,
-      "networkId": "bsc",
-      "logoUrl": "",
-      "symbol": "HASH",
-      "name": "Hash Token"
+      "addedAt": 1788340030608,
+      "address": "0x53951F8704251AcE6f1577c4E0c58e8DfaC4E398",
+      "logoUrl": ""
+    },
+    {
+      "priceUsd": 0.005,
+      "networkId": "base",
+      "symbol": "SG",
+      "name": "SG",
+      "change24h": 0,
+      "decimals": 18,
+      "logoUrl": "/tokens/sg.png",
+      "isCustom": true,
+      "address": "0x5347000000000000000000000000000000000053"
     }
   ],
   "customFuturesPairs": [
     {
-      "contractAddress": "",
-      "name": "SG Perpetual",
-      "priceMovementMode": "organic",
       "openInterestUsd": 250000,
-      "pricePrecision": 5,
       "symbol": "SG/USDT",
-      "logoUrl": "/tokens/sg.png",
-      "fundingRate": 0.0001,
+      "volume24hUsd": "$850K",
+      "isPriceLocked": true,
       "baseSymbol": "SG",
+      "name": "SG Perpetual",
+      "maxLeverage": 50,
+      "createdAt": 1793781897268,
+      "pricePrecision": 5,
+      "logoUrl": "/tokens/sg.png",
       "networkId": "solana",
       "isCustom": true,
-      "maxLeverage": 50,
+      "contractAddress": "",
       "isPopular": true,
-      "createdAt": 1793781897268,
-      "isPriceLocked": true,
-      "volume24hUsd": "$850K"
+      "fundingRate": 0.0001,
+      "priceMovementMode": "organic"
     }
   ],
   "depositOrders": [
     {
-      "completedAt": 1774303600000,
+      "rateUsed": 17800,
+      "paymentMethod": "qris",
       "orderId": "356968",
+      "completedAt": 1774303600000,
+      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
+      "fiatAmount": 100000,
+      "targetCrypto": "USDT",
+      "fiatCurrency": "IDR",
       "cryptoAmount": "5.56",
+      "id": "ord_356968",
       "createdAt": 1774300000000,
-      "targetNetworkId": "base-mainnet",
       "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)",
-      "fiatAmount": 100000,
-      "targetCrypto": "USDT",
-      "rateUsed": 17800,
       "status": "rejected",
-      "fiatCurrency": "IDR",
-      "paymentMethod": "qris",
-      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
-      "id": "ord_356968"
+      "targetNetworkId": "base-mainnet",
+      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)"
     },
     {
-      "cryptoAmount": "5.62",
-      "fiatAmount": 100000,
-      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)",
-      "completedAt": 1774300000000,
-      "rateUsed": 17800,
-      "paymentMethod": "qris",
-      "orderId": "353873",
+      "fiatCurrency": "IDR",
       "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "id": "ord_353873",
-      "createdAt": 1774296400000,
-      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
-      "targetCrypto": "USDT",
       "targetNetworkId": "base-mainnet",
-      "fiatCurrency": "IDR",
-      "status": "rejected"
+      "rateUsed": 17800,
+      "targetCrypto": "USDT",
+      "id": "ord_353873",
+      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
+      "cryptoAmount": "5.62",
+      "paymentMethod": "qris",
+      "status": "rejected",
+      "completedAt": 1774300000000,
+      "orderId": "353873",
+      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)",
+      "createdAt": 1774296400000,
+      "fiatAmount": 100000
     },
     {
-      "paymentMethod": "qris",
-      "targetCrypto": "USDT",
       "targetNetworkId": "base-mainnet",
+      "createdAt": 1774292800000,
+      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 250.000 (Ditolak)",
+      "rateUsed": 17800,
       "completedAt": 1774296400000,
+      "targetCrypto": "USDT",
+      "id": "ord_937383",
+      "fiatCurrency": "IDR",
+      "status": "rejected",
+      "paymentMethod": "qris",
+      "cryptoAmount": "14.04",
       "orderId": "937383",
       "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
       "fiatAmount": 250000,
-      "fiatCurrency": "IDR",
-      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "rateUsed": 17800,
-      "status": "rejected",
-      "id": "ord_937383",
-      "cryptoAmount": "14.04",
-      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 250.000 (Ditolak)",
-      "createdAt": 1774292800000
+      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435"
     }
   ],
   "withdrawalOrders": [
     {
-      "id": "wd_881294",
-      "updatedAt": 1793531841555,
-      "feeUsd": 0,
-      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "adminNote": "Sedang Ditransfer oleh Admin ke BCA 8038009200 ALINA CELL",
-      "tokenSymbol": "USDT",
-      "fiatAmount": 81750,
-      "status": "processing",
       "createdAt": 1793109008922,
-      "exchangeRate": 16350,
-      "fiatCurrency": "IDR",
       "orderId": "WD-881294",
       "networkId": "base-mainnet",
-      "tokenAmount": "5.0",
+      "feeUsd": 0,
       "destination": {
-        "providerName": "BCA",
+        "method": "bank_transfer",
         "accountHolderName": "ALINA CELL",
-        "accountNumber": "8038009200",
-        "method": "bank_transfer"
-      }
+        "providerName": "BCA",
+        "accountNumber": "8038009200"
+      },
+      "updatedAt": 1793531841555,
+      "tokenSymbol": "USDT",
+      "exchangeRate": 16350,
+      "adminNote": "Sedang Ditransfer oleh Admin ke BCA 8038009200 ALINA CELL",
+      "tokenAmount": "5.0",
+      "fiatCurrency": "IDR",
+      "fiatAmount": 81750,
+      "status": "processing",
+      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+      "id": "wd_881294"
     }
   ],
   "accountBalances": {
     "0xd6192B52cFdFD3774027f88F2dd6a729800bB435": {
-      "bsc": {
-        "USDT": "25.0000",
-        "BNB": "0.5000"
-      },
-      "base-mainnet": {
-        "BROCK": "50000.0000",
-        "USDT": "25.0000",
-        "USDC": "50.0000",
-        "ETH": "0.5000"
-      },
       "ethereum": {
         "USDT": "25.0000",
         "ETH": "0.5000"
+      },
+      "base-mainnet": {
+        "USDT": "25.0000",
+        "USDC": "50.0000",
+        "ETH": "0.5000",
+        "BROCK": "50000.0000"
+      },
+      "bsc": {
+        "BNB": "0.5000",
+        "USDT": "25.0000"
       }
     },
     "account-1": {
       "base-mainnet": {
         "USDT": "25.0000",
-        "BROCK": "50000.0000",
         "USDC": "50.0000",
+        "BROCK": "50000.0000",
+        "ETH": "0.5000"
+      },
+      "ethereum": {
+        "USDT": "25.0000",
         "ETH": "0.5000"
       },
       "bsc": {
         "USDT": "25.0000",
         "BNB": "0.5000"
-      },
-      "ethereum": {
-        "USDT": "25.0000",
-        "ETH": "0.5000"
       }
     },
     "0xd6192b52cfdfd3774027f88f2dd6a729800bb435": {
-      "base-mainnet": {
-        "USDT": "25.0000",
-        "BROCK": "50000.0000",
-        "USDC": "50.0000",
-        "ETH": "0.5000"
-      },
       "bsc": {
         "BNB": "0.5000",
         "USDT": "25.0000"
+      },
+      "base-mainnet": {
+        "ETH": "0.5000",
+        "BROCK": "50000.0000",
+        "USDT": "25.0000",
+        "USDC": "50.0000"
       },
       "ethereum": {
         "ETH": "0.5000",
@@ -327,61 +332,61 @@
     }
   },
   "tokenCreationFees": {
-    "arbitrum": {
-      "feeAmount": 0.002,
-      "currencySymbol": "ETH",
-      "isEnabled": true
-    },
-    "robinhood-chain": {
-      "feeAmount": 0.002,
-      "currencySymbol": "ETH",
-      "isEnabled": true
-    },
-    "base-mainnet": {
-      "isEnabled": true,
-      "feeAmount": 0.0025,
-      "currencySymbol": "ETH"
-    },
-    "polygon": {
-      "isEnabled": true,
-      "feeAmount": 5,
-      "currencySymbol": "POL"
-    },
     "optimism": {
       "feeAmount": 0.002,
       "isEnabled": true,
       "currencySymbol": "ETH"
     },
-    "avalanche": {
-      "currencySymbol": "AVAX",
-      "feeAmount": 0.1,
+    "polygon": {
+      "feeAmount": 5,
+      "currencySymbol": "POL",
       "isEnabled": true
     },
-    "ethereum": {
+    "avalanche": {
+      "feeAmount": 0.1,
       "isEnabled": true,
+      "currencySymbol": "AVAX"
+    },
+    "base-sepolia": {
+      "feeAmount": 0.0001,
       "currencySymbol": "ETH",
-      "feeAmount": 0.008
+      "isEnabled": true
+    },
+    "bsc": {
+      "isEnabled": true,
+      "feeAmount": 0.02,
+      "currencySymbol": "BNB"
     },
     "morph": {
       "currencySymbol": "ETH",
       "feeAmount": 0.002,
       "isEnabled": true
     },
-    "base-sepolia": {
-      "feeAmount": 0.0001,
-      "isEnabled": true,
-      "currencySymbol": "ETH"
-    },
-    "bsc": {
-      "currencySymbol": "BNB",
-      "isEnabled": true,
-      "feeAmount": 0.02
-    },
     "solana": {
       "isEnabled": true,
       "currencySymbol": "SOL",
       "feeAmount": 0.05
+    },
+    "arbitrum": {
+      "isEnabled": true,
+      "currencySymbol": "ETH",
+      "feeAmount": 0.002
+    },
+    "ethereum": {
+      "isEnabled": true,
+      "feeAmount": 0.008,
+      "currencySymbol": "ETH"
+    },
+    "base-mainnet": {
+      "isEnabled": true,
+      "feeAmount": 0.0025,
+      "currencySymbol": "ETH"
+    },
+    "robinhood-chain": {
+      "isEnabled": true,
+      "currencySymbol": "ETH",
+      "feeAmount": 0.002
     }
   },
-  "updatedAt": 1793781932317
+  "updatedAt": 1793960441372
 }

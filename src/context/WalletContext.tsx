@@ -1594,11 +1594,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
         const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-        const isRecentLocalEdit = (lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 30000)) ||
-                                  (Date.now() - (lastLocalUserModificationTimestampRef.current || 0) < 30000);
+        const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+        const effectiveLocal = Math.max(lastLocalDevChange, lastPresaleSave, lastLocalUserModificationTimestampRef.current || 0);
+        const isRecentLocalEdit = effectiveLocal > 0 && (Date.now() - effectiveLocal < 120000);
 
-        // Guard against stale incoming payload ONLY during active local editing window (30 seconds)
-        if (isRecentLocalEdit && updateTs > 0 && updateTs < Math.max(lastDeveloperControlTimestampRef.current, lastLocalDevChange)) {
+        // Guard against stale incoming payload during active local editing window (120 seconds / 2 minutes)
+        if (isRecentLocalEdit && (updateTs === 0 || updateTs <= effectiveLocal)) {
           return;
         }
         if (updateTs > 0) {
@@ -1732,8 +1733,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
                 const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 30000);
-                if (isRecentLocal && serverTs > 0 && serverTs < lastLocalDevChange) {
+                const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
+                if (isRecentLocal && (serverTs === 0 || serverTs <= lastLocalDevChange)) {
                   continue;
                 }
                 // Guard: Only accept if server has a valid timestamp and is strictly newer than our last update

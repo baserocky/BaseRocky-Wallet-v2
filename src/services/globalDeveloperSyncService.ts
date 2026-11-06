@@ -167,6 +167,8 @@ export const safeMergeDepositOrders = (incoming: BuyOrderRecord[], current: BuyO
   return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 };
 
+const LOCAL_EDIT_GUARD_WINDOW_MS = 120000; // 2-minute lock protects against stale background overwrite
+
 export const subscribeToDeveloperControl = (
   onUpdate: (data: GlobalDeveloperControlPayload) => void
 ): (() => void) => {
@@ -184,6 +186,21 @@ export const subscribeToDeveloperControl = (
   let unsubscribeTokenFees = () => {};
   let unsubscribeProtocolFee = () => {};
 
+  // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
+  const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
+    const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+    const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+    const effectiveLocalTs = Math.max(lastLocalDevChange, lastPresaleSave);
+    if (!effectiveLocalTs) return false;
+    const isRecentLocal = Date.now() - effectiveLocalTs < LOCAL_EDIT_GUARD_WINDOW_MS;
+    if (!isRecentLocal) return false;
+    const incTs = Number(incomingUpdatedAt || 0);
+    if (incTs === 0 || incTs <= effectiveLocalTs) {
+      return true;
+    }
+    return false;
+  };
+
   // 1. Firebase Firestore Real-Time Listeners across all devices & domains (baserocky.com, APK, web)
   if (db) {
     try {
@@ -195,6 +212,9 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const data = snapshot.data() as GlobalDeveloperControlPayload;
             if (data) {
+              if (shouldDiscardIncomingUpdate(data.updatedAt)) {
+                return;
+              }
               if (data.systemFeatures) {
                 localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
                 window.dispatchEvent(new CustomEvent('system-features-updated', { detail: data.systemFeatures }));
@@ -270,6 +290,9 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const pData = snapshot.data();
             if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
+              if (shouldDiscardIncomingUpdate(pData.updatedAt)) {
+                return;
+              }
               safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
               if (pData.activeCampaignId) {
                 localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, pData.activeCampaignId);
@@ -294,6 +317,9 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const dData = snapshot.data();
             if (dData && Array.isArray(dData.dapps)) {
+              if (shouldDiscardIncomingUpdate(dData.updatedAt)) {
+                return;
+              }
               localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(dData.dapps));
               window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: dData.dapps }));
               onUpdate({ customDApps: dData.dapps, updatedAt: dData.updatedAt });
@@ -311,6 +337,9 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const tData = snapshot.data();
             if (tData && Array.isArray(tData.tokens)) {
+              if (shouldDiscardIncomingUpdate(tData.updatedAt)) {
+                return;
+              }
               localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(tData.tokens));
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: tData.tokens }));
               onUpdate({ customTokens: tData.tokens, updatedAt: tData.updatedAt });
@@ -328,6 +357,9 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const bData = snapshot.data() as BotDevFeeConfig;
             if (bData && typeof bData.feePercent === 'number') {
+              if (shouldDiscardIncomingUpdate((bData as any).updatedAt)) {
+                return;
+              }
               localStorage.setItem(STORAGE_BOT_DEV_FEE_KEY, JSON.stringify(bData));
               window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: bData }));
               onUpdate({ botDevFeeConfig: bData });
@@ -345,6 +377,9 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const fpData = snapshot.data();
             if (fpData && Array.isArray(fpData.pairs)) {
+              if (shouldDiscardIncomingUpdate(fpData.updatedAt)) {
+                return;
+              }
               localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(fpData.pairs));
               localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(fpData.pairs));
               window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
@@ -430,10 +465,8 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const qData = snapshot.data() as QRISMerchantConfig;
             if (qData && qData.merchantName) {
-              const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-              const isRecentLocalEdit = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
               const qrisTs = Number((qData as any).updatedAt || 0);
-              if (isRecentLocalEdit && qrisTs > 0 && qrisTs < lastLocalDevChange) {
+              if (shouldDiscardIncomingUpdate(qrisTs)) {
                 return;
               }
               const qrisStr = JSON.stringify(qData);
@@ -456,10 +489,8 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const fData = snapshot.data();
             if (fData && (fData.features || fData.depositEnabled !== undefined)) {
-              const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-              const isRecentLocalEdit = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
               const featTs = Number(fData.updatedAt || 0);
-              if (isRecentLocalEdit && featTs > 0 && featTs < lastLocalDevChange) {
+              if (shouldDiscardIncomingUpdate(featTs)) {
                 return;
               }
               const rawIncoming = ((fData.features || fData) || {}) as Partial<SystemFeatureFlags>;
@@ -491,6 +522,9 @@ export const subscribeToDeveloperControl = (
             const fData = snapshot.data();
             const fees = fData?.fees || fData?.tokenCreationFees;
             if (fees && typeof fees === 'object') {
+              if (shouldDiscardIncomingUpdate(fData.updatedAt)) {
+                return;
+              }
               localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
               window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
               onUpdate({ tokenCreationFees: fees, updatedAt: fData.updatedAt || Date.now() });
@@ -509,6 +543,9 @@ export const subscribeToDeveloperControl = (
             const pData = snapshot.data();
             const fee = pData?.protocolFee || pData?.fee;
             if (fee && typeof fee === 'object') {
+              if (shouldDiscardIncomingUpdate(pData.updatedAt)) {
+                return;
+              }
               localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(fee));
               window.dispatchEvent(new CustomEvent('protocol-fee-updated', { detail: fee }));
               onUpdate({ protocolFee: fee, updatedAt: pData?.updatedAt || Date.now() });
@@ -569,9 +606,8 @@ export const subscribeToDeveloperControl = (
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
-            // Guard: Only skip if user made an in-flight local edit within the last 4 seconds on this exact device and server data is older
-            const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
-            if (isRecentLocal && incomingUpdatedAt > 0 && incomingUpdatedAt < lastLocalDevChange) {
+            // Guard: Only skip if user made an in-flight local edit within the last 2 minutes and server data is older or unversioned
+            if (shouldDiscardIncomingUpdate(incomingUpdatedAt)) {
               continue;
             }
 
@@ -732,17 +768,13 @@ export const subscribeToDeveloperControl = (
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
-          if (data) {
-            const isRecentSnap = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 4000);
-            const snapUpdatedAt = data.updatedAt || 0;
-            if (!(isRecentSnap && snapUpdatedAt > 0 && snapUpdatedAt < lastLocalDevChange)) {
-              onUpdate(data);
-            }
+          if (data && !shouldDiscardIncomingUpdate(data.updatedAt)) {
+            onUpdate(data);
           }
         }
         if (presaleSnap.exists()) {
           const pData = presaleSnap.data();
-          if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
+          if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0 && !shouldDiscardIncomingUpdate(pData.updatedAt)) {
             safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
             if (pData.activeCampaignId && typeof pData.activeCampaignId === 'string') {
               localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, pData.activeCampaignId);
@@ -757,7 +789,7 @@ export const subscribeToDeveloperControl = (
         }
         if (dappsSnap.exists()) {
           const dData = dappsSnap.data();
-          if (dData && Array.isArray(dData.dapps)) {
+          if (dData && Array.isArray(dData.dapps) && !shouldDiscardIncomingUpdate(dData.updatedAt)) {
             localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(dData.dapps));
             window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: dData.dapps }));
             onUpdate({ customDApps: dData.dapps, updatedAt: dData.updatedAt });
@@ -765,7 +797,7 @@ export const subscribeToDeveloperControl = (
         }
         if (tokensSnap.exists()) {
           const tData = tokensSnap.data();
-          if (tData && Array.isArray(tData.tokens)) {
+          if (tData && Array.isArray(tData.tokens) && !shouldDiscardIncomingUpdate(tData.updatedAt)) {
             localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(tData.tokens));
             window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: tData.tokens }));
             onUpdate({ customTokens: tData.tokens, updatedAt: tData.updatedAt });
@@ -773,7 +805,7 @@ export const subscribeToDeveloperControl = (
         }
         if (botSnap.exists()) {
           const bData = botSnap.data() as BotDevFeeConfig;
-          if (bData && typeof bData.feePercent === 'number') {
+          if (bData && typeof bData.feePercent === 'number' && !shouldDiscardIncomingUpdate((bData as any).updatedAt)) {
             localStorage.setItem(STORAGE_BOT_DEV_FEE_KEY, JSON.stringify(bData));
             window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: bData }));
             onUpdate({ botDevFeeConfig: bData });
@@ -781,7 +813,7 @@ export const subscribeToDeveloperControl = (
         }
         if (pairsSnap.exists()) {
           const fpData = pairsSnap.data();
-          if (fpData && Array.isArray(fpData.pairs)) {
+          if (fpData && Array.isArray(fpData.pairs) && !shouldDiscardIncomingUpdate(fpData.updatedAt)) {
             localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(fpData.pairs));
             window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
             onUpdate({ customFuturesPairs: fpData.pairs, updatedAt: fpData.updatedAt });
@@ -831,7 +863,7 @@ export const subscribeToDeveloperControl = (
           const qData = qrisSnap.data() as QRISMerchantConfig;
           if (qData && qData.merchantName) {
             const qrisTs = Number((qData as any).updatedAt || 0);
-            if (!(lastLocalDevChange > 0 && qrisTs > 0 && qrisTs <= lastLocalDevChange)) {
+            if (!shouldDiscardIncomingUpdate(qrisTs)) {
               const qrisStr = JSON.stringify(qData);
               localStorage.setItem(STORAGE_QRIS_KEY, qrisStr);
               localStorage.setItem('baserocky_qris_config_v1', qrisStr);
@@ -845,7 +877,7 @@ export const subscribeToDeveloperControl = (
           const fData = featSnap.data();
           if (fData && (fData.features || fData.depositEnabled !== undefined)) {
             const featTs = Number(fData.updatedAt || 0);
-            if (!(lastLocalDevChange > 0 && featTs > 0 && featTs <= lastLocalDevChange)) {
+            if (!shouldDiscardIncomingUpdate(featTs)) {
               const feat = (fData.features || fData) as SystemFeatureFlags;
               localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(feat));
               window.dispatchEvent(new CustomEvent('system-features-updated', { detail: feat }));
@@ -856,7 +888,7 @@ export const subscribeToDeveloperControl = (
         if (tokenFeesSnap.exists()) {
           const tfData = tokenFeesSnap.data();
           const fees = tfData?.fees || tfData?.tokenCreationFees;
-          if (fees && typeof fees === 'object') {
+          if (fees && typeof fees === 'object' && !shouldDiscardIncomingUpdate(tfData.updatedAt)) {
             localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
             window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
             onUpdate({ tokenCreationFees: fees, updatedAt: tfData.updatedAt || Date.now() });
@@ -865,7 +897,7 @@ export const subscribeToDeveloperControl = (
         if (protoFeeSnap && protoFeeSnap.exists()) {
           const pfData = protoFeeSnap.data();
           const fee = pfData?.protocolFee || pfData?.fee;
-          if (fee && typeof fee === 'object') {
+          if (fee && typeof fee === 'object' && !shouldDiscardIncomingUpdate(pfData.updatedAt)) {
             localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(fee));
             window.dispatchEvent(new CustomEvent('protocol-fee-updated', { detail: fee }));
             onUpdate({ protocolFee: fee, updatedAt: pfData.updatedAt || Date.now() });
@@ -874,7 +906,7 @@ export const subscribeToDeveloperControl = (
         if (futConfigSnap && futConfigSnap.exists()) {
           const futData = futConfigSnap.data();
           const cfg = futData?.futuresConfig || futData;
-          if (cfg && typeof cfg === 'object') {
+          if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(futData.updatedAt)) {
             localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(cfg));
             onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
           }

@@ -1491,14 +1491,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(res => res.json())
         .then(data => {
           if (data && data.success) {
-            if (data.systemFeatures) {
-              setSettings(prev => {
-                const merged = { ...prev.systemFeatures, ...data.systemFeatures };
-                try {
-                  localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
-                } catch {}
-                return { ...prev, systemFeatures: merged };
-              });
+            const serverTs = Number(data.updatedAt || 0);
+            const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+            const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
+            if (!isRecentLocal || (serverTs > 0 && serverTs >= lastLocalDevChange)) {
+              if (data.systemFeatures) {
+                setSettings(prev => {
+                  const merged = { ...prev.systemFeatures, ...data.systemFeatures };
+                  try {
+                    localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
+                  } catch {}
+                  return { ...prev, systemFeatures: merged };
+                });
+              }
             }
             if (data.qrisConfig) {
               setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
@@ -2110,11 +2115,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = Number(cfgData.updatedAt || 0);
                   const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                  const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 30000);
+                  const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
                   if (serverTs > 0 && serverTs < lastDeveloperControlTimestampRef.current) {
                     continue;
                   }
-                  if (isRecentLocal && serverTs > 0 && serverTs < lastLocalDevChange) {
+                  if (isRecentLocal && (serverTs === 0 || serverTs <= lastLocalDevChange)) {
                     continue;
                   }
                   if (serverTs > 0) {

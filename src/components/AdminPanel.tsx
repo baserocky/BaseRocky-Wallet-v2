@@ -299,8 +299,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const lastUserToggleTimeRef = useRef<number>(0);
 
   useEffect(() => {
-    // Prevent external sync/polling from reverting recently toggled switches
-    if (Date.now() - lastUserToggleTimeRef.current < 30000) return;
+    // Prevent external sync/polling from reverting recently toggled switches (2-minute protective lock)
+    const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+    const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
+    const isRecentUserToggle = lastUserToggleTimeRef.current > 0 && (Date.now() - lastUserToggleTimeRef.current < 120000);
+    if (isRecentLocal || isRecentUserToggle) return;
     if (settings.systemFeatures && !isSavingFeatures) {
       setFeatureFlags(prev => ({
         ...prev,
@@ -1437,8 +1440,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
         .then(r => r.json())
         .then(data => {
-          if (data.systemFeatures && typeof data.systemFeatures === 'object' && (Date.now() - lastUserToggleTimeRef.current >= 4000)) {
-            setFeatureFlags(prev => ({ ...prev, ...data.systemFeatures }));
+          const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+          const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
+          const isRecentUserToggle = lastUserToggleTimeRef.current > 0 && (Date.now() - lastUserToggleTimeRef.current < 120000);
+          const incomingTs = Number(data.updatedAt || 0);
+          if (data.systemFeatures && typeof data.systemFeatures === 'object') {
+            if (!(isRecentLocal || isRecentUserToggle) && incomingTs > 0 && incomingTs >= lastLocalDevChange) {
+              setFeatureFlags(prev => ({ ...prev, ...data.systemFeatures }));
+            }
           }
           if (data.protocolFee && !feeEditedByUserRef.current && (Date.now() - lastFeeEditTimeRef.current >= 15000)) {
             setFeePercent(data.protocolFee.feePercent ?? 0.35);

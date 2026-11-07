@@ -248,10 +248,17 @@ export function getProviderForNetwork(networkId: NetworkId): ethers.JsonRpcProvi
   const config = allNets[norm] || allNets['base-mainnet'] || SUPPORTED_NETWORKS['base-mainnet'];
   const rpcUrl = config.rpcUrls[0] || 'https://mainnet.base.org';
 
-  const provider = new ethers.JsonRpcProvider(rpcUrl, config.chainId ? {
-    name: config.shortName || config.name,
-    chainId: config.chainId
-  } : undefined, { staticNetwork: true });
+  const fetchReq = new ethers.FetchRequest(rpcUrl);
+  fetchReq.timeout = 7000;
+
+  const provider = new ethers.JsonRpcProvider(
+    fetchReq,
+    config.chainId ? {
+      name: config.shortName || config.name,
+      chainId: config.chainId
+    } : undefined,
+    { staticNetwork: true }
+  );
 
   providerCache[norm] = provider;
   return provider;
@@ -266,10 +273,17 @@ export async function executeWithRpcFallback<T>(
   const config = allNets[norm] || SUPPORTED_NETWORKS['base-mainnet'];
   const rpcs = config.rpcUrls && config.rpcUrls.length > 0 ? config.rpcUrls : ['https://mainnet.base.org'];
 
+  const networkDef = config.chainId ? {
+    name: config.shortName || config.name,
+    chainId: config.chainId
+  } : undefined;
+
   let lastErr: any = null;
   for (const rpc of rpcs) {
     try {
-      const p = new ethers.JsonRpcProvider(rpc, undefined, { staticNetwork: true });
+      const fetchReq = new ethers.FetchRequest(rpc);
+      fetchReq.timeout = 5000;
+      const p = new ethers.JsonRpcProvider(fetchReq, networkDef, { staticNetwork: true });
       return await callback(p);
     } catch (err) {
       lastErr = err;

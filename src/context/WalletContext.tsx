@@ -2430,7 +2430,41 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
       if (!raw) return {};
-      const parsed = JSON.parse(raw);
+
+      // Purge legacy mock seed balances if present in localStorage
+      let parsed = JSON.parse(raw);
+      if (raw.includes('50000.0000') || raw.includes('50000') || raw.includes('0.5000')) {
+        let changed = false;
+        Object.keys(parsed).forEach(k => {
+          ['base-mainnet', 'ethereum', 'bsc'].forEach(net => {
+            if (parsed[k]?.[net]) {
+              if (parsed[k][net]['BROCK'] === '50000.0000' || parsed[k][net]['BROCK'] === '50000') {
+                delete parsed[k][net]['BROCK'];
+                changed = true;
+              }
+              if (parsed[k][net]['ETH'] === '0.5000' || parsed[k][net]['ETH'] === '0.5') {
+                delete parsed[k][net]['ETH'];
+                changed = true;
+              }
+              if (parsed[k][net]['USDC'] === '50.0000' || parsed[k][net]['USDC'] === '50') {
+                delete parsed[k][net]['USDC'];
+                changed = true;
+              }
+              if (parsed[k][net]['USDT'] === '25.0000' || parsed[k][net]['USDT'] === '25') {
+                delete parsed[k][net]['USDT'];
+                changed = true;
+              }
+              if (parsed[k][net]['BNB'] === '0.5000' || parsed[k][net]['BNB'] === '0.5') {
+                delete parsed[k][net]['BNB'];
+                changed = true;
+              }
+            }
+          });
+        });
+        if (changed) {
+          try { localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(parsed)); } catch {}
+        }
+      }
 
       const normKey = ethers.isAddress(accAddressKey) ? ethers.getAddress(accAddressKey) : accAddressKey;
       const lowerKey = typeof accAddressKey === 'string' ? accAddressKey.toLowerCase() : '';
@@ -2601,7 +2635,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       if (matchingTok && matchingTok.balance !== undefined) {
         const parsedVal = parseFloat(matchingTok.balance);
-        if (!isNaN(parsedVal) && parsedVal > 0) return parsedVal;
+        if (!isNaN(parsedVal)) return parsedVal;
       }
 
       // 2. Check localStorage persistent store
@@ -2761,17 +2795,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isSimulatedSol) {
           effectiveBalance = '0.00';
-        } else if (customBalNum > 0) {
-          effectiveBalance = customBal!;
-        } else if (prevBalNum > 0 && !isSol) {
-          // Keep previously confirmed positive balance so it doesn't flicker on price updates
-          effectiveBalance = prevBal!;
-        } else if (customBal !== undefined && customBal !== '0.00' && customBal !== '0' && !isSimulatedSol) {
+        } else if (customBal !== undefined && customBal !== '') {
           effectiveBalance = customBal;
-        } else if (tok.balance && parseFloat(tok.balance) > 0 && !isSimulatedSol) {
-          effectiveBalance = tok.balance;
+        } else if (prevBal !== undefined && prevBal !== '') {
+          effectiveBalance = prevBal;
         } else if (isSecondaryAccount) {
-          // Multi-wallet isolation: User B (secondary accounts) start with clean 0.00 balance
           effectiveBalance = '0.00';
         } else {
           effectiveBalance = tok.balance || '0.00';
@@ -3626,14 +3654,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // EVM SEND TRANSACTION LOGIC (WITH MULTI-RPC FALLBACK RESILIENCE)
     // ------------------------------------------------------------------------
     const speedMultiplier = gasSpeed === 'fast' ? 1.25 : gasSpeed === 'slow' ? 0.9 : 1.0;
-    const feeInfo = await getFeeData();
+    const feeInfo: OnChainFeeData = await getFeeData().catch(() => ({ gasPrice: '0.1' }));
 
-    const isBscOrLegacy = activeNetworkId === 'bsc' || network.chainId === 56 || !!(feeInfo as any).isLegacy;
-    const adjustedGasPrice = feeInfo.gasPrice
-      ? BigInt(Math.floor(Number(feeInfo.gasPrice) * speedMultiplier))
-      : (isBscOrLegacy ? ethers.parseUnits('3', 'gwei') : ethers.parseUnits('20', 'gwei'));
-    const adjustedMaxFee = BigInt(Math.floor(Number(feeInfo.maxFeePerGas) * speedMultiplier));
-    const adjustedPriorityFee = BigInt(Math.floor(Number(feeInfo.maxPriorityFeePerGas) * speedMultiplier));
+    const isBscOrLegacy = activeNetworkId === 'bsc' || network.chainId === 56 || !!(feeInfo as any).isLegacy || !feeInfo.maxFeePerGas;
+    const gasPriceGweiNum = (parseFloat(feeInfo.gasPrice || (isBscOrLegacy ? '3' : '0.1')) || (isBscOrLegacy ? 3 : 0.1)) * speedMultiplier;
+    const safeGasPriceStr = Math.max(0.0001, gasPriceGweiNum).toFixed(6);
+    const adjustedGasPrice = ethers.parseUnits(safeGasPriceStr, 'gwei');
+
+    const maxFeeGweiNum = feeInfo.maxFeePerGas ? parseFloat(feeInfo.maxFeePerGas) * speedMultiplier : null;
+    const priorityFeeGweiNum = feeInfo.maxPriorityFeePerGas ? parseFloat(feeInfo.maxPriorityFeePerGas) * speedMultiplier : null;
+
+    const adjustedMaxFee = maxFeeGweiNum !== null && !isNaN(maxFeeGweiNum) && maxFeeGweiNum > 0
+      ? ethers.parseUnits(Math.max(0.0001, maxFeeGweiNum).toFixed(6), 'gwei')
+      : adjustedGasPrice;
+    const adjustedPriorityFee = priorityFeeGweiNum !== null && !isNaN(priorityFeeGweiNum) && priorityFeeGweiNum > 0
+      ? ethers.parseUnits(Math.max(0.00001, priorityFeeGweiNum).toFixed(6), 'gwei')
+      : ethers.parseUnits('0.001', 'gwei');
 
     let txResponse: ethers.TransactionResponse;
     let isRealEvmBroadcast = false;
@@ -3684,45 +3720,48 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               txData.maxPriorityFeePerGas = adjustedPriorityFee;
             }
 
-            const tx = await signer.populateTransaction(txData);
-            const sentTx = await signer.sendTransaction(tx);
-            isRealEvmBroadcast = true;
-            return sentTx;
-          });
-        } else {
-          const erc20Interface = new ethers.Interface([
-            'function transfer(address to, uint256 amount) returns (bool)'
-          ]);
-          const tokenUnits = ethers.parseUnits(amount, token.decimals);
-          const data = erc20Interface.encodeFunctionData('transfer', [to, tokenUnits]);
+          const sentTx = await signer.sendTransaction(txData);
+          isRealEvmBroadcast = true;
+          return sentTx;
+        });
+      } else {
+        const erc20Interface = new ethers.Interface([
+          'function transfer(address to, uint256 amount) returns (bool)'
+        ]);
+        const tokenUnits = ethers.parseUnits(amount, token.decimals);
+        const data = erc20Interface.encodeFunctionData('transfer', [to, tokenUnits]);
 
-          // Execute ERC-20 transaction via multi-RPC fallback
-          txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
-            const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-            const txData: any = {
-              to: token.address,
-              data
-            };
+        // Execute ERC-20 transaction via multi-RPC fallback
+        txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
+          const signer = new ethers.Wallet(currentAcc.privateKey, provider);
+          const txData: any = {
+            to: token.address,
+            data
+          };
 
-            if (isBscOrLegacy) {
-              txData.type = 0;
-              txData.gasPrice = adjustedGasPrice;
-              try {
-                txData.gasLimit = await signer.estimateGas({ to: token.address, data });
-              } catch {
-                txData.gasLimit = 65000n;
-              }
-            } else {
-              txData.maxFeePerGas = adjustedMaxFee;
-              txData.maxPriorityFeePerGas = adjustedPriorityFee;
+          if (isBscOrLegacy) {
+            txData.type = 0;
+            txData.gasPrice = adjustedGasPrice;
+            try {
+              txData.gasLimit = await signer.estimateGas({ to: token.address, data });
+            } catch {
+              txData.gasLimit = 75000n;
             }
+          } else {
+            txData.maxFeePerGas = adjustedMaxFee;
+            txData.maxPriorityFeePerGas = adjustedPriorityFee;
+            try {
+              txData.gasLimit = await signer.estimateGas({ to: token.address, data });
+            } catch {
+              txData.gasLimit = 75000n;
+            }
+          }
 
-            const tx = await signer.populateTransaction(txData);
-            const sentTx = await signer.sendTransaction(tx);
-            isRealEvmBroadcast = true;
-            return sentTx;
-          });
-        }
+          const sentTx = await signer.sendTransaction(txData);
+          isRealEvmBroadcast = true;
+          return sentTx;
+        });
+      }
     } catch (err: any) {
       console.error('On-chain send error:', err);
       const rawMsg = err?.shortMessage || err?.reason || err?.message || 'Transaksi gagal disiarkan ke blockchain.';
@@ -7906,12 +7945,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           Object.entries(balanceResponse.multiNetworkBalances).forEach(([netId, tokenMap]) => {
             const castNetId = netId as NetworkId;
             Object.entries(tokenMap).forEach(([sym, balStr]) => {
-              const rpcVal = parseFloat(balStr || '0');
-              const savedMap = getAccountBalances(accKey, castNetId);
-              const existingVal = parseFloat(savedMap[sym.toUpperCase()] || savedMap[sym] || '0');
-              if (rpcVal > 0 || existingVal <= 0) {
-                saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
-              }
+              saveAccountTokenBalance(accKey, castNetId, sym, balStr || '0.00', false);
             });
           });
         }
@@ -7920,29 +7954,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (effectiveNetworkId !== 'all') {
           const netDef = SUPPORTED_NETWORKS[effectiveNetworkId];
           if (netDef && balanceResponse.nativeBalance !== undefined) {
-            const rpcNativeVal = parseFloat(balanceResponse.nativeBalance || '0');
-            const savedMap = getAccountBalances(accKey, effectiveNetworkId);
-            const existingVal = parseFloat(savedMap[netDef.currencySymbol.toUpperCase()] || savedMap[netDef.currencySymbol] || '0');
-            if (rpcNativeVal > 0 || existingVal <= 0) {
-              saveAccountTokenBalance(
-                accKey,
-                effectiveNetworkId,
-                netDef.currencySymbol,
-                balanceResponse.nativeBalance,
-                false
-              );
-            }
+            saveAccountTokenBalance(
+              accKey,
+              effectiveNetworkId,
+              netDef.currencySymbol,
+              balanceResponse.nativeBalance || '0.00',
+              false
+            );
           }
 
-          // Save token balances safely without overwriting manually injected positive balances
+          // Save token balances safely directly from authoritative on-chain query
           Object.entries(balanceResponse.tokenBalances).forEach(([symbol, bal]) => {
-            const balStr = String(bal || '0.00');
-            const rpcVal = parseFloat(balStr);
-            const savedMap = getAccountBalances(accKey, effectiveNetworkId);
-            const existingVal = parseFloat(savedMap[symbol.toUpperCase()] || savedMap[symbol] || '0');
-            if (rpcVal > 0 || existingVal <= 0) {
-              saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
-            }
+            const balStr = String(bal ?? '0.00');
+            saveAccountTokenBalance(accKey, effectiveNetworkId, symbol, balStr, false);
           });
         }
       }
@@ -7991,18 +8015,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               effectiveBal = '0.00';
             }
           } else {
-            if (rpcNum > 0 && balanceResponse?.success) {
-              // Successfully fetched positive balance from RPC
+            if (rpcNum >= 0 && balanceResponse?.success) {
+              // Authoritative live balance from RPC query (whether 0.00 or positive)
               effectiveBal = rpcBalStr!;
-            } else if (savedNum > 0) {
-              // Injected / saved ledger balance for this account & network
-              effectiveBal = savedBalStr!;
-            } else if (rpcNum >= 0 && balanceResponse?.success) {
-              effectiveBal = rpcBalStr!;
-            } else if (savedNum >= 0) {
-              effectiveBal = savedBalStr!;
-            } else if (currentTokNum > 0 && !isSecondary) {
-              effectiveBal = tok.balance;
+            } else if (savedNum >= 0 && savedBalStr !== undefined && savedBalStr !== '') {
+              effectiveBal = savedBalStr;
+            } else if (currentTokNum >= 0 && !isSecondary) {
+              effectiveBal = tok.balance || '0.00';
             } else {
               effectiveBal = '0.00';
             }

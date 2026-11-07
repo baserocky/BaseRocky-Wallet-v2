@@ -688,6 +688,41 @@ let serverCustomFuturesPairs: any[] = [];
 let serverAccountBalances: Record<string, any> = {};
 let serverPresaleReferrals: any[] = [];
 
+function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<string, any> {
+  if (!rawBalances || typeof rawBalances !== 'object') return {};
+  const cleaned: Record<string, any> = {};
+  Object.entries(rawBalances).forEach(([addr, netMap]) => {
+    if (netMap && typeof netMap === 'object') {
+      const cleanedNets: Record<string, any> = {};
+      Object.entries(netMap).forEach(([net, tokMap]: [string, any]) => {
+        if (tokMap && typeof tokMap === 'object') {
+          const cleanedToks: Record<string, any> = {};
+          Object.entries(tokMap).forEach(([sym, val]: [string, any]) => {
+            const valStr = String(val);
+            if (
+              (sym === 'BROCK' && (valStr === '50000.0000' || valStr === '50000')) ||
+              (sym === 'ETH' && (valStr === '0.5000' || valStr === '0.5')) ||
+              (sym === 'BNB' && (valStr === '0.5000' || valStr === '0.5')) ||
+              (sym === 'USDC' && (valStr === '50.0000' || valStr === '50')) ||
+              (sym === 'USDT' && (valStr === '25.0000' || valStr === '25'))
+            ) {
+              return;
+            }
+            cleanedToks[sym] = val;
+          });
+          if (Object.keys(cleanedToks).length > 0) {
+            cleanedNets[net] = cleanedToks;
+          }
+        }
+      });
+      if (Object.keys(cleanedNets).length > 0) {
+        cleaned[addr] = cleanedNets;
+      }
+    }
+  });
+  return cleaned;
+}
+
 const INITIAL_VERIFIED_MERCHANTS = [
   {
     walletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
@@ -1491,7 +1526,7 @@ async function syncFromCloudFirestore() {
         serverCustomFuturesPairs = cloudState.customFuturesPairs;
       }
       if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object') {
-        serverAccountBalances = { ...serverAccountBalances, ...cloudState.accountBalances };
+        serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...cloudState.accountBalances });
       }
       if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object') {
         serverPriceOverrides = { ...serverPriceOverrides, ...cloudState.priceOverrides };
@@ -1582,7 +1617,7 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (val.accountBalances) {
-          serverAccountBalances = { ...serverAccountBalances, ...val.accountBalances };
+          serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val.accountBalances });
           changed = true;
         }
         if (val.updatedAt) serverConfig.updatedAt = val.updatedAt;
@@ -1624,7 +1659,7 @@ async function syncFromCloudFirestore() {
         serverConfig.updatedAt = Date.now();
         changed = true;
       } else if (field === 'accountBalances' && val) {
-        serverAccountBalances = { ...serverAccountBalances, ...val };
+        serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val });
         changed = true;
       }
 
@@ -1665,7 +1700,7 @@ function loadDatabase() {
           serverDapps = Array.from(map.values());
         }
         if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
-          serverAccountBalances = parsed.accountBalances;
+          serverAccountBalances = sanitizeAccountBalances(parsed.accountBalances);
         }
         if (Array.isArray(parsed.customFuturesPairs)) {
           serverCustomFuturesPairs = parsed.customFuturesPairs;
@@ -3209,7 +3244,7 @@ async function startServer() {
   app.post('/api/admin/balances/bulk', (req, res) => {
     const { balances } = req.body;
     if (balances && typeof balances === 'object') {
-      serverAccountBalances = { ...serverAccountBalances, ...balances };
+      serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...balances });
       saveDatabase();
     }
     res.json({ success: true, balances: serverAccountBalances });

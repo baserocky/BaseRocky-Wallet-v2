@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { PriceChart } from './PriceChart';
 import { TokenMetadataCard } from './TokenMetadataCard';
+import { TokenLiquidityFeesTab } from './TokenLiquidityFeesTab';
+import { getAllFuturesPairs } from '../services/tradingBotService';
 import { NativeBridge } from '../services/nativeBridge';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
 import { SUPPORTED_NETWORKS } from '../services/networks';
@@ -24,7 +26,8 @@ import {
   FileCode2,
   History,
   ShieldCheck,
-  Coins
+  Coins,
+  Droplets
 } from 'lucide-react';
 
 interface TokenDetailModalProps {
@@ -52,8 +55,63 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
     t
   } = useWallet();
 
-  const [activeTab, setActiveTab] = useState<'chart' | 'metadata' | 'history'>('chart');
+  const [activeTab, setActiveTab] = useState<'chart' | 'liquidity_fees' | 'metadata' | 'history'>('chart');
   const [copied, setCopied] = useState(false);
+
+  // Identify if token was registered/listed by admin or developer
+  const customPair = useMemo(() => {
+    const all = getAllFuturesPairs();
+    const cleanSym = (token.symbol || '').toUpperCase().trim();
+    
+    // 1. Direct match with custom futures pairs
+    const directCustom = all.find(p => {
+      const pBase = (p.baseSymbol || '').toUpperCase().trim();
+      const pSym = (p.symbol || '').toUpperCase().trim();
+      return p.isCustom && (pBase === cleanSym || pSym === `${cleanSym}/USDT` || pSym === cleanSym);
+    });
+    if (directCustom) return directCustom;
+
+    // 2. Listed with a designated creator wallet address
+    const withCreator = all.find(p => {
+      const pBase = (p.baseSymbol || '').toUpperCase().trim();
+      return Boolean(p.creatorWalletAddress && pBase === cleanSym);
+    });
+    if (withCreator) return withCreator;
+
+    // 3. Known admin-registered memecoins/tokens or custom marked tokens
+    const isKnownAdminToken = ['SEGO', 'SG', 'BROCK', 'PEPE', 'DV', 'BONK'].includes(cleanSym) ||
+      Boolean(token.metadata?.isCustom) ||
+      Boolean((token as any).isCustom);
+
+    if (isKnownAdminToken) {
+      return all.find(p => {
+        const pBase = (p.baseSymbol || '').toUpperCase().trim();
+        return pBase === cleanSym || p.symbol.toUpperCase().includes(cleanSym);
+      }) || {
+        symbol: `${cleanSym}/USDT`,
+        baseSymbol: cleanSym,
+        name: token.name || `${cleanSym} Perpetual`,
+        isCustom: true,
+        maxLeverage: 50,
+        volume24hUsd: '$1.85M',
+        creatorWalletAddress: '',
+        creatorFeeSharePercent: 50,
+        creatorEarningsUsd: 0,
+        priceMovementMode: 'organic'
+      };
+    }
+
+    return null;
+  }, [token.symbol, token.name, token.metadata]);
+
+  const isRegisteredByAdmin = Boolean(
+    customPair?.isCustom ||
+    customPair?.creatorWalletAddress ||
+    token.metadata?.isCustom ||
+    (token as any).isCustom ||
+    ['SEGO', 'SG', 'BROCK', 'PEPE', 'DV'].includes(token.symbol.toUpperCase()) ||
+    Boolean(customPair)
+  );
 
   const livePriceInfo = livePrices[token.symbol] || {
     priceUsd: token.priceUsd || 1.0,
@@ -216,36 +274,54 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
           </div>
         </div>
 
-        {/* 5. Sub-Tabs: [Grafik & Pasar] | [Metadata & On-Chain] | [Riwayat Transaksi] */}
-        <div className="flex bg-[#161c24] p-1 rounded-2xl border border-[#212835]">
+        {/* 5. Sub-Tabs: [Grafik & Pasar] | [Likuiditas & Biaya (Admin/Dev)] | [Metadata & On-Chain] | [Riwayat Transaksi] */}
+        <div className="flex bg-[#161c24] p-1 rounded-2xl border border-[#212835] overflow-x-auto custom-scrollbar gap-1">
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');
               setActiveTab('chart');
             }}
-            className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
               activeTab === 'chart'
                 ? 'bg-[#00f0ff] text-black shadow-md'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <LineChart className="w-3.5 h-3.5" />
-            <span>{t('priceChartTab')}</span>
+            <LineChart className="w-3.5 h-3.5 shrink-0" />
+            <span className="whitespace-nowrap">{t('priceChartTab')}</span>
           </button>
+
+          {isRegisteredByAdmin && (
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setActiveTab('liquidity_fees');
+              }}
+              className={`flex-1 min-w-[105px] py-2 px-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                activeTab === 'liquidity_fees'
+                  ? 'bg-gradient-to-r from-[#00f0ff] to-[#00ffa3] text-black shadow-md'
+                  : 'text-amber-400 hover:text-white hover:bg-[#1f2733]'
+              }`}
+            >
+              <Droplets className="w-3.5 h-3.5 shrink-0" />
+              <span className="whitespace-nowrap">{settings.language === 'id' ? 'Likuiditas & Biaya' : 'Liquidity & Fees'}</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            </button>
+          )}
 
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('light');
               setActiveTab('metadata');
             }}
-            className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
               activeTab === 'metadata'
                 ? 'bg-[#00f0ff] text-black shadow-md'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <FileCode2 className="w-3.5 h-3.5" />
-            <span>{t('metadataAndInfoTab')}</span>
+            <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="whitespace-nowrap">{t('metadataAndInfoTab')}</span>
           </button>
 
           <button
@@ -253,14 +329,14 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               NativeBridge.hapticFeedback('light');
               setActiveTab('history');
             }}
-            className={`flex-1 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 min-w-[70px] py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
               activeTab === 'history'
                 ? 'bg-[#00f0ff] text-black shadow-md'
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <History className="w-3.5 h-3.5" />
-            <span>{t('historyTab')} ({tokenTransactions.length})</span>
+            <History className="w-3.5 h-3.5 shrink-0" />
+            <span className="whitespace-nowrap">{t('historyTab')} ({tokenTransactions.length})</span>
           </button>
         </div>
 
@@ -306,6 +382,15 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB CONTENT: LIQUIDITY & FEES (Admin Registered Tokens) */}
+        {activeTab === 'liquidity_fees' && isRegisteredByAdmin && (
+          <TokenLiquidityFeesTab
+            token={token}
+            customPair={customPair}
+            onOpenTrade={onOpenTrade}
+          />
         )}
 
         {/* TAB CONTENT: 2. TOKEN METADATA & ON-CHAIN SPECIFICATIONS */}

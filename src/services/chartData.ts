@@ -1,11 +1,77 @@
 export type ChartTimeframe =
-  | '1s' | '5s' | '1m' | '5m' | '15m'
-  | '1h' | '1H'
-  | '4h' | '4H'
-  | '12h' | '12H'
-  | '1d' | '1D'
+  | '1s' | '1d'
+  | '5s' | '5d'
+  | '15s' | '15d'
+  | '1m'
+  | '5m'
+  | '15m'
+  | '30m'
+  | '1h' | '1H' | '1j'
+  | '2h' | '2H' | '2j'
+  | '4h' | '4H' | '4j'
+  | '6h' | '6H' | '6j'
+  | '8h' | '8H' | '8j'
+  | '12h' | '12H' | '12j'
+  | '1D'
+  | '3d' | '3D' | '3H'
   | '1w' | '1W'
   | '1M' | '1Y' | 'ALL';
+
+export interface TimeframeConfig {
+  key: ChartTimeframe;
+  labelId: string;
+  labelEn: string;
+  durationMs: number;
+  category: 'seconds' | 'minutes' | 'hours' | 'days';
+}
+
+export const ALL_CHART_TIMEFRAMES: TimeframeConfig[] = [
+  // Row 1 (Detik & Menit Awal)
+  { key: '1s', labelId: '1d', labelEn: '1s', durationMs: 1000, category: 'seconds' },
+  { key: '5s', labelId: '5d', labelEn: '5s', durationMs: 5000, category: 'seconds' },
+  { key: '15s', labelId: '15d', labelEn: '15s', durationMs: 15000, category: 'seconds' },
+  { key: '1m', labelId: '1m', labelEn: '1m', durationMs: 60000, category: 'minutes' },
+  // Row 2 (Menit & 1 Jam)
+  { key: '5m', labelId: '5m', labelEn: '5m', durationMs: 300000, category: 'minutes' },
+  { key: '15m', labelId: '15m', labelEn: '15m', durationMs: 900000, category: 'minutes' },
+  { key: '30m', labelId: '30m', labelEn: '30m', durationMs: 1800000, category: 'minutes' },
+  { key: '1H', labelId: '1j', labelEn: '1h', durationMs: 3600000, category: 'hours' },
+  // Row 3 (Multi-Jam)
+  { key: '2H', labelId: '2j', labelEn: '2h', durationMs: 7200000, category: 'hours' },
+  { key: '4H', labelId: '4j', labelEn: '4h', durationMs: 14400000, category: 'hours' },
+  { key: '6H', labelId: '6j', labelEn: '6h', durationMs: 21600000, category: 'hours' },
+  { key: '8H', labelId: '8j', labelEn: '8h', durationMs: 28800000, category: 'hours' },
+  // Row 4 (Hari & Minggu)
+  { key: '12H', labelId: '12j', labelEn: '12h', durationMs: 43200000, category: 'hours' },
+  { key: '1D', labelId: '1H', labelEn: '1D', durationMs: 86400000, category: 'days' },
+  { key: '3D', labelId: '3H', labelEn: '3D', durationMs: 259200000, category: 'days' },
+  { key: '1W', labelId: '1M', labelEn: '1W', durationMs: 604800000, category: 'days' },
+];
+
+export const DEFAULT_CUSTOM_TIMEFRAMES: ChartTimeframe[] = ['5m', '15m', '1H'];
+
+export function getTimeframeDurationMs(tf: ChartTimeframe | string): number {
+  const clean = String(tf || '1H').trim();
+  const match = ALL_CHART_TIMEFRAMES.find(t => t.key === clean || t.labelId === clean || t.labelEn.toLowerCase() === clean.toLowerCase());
+  if (match) return match.durationMs;
+  if (clean === '1s' || clean === '1d') return 1000;
+  if (clean === '5s' || clean === '5d') return 5000;
+  if (clean === '15s' || clean === '15d') return 15000;
+  if (clean === '1m') return 60000;
+  if (clean === '5m') return 300000;
+  if (clean === '15m') return 900000;
+  if (clean === '30m') return 1800000;
+  if (clean === '1H' || clean === '1h' || clean === '1j') return 3600000;
+  if (clean === '2H' || clean === '2h' || clean === '2j') return 7200000;
+  if (clean === '4H' || clean === '4h' || clean === '4j') return 14400000;
+  if (clean === '6H' || clean === '6h' || clean === '6j') return 21600000;
+  if (clean === '8H' || clean === '8h' || clean === '8j') return 28800000;
+  if (clean === '12H' || clean === '12h' || clean === '12j') return 43200000;
+  if (clean === '1D' || clean === '1d') return 86400000;
+  if (clean === '3D' || clean === '3d' || clean === '3H') return 259200000;
+  if (clean === '1W' || clean === '1w' || clean === '1M') return 604800000;
+  return 3600000;
+}
 
 export interface ChartCandle {
   time: number;
@@ -174,22 +240,41 @@ export function generateDeterministicPriceSeries(
   }
 
   const tfMinutesMap: Record<string, number> = {
-    '1s': 0.05,
-    '5s': 0.1,
+    '1s': 0.01666,
+    '1d': 0.01666,
+    '5s': 0.08333,
+    '5d': 0.08333,
+    '15s': 0.25,
+    '15d': 0.25,
     '1m': 1,
     '5m': 5,
     '15m': 15,
+    '30m': 30,
     '1h': 60,
+    '1j': 60,
     '1H': 60,
+    '2h': 120,
+    '2j': 120,
+    '2H': 120,
     '4h': 240,
+    '4j': 240,
     '4H': 240,
+    '6h': 360,
+    '6j': 360,
+    '6H': 360,
+    '8h': 480,
+    '8j': 480,
+    '8H': 480,
     '12h': 720,
+    '12j': 720,
     '12H': 720,
-    '1d': 1440,
     '1D': 1440,
+    '3d': 4320,
+    '3D': 4320,
+    '3H': 4320,
     '1w': 10080,
     '1W': 10080,
-    '1M': 43200,
+    '1M': 10080,
     '1Y': 525600,
     'ALL': 10080
   };

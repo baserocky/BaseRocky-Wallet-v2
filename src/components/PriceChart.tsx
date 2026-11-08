@@ -3,15 +3,21 @@ import {
   BarChart2,
   LineChart as LineChartIcon,
   Activity,
-  ExternalLink
+  ExternalLink,
+  Clock,
+  SlidersHorizontal
 } from 'lucide-react';
 import {
   ChartCandle,
   ChartTimeframe,
   fetchTokenKlineData,
   generateDeterministicPriceSeries,
-  enrichWithIndicators
+  enrichWithIndicators,
+  getTimeframeDurationMs,
+  ALL_CHART_TIMEFRAMES,
+  DEFAULT_CUSTOM_TIMEFRAMES
 } from '../services/chartData';
+import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { NativeBridge } from '../services/nativeBridge';
 
 export interface BuySellBubble {
@@ -130,25 +136,91 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     };
   }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
 
-  // Smooth live ticking price update
+  // Timeframe interval tracking & candle rollover ("mengikuti waktu yang dipilih")
+  const intervalMs = useMemo(() => getTimeframeDurationMs(activeTimeframe), [activeTimeframe]);
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(0);
+  const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
+  const [isFading, setIsFading] = useState<boolean>(false);
+
+  // Smooth lerp animated price state for buttery-smooth up/down transitions
+  const [smoothPrice, setSmoothPrice] = useState<number>(currentTokenPrice);
+  const targetPriceRef = useRef<number>(currentTokenPrice);
+  targetPriceRef.current = currentTokenPrice;
+
   useEffect(() => {
-    if (!currentPrice || currentPrice <= 0) return;
+    let animId: number;
+    const animate = () => {
+      setSmoothPrice(prev => {
+        const target = targetPriceRef.current;
+        const diff = target - prev;
+        if (Math.abs(diff) < 0.0000000001) return target;
+        // Smooth 18% linear interpolation per animation frame
+        return prev + diff * 0.18;
+      });
+      animId = requestAnimationFrame(animate);
+    };
+    animId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(animId);
+  }, []);
+
+  // Update active live candle with smooth interpolated price
+  useEffect(() => {
+    if (!smoothPrice || smoothPrice <= 0) return;
     setCandles(prev => {
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
-      if (last.close === currentPrice) return prev;
+      if (Math.abs(last.close - smoothPrice) < 0.0000000001) return prev;
 
-      // Update the active live candle dynamically
       const updatedLast: ChartCandle = {
         ...last,
-        close: currentPrice,
-        high: Math.max(last.high, currentPrice),
-        low: Math.min(last.low, currentPrice),
-        volume: last.volume + Math.round(Math.abs(currentPrice - last.close) * (last.volume > 0 ? 50 : 10))
+        close: smoothPrice,
+        high: Math.max(last.high, smoothPrice),
+        low: Math.min(last.low, smoothPrice),
+        volume: last.volume + Math.round(Math.abs(smoothPrice - last.close) * (last.volume > 0 ? 50 : 10))
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
-  }, [currentPrice]);
+  }, [smoothPrice]);
+
+  // Real-time candle rollover following the selected timeframe
+  useEffect(() => {
+    const checkRollover = () => {
+      const now = Date.now();
+      const currentPeriod = Math.floor(now / intervalMs) * intervalMs;
+      const remaining = Math.max(0, intervalMs - (now - currentPeriod));
+      setCountdownSeconds(Math.ceil(remaining / 1000));
+
+      setCandles(prev => {
+        if (!prev || prev.length === 0) return prev;
+        const last = prev[prev.length - 1];
+
+        // If current candle period has completed according to chosen timeframe, create new candle
+        if (now >= last.time + intervalMs) {
+          const newCandle: ChartCandle = {
+            time: currentPeriod,
+            open: last.close,
+            high: Math.max(last.close, smoothPrice),
+            low: Math.min(last.close, smoothPrice),
+            close: smoothPrice,
+            volume: Math.floor(Math.random() * 15) + 5
+          };
+          return enrichWithIndicators([...prev.slice(-55), newCandle]);
+        }
+        return prev;
+      });
+    };
+
+    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 150 : 500);
+    checkRollover();
+    return () => clearInterval(timer);
+  }, [intervalMs, activeTimeframe, smoothPrice]);
+
+  // Smooth cross-fade when switching timeframes
+  useEffect(() => {
+    setIsFading(true);
+    const t = setTimeout(() => setIsFading(false), 150);
+    return () => clearTimeout(t);
+  }, [activeTimeframe]);
 
   const handleTimeframeSelect = (tf: ChartTimeframe) => {
     NativeBridge.hapticFeedback('light');
@@ -383,9 +455,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const currentLiveY = useMemo(() => {
     if (!points.length) return null;
     const priceRange = maxPrice - minPrice || 1;
-    const currentVal = toDisplayValue(currentTokenPrice);
+    const currentVal = toDisplayValue(smoothPrice);
     return topPadding + chartHeight - ((currentVal - minPrice) / priceRange) * chartHeight;
-  }, [currentTokenPrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
+  }, [smoothPrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
 
   // Generate SVG Paths for Indicators
   const { linePath, areaPath, ma7Path, ma25Path, ma99Path, emaPath, bbUpperPath, bbLowerPath, bbAreaPath, rsiPath } = useMemo(() => {
@@ -536,6 +608,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 {tf}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setIsTimeframeModalOpen(true);
+              }}
+              className="p-1 px-1.5 rounded-lg text-[10px] font-bold font-mono text-neutral-400 hover:text-[#00e5ff] hover:bg-[#151d2a] transition-all flex items-center gap-1 cursor-pointer"
+              title="Pengaturan waktu kustom & kerangka waktu lengkap"
+            >
+              <SlidersHorizontal className="w-3 h-3 text-[#00e5ff]" />
+            </button>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -672,6 +756,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             </div>
           </div>
 
+          {/* Real-time Candle Interval Countdown Badge ("mengikuti waktu yang dipilih") */}
+          <div className="absolute top-2 right-2 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/85 backdrop-blur-md border border-neutral-800 text-[10px] font-mono shadow-sm">
+            <Clock className="w-3 h-3 text-[#00e5ff]" />
+            <span className="text-neutral-400 font-medium">{activeTimeframe}:</span>
+            <span className="text-[#00e5ff] font-bold">
+              {countdownSeconds < 60 ? `${countdownSeconds}s` : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
+            </span>
+          </div>
+
           {/* High / Low Badges in visible range */}
           {points[highestIndex] && (
             <div
@@ -778,6 +871,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   strokeWidth="1.2"
                   strokeDasharray="4 3"
                   opacity="0.9"
+                  style={{ transition: 'y1 140ms ease-out, y2 140ms ease-out' }}
                 />
                 <rect
                   x={chartAreaWidth}
@@ -786,6 +880,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   height="18"
                   fill={isPositive ? '#00ffa3' : '#ff3b69'}
                   rx="3"
+                  style={{ transition: 'y 140ms ease-out' }}
                 />
                 <text
                   x={chartAreaWidth + rightAxisWidth / 2}
@@ -795,8 +890,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   fontWeight="900"
                   fontFamily="monospace"
                   textAnchor="middle"
+                  style={{ transition: 'y 140ms ease-out' }}
                 >
-                  {formatPrice(toDisplayValue(currentTokenPrice))}
+                  {formatPrice(toDisplayValue(smoothPrice))}
                 </text>
               </g>
             )}
@@ -838,7 +934,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               </>
             )}
 
-            {/* CANDLESTICK MODE (Authentic Dynamic Candlesticks) */}
+            {/* CANDLESTICK MODE (Authentic Dynamic Candlesticks with Smooth Morphing) */}
             {chartType === 'candle' &&
               points.map((p, idx) => {
                 const spacing = points.length > 1 ? (chartAreaWidth - 16) / (points.length - 1) : 10;
@@ -860,6 +956,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       stroke={candleColor}
                       strokeWidth={isLiveCandle ? "2" : "1.5"}
                       strokeLinecap="round"
+                      style={isLiveCandle ? { transition: 'y1 140ms ease-out, y2 140ms ease-out' } : undefined}
                     />
                     {/* Candle Body */}
                     <rect
@@ -871,10 +968,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       stroke={candleColor}
                       strokeWidth={isLiveCandle ? "1" : "0.5"}
                       rx="1"
+                      style={isLiveCandle ? { transition: 'y 140ms ease-out, height 140ms ease-out' } : undefined}
                     />
                     {/* Active Live Candle Pulse Beacon */}
                     {isLiveCandle && (
-                      <g>
+                      <g style={{ transition: 'all 140ms ease-out' }}>
                         <circle
                           cx={p.x}
                           cy={p.y}
@@ -1160,6 +1258,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           <span>Live Ticker</span>
         </div>
       </div>
+
+      {/* Chart Timeframe Settings Bottomsheet Modal */}
+      <ChartTimeframeModal
+        isOpen={isTimeframeModalOpen}
+        onClose={() => setIsTimeframeModalOpen(false)}
+        activeTimeframe={activeTimeframe}
+        onSelectTimeframe={handleTimeframeSelect}
+      />
     </div>
   );
 };

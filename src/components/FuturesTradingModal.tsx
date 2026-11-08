@@ -39,7 +39,12 @@ import {
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
-import { ChartTimeframe } from '../services/chartData';
+import {
+  ChartTimeframe,
+  ALL_CHART_TIMEFRAMES,
+  DEFAULT_CUSTOM_TIMEFRAMES
+} from '../services/chartData';
+import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { PriceChart } from './PriceChart';
 import { CryptoIcon } from './CryptoIcon';
 import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
@@ -288,8 +293,19 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   // Trade screen bottom tab: 'positions' | 'orders'
   const [tradeBottomTab, setTradeBottomTab] = useState<'positions' | 'orders'>('positions');
 
-  // Timeframe selector
-  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>('1H');
+  // Timeframe selector & Custom Timeframe Modal ("Pengaturan waktu")
+  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>('5m');
+  const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
+  const [customTimeframes, setCustomTimeframes] = useState<ChartTimeframe[]>(() => {
+    try {
+      const saved = localStorage.getItem('baserocky_custom_chart_timeframes_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return DEFAULT_CUSTOM_TIMEFRAMES;
+  });
 
   // Full Orderbook Drawer / Modal
   const [isOrderBookModalOpen, setIsOrderBookModalOpen] = useState<boolean>(false);
@@ -1559,36 +1575,43 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               </div>
 
               {/* Timeframe Selector Ribbon */}
-              <div className="flex items-center justify-between px-4 py-1 border-b border-neutral-900 text-xs font-mono">
-                <div className="flex items-center gap-2">
-                  {[
-                    { label: '1h', tf: '1H' as ChartTimeframe },
-                    { label: '4h', tf: '4H' as ChartTimeframe },
-                    { label: '12h', tf: '12H' as ChartTimeframe },
-                    { label: '1D', tf: '1D' as ChartTimeframe },
-                    { label: '1W', tf: '1W' as ChartTimeframe }
-                  ].map(item => (
-                    <button
-                      key={item.tf}
-                      type="button"
-                      onClick={() => setChartTimeframe(item.tf)}
-                      className={`px-2.5 py-1 rounded-lg font-bold transition-all ${
-                        chartTimeframe === item.tf
-                          ? 'bg-neutral-800 text-white shadow-sm'
-                          : 'text-neutral-400 hover:text-neutral-200'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+              <div className="flex items-center justify-between px-3 sm:px-4 py-1 border-b border-neutral-900 text-xs font-mono overflow-x-auto custom-scrollbar">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  {(() => {
+                    const displayList: ChartTimeframe[] = [...customTimeframes];
+                    if (!displayList.includes(chartTimeframe)) {
+                      displayList.unshift(chartTimeframe);
+                    }
+                    return displayList.map(tf => {
+                      const cfg = ALL_CHART_TIMEFRAMES.find(c => c.key === tf || c.labelId === tf);
+                      const label = cfg ? cfg.labelId : String(tf);
+                      const isCurrent = chartTimeframe === tf || (cfg && cfg.key === chartTimeframe);
+                      return (
+                        <button
+                          key={String(tf)}
+                          type="button"
+                          onClick={() => setChartTimeframe(tf)}
+                          className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                            isCurrent
+                              ? 'bg-neutral-800 text-white shadow-sm ring-1 ring-[#00e5ff]/50'
+                              : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900/60'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
 
-                <div className="flex items-center gap-2 text-neutral-400">
-                  <button type="button" className="p-1 hover:text-white">
-                    <LineChartIcon className="w-4 h-4" />
-                  </button>
-                  <button type="button" className="p-1 hover:text-white">
-                    <SlidersHorizontal className="w-4 h-4" />
+                <div className="flex items-center gap-1.5 text-neutral-400 shrink-0 ml-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsTimeframeModalOpen(true)}
+                    className="p-1 px-1.5 rounded-lg text-neutral-400 hover:text-[#00e5ff] hover:bg-neutral-800/80 transition-colors flex items-center gap-1 cursor-pointer"
+                    title="Buka Pengaturan Waktu & Kerangka Waktu"
+                  >
+                    <SlidersHorizontal className="w-4 h-4 text-[#00e5ff]" />
                   </button>
                 </div>
               </div>
@@ -2108,6 +2131,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           onClose={() => setIsBotModalOpen(false)}
           initialTab={botModalTab}
           onOpenListingModal={() => setIsAddPairModalOpen(true)}
+        />
+
+        {/* Chart Timeframe Settings Bottomsheet Modal ("Pengaturan waktu") */}
+        <ChartTimeframeModal
+          isOpen={isTimeframeModalOpen}
+          onClose={() => setIsTimeframeModalOpen(false)}
+          activeTimeframe={chartTimeframe}
+          onSelectTimeframe={(tf) => setChartTimeframe(tf)}
+          customTimeframes={customTimeframes}
+          onUpdateCustomTimeframes={setCustomTimeframes}
         />
 
       </div>

@@ -273,6 +273,10 @@ export interface FuturesMarketPair {
   logoUrl?: string;
   isPriceLocked?: boolean;
   priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';
+  // Coin Owner / Creator Fee Recipient (bagi hasil trading & likuidasi)
+  creatorWalletAddress?: string;
+  creatorFeeSharePercent?: number; // 0 - 100% (default 50%)
+  creatorEarningsUsd?: number; // Total fee trading & likuidasi yang telah masuk ke wallet pemilik koin
 }
 
 export interface CustomFuturesPairInput {
@@ -290,6 +294,9 @@ export interface CustomFuturesPairInput {
   logoUrl?: string;
   isPriceLocked?: boolean;
   priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';
+  creatorWalletAddress?: string;
+  creatorFeeSharePercent?: number;
+  creatorEarningsUsd?: number;
 }
 
 export interface ChartBotConfig {

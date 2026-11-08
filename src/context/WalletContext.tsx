@@ -73,6 +73,7 @@ import {
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
 import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
+import { getAllFuturesPairs, recordCreatorTradeEarning } from '../services/tradingBotService';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
 import { DEFAULT_TOKENS, fetchTokenMetadata } from '../services/tokens';
@@ -4128,6 +4129,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const updatedRevenues = [newRevRecord, ...tradeRevenues];
         setTradeRevenues(updatedRevenues);
         localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updatedRevenues));
+
+        // Check if either swapped token belongs to a custom coin with a designated creator wallet
+        try {
+          const allPairs = getAllFuturesPairs();
+          const matchedPair = allPairs.find(p => {
+            const sym = (p.baseSymbol || '').toUpperCase().trim();
+            return sym === fromToken.symbol.toUpperCase().trim() || sym === toToken.symbol.toUpperCase().trim();
+          });
+          const creatorWallet = matchedPair?.creatorWalletAddress?.trim();
+          if (creatorWallet && creatorWallet.length >= 8) {
+            const creatorPct = Math.max(0, Math.min(100, typeof matchedPair.creatorFeeSharePercent === 'number' ? matchedPair.creatorFeeSharePercent : 50));
+            const creatorShareUsd = Number((feeAmountUsd * (creatorPct / 100)).toFixed(4));
+            if (creatorShareUsd > 0) {
+              const fromTokPrice = fromToken.priceUsd || 1.0;
+              const creatorInTokens = creatorShareUsd / fromTokPrice;
+              const creatorBals = getAccountBalances(creatorWallet, activeNetworkId);
+              const prevTokBal = parseFloat(creatorBals[fromToken.symbol.toUpperCase()] || creatorBals[fromToken.symbol] || '0');
+              const newTokBal = (prevTokBal + creatorInTokens).toFixed(fromToken.decimals && fromToken.decimals <= 6 ? 2 : 4);
+              saveAccountTokenBalance(creatorWallet, activeNetworkId, fromToken.symbol, newTokBal);
+              recordCreatorTradeEarning(matchedPair.symbol, creatorShareUsd);
+            }
+          }
+        } catch {}
       }
 
       // Update token balances scoped to active account with full micro-precision support
@@ -7284,6 +7308,142 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  // Helper to distribute trading and liquidation fees between Admin Treasury and Coin Creator Wallet
+  const distributeTradeRevenue = useCallback((params: {
+    symbol: string;
+    baseSymbol?: string;
+    totalFeeUsd: number;
+    feeType: 'futures_open' | 'futures_close' | 'futures_liquidation' | 'dex_swap';
+    collateralTokenSymbol: string;
+    tradeVolumeUsd: number;
+    txHash: string;
+    userAddress: string;
+    note?: string;
+  }) => {
+    const {
+      symbol,
+      baseSymbol,
+      totalFeeUsd,
+      feeType,
+      collateralTokenSymbol,
+      tradeVolumeUsd,
+      txHash,
+      userAddress,
+      note
+    } = params;
+
+    if (totalFeeUsd <= 0) return { devFeeUsd: 0, creatorFeeUsd: 0 };
+
+    const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+    const allPairs = getAllFuturesPairs();
+    const cleanSym = (symbol || '').toUpperCase().trim();
+    const cleanBase = (baseSymbol || cleanSym.replace('/USDT', '')).toUpperCase().trim();
+
+    const pair = allPairs.find(p => {
+      const pSym = (p.symbol || '').toUpperCase().trim();
+      const pBase = (p.baseSymbol || '').toUpperCase().trim();
+      return pSym === cleanSym || pBase === cleanBase || pSym === `${cleanBase}/USDT`;
+    });
+
+    const creatorWallet = pair?.creatorWalletAddress?.trim();
+    const hasCreator = Boolean(creatorWallet && creatorWallet.length >= 8);
+    const creatorPercent = hasCreator
+      ? Math.max(0, Math.min(100, typeof pair?.creatorFeeSharePercent === 'number' ? pair.creatorFeeSharePercent : 50))
+      : 0;
+
+    const creatorFeeUsd = hasCreator ? Number((totalFeeUsd * (creatorPercent / 100)).toFixed(4)) : 0;
+    const devFeeUsd = Number((totalFeeUsd - creatorFeeUsd).toFixed(4));
+
+    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralTokenSymbol.toUpperCase()) ||
+      tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+      tokens[0];
+
+    const collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
+    const decimals = targetCollateral?.decimals && targetCollateral.decimals <= 6 ? 2 : 4;
+
+    const newRecords: TradeRevenueRecord[] = [];
+
+    // 1. Credit Dev Treasury
+    if (devFeeUsd > 0) {
+      const devInToken = devFeeUsd / collateralPriceUsd;
+      const adminBals = getAccountBalances(devTreasury, activeNetworkId);
+      const prevBal = parseFloat(adminBals[targetCollateral.symbol.toUpperCase()] || adminBals[targetCollateral.symbol] || '0');
+      const newBal = (prevBal + devInToken).toFixed(decimals);
+      saveAccountTokenBalance(devTreasury, activeNetworkId, targetCollateral.symbol, newBal);
+
+      newRecords.push({
+        id: `rev_dev_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        timestamp: Date.now(),
+        pair: symbol,
+        tradeType: feeType.includes('open') ? 'buy' : 'sell',
+        tradeVolumeUsd,
+        feePercent: futuresConfig.tradingFeePercent || 0.08,
+        feeAmountUsd: devFeeUsd,
+        feeAmountIdr: Math.round(devFeeUsd * (qrisConfig.exchangeRateIdrPerUsd || 16350)),
+        recipientAddress: devTreasury,
+        txHash,
+        source: 'live_dex_swap'
+      });
+
+      const normUser = String(ethers.isAddress(userAddress) ? ethers.getAddress(userAddress) : (userAddress || '')).toLowerCase();
+      const normDev = String(ethers.isAddress(devTreasury) ? ethers.getAddress(devTreasury) : (devTreasury || '')).toLowerCase();
+      if (normUser === normDev) {
+        setTokens(prev => prev.map(tok => {
+          if (tok.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+            return { ...tok, balance: newBal };
+          }
+          return tok;
+        }));
+      }
+    }
+
+    // 2. Credit Coin Creator Wallet
+    if (creatorFeeUsd > 0 && creatorWallet) {
+      const creatorInToken = creatorFeeUsd / collateralPriceUsd;
+      const creatorBals = getAccountBalances(creatorWallet, activeNetworkId);
+      const prevBal = parseFloat(creatorBals[targetCollateral.symbol.toUpperCase()] || creatorBals[targetCollateral.symbol] || '0');
+      const newBal = (prevBal + creatorInToken).toFixed(decimals);
+      saveAccountTokenBalance(creatorWallet, activeNetworkId, targetCollateral.symbol, newBal);
+
+      newRecords.push({
+        id: `rev_creator_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        timestamp: Date.now(),
+        pair: symbol,
+        tradeType: feeType.includes('open') ? 'buy' : 'sell',
+        tradeVolumeUsd,
+        feePercent: creatorPercent,
+        feeAmountUsd: creatorFeeUsd,
+        feeAmountIdr: Math.round(creatorFeeUsd * (qrisConfig.exchangeRateIdrPerUsd || 16350)),
+        recipientAddress: creatorWallet,
+        txHash,
+        source: 'live_dex_swap'
+      });
+
+      recordCreatorTradeEarning(symbol, creatorFeeUsd);
+
+      const normUser = String(ethers.isAddress(userAddress) ? ethers.getAddress(userAddress) : (userAddress || '')).toLowerCase();
+      const normCreator = String(ethers.isAddress(creatorWallet) ? ethers.getAddress(creatorWallet) : (creatorWallet || '')).toLowerCase();
+      if (normUser === normCreator) {
+        setTokens(prev => prev.map(tok => {
+          if (tok.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+            return { ...tok, balance: newBal };
+          }
+          return tok;
+        }));
+      }
+    }
+
+    if (newRecords.length > 0) {
+      setTradeRevenues(prev => {
+        const updated = [...newRecords, ...prev];
+        localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updated));
+        return updated;
+      });
+    }
+
+    return { devFeeUsd, creatorFeeUsd };
+  }, [futuresConfig, settings, qrisConfig, activeNetworkId, tokens, saveAccountTokenBalance, getAccountBalances]);
+
   const openFuturesPosition = async (params: {
     symbol: string;
     baseSymbol: string;
@@ -7366,48 +7526,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Persist user deducted balance to multi-wallet storage
     saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
 
-    // Accrue developer revenue & directly credit fee to Admin Treasury wallet
+    const txHash = ethers.hexlify(ethers.randomBytes(32));
     const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
-    const newRevenueRecord: TradeRevenueRecord = {
-      id: `fut_fee_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: Date.now(),
-      pair: symbol,
-      tradeType: 'buy',
+
+    // Accrue developer revenue & distribute fee between Admin Treasury and Coin Creator Wallet
+    distributeTradeRevenue({
+      symbol,
+      baseSymbol,
+      totalFeeUsd: openFeeUsd,
+      feeType: 'futures_open',
+      collateralTokenSymbol: targetCollateral.symbol,
       tradeVolumeUsd: notionalSizeUsd,
-      feePercent: futuresConfig.tradingFeePercent || 0.08,
-      feeAmountUsd: openFeeUsd,
-      feeAmountIdr: Math.round(openFeeUsd * (qrisConfig.exchangeRateIdrPerUsd || 16350)),
-      recipientAddress: devTreasury,
-      txHash: ethers.hexlify(ethers.randomBytes(32)),
-      source: 'live_dex_swap'
-    };
-
-    setTradeRevenues(prev => {
-      const updated = [newRevenueRecord, ...prev];
-      localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updated));
-      return updated;
+      txHash,
+      userAddress
     });
-
-    // Credit open fee directly to Admin Treasury Wallet
-    const feeInToken = openFeeUsd / collateralPriceUsd;
-    const adminBalances = getAccountBalances(devTreasury, activeNetworkId);
-    const prevAdminTokBal = parseFloat(adminBalances[targetCollateral.symbol.toUpperCase()] || adminBalances[targetCollateral.symbol] || '0');
-    const newAdminTokBal = (prevAdminTokBal + feeInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
-    saveAccountTokenBalance(devTreasury, activeNetworkId, targetCollateral.symbol, newAdminTokBal);
-
-    // If currently logged in as admin, update tokens state in real-time
-    const normUserAddr = ethers.isAddress(userAddress) ? ethers.getAddress(userAddress) : userAddress;
-    const normAdminAddr = ethers.isAddress(devTreasury) ? ethers.getAddress(devTreasury) : devTreasury;
-    if (normUserAddr.toLowerCase() === normAdminAddr.toLowerCase()) {
-      setTokens(prev =>
-        prev.map(tok => {
-          if (tok.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-            return { ...tok, balance: newAdminTokBal };
-          }
-          return tok;
-        })
-      );
-    }
 
     // Liquidation Price calculation
     const mm = (futuresConfig.maintenanceMarginPercent || 0.5) / 100;
@@ -7416,7 +7548,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : entryPrice * (1 + (1 / leverage) - mm);
 
     const positionId = `pos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const txHash = ethers.hexlify(ethers.randomBytes(32));
 
     const newPosition: FuturesPosition = {
       id: positionId,
@@ -7513,72 +7644,69 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Net returned margin to user wallet: margin + PnL - closeFee
     const returnedMarginUsd = Math.max(0, pos.marginUsd + realizedPnlUsd - closeFeeUsd);
 
-    // Accrue developer revenue
+    const accounts = encryptedVault?.accounts || [];
+    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
     const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
-    const newRevenueRecord: TradeRevenueRecord = {
-      id: `fut_close_fee_${Date.now()}`,
-      timestamp: Date.now(),
-      pair: pos.symbol,
-      tradeType: 'sell',
-      tradeVolumeUsd: pos.notionalSizeUsd,
-      feePercent: futuresConfig.tradingFeePercent || 0.08,
-      feeAmountUsd: closeFeeUsd,
-      feeAmountIdr: Math.round(closeFeeUsd * (qrisConfig.exchangeRateIdrPerUsd || 16350)),
-      recipientAddress: devTreasury,
-      txHash: ethers.hexlify(ethers.randomBytes(32)),
-      source: 'live_dex_swap'
-    };
 
-    setTradeRevenues(prev => {
-      const updated = [newRevenueRecord, ...prev];
-      localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updated));
-      return updated;
-    });
+    // Accrue developer & coin creator revenue from closing fee
+    if (closeFeeUsd > 0) {
+      distributeTradeRevenue({
+        symbol: pos.symbol,
+        baseSymbol: pos.baseSymbol,
+        totalFeeUsd: closeFeeUsd,
+        feeType: 'futures_close',
+        collateralTokenSymbol: pos.collateralTokenSymbol,
+        tradeVolumeUsd: pos.notionalSizeUsd,
+        txHash: ethers.hexlify(ethers.randomBytes(32)),
+        userAddress
+      });
+    }
+
+    // Check if position was liquidated (total loss of margin)
+    const isLiquidated = returnedMarginUsd <= 0;
+    if (isLiquidated && pos.marginUsd > 0) {
+      // Liquidated margin is captured as liquidation fee/profit and distributed to Dev & Coin Creator
+      distributeTradeRevenue({
+        symbol: pos.symbol,
+        baseSymbol: pos.baseSymbol,
+        totalFeeUsd: pos.marginUsd,
+        feeType: 'futures_liquidation',
+        collateralTokenSymbol: pos.collateralTokenSymbol,
+        tradeVolumeUsd: pos.notionalSizeUsd,
+        txHash: ethers.hexlify(ethers.randomBytes(32)),
+        userAddress,
+        note: `Likuidasi Margin Penuh ${pos.symbol}`
+      });
+    }
 
     // Credit returned margin back to user wallet
     const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === pos.collateralTokenSymbol.toUpperCase()) ||
                              tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
                              tokens.find(t => t.isNative);
 
-    const accounts = encryptedVault?.accounts || [];
-    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
-    const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
-
-    if (targetCollateral) {
+    if (targetCollateral && returnedMarginUsd > 0) {
       const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
+      const currentBal = parseFloat(targetCollateral.balance || '0');
+      const returnedInTokens = returnedMarginUsd / collateralPriceUsd;
+      const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
 
-      // Credit closing fee directly to Admin Treasury Wallet
-      if (closeFeeUsd > 0) {
-        const feeInToken = closeFeeUsd / collateralPriceUsd;
-        const adminBalances = getAccountBalances(devTreasury, activeNetworkId);
-        const prevAdminTokBal = parseFloat(adminBalances[targetCollateral.symbol.toUpperCase()] || adminBalances[targetCollateral.symbol] || '0');
-        const newAdminTokBal = (prevAdminTokBal + feeInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
-        saveAccountTokenBalance(devTreasury, activeNetworkId, targetCollateral.symbol, newAdminTokBal);
-      }
+      setTokens(prev =>
+        prev.map(t => {
+          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+            return { ...t, balance: newBal };
+          }
+          return t;
+        })
+      );
 
-      // Credit returned margin back to user wallet
-      if (returnedMarginUsd > 0) {
-        const currentBal = parseFloat(targetCollateral.balance || '0');
-        const returnedInTokens = returnedMarginUsd / collateralPriceUsd;
-        const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
-
-        setTokens(prev =>
-          prev.map(t => {
-            if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-              return { ...t, balance: newBal };
-            }
-            return t;
-          })
-        );
-
-        saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
-      }
+      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
     }
 
     // Update position status
     const updatedPos: FuturesPosition = {
       ...pos,
-      status: 'closed',
+      status: isLiquidated ? 'liquidated' : 'closed',
       closedAt: Date.now(),
       closePrice,
       realizedPnlUsd,

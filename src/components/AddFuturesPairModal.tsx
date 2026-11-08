@@ -47,6 +47,8 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const [logoUrl, setLogoUrl] = useState('');
   const [isPriceLocked, setIsPriceLocked] = useState<boolean>(true);
   const [priceMovementMode, setPriceMovementMode] = useState<'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility'>('locked');
+  const [creatorWalletAddress, setCreatorWalletAddress] = useState('');
+  const [creatorFeeSharePercent, setCreatorFeeSharePercent] = useState<number>(50);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -108,7 +110,9 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         openInterestUsd: parseFloat(openInterest) || 250000,
         logoUrl: logoUrl.trim() || undefined,
         isPriceLocked,
-        priceMovementMode
+        priceMovementMode,
+        creatorWalletAddress: creatorWalletAddress.trim() || undefined,
+        creatorFeeSharePercent: creatorWalletAddress.trim() ? creatorFeeSharePercent : 0
       });
 
       showToast({
@@ -261,6 +265,47 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
               onChange={e => setContractAddress(e.target.value)}
               className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
             />
+          </div>
+
+          {/* Wallet Khusus Pemilik Koin (Penerima Bagi Hasil Trading & Likuidasi) */}
+          <div className="p-3 bg-[#111620] border border-[#212c3d] rounded-xl space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Coins className="w-3.5 h-3.5 text-[#00f0ff]" />
+                Wallet Pemilik Koin (Penerima Fee & Likuidasi)
+              </label>
+              <span className="text-[10px] text-emerald-400 font-mono font-bold">Bagi Hasil Otomatis</span>
+            </div>
+            <input
+              type="text"
+              placeholder="0x... (Wallet pemilik yang akan menerima fee otomatis)"
+              value={creatorWalletAddress}
+              onChange={e => setCreatorWalletAddress(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-xs font-mono text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+            />
+            <div className="flex items-center justify-between text-xs text-slate-300 pt-1">
+              <span className="text-[11px]">Bagi Hasil Fee Pemilik Koin:</span>
+              <span className="font-bold text-[#00f0ff] font-mono">{creatorFeeSharePercent}%</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {[25, 50, 75, 100].map(pct => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => setCreatorFeeSharePercent(pct)}
+                  className={`flex-1 py-1 text-[11px] rounded-lg font-bold border transition-all ${
+                    creatorFeeSharePercent === pct
+                      ? 'bg-[#00f0ff]/20 border-[#00f0ff] text-[#00f0ff]'
+                      : 'bg-[#161d28] border-neutral-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-400 leading-tight">
+              Jika diisi, wallet ini akan otomatis menerima bagi hasil setiap ada user yang trading atau terkena likuidasi pada koin ini.
+            </p>
           </div>
 
           {/* Initial Price & Leverage */}

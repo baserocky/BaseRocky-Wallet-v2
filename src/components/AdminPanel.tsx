@@ -108,7 +108,8 @@ import {
   getChartBots,
   saveChartBot,
   deleteChartBot,
-  toggleChartBot
+  toggleChartBot,
+  updateCustomFuturesPairCreator
 } from '../services/tradingBotService';
 import { getLocalDeployedTokens } from '../services/tokenDeployer';
 import { FuturesMarketPair, ChartBotConfig, BotDevFeeConfig, CustomFuturesPairInput } from '../types';
@@ -964,8 +965,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     fundingRate: 0.00015,
     logoUrl: '',
     isPriceLocked: true,
-    priceMovementMode: 'locked'
+    priceMovementMode: 'locked',
+    creatorWalletAddress: '',
+    creatorFeeSharePercent: 50
   });
+
+  // State untuk edit wallet pemilik koin & persentase bagi hasil pada daftar koin aktif
+  const [editingPairCreator, setEditingPairCreator] = useState<{
+    symbol: string;
+    creatorWalletAddress: string;
+    creatorFeeSharePercent: number;
+  } | null>(null);
 
   // Chart Bots State
   const [chartBotsList, setChartBotsList] = useState<ChartBotConfig[]>(() => getChartBots());
@@ -1092,10 +1102,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       fundingRate: 0.00015,
       logoUrl: '',
       isPriceLocked: true,
-      priceMovementMode: 'locked'
+      priceMovementMode: 'locked',
+      creatorWalletAddress: '',
+      creatorFeeSharePercent: 50
     });
     confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
     showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif secara atomik di Cloud Firestore & seluruh pengguna.`, 'success');
+  };
+
+  const handleSavePairCreator = (symbol: string, newWallet: string, newPercent: number) => {
+    NativeBridge.hapticFeedback('success');
+    const updated = updateCustomFuturesPairCreator(symbol, newWallet, newPercent);
+    if (updated) {
+      if (atomicController) {
+        atomicController.addFuturesPairAtomic(updated).catch(() => {});
+      } else {
+        atomicAddCustomFuturesPair(updated).catch(() => {});
+      }
+      setListedPairs(getAllFuturesPairs());
+      setEditingPairCreator(null);
+      showToast?.(`Wallet pemilik & bagi hasil fee untuk ${symbol} berhasil disimpan!`, 'success');
+    }
   };
 
   const handleDeletePair = (pairSymbol: string) => {
@@ -6347,6 +6374,66 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       </div>
                     </div>
 
+                    {/* Filter Wallet Khusus Pemilik Koin & Bagi Hasil Trading / Likuidasi */}
+                    <div className="p-3 bg-[#0d131d] border border-cyan-500/30 rounded-xl space-y-2.5 shadow-sm">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                          <Coins className="w-4 h-4 text-[#00f0ff]" />
+                          <span>Filter Wallet Khusus Pemilik Koin (Penerima Bagi Hasil Trading & Likuidasi)</span>
+                        </div>
+                        <span className="text-[10px] text-emerald-400 font-mono font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                          Bagi Hasil Otomatis
+                        </span>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs text-slate-300 font-semibold flex items-center justify-between">
+                          <span>Alamat Wallet Pemilik Koin (Penerima Keuntungan)</span>
+                          <span className="text-[10px] text-slate-400 font-normal">Opsional - Isi jika koin milik pihak ketiga/komunitas</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={listingForm.creatorWalletAddress || ''}
+                          onChange={e => setListingForm({ ...listingForm, creatorWalletAddress: e.target.value })}
+                          placeholder="0x... atau alamat wallet pemilik koin yang berhak menerima keuntungan"
+                          className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-300 font-semibold">Persentase Bagi Hasil Fee Pemilik Koin:</span>
+                          <span className="font-mono font-bold text-[#00f0ff] text-sm">
+                            {listingForm.creatorFeeSharePercent ?? 50}%
+                            <span className="text-[10px] text-slate-400 font-normal ml-1">
+                              (Dev: {100 - (listingForm.creatorFeeSharePercent ?? 50)}%)
+                            </span>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {[25, 50, 75, 100].map(pct => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => setListingForm({ ...listingForm, creatorFeeSharePercent: pct })}
+                              className={`flex-1 py-1.5 text-xs rounded-lg font-bold border transition-all ${
+                                (listingForm.creatorFeeSharePercent ?? 50) === pct
+                                  ? 'bg-[#00f0ff]/20 border-[#00f0ff] text-[#00f0ff] shadow-sm'
+                                  : 'bg-[#161d28] border-neutral-700/60 text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {pct}% {pct === 50 ? '(Rekomendasi)' : ''}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <p className="text-[10px] text-slate-400 leading-relaxed bg-[#090d14] p-2 rounded-lg border border-neutral-800">
+                        💡 <strong>Sistem Otomatis:</strong> Setiap ada pengguna yang melakukan transaksi trading (buka/tutup posisi futures atau swap) dan pengguna yang terkena <strong>likuidasi margin</strong> pada koin ini, keuntungan fee akan otomatis dihitung dan langsung dikreditkan ke saldo wallet pemilik di atas, sementara sisa fee masuk ke Treasury Developer.
+                      </p>
+                    </div>
+
                     {/* Price Control & Stability Settings */}
                     <div className="p-3 bg-[#0a0f18] border border-[#00f0ff]/30 rounded-xl space-y-2.5">
                       <div className="flex items-center justify-between">
@@ -6642,6 +6729,119 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
+
+                      {/* Sub-card: Wallet Khusus Pemilik Koin & Bagi Hasil */}
+                      <div className="mt-2.5 pt-2.5 border-t border-[#1a2332] w-full flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Coins className="w-3.5 h-3.5 text-[#00f0ff]" />
+                          <span className="text-[11px] font-sans text-slate-300">Wallet Pemilik:</span>
+                          {pair.creatorWalletAddress ? (
+                            <span className="font-mono text-[11px] text-[#00f0ff] bg-[#00f0ff]/10 px-2 py-0.5 rounded border border-[#00f0ff]/20" title={pair.creatorWalletAddress}>
+                              {pair.creatorWalletAddress.slice(0, 6)}...{pair.creatorWalletAddress.slice(-4)} ({pair.creatorFeeSharePercent ?? 50}% Fee)
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 font-sans italic">
+                              Belum diatur (100% Dev Treasury)
+                            </span>
+                          )}
+
+                          {(pair.creatorEarningsUsd && pair.creatorEarningsUsd > 0) ? (
+                            <span className="text-[10px] text-emerald-400 font-mono font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                              Diterima: ${pair.creatorEarningsUsd.toFixed(2)} USD
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingPairCreator?.symbol === pair.symbol) {
+                              setEditingPairCreator(null);
+                            } else {
+                              setEditingPairCreator({
+                                symbol: pair.symbol,
+                                creatorWalletAddress: pair.creatorWalletAddress || '',
+                                creatorFeeSharePercent: pair.creatorFeeSharePercent ?? 50
+                              });
+                            }
+                          }}
+                          className="px-2 py-0.5 text-[10px] bg-[#1a2434] hover:bg-[#24334a] text-[#00f0ff] hover:text-white rounded-md border border-[#2b3d58] font-sans font-bold transition-all flex items-center gap-1 cursor-pointer"
+                        >
+                          {editingPairCreator?.symbol === pair.symbol ? 'Tutup Editor' : '⚙️ Atur Wallet Pemilik'}
+                        </button>
+                      </div>
+
+                      {/* Inline Drawer Pengaturan Wallet Pemilik Koin */}
+                      {editingPairCreator?.symbol === pair.symbol && (
+                        <div className="mt-2 p-3 bg-[#080d14] border border-[#00f0ff]/40 rounded-xl space-y-2.5 w-full">
+                          <div className="flex items-center justify-between text-xs font-bold text-white">
+                            <span className="flex items-center gap-1.5">
+                              <Coins className="w-3.5 h-3.5 text-[#00f0ff]" />
+                              <span>Pengaturan Wallet Pemilik Koin ({pair.symbol})</span>
+                            </span>
+                            <span className="text-[10px] text-emerald-400 font-mono">Bagi Hasil Real-Time</span>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] text-slate-300 font-medium block mb-1">
+                              Alamat Wallet Pemilik Koin (Penerima Keuntungan Trading & Likuidasi)
+                            </label>
+                            <input
+                              type="text"
+                              value={editingPairCreator.creatorWalletAddress}
+                              onChange={e => setEditingPairCreator({ ...editingPairCreator, creatorWalletAddress: e.target.value })}
+                              placeholder="0x... atau kosongkan untuk kembali 100% Dev Treasury"
+                              className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-1.5 px-2.5 text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-[#00f0ff]"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-[11px] text-slate-300">Bagi Hasil Fee Pemilik Koin:</span>
+                              <span className="font-mono font-bold text-[#00f0ff]">
+                                {editingPairCreator.creatorFeeSharePercent}%
+                                <span className="text-[10px] text-slate-400 font-normal ml-1">
+                                  (Dev: {100 - editingPairCreator.creatorFeeSharePercent}%)
+                                </span>
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              {[25, 50, 75, 100].map(pct => (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() => setEditingPairCreator({ ...editingPairCreator, creatorFeeSharePercent: pct })}
+                                  className={`flex-1 py-1 text-[10px] rounded font-bold border transition-all ${
+                                    editingPairCreator.creatorFeeSharePercent === pct
+                                      ? 'bg-[#00f0ff]/20 border-[#00f0ff] text-[#00f0ff]'
+                                      : 'bg-[#161d28] border-neutral-800 text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  {pct}%
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingPairCreator(null)}
+                              className="px-3 py-1 text-xs text-slate-400 hover:text-white rounded-lg bg-neutral-800"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSavePairCreator(pair.symbol, editingPairCreator.creatorWalletAddress, editingPairCreator.creatorFeeSharePercent)}
+                              className="px-4 py-1 text-xs bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold rounded-lg shadow-sm"
+                            >
+                              Simpan Perubahan
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

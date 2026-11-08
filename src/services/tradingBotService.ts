@@ -223,7 +223,12 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
     createdAt: Date.now(),
     logoUrl: input.logoUrl?.trim() || undefined,
     isPriceLocked: input.isPriceLocked !== undefined ? input.isPriceLocked : true,
-    priceMovementMode: input.priceMovementMode || 'locked'
+    priceMovementMode: input.priceMovementMode || 'locked',
+    creatorWalletAddress: input.creatorWalletAddress?.trim() || undefined,
+    creatorFeeSharePercent: typeof input.creatorFeeSharePercent === 'number' 
+      ? Math.max(0, Math.min(100, input.creatorFeeSharePercent)) 
+      : (input.creatorWalletAddress?.trim() ? 50 : 0),
+    creatorEarningsUsd: input.creatorEarningsUsd || 0
   };
 
   const current = getCustomFuturesPairs().filter(p => p.symbol !== cleanSymbol);
@@ -241,6 +246,68 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
   }
 
   return newPair;
+}
+
+export function updateCustomFuturesPairCreator(
+  symbol: string,
+  creatorWalletAddress?: string,
+  creatorFeeSharePercent?: number
+): FuturesMarketPair | null {
+  const cleanSym = (symbol || '').toUpperCase().trim();
+  const cleanBase = cleanSym.replace('/USDT', '');
+  const current = getCustomFuturesPairs();
+  let updatedPair: FuturesMarketPair | null = null;
+  const next = current.map(p => {
+    const pSym = (p.symbol || '').toUpperCase().trim();
+    const pBase = (p.baseSymbol || '').toUpperCase().trim();
+    if (pSym === cleanSym || pBase === cleanBase || pSym === `${cleanBase}/USDT`) {
+      const nextPercent = typeof creatorFeeSharePercent === 'number'
+        ? Math.max(0, Math.min(100, creatorFeeSharePercent))
+        : (p.creatorFeeSharePercent ?? 50);
+      const nextWallet = creatorWalletAddress !== undefined
+        ? (creatorWalletAddress.trim() || undefined)
+        : p.creatorWalletAddress;
+      updatedPair = {
+        ...p,
+        creatorWalletAddress: nextWallet,
+        creatorFeeSharePercent: nextPercent
+      };
+      return updatedPair;
+    }
+    return p;
+  });
+
+  if (updatedPair) {
+    saveCustomFuturesPairs(next);
+  }
+  return updatedPair;
+}
+
+export function recordCreatorTradeEarning(symbol: string, feeUsd: number): number {
+  if (!feeUsd || feeUsd <= 0) return 0;
+  const cleanSym = (symbol || '').toUpperCase().trim();
+  const cleanBase = cleanSym.replace('/USDT', '');
+  const current = getCustomFuturesPairs();
+  let newTotal = 0;
+  let didUpdate = false;
+  const next = current.map(p => {
+    const pSym = (p.symbol || '').toUpperCase().trim();
+    const pBase = (p.baseSymbol || '').toUpperCase().trim();
+    if (pSym === cleanSym || pBase === cleanBase || pSym === `${cleanBase}/USDT`) {
+      newTotal = Number(((p.creatorEarningsUsd || 0) + feeUsd).toFixed(4));
+      didUpdate = true;
+      return {
+        ...p,
+        creatorEarningsUsd: newTotal
+      };
+    }
+    return p;
+  });
+
+  if (didUpdate) {
+    saveCustomFuturesPairs(next);
+  }
+  return newTotal;
 }
 
 const STORAGE_DELETED_FUTURES_PAIRS = 'baserocky_deleted_futures_pairs_v1';

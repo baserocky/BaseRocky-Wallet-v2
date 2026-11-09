@@ -23,6 +23,7 @@ import {
   MonitoredContract,
   ContractMonitorState,
   FuturesPosition,
+  FuturesOrder,
   FuturesConfig,
   LiquidityPool,
   UserLiquidityPosition,
@@ -139,6 +140,7 @@ const STORAGE_WITHDRAW_ORDERS_KEY = 'baserocky_withdraw_orders_v2';
 const STORAGE_BALANCES_KEY = 'baserocky_balances_v2';
 const STORAGE_PRESALE_CAMPAIGNS_KEY = 'baserocky_presale_campaigns_v2';
 const STORAGE_FUTURES_POSITIONS_KEY = 'baserocky_futures_positions_v2';
+const STORAGE_FUTURES_ORDERS_KEY = 'baserocky_futures_orders_v2';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_WEB3_CONN_KEY = 'baserocky_web3_conn_v2';
 
@@ -167,6 +169,7 @@ export const DEFAULT_FUTURES_CONFIG: FuturesConfig = {
 };
 
 export const DEFAULT_FUTURES_POSITIONS: FuturesPosition[] = [];
+export const DEFAULT_FUTURES_ORDERS: FuturesOrder[] = [];
 
 export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
   {
@@ -394,6 +397,7 @@ interface WalletContextType {
   fetchServerDepositOrders: () => Promise<void>;
   fetchServerWithdrawalOrders: () => Promise<void>;
   futuresPositions: FuturesPosition[];
+  futuresOrders: FuturesOrder[];
   futuresConfig: FuturesConfig;
   openFuturesPosition: (params: {
     symbol: string;
@@ -406,6 +410,18 @@ interface WalletContextType {
     stopLossPrice?: number;
     customEntryPrice?: number;
   }) => Promise<FuturesPosition>;
+  createFuturesLimitOrder: (params: {
+    symbol: string;
+    baseSymbol: string;
+    side: 'long' | 'short';
+    limitPrice: number;
+    leverage: number;
+    marginUsd: number;
+    collateralSymbol?: string;
+    takeProfitPrice?: number;
+    stopLossPrice?: number;
+  }) => Promise<FuturesOrder>;
+  cancelFuturesLimitOrder: (orderId: string) => Promise<boolean>;
   closeFuturesPosition: (
     positionId: string,
     customClosePrice?: number
@@ -672,7 +688,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
   const [futuresPositions, setFuturesPositions] = useState<FuturesPosition[]>(DEFAULT_FUTURES_POSITIONS);
+  const [futuresOrders, setFuturesOrders] = useState<FuturesOrder[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_FUTURES_ORDERS_KEY);
+      return saved ? JSON.parse(saved) : DEFAULT_FUTURES_ORDERS;
+    } catch {
+      return DEFAULT_FUTURES_ORDERS;
+    }
+  });
   const [futuresConfig, setFuturesConfig] = useState<FuturesConfig>(DEFAULT_FUTURES_CONFIG);
+  const autoClosingIdsRef = useRef<Set<string>>(new Set());
+  const autoFillingOrderIdsRef = useRef<Set<string>>(new Set());
+  const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number) => Promise<any>) | null>(null);
   const [contractMonitorState, setContractMonitorState] = useState<ContractMonitorState>(contractMonitorService.getState());
   const [globalKeystoreStatus, setGlobalKeystoreStatus] = useState<GlobalKeystoreStatus>({
     status: 'online',
@@ -1167,8 +1194,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [settings.language]
   );
 
-  // 1b. Real-time Futures Mark Price & Unrealized PnL Updater
+  // 1b. Real-time Futures Mark Price, Unrealized PnL Updater & Auto-Execution Engine (TP/SL/Liq + Limit Orders)
   useEffect(() => {
+    // 1. Update open positions' mark price & unrealized PnL
     setFuturesPositions(prev => {
       let hasChanges = false;
       const updated = prev.map(pos => {
@@ -1194,7 +1222,126 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       return hasChanges ? updated : prev;
     });
-  }, [livePrices]);
+
+    // 2. Automated TP / SL / Liquidation triggers for open positions
+    futuresPositions.forEach(pos => {
+      if (pos.status !== 'open') return;
+      if (autoClosingIdsRef.current.has(pos.id)) return;
+      const currentPriceObj = livePrices[pos.baseSymbol];
+      if (!currentPriceObj) return;
+      const price = currentPriceObj.priceUsd;
+
+      // Check Liquidation (Price crosses liquidation boundary)
+      const isLiquidated = pos.side === 'long'
+        ? price <= pos.liquidationPrice
+        : price >= pos.liquidationPrice;
+
+      if (isLiquidated) {
+        autoClosingIdsRef.current.add(pos.id);
+        closeFuturesPositionRef.current?.(pos.id, price);
+        return;
+      }
+
+      // Check Take Profit
+      if (pos.takeProfitPrice && pos.takeProfitPrice > 0) {
+        const isTp = pos.side === 'long'
+          ? price >= pos.takeProfitPrice
+          : price <= pos.takeProfitPrice;
+
+        if (isTp) {
+          autoClosingIdsRef.current.add(pos.id);
+          closeFuturesPositionRef.current?.(pos.id, price);
+          return;
+        }
+      }
+
+      // Check Stop Loss
+      if (pos.stopLossPrice && pos.stopLossPrice > 0) {
+        const isSl = pos.side === 'long'
+          ? price <= pos.stopLossPrice
+          : price >= pos.stopLossPrice;
+
+        if (isSl) {
+          autoClosingIdsRef.current.add(pos.id);
+          closeFuturesPositionRef.current?.(pos.id, price);
+          return;
+        }
+      }
+    });
+
+    // 3. Automated Limit Order Matching & Fill Engine
+    futuresOrders.forEach(order => {
+      if (order.status !== 'pending') return;
+      if (autoFillingOrderIdsRef.current.has(order.id)) return;
+      const currentPriceObj = livePrices[order.baseSymbol];
+      if (!currentPriceObj) return;
+      const price = currentPriceObj.priceUsd;
+
+      const isLongFill = order.side === 'long' && price <= order.limitPrice;
+      const isShortFill = order.side === 'short' && price >= order.limitPrice;
+
+      if (isLongFill || isShortFill) {
+        autoFillingOrderIdsRef.current.add(order.id);
+
+        // Mark order as filled
+        setFuturesOrders(prev => {
+          const updated = prev.map(o => o.id === order.id ? { ...o, status: 'filled' as const, filledAt: Date.now() } : o);
+          localStorage.setItem(STORAGE_FUTURES_ORDERS_KEY, JSON.stringify(updated));
+          return updated;
+        });
+
+        // Convert into open FuturesPosition
+        const notionalSizeUsd = order.marginUsd * order.leverage;
+        const contractQuantity = notionalSizeUsd / order.limitPrice;
+        const mm = (futuresConfig.maintenanceMarginPercent || 0.5) / 100;
+        const liqPrice = order.side === 'long'
+          ? order.limitPrice * (1 - (1 / order.leverage) + mm)
+          : order.limitPrice * (1 + (1 / order.leverage) - mm);
+
+        const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
+        const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
+
+        const filledPosition: FuturesPosition = {
+          id: `pos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+          symbol: order.symbol,
+          baseSymbol: order.baseSymbol,
+          side: order.side,
+          leverage: order.leverage,
+          marginUsd: order.marginUsd,
+          collateralTokenSymbol: order.collateralSymbol,
+          notionalSizeUsd,
+          contractQuantity,
+          entryPrice: order.limitPrice,
+          markPrice: price,
+          liquidationPrice: Number(liqPrice.toFixed(4)),
+          takeProfitPrice: order.takeProfitPrice,
+          stopLossPrice: order.stopLossPrice,
+          pnlUsd: 0,
+          pnlPercent: 0,
+          openFeeUsd,
+          status: 'open',
+          openedAt: Date.now(),
+          userAddress: order.userAddress,
+          txHash: order.txHash
+        };
+
+        setFuturesPositions(prev => {
+          const updated = [filledPosition, ...prev];
+          localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
+          return updated;
+        });
+
+        showToast({
+          type: 'success',
+          title: `🎉 Limit Order Terpenuhi: ${order.side.toUpperCase()} ${order.symbol}!`,
+          message: `Eksekusi harga limit $${order.limitPrice.toLocaleString()} dengan margin $${order.marginUsd.toFixed(2)}.`,
+          duration: 5000
+        });
+
+        confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+      }
+    });
+  }, [livePrices, futuresPositions, futuresOrders]);
   useEffect(() => {
     // Initial fetch from Binance/CoinGecko
     fetchLiveCryptoPrices().then(prices => {
@@ -7764,6 +7911,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return { position: updatedPos, pnlUsd: realizedPnlUsd, returnedMarginUsd };
   };
+  closeFuturesPositionRef.current = closeFuturesPosition;
 
   const updatePositionTpSl = async (
     positionId: string,
@@ -7797,6 +7945,161 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       message: `Take Profit: ${takeProfitPrice ? '$' + takeProfitPrice : 'None'} | Stop Loss: ${stopLossPrice ? '$' + stopLossPrice : 'None'}`,
       duration: 4000
     });
+  };
+
+  const createFuturesLimitOrder = async (params: {
+    symbol: string;
+    baseSymbol: string;
+    side: 'long' | 'short';
+    limitPrice: number;
+    leverage: number;
+    marginUsd: number;
+    collateralSymbol?: string;
+    takeProfitPrice?: number;
+    stopLossPrice?: number;
+  }): Promise<FuturesOrder> => {
+    const {
+      symbol,
+      baseSymbol,
+      side,
+      limitPrice,
+      leverage,
+      marginUsd,
+      collateralSymbol = 'USDT',
+      takeProfitPrice,
+      stopLossPrice
+    } = params;
+
+    const accounts = encryptedVault?.accounts || [];
+    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
+
+    if (marginUsd < (futuresConfig.minMarginUsd || 1.0)) {
+      throw new Error(`Margin minimal untuk futures adalah $${futuresConfig.minMarginUsd || 1.0} USD`);
+    }
+
+    if (leverage > (futuresConfig.maxLeverage || 100) || leverage < 1) {
+      throw new Error(`Leverage harus antara 1x hingga ${futuresConfig.maxLeverage || 100}x`);
+    }
+
+    if (!limitPrice || limitPrice <= 0) {
+      throw new Error('Harga limit tidak valid');
+    }
+
+    // Check user balance for margin reservation
+    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase()) ||
+                             tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+                             tokens.find(t => t.isNative);
+
+    if (!targetCollateral) {
+      throw new Error('Token jaminan (collateral) tidak ditemukan di wallet Anda.');
+    }
+
+    const currentBal = parseFloat(targetCollateral.balance || '0');
+    const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
+    const currentBalUsd = currentBal * collateralPriceUsd;
+
+    if (currentBalUsd < marginUsd) {
+      throw new Error(
+        `Saldo ${targetCollateral.symbol} tidak mencukupi untuk margin order limit $${marginUsd.toFixed(2)} USD (Tersedia: $${currentBalUsd.toFixed(2)}).`
+      );
+    }
+
+    // Deduct margin to reserve it for the limit order
+    const amountToDeductInToken = marginUsd / collateralPriceUsd;
+    const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+
+    setTokens(prev =>
+      prev.map(t => {
+        if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+          return { ...t, balance: newBal };
+        }
+        return t;
+      })
+    );
+    saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+
+    const orderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const txHash = ethers.hexlify(ethers.randomBytes(32));
+
+    const newOrder: FuturesOrder = {
+      id: orderId,
+      symbol,
+      baseSymbol,
+      side,
+      orderType: 'limit',
+      limitPrice,
+      leverage,
+      marginUsd,
+      collateralSymbol: targetCollateral.symbol,
+      takeProfitPrice,
+      stopLossPrice,
+      status: 'pending',
+      createdAt: Date.now(),
+      userAddress,
+      txHash
+    };
+
+    setFuturesOrders(prev => {
+      const updated = [newOrder, ...prev];
+      localStorage.setItem(STORAGE_FUTURES_ORDERS_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast({
+      type: 'success',
+      title: `Limit Order ${side.toUpperCase()} Dibuat!`,
+      message: `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} dicadangkan.`,
+      duration: 5000
+    });
+
+    return newOrder;
+  };
+
+  const cancelFuturesLimitOrder = async (orderId: string): Promise<boolean> => {
+    const order = futuresOrders.find(o => o.id === orderId);
+    if (!order || order.status !== 'pending') return false;
+
+    // Refund reserved margin
+    const accounts = encryptedVault?.accounts || [];
+    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
+
+    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === order.collateralSymbol.toUpperCase()) ||
+                             tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+                             tokens.find(t => t.isNative);
+
+    if (targetCollateral && order.marginUsd > 0) {
+      const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
+      const currentBal = parseFloat(targetCollateral.balance || '0');
+      const returnedInTokens = order.marginUsd / collateralPriceUsd;
+      const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+
+      setTokens(prev =>
+        prev.map(t => {
+          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+            return { ...t, balance: newBal };
+          }
+          return t;
+        })
+      );
+      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+    }
+
+    setFuturesOrders(prev => {
+      const updated = prev.map(o => o.id === orderId ? { ...o, status: 'cancelled' as const, cancelledAt: Date.now() } : o);
+      localStorage.setItem(STORAGE_FUTURES_ORDERS_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast({
+      type: 'info',
+      title: 'Limit Order Dibatalkan',
+      message: `Margin $${order.marginUsd.toFixed(2)} telah dikembalikan ke wallet Anda.`,
+      duration: 4000
+    });
+
+    return true;
   };
 
   const fetchServerFuturesPositions = async () => {
@@ -8377,8 +8680,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         fetchServerDepositOrders,
         fetchServerWithdrawalOrders,
         futuresPositions,
+        futuresOrders,
         futuresConfig,
         openFuturesPosition,
+        createFuturesLimitOrder,
+        cancelFuturesLimitOrder,
         closeFuturesPosition,
         updatePositionTpSl,
         fetchServerFuturesPositions,

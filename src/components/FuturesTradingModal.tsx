@@ -233,8 +233,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     tokens,
     activeAccount,
     futuresPositions,
+    futuresOrders,
     futuresConfig,
     openFuturesPosition,
+    createFuturesLimitOrder,
+    cancelFuturesLimitOrder,
     closeFuturesPosition,
     updatePositionTpSl,
     formatCurrency,
@@ -607,6 +610,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     });
   }, [futuresPositions, activeAccount]);
 
+  // Active pending limit orders for current user
+  const openOrders = useMemo(() => {
+    const currentAddr = activeAccount?.address?.toLowerCase();
+    return (futuresOrders || []).filter(o => {
+      if (o.status !== 'pending') return false;
+      if (!currentAddr) return false;
+      return !o.userAddress || (o.userAddress && o.userAddress.toLowerCase() === currentAddr);
+    });
+  }, [futuresOrders, activeAccount]);
+
   // Available collateral tokens in wallet
   const selectedCollateral = useMemo(() => {
     return tokens.find(t => t.symbol.toUpperCase() === collateralTokenSymbol.toUpperCase()) || tokens[0];
@@ -721,8 +734,49 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       return;
     }
 
+    // Handle Limit Order
+    if (orderType === 'limit') {
+      const parsedLimitPrice = parseFloat(limitPriceInput) || currentPrice;
+      if (parsedLimitPrice <= 0) {
+        showToast({ type: 'error', title: 'Harga Limit Tidak Valid', message: 'Silakan masukkan harga limit yang valid.' });
+        return;
+      }
+
+      const isPending = orderSide === 'long'
+        ? parsedLimitPrice < currentPrice
+        : parsedLimitPrice > currentPrice;
+
+      if (isPending) {
+        setIsSubmitting(true);
+        try {
+          await createFuturesLimitOrder({
+            symbol: currentPairMeta.symbol,
+            baseSymbol: currentPairMeta.baseSymbol,
+            side: orderSide,
+            limitPrice: parsedLimitPrice,
+            leverage,
+            marginUsd: numericMargin,
+            collateralSymbol: selectedCollateral?.symbol || 'USDT',
+            takeProfitPrice: enableTpSl && takeProfitInput ? parseFloat(takeProfitInput) : undefined,
+            stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined
+          });
+          setTradeBottomTab('orders');
+        } catch (err: any) {
+          showToast({
+            type: 'error',
+            title: 'Gagal Membuat Limit Order',
+            message: err?.message || 'Terjadi kesalahan sistem'
+          });
+        } finally {
+          setIsSubmitting(false);
+        }
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
+      const parsedCustomEntryPrice = orderType === 'limit' && limitPriceInput ? parseFloat(limitPriceInput) : undefined;
       await openFuturesPosition({
         symbol: currentPairMeta.symbol,
         baseSymbol: currentPairMeta.baseSymbol,
@@ -730,6 +784,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         leverage,
         marginUsd: numericMargin,
         collateralSymbol: selectedCollateral?.symbol || 'USDT',
+        customEntryPrice: parsedCustomEntryPrice,
         takeProfitPrice: enableTpSl && takeProfitInput ? parseFloat(takeProfitInput) : undefined,
         stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined
       });
@@ -1099,13 +1154,71 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <div className="relative">
                       <button
                         type="button"
-                        onClick={() => setOrderType(orderType === 'market' ? 'limit' : 'market')}
+                        onClick={() => {
+                          const nextType = orderType === 'market' ? 'limit' : 'market';
+                          setOrderType(nextType);
+                          if (nextType === 'limit' && !limitPriceInput) {
+                            setLimitPriceInput(currentPrice >= 1 ? currentPrice.toFixed(2) : currentPrice.toFixed(6));
+                          }
+                        }}
                         className="w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-neutral-800/80 border border-neutral-800 rounded-xl text-xs font-bold text-white transition-all"
                       >
                         <span>{orderType === 'market' ? 'Market order' : 'Limit order'}</span>
                         <ChevronDown className="w-3.5 h-3.5 text-neutral-400" />
                       </button>
                     </div>
+
+                    {/* Limit Price Input Box if limit order is active */}
+                    {orderType === 'limit' && (
+                      <div className="bg-[#141820] border border-neutral-800 rounded-xl p-2.5 space-y-1 animate-fade-in">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-neutral-400 font-medium">
+                            {isId ? 'Harga Limit' : 'Limit Price'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setLimitPriceInput(currentPrice >= 1 ? currentPrice.toFixed(2) : currentPrice.toFixed(6))}
+                            className="text-[10px] text-[#00e5ff] hover:underline font-mono"
+                          >
+                            Mark: ${currentPrice >= 1 ? currentPrice.toLocaleString() : currentPrice.toFixed(6)}
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder={currentPrice.toString()}
+                            value={limitPriceInput}
+                            onChange={e => setLimitPriceInput(e.target.value)}
+                            className="w-full bg-transparent font-mono text-sm font-extrabold text-white placeholder-neutral-600 focus:outline-none"
+                          />
+                          <div className="flex items-center gap-1 shrink-0 font-mono text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const p = parseFloat(limitPriceInput) || currentPrice;
+                                const step = Math.max(0.0001, p * 0.001);
+                                setLimitPriceInput((p - step).toFixed(currentPrice >= 1 ? 2 : 6));
+                              }}
+                              className="w-6 h-6 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center font-bold"
+                            >
+                              -
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const p = parseFloat(limitPriceInput) || currentPrice;
+                                const step = Math.max(0.0001, p * 0.001);
+                                setLimitPriceInput((p + step).toFixed(currentPrice >= 1 ? 2 : 6));
+                              }}
+                              className="w-6 h-6 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center font-bold"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Margin Mode & Leverage Selector (Cross | 10x ▾) */}
                     <button
@@ -1294,6 +1407,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       }`}
                     >
                       Orders
+                      {openOrders.length > 0 && (
+                        <span className="ml-1 px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full">
+                          {openOrders.length}
+                        </span>
+                      )}
                       {tradeBottomTab === 'orders' && (
                         <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
                       )}
@@ -1384,8 +1502,77 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 )}
 
                 {tradeBottomTab === 'orders' && (
-                  <div className="py-8 text-center text-xs text-neutral-500">
-                    Tidak ada antrian limit order yang terbuka saat ini.
+                  <div>
+                    {openOrders.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-neutral-500">
+                        {isId ? 'Tidak ada antrian limit order yang terbuka saat ini.' : 'No open limit orders currently.'}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {openOrders.map(order => {
+                          const curPrice = livePrices[order.baseSymbol]?.priceUsd || 0;
+                          return (
+                            <div
+                              key={order.id}
+                              className="bg-[#141820] border border-neutral-800 rounded-2xl p-3 space-y-2 text-xs"
+                            >
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`px-1.5 py-0.5 text-[10px] font-black rounded uppercase ${
+                                      order.side === 'long'
+                                        ? 'bg-[#00e5ff]/20 text-[#00e5ff]'
+                                        : 'bg-[#fa3481]/20 text-[#fa3481]'
+                                    }`}
+                                  >
+                                    {order.side} {order.leverage}x
+                                  </span>
+                                  <span className="font-bold text-white">{order.symbol}</span>
+                                  <span className="text-[9px] text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/30">
+                                    PENDING
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => cancelFuturesLimitOrder(order.id)}
+                                  className="px-2 py-0.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold border border-rose-500/30 transition-all"
+                                >
+                                  {isId ? 'Batalkan' : 'Cancel'}
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-3 gap-2 font-mono text-[10px] text-neutral-400 bg-[#0c0e12] p-2 rounded-xl">
+                                <div>
+                                  <span className="text-neutral-500 block">{isId ? 'Harga Limit' : 'Limit Price'}</span>
+                                  <span className="text-white font-bold">
+                                    ${order.limitPrice >= 1 ? order.limitPrice.toLocaleString() : order.limitPrice.toFixed(6)}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-neutral-500 block">{isId ? 'Harga Pasar' : 'Mark Price'}</span>
+                                  <span className="text-neutral-300">
+                                    ${curPrice >= 1 ? curPrice.toLocaleString() : curPrice.toFixed(6)}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-neutral-500 block">Margin</span>
+                                  <span className="text-neutral-200">
+                                    ${order.marginUsd.toFixed(2)}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {(order.takeProfitPrice || order.stopLossPrice) && (
+                                <div className="text-[10px] font-mono text-neutral-400 flex items-center gap-3 pt-0.5">
+                                  {order.takeProfitPrice && <span className="text-[#00e5ff]">TP: ${order.takeProfitPrice}</span>}
+                                  {order.stopLossPrice && <span className="text-[#fa3481]">SL: ${order.stopLossPrice}</span>}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

@@ -255,6 +255,26 @@ export interface FuturesPosition {
   settlementNote?: string;
 }
 
+export interface FuturesOrder {
+  id: string;
+  symbol: string;
+  baseSymbol: string;
+  side: 'long' | 'short';
+  orderType: 'limit' | 'market';
+  limitPrice: number;
+  leverage: number;
+  marginUsd: number;
+  collateralSymbol: string;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
+  status: 'pending' | 'filled' | 'cancelled';
+  createdAt: number;
+  filledAt?: number;
+  cancelledAt?: number;
+  userAddress: string;
+  txHash?: string;
+}
+
 export interface FuturesMarketPair {
   symbol: string; // e.g. 'BTC/USDT'
   baseSymbol: string; // 'BTC'

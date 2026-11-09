@@ -1,0 +1,421 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Search,
+  ChevronLeft,
+  ArrowUpDown,
+  Clock,
+  Star,
+  TrendingUp,
+  TrendingDown,
+  X,
+  Filter
+} from 'lucide-react';
+import { StockAsset } from '../types';
+import { StockLogo } from './StockLogo';
+import { StockDetailModal } from './StockDetailModal';
+import {
+  getAllStocks,
+  isStockFavorite,
+  initStockMarketService
+} from '../services/stockMarketService';
+import { NativeBridge } from '../services/nativeBridge';
+import { useWallet } from '../context/WalletContext';
+
+interface StockMarketViewProps {
+  onBack?: () => void;
+}
+
+export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
+  const { settings } = useWallet();
+  const isId = settings?.language === 'id';
+
+  // State
+  const [stocksList, setStocksList] = useState<StockAsset[]>(() => {
+    initStockMarketService();
+    return getAllStocks();
+  });
+
+  const [activeTab, setActiveTab] = useState<'favorites' | 'stocks' | 'etfs' | 'commodities'>('stocks');
+  const [activeFilterChip, setActiveFilterChip] = useState<'turnover' | 'popular' | 'earnings'>('turnover');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [selectedStock, setSelectedStock] = useState<StockAsset | null>(null);
+
+  // Sorting
+  const [sortBy, setSortBy] = useState<'volume' | 'price' | 'change'>('volume');
+  const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
+
+  // Background live update listener
+  useEffect(() => {
+    const handleUpdate = (e: any) => {
+      if (Array.isArray(e?.detail)) {
+        setStocksList(e.detail);
+      } else {
+        setStocksList(getAllStocks());
+      }
+    };
+    window.addEventListener('stocks-updated', handleUpdate);
+    window.addEventListener('stocks-favorites-updated', handleUpdate);
+    return () => {
+      window.removeEventListener('stocks-updated', handleUpdate);
+      window.removeEventListener('stocks-favorites-updated', handleUpdate);
+    };
+  }, []);
+
+  const handleToggleSort = (field: 'volume' | 'price' | 'change') => {
+    NativeBridge.hapticFeedback('light');
+    if (sortBy === field) {
+      setSortDirection(prev => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(field);
+      setSortDirection('desc');
+    }
+  };
+
+  // Filter and sort stocks
+  const displayedStocks = useMemo(() => {
+    let list = [...stocksList];
+
+    // Category tab filter
+    if (activeTab === 'favorites') {
+      list = list.filter(s => isStockFavorite(s.symbol));
+    } else if (activeTab === 'stocks') {
+      list = list.filter(s => s.category === 'stock' || s.category === 'etf');
+    } else if (activeTab === 'etfs') {
+      list = list.filter(s => s.category === 'etf');
+    } else if (activeTab === 'commodities') {
+      list = list.filter(s => s.category === 'commodity');
+    }
+
+    // Sub-chip filter
+    if (activeFilterChip === 'turnover') {
+      list.sort((a, b) => b.volumeRawUsd - a.volumeRawUsd);
+    } else if (activeFilterChip === 'popular') {
+      list = list.filter(s => s.isPopular || s.turnoverRank <= 10);
+    } else if (activeFilterChip === 'earnings') {
+      // Sort by PE ratio / earnings volatility
+      list.sort((a, b) => (b.peRatio || 0) - (a.peRatio || 0));
+    }
+
+    // Search query filter
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      list = list.filter(
+        s =>
+          s.symbol.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.fullName.toLowerCase().includes(q)
+      );
+    }
+
+    // User explicit sorting override
+    if (sortBy === 'price') {
+      list.sort((a, b) => (sortDirection === 'desc' ? b.priceUsd - a.priceUsd : a.priceUsd - b.priceUsd));
+    } else if (sortBy === 'change') {
+      list.sort((a, b) => (sortDirection === 'desc' ? b.change24h - a.change24h : a.change24h - b.change24h));
+    } else if (sortBy === 'volume' && activeFilterChip !== 'turnover') {
+      list.sort((a, b) => (sortDirection === 'desc' ? b.volumeRawUsd - a.volumeRawUsd : a.volumeRawUsd - b.volumeRawUsd));
+    }
+
+    return list;
+  }, [stocksList, activeTab, activeFilterChip, searchQuery, sortBy, sortDirection]);
+
+  return (
+    <div className="space-y-3 font-sans select-none animate-fade-in pb-16">
+      {/* 1. TOP APP BAR (Back, Title "Saham", Search Icon) - Exact Match to Screenshot 1 */}
+      <div className="flex items-center justify-between px-1 pt-1 pb-1">
+        {onBack ? (
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onBack();
+            }}
+            className="p-1.5 -ml-1.5 text-slate-300 hover:text-white rounded-full hover:bg-neutral-800 transition-colors"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+        ) : (
+          <div className="w-6" />
+        )}
+
+        <h2 className="text-xl font-extrabold text-white tracking-tight">
+          {isId ? 'Saham' : 'Stocks'}
+        </h2>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setIsSearchOpen(!isSearchOpen);
+          }}
+          className="p-1.5 text-slate-300 hover:text-white rounded-full hover:bg-neutral-800 transition-colors"
+          title="Cari Saham"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Inline Search Bar (if toggled) */}
+      {isSearchOpen && (
+        <div className="relative animate-fade-in">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            autoFocus
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder={isId ? 'Cari saham, ETF, atau komoditas...' : 'Search stocks, ETFs, or commodities...'}
+            className="w-full bg-[#161c24] border border-[#212835] rounded-2xl py-2.5 pl-10 pr-9 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 2. TOP CATEGORIES (Favorit, Saham, ETFs, Komoditas) - Screenshot 1 */}
+      <div className="flex items-center gap-6 px-2 border-b border-[#141b24] text-sm font-bold">
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveTab('favorites');
+          }}
+          className={`pb-2.5 transition-all relative ${
+            activeTab === 'favorites'
+              ? 'text-white font-black'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <span>{isId ? 'Favorit' : 'Favorites'}</span>
+          {activeTab === 'favorites' && (
+            <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveTab('stocks');
+          }}
+          className={`pb-2.5 transition-all relative ${
+            activeTab === 'stocks'
+              ? 'text-white font-black'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <span>{isId ? 'Saham' : 'Stocks'}</span>
+          {activeTab === 'stocks' && (
+            <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveTab('etfs');
+          }}
+          className={`pb-2.5 transition-all relative ${
+            activeTab === 'etfs'
+              ? 'text-white font-black'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <span>ETFs</span>
+          {activeTab === 'etfs' && (
+            <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveTab('commodities');
+          }}
+          className={`pb-2.5 transition-all relative ${
+            activeTab === 'commodities'
+              ? 'text-white font-black'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <span>{isId ? 'Komoditas' : 'Commodities'}</span>
+          {activeTab === 'commodities' && (
+            <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+          )}
+        </button>
+      </div>
+
+      {/* 3. FILTER SUB-CHIPS (Turnover, Terpopuler, Laporan Keuangan...) - Screenshot 1 */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveFilterChip('turnover');
+          }}
+          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 ${
+            activeFilterChip === 'turnover'
+              ? 'bg-[#182333] text-white border border-[#273852] shadow-sm'
+              : 'bg-[#0f141c] text-slate-400 hover:text-white border border-transparent'
+          }`}
+        >
+          {isId ? 'Turnover' : 'Turnover'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveFilterChip('popular');
+          }}
+          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 ${
+            activeFilterChip === 'popular'
+              ? 'bg-[#182333] text-white border border-[#273852] shadow-sm'
+              : 'bg-[#0f141c] text-slate-400 hover:text-white border border-transparent'
+          }`}
+        >
+          {isId ? 'Terpopuler' : 'Popular'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveFilterChip('earnings');
+          }}
+          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 ${
+            activeFilterChip === 'earnings'
+              ? 'bg-[#182333] text-white border border-[#273852] shadow-sm'
+              : 'bg-[#0f141c] text-slate-400 hover:text-white border border-transparent'
+          }`}
+        >
+          {isId ? 'Laporan Keuangan Ber...' : 'Earnings Reports'}
+        </button>
+      </div>
+
+      {/* 4. SORTABLE TABLE HEADER (Nama | Volume, Harga terakhir, Perubahan 24j) - Screenshot 1 */}
+      <div className="flex items-center justify-between px-2 pt-2 pb-1 text-[11px] font-sans text-slate-500 font-semibold border-b border-[#131b26]">
+        <button
+          type="button"
+          onClick={() => handleToggleSort('volume')}
+          className="flex items-center gap-1 hover:text-white text-left transition-colors"
+        >
+          <span>{isId ? 'Nama' : 'Name'}</span>
+          <span className="text-slate-600">|</span>
+          <span>{isId ? 'Volume' : 'Volume'}</span>
+          <ArrowUpDown className="w-3 h-3 text-slate-400" />
+        </button>
+
+        <div className="flex items-center gap-6">
+          <button
+            type="button"
+            onClick={() => handleToggleSort('price')}
+            className="flex items-center gap-1 hover:text-white text-right transition-colors"
+          >
+            <span>{isId ? 'Harga terakhir' : 'Last Price'}</span>
+            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleToggleSort('change')}
+            className="flex items-center gap-1 hover:text-white text-right w-20 justify-end transition-colors"
+          >
+            <span>{isId ? 'Perubahan 24j' : '24h Change'}</span>
+            <ArrowUpDown className="w-3 h-3 text-slate-400" />
+          </button>
+        </div>
+      </div>
+
+      {/* 5. STOCKS LIST - Exact Visual Replication of Screenshot 1 */}
+      <div className="divide-y divide-[#121924]">
+        {displayedStocks.length > 0 ? (
+          displayedStocks.map(stock => {
+            const isPositive = stock.change24h >= 0;
+
+            return (
+              <div
+                key={stock.symbol}
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setSelectedStock(stock);
+                }}
+                className="py-3 px-2 flex items-center justify-between hover:bg-[#0f1622] rounded-2xl transition-all cursor-pointer group"
+              >
+                {/* Left: Logo + Symbol + 24x7 badge + Name/Volume */}
+                <div className="flex items-center gap-3">
+                  <StockLogo symbol={stock.symbol} size={38} />
+
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
+                        {stock.symbol}
+                      </span>
+
+                      {/* 24x7 Badge - Screenshot 1 */}
+                      {stock.is24x7 && (
+                        <span className="flex items-center gap-0.5 text-[9px] font-bold text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded font-mono">
+                          <Clock className="w-2.5 h-2.5" />
+                          <span>24x7</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="text-[11px] text-slate-400 font-sans flex items-center gap-1 mt-0.5">
+                      <span className="truncate max-w-[120px]">{stock.name}</span>
+                      <span className="text-slate-600">|</span>
+                      <span className="font-mono text-slate-400">{stock.volume24h}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right: Last Price + 24h Change */}
+                <div className="text-right">
+                  <div className="text-sm font-bold font-mono text-white">
+                    ${stock.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 })}
+                  </div>
+                  <div
+                    className={`text-xs font-bold font-mono mt-0.5 ${
+                      isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
+                    }`}
+                  >
+                    {isPositive ? '+' : ''}{stock.change24h}%
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="py-12 text-center text-xs text-slate-500 space-y-2">
+            <p>{isId ? 'Tidak ada saham yang cocok dengan filter.' : 'No stocks matched your filter.'}</p>
+            {activeTab === 'favorites' && (
+              <p className="text-[11px] text-slate-600">
+                {isId ? 'Tekan ikon bintang ⭐ pada detail saham untuk menambahkannya ke favorit.' : 'Tap star ⭐ icon on any stock to add to favorites.'}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 6. STOCK DETAIL & TRADING MODAL */}
+      {selectedStock && (
+        <StockDetailModal
+          stock={selectedStock}
+          isOpen={Boolean(selectedStock)}
+          onClose={() => setSelectedStock(null)}
+          onSelectOtherStock={setSelectedStock}
+          allStocks={stocksList}
+        />
+      )}
+    </div>
+  );
+};

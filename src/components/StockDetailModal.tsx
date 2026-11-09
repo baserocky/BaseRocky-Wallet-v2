@@ -1,0 +1,651 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  ChevronLeft,
+  ChevronDown,
+  Star,
+  Share2,
+  ExternalLink,
+  Clock,
+  LineChart as LineChartIcon,
+  BarChart2,
+  SlidersHorizontal,
+  TrendingUp,
+  TrendingDown,
+  Moon,
+  Zap,
+  Check,
+  X,
+  ShieldCheck,
+  DollarSign,
+  AlertCircle
+} from 'lucide-react';
+import { StockAsset } from '../types';
+import { StockLogo } from './StockLogo';
+import { PriceChart } from './PriceChart';
+import { ChartTimeframeModal } from './ChartTimeframeModal';
+import { ChartTimeframe } from '../services/chartData';
+import { isStockFavorite, toggleStockFavorite, updateStockPrice } from '../services/stockMarketService';
+import { useWallet } from '../context/WalletContext';
+import { NativeBridge } from '../services/nativeBridge';
+
+interface StockDetailModalProps {
+  stock: StockAsset;
+  isOpen: boolean;
+  onClose: () => void;
+  onSelectOtherStock?: (stock: StockAsset) => void;
+  allStocks?: StockAsset[];
+}
+
+export const StockDetailModal: React.FC<StockDetailModalProps> = ({
+  stock: initialStock,
+  isOpen,
+  onClose,
+  onSelectOtherStock,
+  allStocks = []
+}) => {
+  const {
+    tokens,
+    setTokens,
+    openFuturesPosition,
+    formatCurrency,
+    qrisConfig,
+    showToast,
+    settings
+  } = useWallet();
+
+  const isId = settings?.language === 'id';
+  const [currentStock, setCurrentStock] = useState<StockAsset>(initialStock);
+  const [isFav, setIsFav] = useState<boolean>(() => isStockFavorite(initialStock.symbol));
+  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>('1H');
+  const [chartType, setChartType] = useState<'candle' | 'line'>('candle');
+  const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState(false);
+  const [isStockDropdownOpen, setIsStockDropdownOpen] = useState(false);
+
+  // Trading Drawer State
+  const [isTradeDrawerOpen, setIsTradeDrawerOpen] = useState(false);
+  const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('buy');
+  const [tradeMode, setTradeMode] = useState<'spot' | 'perps'>('perps');
+  const [tradeAmountUsd, setTradeAmountUsd] = useState<string>('100');
+  const [leverage, setLeverage] = useState<number>(10);
+  const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
+
+  // Sync when initialStock changes
+  useEffect(() => {
+    setCurrentStock(initialStock);
+    setIsFav(isStockFavorite(initialStock.symbol));
+  }, [initialStock]);
+
+  // Listen to live background price ticks
+  useEffect(() => {
+    const handleUpdate = (e: any) => {
+      const list: StockAsset[] = e?.detail;
+      if (Array.isArray(list)) {
+        const found = list.find(s => s.symbol.toUpperCase() === currentStock.symbol.toUpperCase());
+        if (found) {
+          setCurrentStock(found);
+        }
+      }
+    };
+    window.addEventListener('stocks-updated', handleUpdate);
+    return () => window.removeEventListener('stocks-updated', handleUpdate);
+  }, [currentStock.symbol]);
+
+  if (!isOpen) return null;
+
+  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16350;
+  const idrPrice = (currentStock.priceUsd * rateIdr).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  const isPositive = currentStock.change24h >= 0;
+
+  // Available USDT or USD collateral in user wallet
+  const usdtToken = tokens.find(t => t.symbol.toUpperCase() === 'USDT') || tokens[0];
+  const userUsdtBalance = parseFloat(usdtToken?.balance || '0');
+
+  const handleToggleFav = () => {
+    NativeBridge.hapticFeedback('medium');
+    const next = toggleStockFavorite(currentStock.symbol);
+    setIsFav(next);
+    showToast({
+      type: 'info',
+      title: next ? (isId ? 'Ditambahkan ke Favorit' : 'Added to Favorites') : (isId ? 'Dihapus dari Favorit' : 'Removed from Favorites'),
+      message: `${currentStock.symbol} ${next ? (isId ? 'kini ada di daftar pantau Anda' : 'is now on your watchlist') : ''}`
+    });
+  };
+
+  const handleExecuteTrade = async () => {
+    const amountNum = parseFloat(tradeAmountUsd);
+    if (isNaN(amountNum) || amountNum <= 0) {
+      showToast({ type: 'error', title: isId ? 'Jumlah Tidak Valid' : 'Invalid Amount', message: isId ? 'Masukkan nominal transaksi yang valid.' : 'Please enter a valid amount.' });
+      return;
+    }
+
+    if (userUsdtBalance < amountNum) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Saldo Tidak Cukup' : 'Insufficient Balance',
+        message: isId
+          ? `Saldo USDT Anda (${userUsdtBalance.toFixed(2)} USDT) tidak mencukupi untuk membuka posisi $${amountNum}.`
+          : `Your USDT balance (${userUsdtBalance.toFixed(2)} USDT) is insufficient for $${amountNum}.`
+      });
+      return;
+    }
+
+    setIsSubmittingTrade(true);
+    NativeBridge.hapticFeedback('medium');
+
+    try {
+      // Execute through the real futures perpetual trading engine
+      await openFuturesPosition({
+        symbol: `${currentStock.symbol}/USDT`,
+        baseSymbol: currentStock.symbol,
+        side: tradeSide === 'buy' ? 'long' : 'short',
+        leverage: tradeMode === 'perps' ? leverage : 1,
+        marginUsd: amountNum,
+        collateralSymbol: 'USDT',
+        customEntryPrice: currentStock.priceUsd
+      });
+
+      NativeBridge.hapticFeedback('success');
+      setIsTradeDrawerOpen(false);
+      showToast({
+        type: 'success',
+        title: isId ? '🎉 Order Saham Berhasil!' : '🎉 Stock Order Executed!',
+        message: isId
+          ? `Berhasil membuka ${tradeSide === 'buy' ? 'Beli / Long' : 'Jual / Short'} ${currentStock.symbol} senilai $${amountNum} (${tradeMode === 'perps' ? `${leverage}x Leverage` : 'Spot'}).`
+          : `Successfully opened ${tradeSide.toUpperCase()} ${currentStock.symbol} position ($${amountNum}).`
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Mengeksekusi Order' : 'Order Execution Failed',
+        message: err?.message || String(err)
+      });
+    } finally {
+      setIsSubmittingTrade(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#070b12] text-white flex flex-col justify-between overflow-y-auto select-none animate-fade-in custom-scrollbar">
+      <div className="max-w-md mx-auto w-full pb-24">
+        {/* 1. TOP HEADER (Back, Logo, Symbol ▾, Favorite, Share) */}
+        <div className="sticky top-0 z-20 bg-[#070b12]/95 backdrop-blur-md px-4 py-3 flex items-center justify-between border-b border-[#141d2a]">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                onClose();
+              }}
+              className="p-1.5 -ml-1.5 rounded-full hover:bg-neutral-800 text-slate-300 hover:text-white transition-colors"
+            >
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+
+            <StockLogo symbol={currentStock.symbol} size={30} />
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsStockDropdownOpen(!isStockDropdownOpen)}
+                className="flex items-center gap-1 font-bold text-sm text-white hover:text-[#00f0ff] transition-colors"
+              >
+                <span>{currentStock.symbol}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+              <div className="text-[10px] text-slate-400 truncate max-w-[150px]">
+                {currentStock.name}
+              </div>
+
+              {/* Stock Switcher Dropdown */}
+              {isStockDropdownOpen && (
+                <div className="absolute left-0 top-full mt-1.5 w-60 bg-[#0d1420] border border-[#1f2d40] rounded-2xl p-1.5 shadow-2xl z-30 max-h-64 overflow-y-auto custom-scrollbar">
+                  <div className="text-[10px] font-bold text-slate-400 px-2.5 py-1 uppercase tracking-wider">
+                    {isId ? 'Pilih Saham Lain' : 'Select Other Stock'}
+                  </div>
+                  {allStocks.map(s => (
+                    <button
+                      key={s.symbol}
+                      type="button"
+                      onClick={() => {
+                        setCurrentStock(s);
+                        setIsFav(isStockFavorite(s.symbol));
+                        setIsStockDropdownOpen(false);
+                        onSelectOtherStock?.(s);
+                      }}
+                      className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center justify-between transition-all ${
+                        s.symbol === currentStock.symbol ? 'bg-[#1a2536] text-[#00f0ff]' : 'hover:bg-[#151e2b] text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <StockLogo symbol={s.symbol} size={20} />
+                        <div>
+                          <div className="text-xs font-bold">{s.symbol}</div>
+                          <div className="text-[9px] text-slate-400 truncate max-w-[100px]">{s.name}</div>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono text-xs font-semibold">
+                        ${s.priceUsd.toLocaleString()}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-slate-300">
+            <button
+              type="button"
+              onClick={handleToggleFav}
+              className={`p-2 rounded-full hover:bg-neutral-800 transition-colors ${
+                isFav ? 'text-amber-400' : 'text-slate-400 hover:text-white'
+              }`}
+              title="Favorit"
+            >
+              <Star className="w-5 h-5" fill={isFav ? '#f59e0b' : 'none'} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.copyToClipboard(window.location.href);
+                showToast({ type: 'info', title: isId ? 'Tautan Disalin' : 'Link Copied', message: `${currentStock.symbol} link copied.` });
+              }}
+              className="p-2 rounded-full hover:bg-neutral-800 text-slate-400 hover:text-white transition-colors"
+            >
+              <Share2 className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 2. BIG PRICE & DAILY CHANGE SECTION */}
+        <div className="px-4 pt-4 pb-2 space-y-1.5">
+          <div className="flex items-baseline justify-between flex-wrap gap-2">
+            <div>
+              <div className="text-3xl sm:text-4xl font-extrabold font-mono tracking-tight text-white flex items-center gap-2">
+                <span>${currentStock.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+              <div className="text-xs font-mono text-slate-400 mt-0.5 flex items-center gap-2">
+                <span>Rp{idrPrice}</span>
+                <span className={`font-bold ${isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+                  {isPositive ? '+' : ''}${currentStock.changeUsd > 0 ? currentStock.changeUsd : (currentStock.priceUsd * (currentStock.change24h / 100)).toFixed(2)} ({isPositive ? '+' : ''}{currentStock.change24h}%)
+                </span>
+              </div>
+            </div>
+
+            {/* Session Badge (Screenshot 2: 🌙 Semalam or 🟢 Buka 24x7) */}
+            <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121c2a] border border-[#1f2e42] text-[11px] font-mono text-cyan-300">
+              <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-ping" />
+              <span>{currentStock.is24x7 ? (isId ? 'Buka 24x7' : '24x7 Market') : (isId ? 'Sesi Reguler' : 'Regular Session')}</span>
+            </div>
+          </div>
+
+          {/* Daily High, Low & Volume Ribbon (Screenshot 2) */}
+          <div className="grid grid-cols-3 gap-2 pt-2 text-xs font-mono border-t border-[#141d2a]/80">
+            <div>
+              <div className="text-[10px] text-slate-400">{isId ? 'Tertinggi harian' : '24h High'}</div>
+              <div className="font-bold text-slate-200">${currentStock.high24h.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-400">{isId ? 'Terendah hari ini' : '24h Low'}</div>
+              <div className="font-bold text-slate-200">${currentStock.low24h.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-400">{isId ? 'Perputaran' : 'Turnover'}</div>
+              <div className="font-bold text-slate-200">{currentStock.volume24h}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. TIMEFRAME SELECTOR RIBBON */}
+        <div className="flex items-center justify-between px-4 py-1.5 border-b border-[#141d2a] text-xs font-mono">
+          <div className="flex items-center gap-1.5">
+            {(['1j', '4j', '1H', '1D'] as const).map(tf => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setChartTimeframe(tf)}
+                className={`px-3 py-1 rounded-xl font-bold transition-all ${
+                  chartTimeframe === tf
+                    ? 'bg-[#182333] text-[#00f0ff] border border-[#23354d] shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setIsTimeframeModalOpen(true)}
+              className="px-2 py-1 rounded-xl text-slate-400 hover:text-white flex items-center gap-0.5 text-xs font-medium"
+            >
+              <span>{isId ? 'Lainnya' : 'More'}</span>
+              <ChevronDown className="w-3 h-3" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 text-slate-400">
+            <button
+              type="button"
+              onClick={() => setChartType(chartType === 'candle' ? 'line' : 'candle')}
+              className="p-1.5 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
+              title="Ganti Tipe Grafik"
+            >
+              {chartType === 'candle' ? <BarChart2 className="w-4 h-4 text-[#00f0ff]" /> : <LineChartIcon className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsTimeframeModalOpen(true)}
+              className="p-1.5 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
+              title="Pengaturan Waktu"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* 4. REAL-TIME CANDLESTICK / LINE CHART */}
+        <div className="px-2 py-1">
+          <PriceChart
+            symbol={currentStock.symbol}
+            currentPrice={currentStock.priceUsd}
+            change24h={currentStock.change24h}
+            height={280}
+            timeframe={chartTimeframe}
+            showControls={false}
+            showIndicators={true}
+            compact={true}
+          />
+        </div>
+
+        {/* 5. "RINGKASAN DATA" DRAWER (Exact Match to Screenshot 2) */}
+        <div className="mt-4 px-4 py-4 bg-[#0d1420] border-t border-[#162233] rounded-t-3xl space-y-4 shadow-xl">
+          {/* Drawer Handle */}
+          <div className="w-10 h-1 bg-neutral-700 rounded-full mx-auto -mt-1 mb-2" />
+
+          <h3 className="text-xl font-extrabold text-white tracking-tight">
+            {isId ? 'Ringkasan data' : 'Data summary'}
+          </h3>
+
+          {/* Section: Pasar */}
+          <div className="space-y-2.5">
+            <h4 className="text-sm font-bold text-white font-sans">
+              {isId ? 'Pasar' : 'Market'}
+            </h4>
+
+            <div className="grid grid-cols-2 gap-y-3 gap-x-4 font-mono text-xs pt-1">
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Tertinggi harian' : '24h High'}</div>
+                <div className="text-sm font-bold text-white">${currentStock.high24h.toLocaleString()}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Terendah hari ini' : '24h Low'}</div>
+                <div className="text-sm font-bold text-white">${currentStock.low24h.toLocaleString()}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Perputaran' : 'Turnover'}</div>
+                <div className="text-sm font-bold text-white">{currentStock.volume24h}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Tertinggi 52 minggu' : '52-week High'}</div>
+                <div className="text-sm font-bold text-white">${currentStock.week52High.toLocaleString()}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Terendah 52 minggu' : '52-week Low'}</div>
+                <div className="text-sm font-bold text-white">${currentStock.week52Low.toLocaleString()}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section: Fundamental */}
+          <div className="space-y-2.5 pt-3 border-t border-[#182638]">
+            <h4 className="text-sm font-bold text-white font-sans">
+              {isId ? 'Fundamental' : 'Fundamentals'}
+            </h4>
+
+            <div className="grid grid-cols-2 gap-y-3 gap-x-4 font-mono text-xs pt-1">
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Kap. pasar' : 'Market Cap'}</div>
+                <div className="text-sm font-bold text-white">{currentStock.marketCap}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Saham yang beredar' : 'Shares Outstanding'}</div>
+                <div className="text-sm font-bold text-white">{currentStock.sharesOutstanding}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Rasio P/E (TTM)' : 'P/E Ratio (TTM)'}</div>
+                <div className="text-sm font-bold text-white">{currentStock.peRatio ? currentStock.peRatio.toFixed(2) : '—'}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">EPS (TTM)</div>
+                <div className="text-sm font-bold text-white">{currentStock.eps ? `$${currentStock.eps.toFixed(2)}` : '—'}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Hasil Dividen' : 'Dividend Yield'}</div>
+                <div className="text-sm font-bold text-white">{currentStock.dividendYield || '0.00%'}</div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-slate-400 font-sans">Beta (5Y)</div>
+                <div className="text-sm font-bold text-white">{currentStock.beta ? currentStock.beta.toFixed(2) : '1.00'}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 6. STICKY BOTTOM ACTION BAR (Beli / Long & Jual / Short) */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 bg-[#070b12]/95 backdrop-blur-md border-t border-[#15202e] p-3">
+        <div className="max-w-md mx-auto grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              setTradeSide('buy');
+              setIsTradeDrawerOpen(true);
+            }}
+            className="py-3 px-4 bg-[#00d182] hover:bg-[#00ba74] active:scale-95 text-black font-extrabold text-sm rounded-2xl shadow-lg shadow-[#00d182]/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>{isId ? 'Beli / Long' : 'Buy / Long'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('medium');
+              setTradeSide('sell');
+              setIsTradeDrawerOpen(true);
+            }}
+            className="py-3 px-4 bg-[#ff3b69] hover:bg-[#e62b58] active:scale-95 text-white font-extrabold text-sm rounded-2xl shadow-lg shadow-[#ff3b69]/20 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+          >
+            <TrendingDown className="w-4 h-4" />
+            <span>{isId ? 'Jual / Short' : 'Sell / Short'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 7. REAL-TIME TRADE ORDER DRAWER */}
+      {isTradeDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md bg-[#0a101a] border-t border-[#1a283b] rounded-t-3xl p-5 space-y-4 max-h-[85vh] overflow-y-auto animate-slide-up">
+            <div className="w-12 h-1 bg-neutral-700 rounded-full mx-auto -mt-1" />
+
+            <div className="flex items-center justify-between border-b border-[#182638] pb-3">
+              <div className="flex items-center gap-2">
+                <StockLogo symbol={currentStock.symbol} size={28} />
+                <div>
+                  <div className="text-sm font-bold text-white flex items-center gap-2">
+                    <span>{tradeSide === 'buy' ? 'Beli (Long)' : 'Jual (Short)'} {currentStock.symbol}</span>
+                    <span className={`text-[10px] font-black px-1.5 py-0.2 rounded uppercase ${
+                      tradeSide === 'buy' ? 'bg-[#00d182] text-black' : 'bg-[#ff3b69] text-white'
+                    }`}>
+                      {tradeSide}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 font-mono">
+                    Harga: ${currentStock.priceUsd.toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsTradeDrawerOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-neutral-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Mode: Spot vs Perps */}
+            <div className="grid grid-cols-2 gap-2 p-1 bg-[#121c29] rounded-2xl border border-[#1e2f44]">
+              <button
+                type="button"
+                onClick={() => setTradeMode('perps')}
+                className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                  tradeMode === 'perps' ? 'bg-[#00f0ff] text-black shadow-sm' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Futures 24x7 Perps
+              </button>
+              <button
+                type="button"
+                onClick={() => setTradeMode('spot')}
+                className={`py-2 rounded-xl text-xs font-bold transition-all ${
+                  tradeMode === 'spot' ? 'bg-[#00f0ff] text-black shadow-sm' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Spot Saham
+              </button>
+            </div>
+
+            {/* Leverage Slider (if Perps) */}
+            {tradeMode === 'perps' && (
+              <div className="p-3 bg-[#131d2a] border border-[#1f2e42] rounded-2xl space-y-2">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-300 font-medium">{isId ? 'Daya Ungkit (Leverage)' : 'Leverage'}</span>
+                  <span className="text-[#00f0ff] font-bold font-mono">{leverage}x</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max="50"
+                  step="1"
+                  value={leverage}
+                  onChange={e => setLeverage(parseInt(e.target.value))}
+                  className="w-full accent-[#00f0ff] cursor-pointer"
+                />
+                <div className="flex justify-between text-[9px] text-slate-500 font-mono">
+                  <span>1x (Spot)</span>
+                  <span>10x</span>
+                  <span>20x</span>
+                  <span>50x Max</span>
+                </div>
+              </div>
+            )}
+
+            {/* Amount Input */}
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs text-slate-300">
+                <span>{isId ? 'Nominal Transaksi (USDT)' : 'Order Value (USDT)'}</span>
+                <span className="font-mono text-slate-400">
+                  Saldo: {userUsdtBalance.toFixed(2)} USDT
+                </span>
+              </div>
+
+              <div className="relative">
+                <input
+                  type="number"
+                  value={tradeAmountUsd}
+                  onChange={e => setTradeAmountUsd(e.target.value)}
+                  placeholder="100"
+                  className="w-full bg-[#131d2a] border border-[#1f2e42] rounded-2xl py-3 px-3.5 pr-16 text-white font-mono text-sm focus:outline-none focus:border-[#00f0ff]"
+                />
+                <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 font-mono">
+                  USDT
+                </span>
+              </div>
+
+              {/* Quick % Pills */}
+              <div className="grid grid-cols-4 gap-1.5 pt-1">
+                {[0.25, 0.50, 0.75, 1.0].map(pct => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => {
+                      const val = Math.max(10, Math.floor(userUsdtBalance * pct));
+                      setTradeAmountUsd(val.toString());
+                    }}
+                    className="py-1 rounded-xl bg-[#141f2d] hover:bg-[#1a293c] text-[10px] font-mono text-slate-300 font-bold border border-[#1d2c40]"
+                  >
+                    {pct * 100}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Estimated Notional & Fee Details */}
+            <div className="p-3 bg-[#111823] border border-[#1a2738] rounded-2xl space-y-1.5 text-xs font-mono">
+              <div className="flex justify-between text-slate-400 text-[11px]">
+                <span>{isId ? 'Estimasi Saham Didapat' : 'Est. Shares'}</span>
+                <span className="text-white font-bold">
+                  {((parseFloat(tradeAmountUsd) * (tradeMode === 'perps' ? leverage : 1)) / currentStock.priceUsd).toFixed(4)} {currentStock.symbol}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-400 text-[11px]">
+                <span>{isId ? 'Total Notional Posisi' : 'Total Position Size'}</span>
+                <span className="text-[#00f0ff] font-bold">
+                  ${(parseFloat(tradeAmountUsd || '0') * (tradeMode === 'perps' ? leverage : 1)).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-400 text-[11px]">
+                <span>{isId ? 'Biaya Trading (0.08%)' : 'Trading Fee (0.08%)'}</span>
+                <span className="text-slate-300">
+                  ${(parseFloat(tradeAmountUsd || '0') * 0.0008).toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            {/* Submit Button */}
+            <button
+              type="button"
+              disabled={isSubmittingTrade}
+              onClick={handleExecuteTrade}
+              className={`w-full py-3.5 rounded-2xl text-sm font-extrabold shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                tradeSide === 'buy'
+                  ? 'bg-[#00d182] hover:bg-[#00ba74] text-black shadow-[#00d182]/20'
+                  : 'bg-[#ff3b69] hover:bg-[#e62b58] text-white shadow-[#ff3b69]/20'
+              }`}
+            >
+              {isSubmittingTrade ? (
+                <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <>
+                  <span>
+                    {isId ? 'Konfirmasi Order' : 'Confirm Order'} {tradeSide === 'buy' ? 'Beli / Long' : 'Jual / Short'}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 8. TIMEFRAME MODAL */}
+      <ChartTimeframeModal
+        isOpen={isTimeframeModalOpen}
+        onClose={() => setIsTimeframeModalOpen(false)}
+        activeTimeframe={chartTimeframe}
+        onSelectTimeframe={setChartTimeframe}
+      />
+    </div>
+  );
+};

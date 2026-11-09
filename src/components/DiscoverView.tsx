@@ -29,6 +29,8 @@ import {
 import { SmartDexMarketRadar } from './SmartDexMarketRadar';
 import { SmartMemecoinTradeModal } from './SmartMemecoinTradeModal';
 import { DexListedMemecoin } from '../services/smartDexListingService';
+import { StockMarketView } from './StockMarketView';
+import { StockLogo } from './StockLogo';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -174,6 +176,32 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </span>
           <span className="font-bold text-white">BROCK</span>
           <span className="text-[#00d182] font-semibold">+{brockPrice.change24h}%</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveCategory('stocks');
+          }}
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all cursor-pointer"
+          title="Buka Pasar Saham QQQ"
+        >
+          <StockLogo symbol="QQQ" size={16} />
+          <span className="font-bold text-white">QQQ</span>
+          <span className="text-[#00d182] font-semibold">+0.63%</span>
+        </button>
+
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
+            setActiveCategory('stocks');
+          }}
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all cursor-pointer"
+          title="Buka Pasar Saham NVDA"
+        >
+          <StockLogo symbol="NVDA" size={16} />
+          <span className="font-bold text-white">NVDA</span>
+          <span className="text-[#ff3b69] font-semibold">-3.38%</span>
         </button>
       </div>
 
@@ -406,12 +434,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           }}
           className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
             activeCategory === 'stocks'
-              ? 'bg-[#1c2430] text-white border border-[#2b3749]'
+              ? 'bg-gradient-to-r from-emerald-500/25 via-teal-500/25 to-cyan-500/25 text-white border border-emerald-500/40 shadow-md shadow-emerald-500/10 font-black'
               : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
           }`}
         >
           <CandlestickChart className="w-3.5 h-3.5 text-emerald-400" />
-          <span>{t('commoditiesAndGold')}</span>
+          <span>{isId ? 'Saham 24x7' : 'Stocks 24x7'}</span>
+          <span className="text-[9px] bg-emerald-400 text-black font-black px-1.5 py-0.2 rounded-full shadow-sm">
+            US/ETF
+          </span>
         </button>
       </div>
 
@@ -455,8 +486,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       )}
 
-      {/* 5. Main Content: Radar Memecoin Baru vs Market List */}
-      {activeCategory === 'hot' && hotSubTab === 'radar' ? (
+      {/* 5. Main Content: Saham 24x7 Market vs Radar Memecoin Baru vs Market List */}
+      {activeCategory === 'stocks' ? (
+        <StockMarketView />
+      ) : activeCategory === 'hot' && hotSubTab === 'radar' ? (
         <SmartDexMarketRadar
           searchQuery={searchQuery}
           onSelectTokenForTrade={(token, tab = 'swap') => {

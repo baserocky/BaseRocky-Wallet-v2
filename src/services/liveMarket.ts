@@ -95,6 +95,61 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '180M',
     openInterestUsd: 42000000,
     pricePrecision: 8
+  },
+  {
+    symbol: 'QQQ/USDT',
+    baseSymbol: 'QQQ',
+    name: 'Invesco QQQ Trust Perpetual',
+    maxLeverage: 50,
+    fundingRate: 0.00012,
+    volume24hUsd: '46.38B',
+    openInterestUsd: 210000000,
+    pricePrecision: 2,
+    isPopular: true
+  },
+  {
+    symbol: 'SPY/USDT',
+    baseSymbol: 'SPY',
+    name: 'SPDR S&P 500 ETF Perpetual',
+    maxLeverage: 50,
+    fundingRate: 0.00010,
+    volume24hUsd: '42.79B',
+    openInterestUsd: 310000000,
+    pricePrecision: 2,
+    isPopular: true
+  },
+  {
+    symbol: 'NVDA/USDT',
+    baseSymbol: 'NVDA',
+    name: 'NVIDIA Corp Perpetual',
+    maxLeverage: 50,
+    fundingRate: 0.00015,
+    volume24hUsd: '33.63B',
+    openInterestUsd: 450000000,
+    pricePrecision: 2,
+    isPopular: true
+  },
+  {
+    symbol: 'AAPL/USDT',
+    baseSymbol: 'AAPL',
+    name: 'Apple Inc Perpetual',
+    maxLeverage: 50,
+    fundingRate: 0.00008,
+    volume24hUsd: '15.20B',
+    openInterestUsd: 190000000,
+    pricePrecision: 2,
+    isPopular: true
+  },
+  {
+    symbol: 'TSLA/USDT',
+    baseSymbol: 'TSLA',
+    name: 'Tesla Inc Perpetual',
+    maxLeverage: 50,
+    fundingRate: 0.00018,
+    volume24hUsd: '28.40B',
+    openInterestUsd: 280000000,
+    pricePrecision: 2,
+    isPopular: true
   }
 ];
 
@@ -108,6 +163,20 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
   ARB: { symbol: 'ARB', priceUsd: 0.78, change24h: -1.25, high24h: 0.82, low24h: 0.76, volume24h: 185000000 },
   DOGE: { symbol: 'DOGE', priceUsd: 0.142, change24h: 3.12, high24h: 0.148, low24h: 0.138, volume24h: 320000000 },
   PEPE: { symbol: 'PEPE', priceUsd: 0.0000105, change24h: 8.40, high24h: 0.0000112, low24h: 0.0000098, volume24h: 180000000 },
+  QQQ: { symbol: 'QQQ', priceUsd: 660.71, change24h: 0.63, high24h: 661.98, low24h: 650.39, volume24h: 46380000000 },
+  SPY: { symbol: 'SPY', priceUsd: 740.05, change24h: 0.55, high24h: 742.30, low24h: 736.10, volume24h: 42790000000 },
+  NVDA: { symbol: 'NVDA', priceUsd: 180.50, change24h: -3.38, high24h: 187.20, low24h: 178.90, volume24h: 33630000000 },
+  MU: { symbol: 'MU', priceUsd: 695.68, change24h: 0.94, high24h: 698.40, low24h: 684.20, volume24h: 30970000000 },
+  AMD: { symbol: 'AMD', priceUsd: 456.71, change24h: 2.31, high24h: 462.10, low24h: 442.80, volume24h: 20540000000 },
+  SPCX: { symbol: 'SPCX', priceUsd: 137.80, change24h: 2.37, high24h: 141.20, low24h: 132.60, volume24h: 15500000000 },
+  AAPL: { symbol: 'AAPL', priceUsd: 344.78, change24h: 0.40, high24h: 347.50, low24h: 342.10, volume24h: 15200000000 },
+  SNDK: { symbol: 'SNDK', priceUsd: 839.71, change24h: 1.85, high24h: 846.00, low24h: 822.00, volume24h: 12800000000 },
+  TSLA: { symbol: 'TSLA', priceUsd: 298.50, change24h: 3.85, high24h: 304.20, low24h: 286.00, volume24h: 28400000000 },
+  MSFT: { symbol: 'MSFT', priceUsd: 448.20, change24h: 1.15, high24h: 452.00, low24h: 441.50, volume24h: 19200000000 },
+  GOOGL: { symbol: 'GOOGL', priceUsd: 186.40, change24h: 0.82, high24h: 188.50, low24h: 184.20, volume24h: 16800000000 },
+  AMZN: { symbol: 'AMZN', priceUsd: 212.10, change24h: 1.44, high24h: 215.00, low24h: 208.50, volume24h: 21500000000 },
+  META: { symbol: 'META', priceUsd: 615.30, change24h: 2.18, high24h: 624.00, low24h: 602.00, volume24h: 18900000000 },
+  COIN: { symbol: 'COIN', priceUsd: 274.60, change24h: 5.20, high24h: 285.00, low24h: 258.00, volume24h: 14100000000 },
   POL: { symbol: 'POL', priceUsd: 0.42, change24h: 0.85, high24h: 0.44, low24h: 0.41, volume24h: 65000000 },
   MATIC: { symbol: 'MATIC', priceUsd: 0.42, change24h: 0.85, high24h: 0.44, low24h: 0.41, volume24h: 65000000 },
   BASE: { symbol: 'BASE', priceUsd: 2650.00, change24h: 1.82, high24h: 2720, low24h: 2590, volume24h: 2100000000 },

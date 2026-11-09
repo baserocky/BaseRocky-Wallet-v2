@@ -1211,6 +1211,52 @@ export interface SupportTicket {
   unreadByUser?: boolean;
 }
 
+export interface StockAsset {
+  symbol: string;
+  name: string;
+  fullName: string;
+  category: 'stock' | 'etf' | 'commodity';
+  priceUsd: number;
+  change24h: number;
+  changeUsd: number;
+  volume24h: string;
+  volumeRawUsd: number;
+  high24h: number;
+  low24h: number;
+  week52High: number;
+  week52Low: number;
+  marketCap: string;
+  sharesOutstanding: string;
+  peRatio?: number;
+  eps?: number;
+  dividendYield?: string;
+  beta?: number;
+  is24x7: boolean;
+  logoBgColor: string;
+  logoSvg?: string;
+  isPopular?: boolean;
+  turnoverRank: number;
+  earningsDate?: string;
+  financialReport?: {
+    revenue: string;
+    netIncome: string;
+    reportedEps: string;
+    expectedEps: string;
+    quarter: string;
+  };
+}
+
+export interface StockTradeParams {
+  symbol: string;
+  side: 'buy' | 'sell';
+  tradeMode: 'spot' | 'perps';
+  amountUsd: number;
+  leverage?: number;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
+}
+
+
 
 
 

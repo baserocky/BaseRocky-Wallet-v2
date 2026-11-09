@@ -146,6 +146,27 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const [smoothPrice, setSmoothPrice] = useState<number>(currentTokenPrice);
   const targetPriceRef = useRef<number>(currentTokenPrice);
   targetPriceRef.current = currentTokenPrice;
+  const lastSymbolRef = useRef<string>(symbol || '');
+
+  // Instant snap on symbol change to avoid lerping from old coin price (e.g. BTC 78k down to AAPL 345)
+  useEffect(() => {
+    if (symbol && symbol !== lastSymbolRef.current) {
+      lastSymbolRef.current = symbol;
+      setSmoothPrice(currentTokenPrice);
+      targetPriceRef.current = currentTokenPrice;
+    }
+  }, [symbol, currentTokenPrice]);
+
+  // If price diverged by > 5% (e.g. initial price resolution or sudden external jump), snap immediately
+  useEffect(() => {
+    if (currentTokenPrice > 0 && smoothPrice > 0) {
+      const divergence = Math.abs(currentTokenPrice - smoothPrice) / smoothPrice;
+      if (divergence > 0.05) {
+        setSmoothPrice(currentTokenPrice);
+        targetPriceRef.current = currentTokenPrice;
+      }
+    }
+  }, [currentTokenPrice, smoothPrice]);
 
   useEffect(() => {
     let animId: number;
@@ -163,7 +184,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     return () => cancelAnimationFrame(animId);
   }, []);
 
-  // Update active live candle with smooth interpolated price
+  // Update active live candle with smooth interpolated price without corrupting high/low
   useEffect(() => {
     if (!smoothPrice || smoothPrice <= 0) return;
     setCandles(prev => {
@@ -171,11 +192,17 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - smoothPrice) < 0.0000000001) return prev;
 
+      // Bound high and low to avoid spurious spike artifacts across coin transitions
+      const maxAllowedHigh = Math.max(last.high, last.open * 1.05);
+      const minAllowedLow = Math.min(last.low, last.open * 0.95);
+      const safeHigh = Math.min(maxAllowedHigh, Math.max(last.high, smoothPrice));
+      const safeLow = Math.max(minAllowedLow, Math.min(last.low, smoothPrice));
+
       const updatedLast: ChartCandle = {
         ...last,
         close: smoothPrice,
-        high: Math.max(last.high, smoothPrice),
-        low: Math.min(last.low, smoothPrice),
+        high: safeHigh,
+        low: safeLow,
         volume: last.volume + Math.round(Math.abs(smoothPrice - last.close) * (last.volume > 0 ? 50 : 10))
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);

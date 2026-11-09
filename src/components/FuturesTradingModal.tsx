@@ -35,7 +35,8 @@ import {
   ArrowDownRight,
   SlidersVertical,
   Briefcase,
-  Bot
+  Bot,
+  Check
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
@@ -318,6 +319,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [tradingEngineMode, setTradingEngineMode] = useState<'futures' | 'binary'>('futures');
   const [orderSide, setOrderSide] = useState<'long' | 'short'>('long');
   const [orderType, setOrderType] = useState<'market' | 'limit'>('market');
+  const [isOrderTypeMenuOpen, setIsOrderTypeMenuOpen] = useState<boolean>(false);
   const [limitPriceInput, setLimitPriceInput] = useState<string>('');
   const [marginMode, setMarginMode] = useState<'cross' | 'isolated'>('cross');
   const [leverage, setLeverage] = useState<number>(10);
@@ -352,6 +354,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   useEffect(() => {
     if (initialPair) setSelectedPairSymbol(initialPair);
   }, [initialPair]);
+
+  // Synchronize limitPriceInput when pair changes
+  useEffect(() => {
+    if (currentPrice > 0) {
+      const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4);
+      setLimitPriceInput(currentPrice.toFixed(precision));
+    }
+  }, [selectedPairSymbol]);
 
   // Current pair details from catalog
   const currentPairMeta = useMemo(() => {
@@ -501,13 +511,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return 100_000_000;
   };
 
+  // Memoize token supply to prevent repetitive localStorage access on tick
+  const currentPairTokenSupply = useMemo(() => {
+    return getEffectiveTokenSupply(currentPairMeta.baseSymbol);
+  }, [currentPairMeta.baseSymbol]);
+
   // Generate realistic order book depth based on coin supply & current market price
   useEffect(() => {
     if (!currentPrice || currentPrice <= 0) return;
 
     const generateBook = () => {
-      const sym = currentPairMeta.baseSymbol;
-      const tokenSupply = getEffectiveTokenSupply(sym);
+      const tokenSupply = currentPairTokenSupply;
       const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
       
       const minStep = Math.pow(10, -precision);
@@ -632,17 +646,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return bal * p;
   }, [selectedCollateral]);
 
-  // Numeric margin calculation based on Amount Input and Unit
+  // Parsed Limit Price & Effective Reference Price for calculations
+  const parsedLimitPrice = parseFloat(limitPriceInput) || 0;
+  const effectivePrice = (orderType === 'limit' && parsedLimitPrice > 0) ? parsedLimitPrice : currentPrice;
+
+  // Numeric margin calculation based on Amount Input, Unit, and Effective Price
   const parsedAmount = parseFloat(amountInput) || 0;
   
   const { numericMargin, notionalSizeUsd, contractQuantity } = useMemo(() => {
-    if (parsedAmount <= 0 || currentPrice <= 0) {
+    if (parsedAmount <= 0 || effectivePrice <= 0) {
       return { numericMargin: 0, notionalSizeUsd: 0, contractQuantity: 0 };
     }
 
     if (amountUnit === 'BASE') {
-      // Amount is in BTC (Quantity)
-      const notional = parsedAmount * currentPrice;
+      // Amount is in BTC/Base Asset (Quantity)
+      const notional = parsedAmount * effectivePrice;
       const margin = notional / leverage;
       return {
         numericMargin: margin,
@@ -652,32 +670,32 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     } else {
       // Amount is in USDT (Margin or Notional)
       const notional = parsedAmount * leverage;
-      const qty = notional / currentPrice;
+      const qty = notional / effectivePrice;
       return {
         numericMargin: parsedAmount,
         notionalSizeUsd: notional,
         contractQuantity: qty
       };
     }
-  }, [parsedAmount, amountUnit, currentPrice, leverage]);
+  }, [parsedAmount, amountUnit, effectivePrice, leverage]);
 
   // Max Position Value calculation in base asset
   const maxPositionValueBase = useMemo(() => {
-    if (currentPrice <= 0) return 0;
+    if (effectivePrice <= 0) return 0;
     const maxUsd = availableCollateralBalanceUsd * leverage;
-    return maxUsd / currentPrice;
-  }, [availableCollateralBalanceUsd, leverage, currentPrice]);
+    return maxUsd / effectivePrice;
+  }, [availableCollateralBalanceUsd, leverage, effectivePrice]);
 
-  // Estimated Liquidation Price
+  // Estimated Liquidation Price based on effective execution price
   const maintenanceMargin = (futuresConfig?.maintenanceMarginPercent ?? 0.5) / 100;
   const estimatedLiqPrice = useMemo(() => {
-    if (leverage <= 0 || currentPrice <= 0 || numericMargin <= 0) return 0;
+    if (leverage <= 0 || effectivePrice <= 0 || numericMargin <= 0) return 0;
     if (orderSide === 'long') {
-      return Math.max(0, currentPrice * (1 - 1 / leverage + maintenanceMargin));
+      return Math.max(0, effectivePrice * (1 - 1 / leverage + maintenanceMargin));
     } else {
-      return currentPrice * (1 + 1 / leverage - maintenanceMargin);
+      return effectivePrice * (1 + 1 / leverage - maintenanceMargin);
     }
-  }, [currentPrice, leverage, orderSide, maintenanceMargin, numericMargin]);
+  }, [effectivePrice, leverage, orderSide, maintenanceMargin, numericMargin]);
 
   // Developer protocol fee on open (e.g. 0.08%)
   const devFeePercent = futuresConfig?.tradingFeePercent ?? 0.08;
@@ -697,13 +715,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   // Slider change handler
   const handleSliderChange = (pct: number) => {
     setSliderPercentage(pct);
-    if (availableCollateralBalanceUsd <= 0 || currentPrice <= 0) {
+    if (availableCollateralBalanceUsd <= 0 || effectivePrice <= 0) {
       setAmountInput('0');
       return;
     }
 
     if (amountUnit === 'BASE') {
-      const maxQty = (availableCollateralBalanceUsd * leverage) / currentPrice;
+      const maxQty = (availableCollateralBalanceUsd * leverage) / effectivePrice;
       const qty = maxQty * (pct / 100);
       setAmountInput(qty >= 1 ? qty.toFixed(4) : qty.toFixed(6));
     } else {
@@ -1150,34 +1168,99 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                   {/* 2. Order Type & Margin Mode Selectors */}
                   <div className="space-y-1.5">
-                    {/* Order Type (Market order) */}
+                    {/* Order Type Selector with Dropdown Menu */}
                     <div className="relative">
                       <button
                         type="button"
-                        onClick={() => {
-                          const nextType = orderType === 'market' ? 'limit' : 'market';
-                          setOrderType(nextType);
-                          if (nextType === 'limit' && !limitPriceInput) {
-                            setLimitPriceInput(currentPrice >= 1 ? currentPrice.toFixed(2) : currentPrice.toFixed(6));
-                          }
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-neutral-800/80 border border-neutral-800 rounded-xl text-xs font-bold text-white transition-all"
+                        onClick={() => setIsOrderTypeMenuOpen(!isOrderTypeMenuOpen)}
+                        className={`w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-[#1b222d] border rounded-xl text-xs font-bold transition-all ${
+                          isOrderTypeMenuOpen ? 'border-[#00e5ff] text-white shadow-sm' : 'border-neutral-800 text-white'
+                        }`}
                       >
-                        <span>{orderType === 'market' ? 'Market order' : 'Limit order'}</span>
-                        <ChevronDown className="w-3.5 h-3.5 text-neutral-400" />
+                        <div className="flex items-center gap-2">
+                          <span className={`w-1.5 h-1.5 rounded-full ${orderType === 'market' ? 'bg-[#00e5ff]' : 'bg-amber-400'}`} />
+                          <span>{orderType === 'market' ? 'Market order' : 'Limit order'}</span>
+                        </div>
+                        <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 transition-transform duration-200 ${isOrderTypeMenuOpen ? 'rotate-180 text-[#00e5ff]' : ''}`} />
                       </button>
+
+                      {/* Dropdown Menu Popup with backdrop */}
+                      {isOrderTypeMenuOpen && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-30"
+                            onClick={() => setIsOrderTypeMenuOpen(false)}
+                          />
+                          <div className="absolute left-0 top-full mt-1.5 w-full bg-[#161c26] border border-neutral-700/90 rounded-xl shadow-2xl z-40 p-1 space-y-0.5 backdrop-blur-lg animate-fade-in">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOrderType('market');
+                              setIsOrderTypeMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-all ${
+                              orderType === 'market'
+                                ? 'bg-[#00e5ff]/15 text-[#00e5ff] font-bold'
+                                : 'text-neutral-300 hover:bg-neutral-800/80 hover:text-white'
+                            }`}
+                          >
+                            <div>
+                              <div className="text-xs font-bold flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff]" />
+                                <span>Market order</span>
+                              </div>
+                              <div className="text-[10px] text-neutral-400 pl-3">
+                                {isId ? 'Eksekusi instan harga pasar' : 'Instant market execution'}
+                              </div>
+                            </div>
+                            {orderType === 'market' && <Check className="w-4 h-4 text-[#00e5ff] shrink-0" />}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOrderType('limit');
+                              setIsOrderTypeMenuOpen(false);
+                              if (!limitPriceInput) {
+                                const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4);
+                                setLimitPriceInput(currentPrice.toFixed(precision));
+                              }
+                            }}
+                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-all ${
+                              orderType === 'limit'
+                                ? 'bg-amber-500/15 text-amber-300 font-bold'
+                                : 'text-neutral-300 hover:bg-neutral-800/80 hover:text-white'
+                            }`}
+                          >
+                            <div>
+                              <div className="text-xs font-bold flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                                <span>Limit order</span>
+                              </div>
+                              <div className="text-[10px] text-neutral-400 pl-3">
+                                {isId ? 'Pesan di target harga khusus' : 'Order at specific price target'}
+                              </div>
+                            </div>
+                            {orderType === 'limit' && <Check className="w-4 h-4 text-amber-400 shrink-0" />}
+                          </button>
+                        </div>
+                        </>
+                      )}
                     </div>
 
                     {/* Limit Price Input Box if limit order is active */}
                     {orderType === 'limit' && (
-                      <div className="bg-[#141820] border border-neutral-800 rounded-xl p-2.5 space-y-1 animate-fade-in">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] text-neutral-400 font-medium">
+                      <div className="bg-[#141820] border border-amber-500/40 rounded-xl p-2.5 space-y-1 animate-fade-in shadow-inner">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-neutral-400 font-medium">
                             {isId ? 'Harga Limit' : 'Limit Price'}
                           </span>
                           <button
                             type="button"
-                            onClick={() => setLimitPriceInput(currentPrice >= 1 ? currentPrice.toFixed(2) : currentPrice.toFixed(6))}
+                            onClick={() => {
+                              const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4);
+                              setLimitPriceInput(currentPrice.toFixed(precision));
+                            }}
                             className="text-[10px] text-[#00e5ff] hover:underline font-mono"
                           >
                             Mark: ${currentPrice >= 1 ? currentPrice.toLocaleString() : currentPrice.toFixed(6)}
@@ -1197,8 +1280,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               type="button"
                               onClick={() => {
                                 const p = parseFloat(limitPriceInput) || currentPrice;
-                                const step = Math.max(0.0001, p * 0.001);
-                                setLimitPriceInput((p - step).toFixed(currentPrice >= 1 ? 2 : 6));
+                                const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4);
+                                const step = Math.max(Math.pow(10, -precision), p * 0.001);
+                                setLimitPriceInput(Math.max(0, p - step).toFixed(precision));
                               }}
                               className="w-6 h-6 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center font-bold"
                             >
@@ -1208,8 +1292,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               type="button"
                               onClick={() => {
                                 const p = parseFloat(limitPriceInput) || currentPrice;
-                                const step = Math.max(0.0001, p * 0.001);
-                                setLimitPriceInput((p + step).toFixed(currentPrice >= 1 ? 2 : 6));
+                                const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4);
+                                const step = Math.max(Math.pow(10, -precision), p * 0.001);
+                                setLimitPriceInput((p + step).toFixed(precision));
                               }}
                               className="w-6 h-6 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center font-bold"
                             >

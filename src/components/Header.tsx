@@ -6,7 +6,8 @@ import {
   Scan,
   Globe,
   Lock,
-  Home
+  Home,
+  LogOut
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -14,13 +15,15 @@ interface HeaderProps {
   onOpenNetworkModal: () => void;
   onOpenScan?: () => void;
   onSearchClick?: () => void;
+  onOpenExitModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onOpenProfileDrawer,
   onOpenNetworkModal,
   onOpenScan,
-  onSearchClick
+  onSearchClick,
+  onOpenExitModal
 }) => {
   const {
     lock,
@@ -28,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
     toggleLanguage,
     t
   } = useWallet();
+
+  const isId = settings.language === 'id';
 
   return (
     <header className="sticky top-0 z-30 bg-[#0d1117]/95 backdrop-blur-md border-b border-[#1c2430] px-4 py-2.5 select-none">
@@ -68,7 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right: Language Switcher + Globe Network Selector Button + Lock */}
+        {/* Right: Language Switcher + Globe Network Selector Button + Lock / Exit */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Quick Language Switcher */}
           <button
@@ -94,16 +99,20 @@ export const Header: React.FC<HeaderProps> = ({
             <Globe className="w-4 h-4 text-slate-300" />
           </button>
 
-          {/* Quick Lock */}
+          {/* Quick Lock & Exit Button */}
           <button
             onClick={() => {
               NativeBridge.hapticFeedback('medium');
-              lock();
+              if (onOpenExitModal) {
+                onOpenExitModal();
+              } else {
+                lock();
+              }
             }}
-            title={t('lockWallet')}
-            className="w-8 h-8 rounded-full bg-[#161c24] hover:bg-[#ff3b69]/20 hover:text-[#ff3b69] text-slate-500 flex items-center justify-center transition-all"
+            title={isId ? 'Keluar / Kunci Dompet' : 'Exit / Lock Wallet'}
+            className="w-9 h-9 rounded-full bg-[#161c24] hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-[#212835] flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-sm"
           >
-            <Lock className="w-3.5 h-3.5" />
+            <LogOut className="w-4 h-4" />
           </button>
         </div>
       </div>

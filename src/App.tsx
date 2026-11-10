@@ -36,6 +36,7 @@ import { SlotMachineModal } from './components/SlotMachineModal';
 import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
+import { ExitAppModal } from './components/ExitAppModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -89,6 +90,7 @@ const WalletAppContent: React.FC = () => {
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
   const [supportInitialData, setSupportInitialData] = useState<{ category?: any; subject?: string }>({});
+  const [showExitAppModal, setShowExitAppModal] = useState<boolean>(false);
 
   // FOMO Real-time Chart state
   const [fomoChartTarget, setFomoChartTarget] = useState<FomoTokenTarget | null>(null);
@@ -115,9 +117,13 @@ const WalletAppContent: React.FC = () => {
     };
     window.addEventListener('open_customer_support', handleOpenSupport);
 
+    const handleOpenExitModalEvent = () => setShowExitAppModal(true);
+    window.addEventListener('open-exit-app-modal', handleOpenExitModalEvent);
+
     return () => {
       window.removeEventListener('open-slot-machine', handleOpenSlotEvent);
       window.removeEventListener('open_customer_support', handleOpenSupport);
+      window.removeEventListener('open-exit-app-modal', handleOpenExitModalEvent);
     };
   }, []);
 
@@ -210,6 +216,7 @@ const WalletAppContent: React.FC = () => {
         onOpenNetworkModal={() => setShowNetworkModal(true)}
         onOpenScan={() => setShowScanModal(true)}
         onSearchClick={() => handleTabChange('markets')}
+        onOpenExitModal={() => setShowExitAppModal(true)}
       />
 
       {/* Main Tab Content */}
@@ -417,6 +424,7 @@ const WalletAppContent: React.FC = () => {
           }}
           onOpenStocks={() => handleTabChange('home')}
           onOpenHistory={() => handleTabChange('pay')}
+          onOpenLanding={() => navigate('home')}
         />
       )}
 
@@ -586,6 +594,12 @@ const WalletAppContent: React.FC = () => {
           setBotInitialTab('memecoin');
           setShowTradingBotModal(true);
         }}
+      />
+
+      {/* Global Exit & Phone Home Screen Guidance Modal */}
+      <ExitAppModal
+        isOpen={showExitAppModal}
+        onClose={() => setShowExitAppModal(false)}
       />
     </div>
   );

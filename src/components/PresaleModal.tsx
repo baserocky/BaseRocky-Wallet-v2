@@ -32,7 +32,8 @@ import {
   Star,
   Headphones,
   PhoneCall,
-  ChevronRight
+  ChevronRight,
+  X
 } from 'lucide-react';
 import { TelegramIcon } from './CustomerSupportModal';
 
@@ -596,10 +597,15 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
             </button>
 
             <button
-              onClick={onClose}
-              className="w-8 h-8 rounded-full bg-[#1c2430] hover:bg-[#252e3e] text-slate-400 hover:text-white flex items-center justify-center transition-colors text-sm"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                onClose();
+              }}
+              className="h-8 px-2.5 rounded-xl bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-slate-300 hover:text-white flex items-center gap-1.5 transition-colors text-xs font-semibold cursor-pointer shadow-sm active:scale-95"
+              title={isId ? 'Tutup & Kembali ke Dompet' : 'Close & Return to Wallet'}
             >
-              ✕
+              <X className="w-3.5 h-3.5 text-slate-400" />
+              <span>{isId ? 'Tutup' : 'Close'}</span>
             </button>
           </div>
         </div>

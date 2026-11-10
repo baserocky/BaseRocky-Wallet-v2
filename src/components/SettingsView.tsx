@@ -36,7 +36,8 @@ import {
   ExternalLink,
   Cloud,
   Sparkles,
-  Headphones
+  Headphones,
+  LogOut
 } from 'lucide-react';
 import { TelegramIcon } from './CustomerSupportModal';
 
@@ -509,6 +510,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
           <Info className="w-5 h-5 text-slate-400 group-hover:text-[#00f0ff]" />
           <div>
             <span className="text-sm font-semibold text-white">{t('aboutWallet')}</span>
+          </div>
+        </div>
+
+        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white transition-colors" />
+      </div>
+
+      {/* 5. Keluar dari Aplikasi / Kunci Dompet Card */}
+      <div
+        onClick={() => {
+          NativeBridge.hapticFeedback('medium');
+          window.dispatchEvent(new CustomEvent('open-exit-app-modal'));
+        }}
+        className="p-4 bg-gradient-to-r from-[#1c1822] to-[#161c24] hover:bg-[#201d2a] border border-rose-500/30 rounded-3xl flex items-center justify-between cursor-pointer transition-all group"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="w-6 h-6 rounded-full bg-rose-500/15 flex items-center justify-center text-rose-400 group-hover:text-rose-300">
+            <LogOut className="w-4 h-4" />
+          </div>
+          <div>
+            <span className="text-sm font-semibold text-rose-300 group-hover:text-rose-200">
+              {isId ? 'Keluar dari Aplikasi / Kunci Dompet' : 'Exit Application / Lock Wallet'}
+            </span>
+            <span className="block text-[11px] text-slate-400">
+              {isId ? 'Kunci sesi atau kembali ke layar beranda ponsel' : 'Lock session or return to phone home screen'}
+            </span>
           </div>
         </div>
 

@@ -23,9 +23,13 @@ import {
   Download,
   Smartphone,
   CheckCircle2,
-  Info
+  Info,
+  LogOut,
+  Lock,
+  Home
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
+import { ExitAppModal } from './ExitAppModal';
 
 interface ProfileDrawerProps {
   onClose: () => void;
@@ -36,6 +40,8 @@ interface ProfileDrawerProps {
   onOpenReferrals?: () => void;
   onOpenStocks?: () => void;
   onOpenHistory?: () => void;
+  onOpenLanding?: () => void;
+  onOpenDeveloper?: () => void;
 }
 
 export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
@@ -50,10 +56,11 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   onOpenLanding,
   onOpenDeveloper
 }) => {
-  const { activeAccount, tokens, activeNetworkId, settings, setAppLanguage, formatCurrency, totalPortfolioUsd, t } = useWallet();
+  const { activeAccount, tokens, activeNetworkId, settings, setAppLanguage, formatCurrency, totalPortfolioUsd, lock, t } = useWallet();
   const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [showApkModal, setShowApkModal] = useState(false);
+  const [showExitModal, setShowExitModal] = useState(false);
   const [installSuccess, setInstallSuccess] = useState(false);
 
   const currentNetwork = (activeNetworkId !== 'all' ? SUPPORTED_NETWORKS[activeNetworkId] : undefined) || SUPPORTED_NETWORKS['ethereum'];
@@ -114,6 +121,17 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
               className="p-2 rounded-full hover:bg-[#161c24] hover:text-white transition-colors"
             >
               <Settings className="w-5 h-5" />
+            </button>
+
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                setShowExitModal(true);
+              }}
+              title={settings.language === 'id' ? 'Keluar dari Aplikasi' : 'Exit Application'}
+              className="p-2 rounded-full hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 transition-colors"
+            >
+              <LogOut className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -343,6 +361,51 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
             )}
           </div>
         </div>
+
+        {/* Card 4: Exit & Security Control */}
+        <div className="p-4 bg-gradient-to-r from-[#171b26] to-[#121620] border border-[#232f42] rounded-3xl space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+              <LogOut className="w-4 h-4 text-cyan-400" />
+              <span>{settings.language === 'id' ? 'Keluar & Keamanan' : 'Exit & Security'}</span>
+            </h3>
+            <span className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Non-Custodial</span>
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-300 leading-relaxed">
+            {settings.language === 'id'
+              ? 'Kunci sesi dompet atau buka panduan untuk kembali ke halaman depan layar HP Anda secara aman.'
+              : 'Lock your wallet session or view the guide to safely return to your phone home screen.'}
+          </p>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                onClose();
+                lock();
+              }}
+              className="py-2.5 px-3 rounded-2xl bg-[#1c2430] hover:bg-[#253246] border border-[#2b3749] text-xs font-bold text-rose-400 hover:text-rose-300 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>{settings.language === 'id' ? 'Kunci Dompet' : 'Lock Wallet'}</span>
+            </button>
+
+            <button
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                setShowExitModal(true);
+              }}
+              className="py-2.5 px-3 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-bold text-cyan-300 hover:text-white flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>{settings.language === 'id' ? 'Keluar Aplikasi' : 'Exit App'}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Floating Bottom Pill: Search (Screenshot 1) */}
@@ -491,6 +554,12 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
       <NotificationModal
         isOpen={showNotificationModal}
         onClose={() => setShowNotificationModal(false)}
+      />
+
+      {/* Exit Application & Phone Home Screen Modal */}
+      <ExitAppModal
+        isOpen={showExitModal}
+        onClose={() => setShowExitModal(false)}
       />
     </div>
   );

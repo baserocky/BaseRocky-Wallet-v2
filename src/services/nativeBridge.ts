@@ -608,6 +608,44 @@ export const NativeBridge = {
       return choiceResult.outcome === 'accepted';
     }
     return false;
+  },
+
+  /**
+   * Keluar dari aplikasi atau minimalkan ke layar depan HP (Android/iOS)
+   */
+  exitApp(): void {
+    this.hapticFeedback('medium');
+
+    // 1. Jika berjalan di Capacitor Native Android APK
+    try {
+      const cap = (window as any).Capacitor;
+      if (cap?.Plugins?.App?.exitApp) {
+        cap.Plugins.App.exitApp();
+        return;
+      }
+    } catch (e) {
+      console.warn('[NativeBridge] Capacitor exitApp error:', e);
+    }
+
+    // 2. Jika dibuka sebagai popup window
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.close();
+        return;
+      }
+    } catch {}
+
+    // 3. Fallback: arahkan ke halaman depan (Landing Page) dan kunci wallet
+    try {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('app-request-lock-and-home'));
+        if (window.history.length > 1) {
+          window.history.back();
+        } else {
+          window.location.href = '/';
+        }
+      }
+    } catch {}
   }
 };
 

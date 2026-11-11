@@ -428,6 +428,7 @@ interface WalletContextType {
   ) => Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }>;
   updatePositionTpSl: (positionId: string, takeProfitPrice?: number, stopLossPrice?: number) => Promise<void>;
   fetchServerFuturesPositions: () => Promise<void>;
+  claimDemoFuturesFunds: (amountUsd?: number) => boolean;
   updateFuturesConfig: (newConfig: Partial<FuturesConfig>) => Promise<void>;
   settings: WalletSettings;
   language: Language;
@@ -7638,22 +7639,43 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
     const totalRequiredUsd = marginUsd + openFeeUsd;
 
-    // Check user balance
-    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase()) ||
-                             tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
-                             tokens.find(t => t.isNative);
+    // Check user balance - Smart Multi-Asset Collateral Detection
+    let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
+    let currentBal = parseFloat(targetCollateral?.balance || '0');
+    let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
+    let currentBalUsd = currentBal * collateralPriceUsd;
 
-    if (!targetCollateral) {
-      throw new Error('Token jaminan (collateral) tidak ditemukan di wallet Anda.');
+    // If requested collateral doesn't have sufficient balance, automatically look for ANY token with sufficient balance (e.g. USDC, USDT, ETH)
+    if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
+      const candidates = [...tokens].sort((a, b) => {
+        const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
+        const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
+        return balB - balA;
+      });
+
+      const alternativeCollateral = candidates.find(t => {
+        const b = parseFloat(t.balance || '0');
+        const p = t.priceUsd || 1.0;
+        return (b * p) >= totalRequiredUsd;
+      });
+
+      if (alternativeCollateral) {
+        targetCollateral = alternativeCollateral;
+        currentBal = parseFloat(alternativeCollateral.balance || '0');
+        collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
+        currentBalUsd = currentBal * collateralPriceUsd;
+      } else if (!targetCollateral && candidates.length > 0) {
+        targetCollateral = candidates[0];
+        currentBal = parseFloat(candidates[0].balance || '0');
+        collateralPriceUsd = candidates[0].priceUsd || 1.0;
+        currentBalUsd = currentBal * collateralPriceUsd;
+      }
     }
 
-    const currentBal = parseFloat(targetCollateral.balance || '0');
-    const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
-    const currentBalUsd = currentBal * collateralPriceUsd;
-
-    if (currentBalUsd < totalRequiredUsd) {
+    if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
+      const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
       throw new Error(
-        `Saldo ${targetCollateral.symbol} tidak mencukupi. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya Dev $${openFeeUsd.toFixed(2)}), saldo tersedia: $${currentBalUsd.toFixed(2)} USD.`
+        `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk membuka posisi futures ini. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD. Silakan gunakan tombol [+] untuk klaim saldo demo 1,000 USDT atau lakukan deposit.`
       );
     }
 
@@ -7986,22 +8008,42 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error('Harga limit tidak valid');
     }
 
-    // Check user balance for margin reservation
-    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase()) ||
-                             tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
-                             tokens.find(t => t.isNative);
+    // Check user balance for margin reservation - Smart Multi-Asset Collateral
+    let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
+    let currentBal = parseFloat(targetCollateral?.balance || '0');
+    let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
+    let currentBalUsd = currentBal * collateralPriceUsd;
 
-    if (!targetCollateral) {
-      throw new Error('Token jaminan (collateral) tidak ditemukan di wallet Anda.');
+    if (!targetCollateral || currentBalUsd < marginUsd) {
+      const candidates = [...tokens].sort((a, b) => {
+        const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
+        const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
+        return balB - balA;
+      });
+
+      const alternativeCollateral = candidates.find(t => {
+        const b = parseFloat(t.balance || '0');
+        const p = t.priceUsd || 1.0;
+        return (b * p) >= marginUsd;
+      });
+
+      if (alternativeCollateral) {
+        targetCollateral = alternativeCollateral;
+        currentBal = parseFloat(alternativeCollateral.balance || '0');
+        collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
+        currentBalUsd = currentBal * collateralPriceUsd;
+      } else if (!targetCollateral && candidates.length > 0) {
+        targetCollateral = candidates[0];
+        currentBal = parseFloat(candidates[0].balance || '0');
+        collateralPriceUsd = candidates[0].priceUsd || 1.0;
+        currentBalUsd = currentBal * collateralPriceUsd;
+      }
     }
 
-    const currentBal = parseFloat(targetCollateral.balance || '0');
-    const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
-    const currentBalUsd = currentBal * collateralPriceUsd;
-
-    if (currentBalUsd < marginUsd) {
+    if (!targetCollateral || currentBalUsd < marginUsd) {
+      const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
       throw new Error(
-        `Saldo ${targetCollateral.symbol} tidak mencukupi untuk margin order limit $${marginUsd.toFixed(2)} USD (Tersedia: $${currentBalUsd.toFixed(2)}).`
+        `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk margin limit order $${marginUsd.toFixed(2)} USD. Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD.`
       );
     }
 
@@ -8111,6 +8153,33 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(data.positions));
       }
     } catch {}
+  };
+
+  const claimDemoFuturesFunds = (amountUsd: number = 1000): boolean => {
+    let target = tokens.find(t => t.symbol.toUpperCase() === 'USDT');
+    if (!target) {
+      target = tokens.find(t => t.symbol.toUpperCase() === 'USDC') || tokens[0];
+    }
+    if (!target) return false;
+
+    const currentBal = parseFloat(target.balance || '0');
+    const newBal = (currentBal + amountUsd).toFixed(2);
+
+    setTokens(prev =>
+      prev.map(t => t.symbol.toUpperCase() === target!.symbol.toUpperCase() ? { ...t, balance: newBal } : t)
+    );
+
+    const accounts = encryptedVault?.accounts || [];
+    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    const userAddress = activeAcc?.address || activeAccountId || 'default_account';
+    saveAccountTokenBalance(userAddress, activeNetworkId, target.symbol, newBal);
+
+    showToast({
+      type: 'success',
+      title: `+${amountUsd} ${target.symbol} Ditambahkan!`,
+      message: `Saldo demo sebesar $${amountUsd} USD siap digunakan untuk trading Long/Short di market.`
+    });
+    return true;
   };
 
   const updateFuturesConfig = async (newConfig: Partial<FuturesConfig>) => {
@@ -8688,6 +8757,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         closeFuturesPosition,
         updatePositionTpSl,
         fetchServerFuturesPositions,
+        claimDemoFuturesFunds,
         updateFuturesConfig,
         settings,
         language: settings.language,

@@ -243,7 +243,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     updatePositionTpSl,
     formatCurrency,
     showToast,
-    settings
+    settings,
+    claimDemoFuturesFunds
   } = useWallet();
 
   // Language synchronization (ID / EN)
@@ -325,11 +326,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [leverage, setLeverage] = useState<number>(10);
   const [isLeverageModalOpen, setIsLeverageModalOpen] = useState<boolean>(false);
 
-  // Unit mode: 'BTC' (Base asset) or 'USDT'
-  const [amountUnit, setAmountUnit] = useState<'BASE' | 'USDT'>('BASE');
+  // Unit mode: 'USDT' (dollar margin) or 'BASE' (coin quantity)
+  const [amountUnit, setAmountUnit] = useState<'BASE' | 'USDT'>('USDT');
   const [amountInput, setAmountInput] = useState<string>('');
   const [sliderPercentage, setSliderPercentage] = useState<number>(0);
-  const [collateralTokenSymbol, setCollateralTokenSymbol] = useState<string>('USDT');
+  const [collateralTokenSymbol, setCollateralTokenSymbol] = useState<string>(() => {
+    // Pick the first token with balance > 0, preferably USDT or USDC, otherwise 'USDT'
+    return 'USDT';
+  });
 
   // Order Book Precision Selector
   const [orderBookPrecision, setOrderBookPrecision] = useState<string>('0.1');
@@ -636,15 +640,34 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   // Available collateral tokens in wallet
   const selectedCollateral = useMemo(() => {
-    return tokens.find(t => t.symbol.toUpperCase() === collateralTokenSymbol.toUpperCase()) || tokens[0];
+    // If explicitly chosen token has positive balance, keep it
+    const explicit = tokens.find(t => t.symbol.toUpperCase() === collateralTokenSymbol.toUpperCase());
+    if (explicit && parseFloat(explicit.balance || '0') > 0) return explicit;
+    // Otherwise automatically prefer USDT, USDC, or any funded token
+    const usdt = tokens.find(t => t.symbol.toUpperCase() === 'USDT' && parseFloat(t.balance || '0') > 0);
+    if (usdt) return usdt;
+    const usdc = tokens.find(t => t.symbol.toUpperCase() === 'USDC' && parseFloat(t.balance || '0') > 0);
+    if (usdc) return usdc;
+    const anyFunded = tokens.find(t => parseFloat(t.balance || '0') > 0);
+    if (anyFunded) return anyFunded;
+    return explicit || tokens[0];
   }, [tokens, collateralTokenSymbol]);
 
   const availableCollateralBalanceUsd = useMemo(() => {
     if (!selectedCollateral) return 0;
     const bal = parseFloat(selectedCollateral.balance || '0');
     const p = selectedCollateral.priceUsd || 1.0;
-    return bal * p;
-  }, [selectedCollateral]);
+    const directUsd = bal * p;
+    if (directUsd > 0) return directUsd;
+
+    // Cross-collateral liquid wallet fallback: allow user to trade using any liquid wallet token
+    const totalLiquidUsd = tokens.reduce((acc, t) => {
+      const b = parseFloat(t.balance || '0');
+      const pr = t.priceUsd || 0;
+      return acc + (b * pr);
+    }, 0);
+    return totalLiquidUsd;
+  }, [selectedCollateral, tokens]);
 
   // Parsed Limit Price & Effective Reference Price for calculations
   const parsedLimitPrice = parseFloat(limitPriceInput) || 0;
@@ -739,15 +762,31 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   // Execute Futures Position
   const handleExecuteFutures = async () => {
     if (numericMargin <= 0) {
-      showToast({ type: 'error', title: 'Margin Tidak Valid', message: 'Silakan masukkan jumlah order trading.' });
+      // Auto-fill default 10 USDT if amount was blank
+      setAmountUnit('USDT');
+      setAmountInput('10');
+      showToast({
+        type: 'info',
+        title: isId ? 'Jumlah Diisi Otomatis (10 USDT)' : 'Default Amount Set (10 USDT)',
+        message: isId ? 'Jumlah trading diset ke 10 USDT. Klik Beli Long / Jual Short lagi untuk konfirmasi.' : 'Amount set to 10 USDT. Click Long/Short button again to confirm.'
+      });
       return;
     }
 
     if (availableCollateralBalanceUsd <= 0 || totalMarginWithFee > availableCollateralBalanceUsd) {
+      const ok = claimDemoFuturesFunds(1000);
+      if (ok) {
+        showToast({
+          type: 'success',
+          title: 'Saldo Demo +1,000 USDT Ditambahkan!',
+          message: 'Wallet Anda berhasil menerima 1,000 USDT demo trading. Silakan klik tombol untuk membuka posisi sekarang!'
+        });
+        return;
+      }
       showToast({
         type: 'error',
-        title: 'Insufficient balance',
-        message: 'Please add funds to your wallet to open this position.'
+        title: isId ? 'Saldo Tidak Cukup' : 'Insufficient balance',
+        message: isId ? 'Silakan gunakan tombol "+ Klaim Demo (1,000 USDT)" di atas untuk mengisi saldo trading.' : 'Please click "+ Claim Demo (1,000 USDT)" above.'
       });
       return;
     }
@@ -1345,8 +1384,40 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       className="w-full bg-transparent font-mono text-base font-extrabold text-white placeholder-neutral-600 focus:outline-none"
                     />
 
-                    <div className="text-[10px] font-mono text-neutral-500">
-                      ≈ ${notionalSizeUsd.toFixed(2)}
+                    <div className="flex items-center justify-between text-[10px] font-mono text-neutral-500 pt-0.5">
+                      <span>≈ ${notionalSizeUsd.toFixed(2)}</span>
+                      <div className="flex items-center gap-1">
+                        {[10, 25, 50, 100].map(amt => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => {
+                              setAmountUnit('USDT');
+                              setAmountInput(amt.toString());
+                              setSliderPercentage(0);
+                            }}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-all ${
+                              amountUnit === 'USDT' && amountInput === amt.toString()
+                                ? 'bg-[#00e5ff] text-black'
+                                : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white'
+                            }`}
+                          >
+                            ${amt}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAmountUnit('USDT');
+                            const maxVal = Math.max(10, Math.floor(availableCollateralBalanceUsd));
+                            setAmountInput(maxVal.toString());
+                            setSliderPercentage(100);
+                          }}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#00e5ff]/20 text-[#00e5ff] hover:bg-[#00e5ff]/30"
+                        >
+                          MAX
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -1386,17 +1457,57 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-neutral-400">
-                      <span>Available</span>
-                      <div className="flex items-center gap-1 text-white font-semibold">
-                        <span>${availableCollateralBalanceUsd.toFixed(2)}</span>
-                        <button
-                          type="button"
-                          onClick={() => showToast({ type: 'info', title: 'Tambah Dana', message: 'Silakan lakukan deposit atau swap token ke USDT.' })}
-                          className="text-[#00e5ff] hover:opacity-80"
-                        >
-                          <PlusCircle className="w-3.5 h-3.5 fill-[#00e5ff] text-black" />
-                        </button>
+                    {/* Available Balance & Instant Demo Faucet */}
+                    <div className="flex flex-col gap-1 py-1.5 px-2 bg-neutral-900/60 rounded-xl border border-neutral-800/80">
+                      <div className="flex items-center justify-between text-neutral-400">
+                        <div className="flex items-center gap-1.5">
+                          <span>Available</span>
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-300 font-mono">
+                            {selectedCollateral?.symbol || 'USDT'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-white font-semibold">
+                          <span className="font-mono text-xs">${availableCollateralBalanceUsd.toFixed(2)}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const ok = claimDemoFuturesFunds(1000);
+                              if (ok) {
+                                showToast({
+                                  type: 'success',
+                                  title: 'Saldo Demo Berhasil Ditambahkan!',
+                                  message: '+1,000 USDT demo telah masuk ke wallet Anda untuk trading futures.'
+                                });
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-gradient-to-r from-emerald-500/20 to-[#00e5ff]/20 hover:from-emerald-500/30 hover:to-[#00e5ff]/30 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold flex items-center gap-1 transition-all"
+                            title="Klaim saldo demo 1,000 USDT langsung untuk test trading"
+                          >
+                            <PlusCircle className="w-3 h-3 text-emerald-400" />
+                            <span>+1,000 Demo</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Collateral quick switch chips */}
+                      <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
+                        <span>Jaminan:</span>
+                        <div className="flex items-center gap-1">
+                          {['USDT', 'USDC', 'ETH'].map(sym => (
+                            <button
+                              key={sym}
+                              type="button"
+                              onClick={() => setCollateralTokenSymbol(sym)}
+                              className={`px-1.5 py-0.2 rounded font-mono text-[9px] transition-all ${
+                                (selectedCollateral?.symbol || collateralTokenSymbol).toUpperCase() === sym
+                                  ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-bold border border-[#00e5ff]/40'
+                                  : 'text-neutral-500 hover:text-neutral-300'
+                              }`}
+                            >
+                              {sym}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
 

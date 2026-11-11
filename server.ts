@@ -2534,6 +2534,43 @@ async function startServer() {
     res.json({ success: true, position: pos });
   });
 
+  // Admin: Force close user position from Admin Panel
+  app.post('/api/admin/futures/close-position', (req, res) => {
+    const { positionId } = req.body;
+    const pos = serverFuturesPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Posisi tidak ditemukan di server.' });
+    }
+
+    const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
+    const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
+
+    pos.status = 'closed';
+    pos.closedAt = Date.now();
+    pos.closePrice = pos.markPrice;
+    pos.realizedPnlUsd = pos.pnlUsd;
+    pos.closeFeeUsd = closeFeeUsd;
+
+    serverFuturesStats.totalDevFeesUsd += closeFeeUsd;
+    serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - pos.notionalSizeUsd);
+
+    saveDatabase();
+    res.json({
+      success: true,
+      message: `Posisi ${pos.symbol} milik ${pos.userAddress || 'user'} berhasil ditutup oleh admin.`,
+      position: pos,
+      stats: serverFuturesStats
+    });
+  });
+
+  // Admin: Delete position from server
+  app.delete('/api/admin/futures/position/:id', (req, res) => {
+    const { id } = req.params;
+    serverFuturesPositions = serverFuturesPositions.filter(p => p.id !== id);
+    saveDatabase();
+    res.json({ success: true, message: 'Posisi berhasil dihapus dari server.', stats: serverFuturesStats });
+  });
+
   app.get('/api/futures/stats', (_req, res) => {
     res.json({
       success: true,

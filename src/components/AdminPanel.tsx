@@ -179,6 +179,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     tradeRevenues,
     totalRevenueEarnedUsd,
     futuresPositions,
+    fetchServerFuturesPositions,
     futuresConfig,
     updateFuturesConfig,
     tokens,
@@ -208,6 +209,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [adminReplyInput, setAdminReplyInput] = useState<string>('');
   const [isSendingAdminReply, setIsSendingAdminReply] = useState<boolean>(false);
   const [ticketFilterStatus, setTicketFilterStatus] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
+
+  // --- Admin Futures Positions Management State ---
+  const [adminFuturesFilter, setAdminFuturesFilter] = useState<'all' | 'open' | 'closed'>('all');
+  const [adminFuturesSearch, setAdminFuturesSearch] = useState<string>('');
+  const [isRefreshingFutures, setIsRefreshingFutures] = useState<boolean>(false);
+  const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
+
+  // Sync positions when futures tab is opened
+  useEffect(() => {
+    if (activeTab === 'futures') {
+      fetchServerFuturesPositions?.();
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     const handleCSUpdate = () => {
@@ -6113,57 +6127,299 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 </button>
               </div>
 
-              {/* Live Open Positions Feed */}
-              <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Daftar Posisi User di Server ({(futuresPositions || []).length})
-                  </h4>
-                  <span className="text-[10px] text-slate-500 font-mono">Real-time sync</span>
+              {/* Live Open & Closed Positions Feed with Full Inspector & Controls */}
+              <div className="p-4 bg-[#141b26] border border-[#222c3c] rounded-2xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#222c3c] pb-3">
+                  <div>
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                      <span>Daftar Posisi User di Server</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#00f0ff]/10 text-[#00f0ff] font-mono font-bold">
+                        {(futuresPositions || []).length} Total
+                      </span>
+                    </h4>
+                    <p className="text-[10px] text-slate-400">
+                      Pantau seluruh posisi Long/Short user secara realtime, rincian PnL, margin, harga likuidasi, dan fee developer.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isRefreshingFutures}
+                    onClick={async () => {
+                      setIsRefreshingFutures(true);
+                      try {
+                        await fetchServerFuturesPositions?.();
+                        showToast({ type: 'success', title: 'Data Posisi Terupdate', message: 'Data posisi futures telah disinkronkan dari server.' });
+                      } catch {
+                        showToast({ type: 'error', title: 'Gagal Sinkron', message: 'Tidak dapat memperbarui data posisi.' });
+                      } finally {
+                        setIsRefreshingFutures(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1d2736] hover:bg-[#253245] text-slate-200 text-xs rounded-xl font-bold transition-all disabled:opacity-50 self-start sm:self-auto"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#00f0ff] ${isRefreshingFutures ? 'animate-spin' : ''}`} />
+                    <span>{isRefreshingFutures ? 'Menyinkronkan...' : 'Sinkron Server'}</span>
+                  </button>
                 </div>
 
-                {(!futuresPositions || futuresPositions.length === 0) ? (
-                  <div className="p-6 text-center text-xs text-slate-500 bg-[#0d121a] rounded-xl border border-[#212c3d]">
-                    Belum ada posisi trading futures yang dibuka oleh user.
+                {/* Filters & Search Bar */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 text-xs">
+                  {/* Status Tabs */}
+                  <div className="flex items-center gap-1 bg-[#0d121a] p-1 rounded-xl border border-[#212c3d]">
+                    {(['all', 'open', 'closed'] as const).map(tab => {
+                      const count = (futuresPositions || []).filter(p => tab === 'all' || p.status === tab).length;
+                      const labels = { all: 'Semua', open: 'Terbuka (Live)', closed: 'Ditutup' };
+                      return (
+                        <button
+                          key={tab}
+                          type="button"
+                          onClick={() => setAdminFuturesFilter(tab)}
+                          className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all ${
+                            adminFuturesFilter === tab
+                              ? 'bg-[#00f0ff] text-black shadow-sm'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {labels[tab]} ({count})
+                        </button>
+                      );
+                    })}
                   </div>
-                ) : (
-                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                    {(futuresPositions || []).map(pos => (
-                      <div
-                        key={pos.id}
-                        className="p-3 bg-[#0d121a] border border-[#212c3d] rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs font-mono"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className={`px-2 py-0.5 text-[10px] font-bold rounded ${
-                            pos.side === 'long' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
-                          }`}>
-                            {pos.side.toUpperCase()} {pos.leverage}x
-                          </span>
-                          <span className="text-white font-bold">{pos.symbol}</span>
-                          <span className={`px-1.5 py-0.2 rounded text-[9px] uppercase ${
-                            pos.status === 'open' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-500/10 text-slate-400'
-                          }`}>
-                            {pos.status}
-                          </span>
-                        </div>
 
-                        <div className="flex items-center gap-3 text-[11px]">
-                          <div>
-                            <span className="text-slate-500">Margin: </span>
-                            <span className="text-white">${pos.marginUsd}</span>
-                          </div>
-                          <div>
-                            <span className="text-slate-500">Fee Dev: </span>
-                            <span className="text-amber-400 font-bold">${pos.openFeeUsd.toFixed(2)}</span>
-                          </div>
-                          <div className={`font-bold ${pos.pnlUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            PnL: {pos.pnlUsd >= 0 ? '+' : ''}${pos.pnlUsd.toFixed(2)}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                  {/* Search box */}
+                  <div className="relative flex-1 max-w-xs">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Cari wallet (0x...) atau koin..."
+                      value={adminFuturesSearch}
+                      onChange={e => setAdminFuturesSearch(e.target.value)}
+                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                    />
                   </div>
-                )}
+                </div>
+
+                {/* Filtered positions list */}
+                {(() => {
+                  const filtered = (futuresPositions || []).filter(pos => {
+                    if (adminFuturesFilter !== 'all' && pos.status !== adminFuturesFilter) return false;
+                    if (adminFuturesSearch.trim()) {
+                      const q = adminFuturesSearch.toLowerCase();
+                      const matchAddr = (pos.userAddress || '').toLowerCase().includes(q);
+                      const matchSym = (pos.symbol || '').toLowerCase().includes(q);
+                      const matchBase = (pos.baseSymbol || '').toLowerCase().includes(q);
+                      if (!matchAddr && !matchSym && !matchBase) return false;
+                    }
+                    return true;
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="p-8 text-center text-xs text-slate-500 bg-[#0d121a] rounded-xl border border-[#212c3d] space-y-1">
+                        <div className="font-semibold text-slate-400">Tidak ada posisi yang cocok</div>
+                        <p className="text-[11px]">
+                          {adminFuturesSearch ? 'Coba ubah kata kunci pencarian.' : 'Belum ada posisi trading yang sesuai dengan filter.'}
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+                      {filtered.map(pos => {
+                        const isPosOpen = pos.status === 'open';
+                        const isClosing = isClosingPositionId === pos.id;
+                        const openDateStr = pos.openedAt ? new Date(pos.openedAt).toLocaleString('id-ID') : '--';
+                        const closedDateStr = pos.closedAt ? new Date(pos.closedAt).toLocaleString('id-ID') : null;
+
+                        return (
+                          <div
+                            key={pos.id}
+                            className={`p-3.5 rounded-xl border transition-all text-xs ${
+                              isPosOpen
+                                ? 'bg-[#0d121a] border-[#222f42] hover:border-[#00f0ff]/40'
+                                : 'bg-[#0b0e14] border-[#1a222f] opacity-85'
+                            }`}
+                          >
+                            {/* Card Top Row: Side, Symbol, Status, Timestamps */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1f293a] pb-2">
+                              <div className="flex items-center gap-2">
+                                <span className={`px-2.5 py-0.5 text-[11px] font-extrabold rounded-md ${
+                                  pos.side === 'long'
+                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                    : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                }`}>
+                                  {pos.side.toUpperCase()} {pos.leverage}x
+                                </span>
+                                <span className="text-white font-extrabold text-sm">{pos.symbol}</span>
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  isPosOpen
+                                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                    : 'bg-slate-700/30 text-slate-400 border border-slate-700'
+                                }`}>
+                                  {pos.status}
+                                </span>
+                              </div>
+
+                              <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
+                                <Clock className="w-3 h-3 text-slate-500" />
+                                <span>Buka: {openDateStr}</span>
+                                {closedDateStr && <span>| Tutup: {closedDateStr}</span>}
+                              </div>
+                            </div>
+
+                            {/* User Wallet Address row */}
+                            <div className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono border-b border-[#18202d]">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-slate-400">Wallet User:</span>
+                                <span className="text-[#00f0ff] font-bold bg-[#141d2b] px-2 py-0.5 rounded">
+                                  {pos.userAddress || '0x(Anonymous/Guest)'}
+                                </span>
+                                {pos.userAddress && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(pos.userAddress || '');
+                                      setCopiedText(pos.userAddress || '');
+                                      showToast({ type: 'info', title: 'Alamat Disalin', message: pos.userAddress || '' });
+                                      setTimeout(() => setCopiedText(null), 2000);
+                                    }}
+                                    className="p-1 rounded bg-[#1d2736] hover:bg-[#253245] text-slate-300 transition-all"
+                                    title="Salin Alamat Wallet"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <span className="text-slate-400">Jaminan:</span>
+                                <span className="text-white font-bold">{pos.collateralSymbol || 'USDT'}</span>
+                              </div>
+                            </div>
+
+                            {/* Financial Details Grid */}
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2.5 font-mono text-[11px]">
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">Harga Masuk (Entry)</div>
+                                <div className="text-white font-bold">
+                                  ${pos.entryPrice >= 1 ? pos.entryPrice.toLocaleString() : pos.entryPrice.toFixed(6)}
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">{isPosOpen ? 'Harga Pasar (Mark)' : 'Harga Tutup'}</div>
+                                <div className="text-[#00f0ff] font-bold">
+                                  ${(pos.closePrice || pos.markPrice) >= 1 ? (pos.closePrice || pos.markPrice).toLocaleString() : (pos.closePrice || pos.markPrice).toFixed(6)}
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">Harga Likuidasi</div>
+                                <div className="text-amber-400 font-bold">
+                                  {pos.liquidationPrice > 0 ? `$${pos.liquidationPrice >= 1 ? pos.liquidationPrice.toLocaleString() : pos.liquidationPrice.toFixed(6)}` : '--'}
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">Margin / Nilai Kontrak</div>
+                                <div className="text-white font-bold">
+                                  ${pos.marginUsd.toFixed(2)} <span className="text-slate-500 font-normal">/ ${(pos.notionalSizeUsd || (pos.marginUsd * pos.leverage)).toFixed(2)}</span>
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">Fee Developer Kas</div>
+                                <div className="text-emerald-400 font-bold">
+                                  +${((pos.openFeeUsd || 0) + (pos.closeFeeUsd || 0)).toFixed(4)} USD
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">PnL Posisi ({pos.pnlPercent >= 0 ? '+' : ''}{pos.pnlPercent.toFixed(1)}%)</div>
+                                <div className={`font-extrabold text-xs ${
+                                  (isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd)) >= 0
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}>
+                                  {(isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd)) >= 0 ? '+' : ''}
+                                  ${(isPosOpen ? pos.pnlUsd : (pos.realizedPnlUsd ?? pos.pnlUsd)).toFixed(2)}
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533]">
+                                <div className="text-slate-400 text-[10px]">Take Profit / Stop Loss</div>
+                                <div className="text-slate-300">
+                                  {pos.takeProfitPrice || pos.stopLossPrice
+                                    ? `TP: $${pos.takeProfitPrice || '--'} | SL: $${pos.stopLossPrice || '--'}`
+                                    : 'Tidak diatur'}
+                                </div>
+                              </div>
+
+                              <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] flex items-center justify-end">
+                                {isPosOpen ? (
+                                  <button
+                                    type="button"
+                                    disabled={isClosing}
+                                    onClick={async () => {
+                                      if (!confirm(`Konfirmasi penutupan paksa posisi ${pos.symbol} milik ${pos.userAddress || 'user'}?`)) return;
+                                      setIsClosingPositionId(pos.id);
+                                      try {
+                                        const res = await fetch('/api/admin/futures/close-position', {
+                                          method: 'POST',
+                                          headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({ positionId: pos.id })
+                                        });
+                                        const data = await res.json();
+                                        if (data.success) {
+                                          showToast({
+                                            type: 'success',
+                                            title: 'Posisi Ditutup oleh Admin',
+                                            message: data.message || `Posisi ${pos.symbol} telah ditutup.`
+                                          });
+                                          await fetchServerFuturesPositions?.();
+                                        } else {
+                                          showToast({ type: 'error', title: 'Gagal Menutup Posisi', message: data.message || 'Error server.' });
+                                        }
+                                      } catch (err: any) {
+                                        showToast({ type: 'error', title: 'Error', message: err?.message || 'Gagal menghubungi server.' });
+                                      } finally {
+                                        setIsClosingPositionId(null);
+                                      }
+                                    }}
+                                    className="w-full py-1.5 px-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg font-bold text-[10px] transition-all disabled:opacity-50 text-center"
+                                  >
+                                    {isClosing ? 'Menutup...' : 'Tutup Posisi (Force)'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!confirm(`Hapus riwayat posisi #${pos.id} dari server?`)) return;
+                                      try {
+                                        const res = await fetch(`/api/admin/futures/position/${pos.id}`, { method: 'DELETE' });
+                                        const data = await res.json();
+                                        if (data.success) {
+                                          showToast({ type: 'success', title: 'Posisi Dihapus', message: 'Riwayat posisi berhasil dihapus.' });
+                                          await fetchServerFuturesPositions?.();
+                                        }
+                                      } catch {}
+                                    }}
+                                    className="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg font-bold text-[10px] transition-all text-center flex items-center justify-center gap-1"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus Rekap</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

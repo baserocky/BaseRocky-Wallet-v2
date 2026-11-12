@@ -868,7 +868,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      const parsedCustomEntryPrice = orderType === 'limit' && limitPriceInput ? parseFloat(limitPriceInput) : undefined;
+      const resolvedEntryPrice = (orderType === 'limit' && parsedLimitPrice > 0)
+        ? parsedLimitPrice
+        : (currentPrice > 0 ? currentPrice : effectivePrice);
+
       await openFuturesPosition({
         symbol: currentPairMeta.symbol,
         baseSymbol: currentPairMeta.baseSymbol,
@@ -876,7 +879,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         leverage,
         marginUsd: numericMargin,
         collateralSymbol: isDemoMode ? 'USDT' : (selectedCollateral?.symbol || 'USDT'),
-        customEntryPrice: parsedCustomEntryPrice,
+        customEntryPrice: resolvedEntryPrice,
         takeProfitPrice: enableTpSl && takeProfitInput ? parseFloat(takeProfitInput) : undefined,
         stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined,
         isDemo: isDemoMode,
@@ -1630,8 +1633,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                     <div className="flex items-center justify-between text-neutral-400">
                       <span className="border-b border-dashed border-neutral-600">Est. liq. price</span>
-                      <span className="text-neutral-300 font-semibold">
-                        {estimatedLiqPrice > 0 ? `$${estimatedLiqPrice.toFixed(1)}` : '--'}
+                      <span className="text-neutral-300 font-semibold font-mono">
+                        {estimatedLiqPrice > 0 ? `$${formatCryptoPrice(estimatedLiqPrice)}` : '--'}
                       </span>
                     </div>
 

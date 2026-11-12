@@ -1250,11 +1250,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const currentPriceObj = livePrices[pos.baseSymbol];
       if (!currentPriceObj) return;
       const price = currentPriceObj.priceUsd;
+      if (!price || price <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
 
       // Check Liquidation (Price crosses liquidation boundary)
-      const isLiquidated = pos.side === 'long'
-        ? price <= pos.liquidationPrice
-        : price >= pos.liquidationPrice;
+      // Only liquidate if liquidationPrice is strictly valid and bounded away from entry price!
+      let isLiquidated = false;
+      if (pos.liquidationPrice > 0) {
+        if (pos.side === 'long') {
+          // For LONG: liquidation price must be LOWER than entry price, and current price drops to/below it
+          if (pos.liquidationPrice < pos.entryPrice && price <= pos.liquidationPrice) {
+            isLiquidated = true;
+          }
+        } else {
+          // For SHORT: liquidation price must be HIGHER than entry price, and current price rises to/above it
+          if (pos.liquidationPrice > pos.entryPrice && price >= pos.liquidationPrice) {
+            isLiquidated = true;
+          }
+        }
+      }
 
       if (isLiquidated) {
         autoClosingIdsRef.current.add(pos.id);
@@ -1265,8 +1278,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Check Take Profit
       if (pos.takeProfitPrice && pos.takeProfitPrice > 0) {
         const isTp = pos.side === 'long'
-          ? price >= pos.takeProfitPrice
-          : price <= pos.takeProfitPrice;
+          ? (pos.takeProfitPrice > pos.entryPrice && price >= pos.takeProfitPrice)
+          : (pos.takeProfitPrice < pos.entryPrice && price <= pos.takeProfitPrice);
 
         if (isTp) {
           autoClosingIdsRef.current.add(pos.id);
@@ -1278,8 +1291,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Check Stop Loss
       if (pos.stopLossPrice && pos.stopLossPrice > 0) {
         const isSl = pos.side === 'long'
-          ? price <= pos.stopLossPrice
-          : price >= pos.stopLossPrice;
+          ? (pos.stopLossPrice < pos.entryPrice && price <= pos.stopLossPrice)
+          : (pos.stopLossPrice > pos.entryPrice && price >= pos.stopLossPrice);
 
         if (isSl) {
           autoClosingIdsRef.current.add(pos.id);
@@ -7653,9 +7666,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const priceInfo = livePrices[baseSymbol] || DEFAULT_PRICES[baseSymbol];
     const entryPrice = (customEntryPrice && customEntryPrice > 0)
       ? customEntryPrice
-      : (priceInfo?.priceUsd || 1.0);
+      : (priceInfo?.priceUsd && priceInfo.priceUsd > 0 ? priceInfo.priceUsd : 1.0);
     const notionalSizeUsd = marginUsd * leverage;
     const contractQuantity = notionalSizeUsd / entryPrice;
+
+    // Synchronize livePrices if missing so mark price tick engine doesn't mismatch
+    if (!livePrices[baseSymbol] || livePrices[baseSymbol].priceUsd <= 0) {
+      setLivePrices(prev => ({
+        ...prev,
+        [baseSymbol]: {
+          symbol: baseSymbol,
+          priceUsd: entryPrice,
+          change24h: 0,
+          lastUpdated: Date.now(),
+          direction: 'neutral'
+        }
+      }));
+    }
 
     // Developer Trading Fee (e.g., 0.08% on position size)
     const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
@@ -7748,11 +7775,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     }
 
-    // Liquidation Price calculation
+    // Liquidation Price calculation with high precision
     const mm = (futuresConfig.maintenanceMarginPercent || 0.5) / 100;
-    const liqPrice = side === 'long'
-      ? entryPrice * (1 - (1 / leverage) + mm)
+    const rawLiqPrice = side === 'long'
+      ? Math.max(0, entryPrice * (1 - (1 / leverage) + mm))
       : entryPrice * (1 + (1 / leverage) - mm);
+
+    const calculatedLiqPrice = rawLiqPrice > 0
+      ? Number(rawLiqPrice >= 1 ? rawLiqPrice.toFixed(4) : rawLiqPrice.toPrecision(6))
+      : 0;
 
     const positionId = `pos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
@@ -7768,7 +7799,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       contractQuantity,
       entryPrice,
       markPrice: entryPrice,
-      liquidationPrice: Number(liqPrice.toFixed(4)),
+      liquidationPrice: calculatedLiqPrice,
       takeProfitPrice,
       stopLossPrice,
       pnlUsd: 0,

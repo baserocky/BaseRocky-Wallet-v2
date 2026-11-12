@@ -51,8 +51,9 @@ import { CryptoIcon } from './CryptoIcon';
 import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
 import { AddFuturesPairModal } from './AddFuturesPairModal';
 import { TradingBotModal } from './TradingBotModal';
-import { FuturesMarketPair, Language } from '../types';
+import { FuturesMarketPair, FuturesPosition, Language } from '../types';
 import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
+import { SmartAiTpSlModal } from './SmartAiTpSlModal';
 import { TOKEN_METADATA_CATALOG } from '../services/tokenMetadata';
 
 const parseNumericSupply = (supplyStr?: string): number => {
@@ -921,6 +922,36 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     }
   };
 
+  // Smart AI Take Profit & Stop Loss Modal State & Handlers
+  const [activeAiPosition, setActiveAiPosition] = useState<FuturesPosition | null>(null);
+
+  const handleOpenAiTpSl = (pos: FuturesPosition) => {
+    setActiveAiPosition(pos);
+  };
+
+  const handleSaveAiTpSl = async (
+    posId: string,
+    tpPrice?: number,
+    slPrice?: number,
+    isTrailing?: boolean
+  ) => {
+    await updatePositionTpSl(posId, tpPrice, slPrice);
+    showToast({
+      type: 'success',
+      title: '✨ Target Smart AI TP/SL Disimpan!',
+      message: `Take Profit: ${tpPrice ? '$' + formatCryptoPrice(tpPrice) : 'Tidak diset'} | Stop Loss: ${slPrice ? '$' + formatCryptoPrice(slPrice) : 'Tidak diset'}${isTrailing ? ' (AI Trailing Aktif)' : ''}`
+    });
+  };
+
+  const handleRemoveAiTpSl = async (posId: string) => {
+    await updatePositionTpSl(posId, undefined, undefined);
+    showToast({
+      type: 'info',
+      title: 'TP/SL Dinonaktifkan',
+      message: 'Target Take Profit dan Stop Loss untuk posisi ini telah dihapus.'
+    });
+  };
+
   // Helper for Coin Icon
   const renderCoinIcon = (symbol: string, showTetherBadge = false, customLogoUrl?: string, size = 26) => {
     const pairObj = futuresPairsList.find(p => p.baseSymbol === symbol || p.symbol === symbol);
@@ -1781,30 +1812,59 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               <div className="grid grid-cols-3 gap-2 font-mono text-[10px] text-neutral-400 bg-[#0c0e12] p-2 rounded-xl">
                                 <div>
                                   <span className="text-neutral-500 block">Entry</span>
-                                  <span className="text-white">${pos.entryPrice.toLocaleString()}</span>
+                                  <span className="text-white font-bold">${formatCryptoPrice(pos.entryPrice)}</span>
                                 </div>
                                 <div>
                                   <span className="text-neutral-500 block">Mark</span>
-                                  <span className="text-white">${pos.markPrice.toLocaleString()}</span>
+                                  <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(pos.markPrice)}</span>
                                 </div>
                                 <div>
                                   <span className="text-neutral-500 block">Liq Price</span>
-                                  <span className="text-[#fa3481]">${pos.liquidationPrice.toLocaleString()}</span>
+                                  <span className="text-[#fa3481] font-bold">${formatCryptoPrice(pos.liquidationPrice)}</span>
                                 </div>
+                              </div>
+
+                              {/* TP / SL Status Row */}
+                              <div className="flex items-center justify-between text-[10px] font-mono bg-[#0c0e12]/70 px-2 py-1 rounded-lg border border-neutral-800/60">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-neutral-500">TP:</span>
+                                  <span className={pos.takeProfitPrice ? "text-emerald-400 font-bold" : "text-neutral-400"}>
+                                    {pos.takeProfitPrice ? `$${formatCryptoPrice(pos.takeProfitPrice)}` : '--'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <span className="text-neutral-500">SL:</span>
+                                  <span className={pos.stopLossPrice ? "text-rose-400 font-bold" : "text-neutral-400"}>
+                                    {pos.stopLossPrice ? `$${formatCryptoPrice(pos.stopLossPrice)}` : '--'}
+                                  </span>
+                                </div>
+                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-bold flex items-center gap-1 border border-purple-500/30">
+                                  <Sparkles className="w-2.5 h-2.5 text-purple-300" /> Smart AI
+                                </span>
                               </div>
 
                               <div className="flex items-center justify-between pt-1">
                                 <span className="text-[10px] text-neutral-500 font-mono">
                                   Margin: ${pos.marginUsd.toFixed(2)}
                                 </span>
-                                <button
-                                  type="button"
-                                  disabled={closingPositionId === pos.id}
-                                  onClick={() => handleClosePosition(pos.id)}
-                                  className="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold transition-all"
-                                >
-                                  {closingPositionId === pos.id ? 'Menutup...' : 'Market Close'}
-                                </button>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenAiTpSl(pos)}
+                                    className="px-2.5 py-1 bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-[#00e5ff]/30 hover:from-purple-600/50 hover:to-[#00e5ff]/50 text-cyan-200 border border-purple-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-all active:scale-95"
+                                  >
+                                    <Sparkles className="w-3 h-3 text-[#00e5ff] animate-pulse" />
+                                    <span>Smart AI TP/SL</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={closingPositionId === pos.id}
+                                    onClick={() => handleClosePosition(pos.id)}
+                                    className="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold transition-all"
+                                  >
+                                    {closingPositionId === pos.id ? 'Menutup...' : 'Market Close'}
+                                  </button>
+                                </div>
                               </div>
                             </div>
                           );
@@ -2299,15 +2359,63 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 {isProfit ? '+' : ''}${pos.pnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{pos.pnlPercent}%)
                               </span>
                             </div>
-                            <div className="flex justify-end">
-                              <button
-                                type="button"
-                                disabled={closingPositionId === pos.id}
-                                onClick={() => handleClosePosition(pos.id)}
-                                className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-bold transition-all"
-                              >
-                                {closingPositionId === pos.id ? (isId ? 'Menutup...' : 'Closing...') : (isId ? 'Tutup Posisi' : 'Market Close')}
-                              </button>
+
+                            <div className="grid grid-cols-3 gap-2 font-mono text-[10px] text-neutral-400 bg-[#0c0e12] p-2.5 rounded-xl border border-neutral-800/60">
+                              <div>
+                                <span className="text-neutral-500 block">Entry</span>
+                                <span className="text-white font-bold">${formatCryptoPrice(pos.entryPrice)}</span>
+                              </div>
+                              <div>
+                                <span className="text-neutral-500 block">Mark</span>
+                                <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(pos.markPrice)}</span>
+                              </div>
+                              <div>
+                                <span className="text-neutral-500 block">Liq Price</span>
+                                <span className="text-[#fa3481] font-bold">${formatCryptoPrice(pos.liquidationPrice)}</span>
+                              </div>
+                            </div>
+
+                            {/* TP / SL Status Row */}
+                            <div className="flex items-center justify-between text-[10px] font-mono bg-[#0c0e12]/70 px-2 py-1 rounded-lg border border-neutral-800/60">
+                              <div className="flex items-center gap-1">
+                                <span className="text-neutral-500">TP:</span>
+                                <span className={pos.takeProfitPrice ? "text-emerald-400 font-bold" : "text-neutral-400"}>
+                                  {pos.takeProfitPrice ? `$${formatCryptoPrice(pos.takeProfitPrice)}` : '--'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="text-neutral-500">SL:</span>
+                                <span className={pos.stopLossPrice ? "text-rose-400 font-bold" : "text-neutral-400"}>
+                                  {pos.stopLossPrice ? `$${formatCryptoPrice(pos.stopLossPrice)}` : '--'}
+                                </span>
+                              </div>
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-bold flex items-center gap-1 border border-purple-500/30">
+                                <Sparkles className="w-2.5 h-2.5 text-purple-300" /> Smart AI
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="text-[10px] text-neutral-500 font-mono">
+                                Margin: ${pos.marginUsd.toFixed(2)}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenAiTpSl(pos)}
+                                  className="px-2.5 py-1 bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-[#00e5ff]/30 hover:from-purple-600/50 hover:to-[#00e5ff]/50 text-cyan-200 border border-purple-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-all active:scale-95"
+                                >
+                                  <Sparkles className="w-3 h-3 text-[#00e5ff] animate-pulse" />
+                                  <span>Smart AI TP/SL</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={closingPositionId === pos.id}
+                                  onClick={() => handleClosePosition(pos.id)}
+                                  className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-bold transition-all"
+                                >
+                                  {closingPositionId === pos.id ? (isId ? 'Menutup...' : 'Closing...') : (isId ? 'Tutup Posisi' : 'Market Close')}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -2653,6 +2761,18 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           onSelectTimeframe={(tf) => setChartTimeframe(tf)}
           customTimeframes={customTimeframes}
           onUpdateCustomTimeframes={setCustomTimeframes}
+        />
+
+        {/* Smart AI Take Profit & Stop Loss Modal */}
+        <SmartAiTpSlModal
+          isOpen={!!activeAiPosition}
+          onClose={() => setActiveAiPosition(null)}
+          position={activeAiPosition}
+          currentPrice={currentPrice}
+          formatCryptoPrice={formatCryptoPrice}
+          onSave={handleSaveAiTpSl}
+          onRemove={handleRemoveAiTpSl}
+          isId={isId}
         />
 
       </div>

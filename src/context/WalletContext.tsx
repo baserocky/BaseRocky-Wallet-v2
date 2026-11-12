@@ -142,6 +142,7 @@ const STORAGE_PRESALE_CAMPAIGNS_KEY = 'baserocky_presale_campaigns_v2';
 const STORAGE_FUTURES_POSITIONS_KEY = 'baserocky_futures_positions_v2';
 const STORAGE_FUTURES_ORDERS_KEY = 'baserocky_futures_orders_v2';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
+const STORAGE_DEMO_FUTURES_BAL_KEY = 'baserocky_demo_futures_balance_v1';
 const STORAGE_WEB3_CONN_KEY = 'baserocky_web3_conn_v2';
 
 export const DEFAULT_FUTURES_CONFIG: FuturesConfig = {
@@ -399,6 +400,7 @@ interface WalletContextType {
   futuresPositions: FuturesPosition[];
   futuresOrders: FuturesOrder[];
   futuresConfig: FuturesConfig;
+  demoFuturesBalance: number;
   openFuturesPosition: (params: {
     symbol: string;
     baseSymbol: string;
@@ -409,6 +411,8 @@ interface WalletContextType {
     takeProfitPrice?: number;
     stopLossPrice?: number;
     customEntryPrice?: number;
+    isDemo?: boolean;
+    accountType?: 'demo' | 'real';
   }) => Promise<FuturesPosition>;
   createFuturesLimitOrder: (params: {
     symbol: string;
@@ -420,6 +424,8 @@ interface WalletContextType {
     collateralSymbol?: string;
     takeProfitPrice?: number;
     stopLossPrice?: number;
+    isDemo?: boolean;
+    accountType?: 'demo' | 'real';
   }) => Promise<FuturesOrder>;
   cancelFuturesLimitOrder: (orderId: string) => Promise<boolean>;
   closeFuturesPosition: (
@@ -429,6 +435,7 @@ interface WalletContextType {
   updatePositionTpSl: (positionId: string, takeProfitPrice?: number, stopLossPrice?: number) => Promise<void>;
   fetchServerFuturesPositions: () => Promise<void>;
   claimDemoFuturesFunds: (amountUsd?: number) => boolean;
+  resetDemoFuturesBalance: (amountUsd?: number) => void;
   updateFuturesConfig: (newConfig: Partial<FuturesConfig>) => Promise<void>;
   settings: WalletSettings;
   language: Language;
@@ -698,6 +705,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   });
   const [futuresConfig, setFuturesConfig] = useState<FuturesConfig>(DEFAULT_FUTURES_CONFIG);
+  const [demoFuturesBalance, setDemoFuturesBalance] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(STORAGE_DEMO_FUTURES_BAL_KEY);
+        if (saved) {
+          const val = parseFloat(saved);
+          if (!isNaN(val) && val >= 0) return val;
+        }
+      } catch {}
+    }
+    return 10000;
+  });
   const autoClosingIdsRef = useRef<Set<string>>(new Set());
   const autoFillingOrderIdsRef = useRef<Set<string>>(new Set());
   const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number) => Promise<any>) | null>(null);
@@ -7602,6 +7621,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     takeProfitPrice?: number;
     stopLossPrice?: number;
     customEntryPrice?: number;
+    isDemo?: boolean;
+    accountType?: 'demo' | 'real';
   }): Promise<FuturesPosition> => {
     const {
       symbol,
@@ -7614,6 +7635,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       stopLossPrice,
       customEntryPrice
     } = params;
+
+    const isDemoTrade = params.isDemo ?? (params.accountType === 'demo');
 
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
@@ -7639,76 +7662,91 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
     const totalRequiredUsd = marginUsd + openFeeUsd;
 
-    // Check user balance - Smart Multi-Asset Collateral Detection
-    let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
-    let currentBal = parseFloat(targetCollateral?.balance || '0');
-    let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
-    let currentBalUsd = currentBal * collateralPriceUsd;
-
-    // If requested collateral doesn't have sufficient balance, automatically look for ANY token with sufficient balance (e.g. USDC, USDT, ETH)
-    if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
-      const candidates = [...tokens].sort((a, b) => {
-        const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
-        const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
-        return balB - balA;
-      });
-
-      const alternativeCollateral = candidates.find(t => {
-        const b = parseFloat(t.balance || '0');
-        const p = t.priceUsd || 1.0;
-        return (b * p) >= totalRequiredUsd;
-      });
-
-      if (alternativeCollateral) {
-        targetCollateral = alternativeCollateral;
-        currentBal = parseFloat(alternativeCollateral.balance || '0');
-        collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
-        currentBalUsd = currentBal * collateralPriceUsd;
-      } else if (!targetCollateral && candidates.length > 0) {
-        targetCollateral = candidates[0];
-        currentBal = parseFloat(candidates[0].balance || '0');
-        collateralPriceUsd = candidates[0].priceUsd || 1.0;
-        currentBalUsd = currentBal * collateralPriceUsd;
-      }
-    }
-
-    if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
-      const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
-      throw new Error(
-        `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk membuka posisi futures ini. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD. Silakan gunakan tombol [+] untuk klaim saldo demo 1,000 USDT atau lakukan deposit.`
-      );
-    }
-
-    // Deduct margin + fee from user wallet balance
-    const amountToDeductInToken = totalRequiredUsd / collateralPriceUsd;
-    const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
-
-    setTokens(prev =>
-      prev.map(t => {
-        if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-          return { ...t, balance: newBal };
-        }
-        return t;
-      })
-    );
-
-    // Persist user deducted balance to multi-wallet storage
-    saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
-
     const txHash = ethers.hexlify(ethers.randomBytes(32));
     const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
-    // Accrue developer revenue & distribute fee between Admin Treasury and Coin Creator Wallet
-    distributeTradeRevenue({
-      symbol,
-      baseSymbol,
-      totalFeeUsd: openFeeUsd,
-      feeType: 'futures_open',
-      collateralTokenSymbol: targetCollateral.symbol,
-      tradeVolumeUsd: notionalSizeUsd,
-      txHash,
-      userAddress
-    });
+    let finalCollateralSymbol = collateralSymbol;
+
+    if (isDemoTrade) {
+      // 1. DEDICATED DEMO TRADING LOGIC: Deduct from demo balance, auto-topup if needed
+      finalCollateralSymbol = 'USDT';
+      let currentDemo = demoFuturesBalance;
+      if (currentDemo < totalRequiredUsd) {
+        currentDemo += 10000;
+      }
+      const newDemoBal = Math.max(0, currentDemo - totalRequiredUsd);
+      setDemoFuturesBalance(newDemoBal);
+      try {
+        localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(newDemoBal));
+      } catch {}
+    } else {
+      // 2. ON-CHAIN REAL TRADING LOGIC: Deduct from on-chain tokens
+      let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
+      let currentBal = parseFloat(targetCollateral?.balance || '0');
+      let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
+      let currentBalUsd = currentBal * collateralPriceUsd;
+
+      if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
+        const candidates = [...tokens].sort((a, b) => {
+          const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
+          const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
+          return balB - balA;
+        });
+
+        const alternativeCollateral = candidates.find(t => {
+          const b = parseFloat(t.balance || '0');
+          const p = t.priceUsd || 1.0;
+          return (b * p) >= totalRequiredUsd;
+        });
+
+        if (alternativeCollateral) {
+          targetCollateral = alternativeCollateral;
+          currentBal = parseFloat(alternativeCollateral.balance || '0');
+          collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
+          currentBalUsd = currentBal * collateralPriceUsd;
+        } else if (!targetCollateral && candidates.length > 0) {
+          targetCollateral = candidates[0];
+          currentBal = parseFloat(candidates[0].balance || '0');
+          collateralPriceUsd = candidates[0].priceUsd || 1.0;
+          currentBalUsd = currentBal * collateralPriceUsd;
+        }
+      }
+
+      if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
+        const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
+        throw new Error(
+          `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk membuka posisi On-Chain ini. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD. Silakan beralih ke Mode Demo atau lakukan deposit.`
+        );
+      }
+
+      finalCollateralSymbol = targetCollateral.symbol;
+
+      // Deduct margin + fee from user wallet balance
+      const amountToDeductInToken = totalRequiredUsd / collateralPriceUsd;
+      const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+
+      setTokens(prev =>
+        prev.map(t => {
+          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+            return { ...t, balance: newBal };
+          }
+          return t;
+        })
+      );
+      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+
+      // Accrue developer revenue & distribute fee between Admin Treasury and Coin Creator Wallet
+      distributeTradeRevenue({
+        symbol,
+        baseSymbol,
+        totalFeeUsd: openFeeUsd,
+        feeType: 'futures_open',
+        collateralTokenSymbol: targetCollateral.symbol,
+        tradeVolumeUsd: notionalSizeUsd,
+        txHash,
+        userAddress
+      });
+    }
 
     // Liquidation Price calculation
     const mm = (futuresConfig.maintenanceMarginPercent || 0.5) / 100;
@@ -7725,7 +7763,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       side,
       leverage,
       marginUsd,
-      collateralTokenSymbol: targetCollateral.symbol,
+      collateralTokenSymbol: finalCollateralSymbol,
       notionalSizeUsd,
       contractQuantity,
       entryPrice,
@@ -7739,7 +7777,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       status: 'open',
       openedAt: Date.now(),
       userAddress,
-      txHash
+      txHash,
+      isDemo: isDemoTrade,
+      accountType: isDemoTrade ? 'demo' : 'real'
     };
 
     // Save position locally
@@ -7755,14 +7795,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       hash: txHash,
       from: userAddress,
       to: devTreasury,
-      amount: `-$${totalRequiredUsd.toFixed(2)} ${targetCollateral.symbol}`,
-      symbol: targetCollateral.symbol,
+      amount: `-$${totalRequiredUsd.toFixed(2)} ${finalCollateralSymbol}`,
+      symbol: finalCollateralSymbol,
       type: 'contract',
       status: 'confirmed',
       timestamp: Date.now(),
       networkId: activeNetworkId,
       feeEarnedUsd: openFeeUsd,
-      settlementNote: `Buka Posisi Futures ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
+      settlementNote: `${isDemoTrade ? '[DEMO] ' : ''}Buka Posisi Futures ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
     };
 
     setTransactions(prev => {
@@ -7849,27 +7889,39 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     }
 
-    // Credit returned margin back to user wallet
-    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === pos.collateralTokenSymbol.toUpperCase()) ||
-                             tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
-                             tokens.find(t => t.isNative);
+    // Credit returned margin back to user wallet (Demo vs On-Chain)
+    if (pos.isDemo) {
+      if (returnedMarginUsd > 0) {
+        setDemoFuturesBalance(prev => {
+          const next = Number((prev + returnedMarginUsd).toFixed(2));
+          try {
+            localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(next));
+          } catch {}
+          return next;
+        });
+      }
+    } else {
+      const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === pos.collateralTokenSymbol.toUpperCase()) ||
+                               tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+                               tokens.find(t => t.isNative);
 
-    if (targetCollateral && returnedMarginUsd > 0) {
-      const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
-      const currentBal = parseFloat(targetCollateral.balance || '0');
-      const returnedInTokens = returnedMarginUsd / collateralPriceUsd;
-      const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+      if (targetCollateral && returnedMarginUsd > 0) {
+        const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
+        const currentBal = parseFloat(targetCollateral.balance || '0');
+        const returnedInTokens = returnedMarginUsd / collateralPriceUsd;
+        const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
 
-      setTokens(prev =>
-        prev.map(t => {
-          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-            return { ...t, balance: newBal };
-          }
-          return t;
-        })
-      );
+        setTokens(prev =>
+          prev.map(t => {
+            if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+              return { ...t, balance: newBal };
+            }
+            return t;
+          })
+        );
 
-      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+        saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+      }
     }
 
     // Update position status
@@ -7979,6 +8031,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     collateralSymbol?: string;
     takeProfitPrice?: number;
     stopLossPrice?: number;
+    isDemo?: boolean;
+    accountType?: 'demo' | 'real';
   }): Promise<FuturesOrder> => {
     const {
       symbol,
@@ -7991,6 +8045,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       takeProfitPrice,
       stopLossPrice
     } = params;
+
+    const isDemoOrder = params.isDemo ?? (params.accountType === 'demo');
 
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
@@ -8008,58 +8064,75 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error('Harga limit tidak valid');
     }
 
-    // Check user balance for margin reservation - Smart Multi-Asset Collateral
-    let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
-    let currentBal = parseFloat(targetCollateral?.balance || '0');
-    let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
-    let currentBalUsd = currentBal * collateralPriceUsd;
+    let finalCollateralSymbol = collateralSymbol;
 
-    if (!targetCollateral || currentBalUsd < marginUsd) {
-      const candidates = [...tokens].sort((a, b) => {
-        const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
-        const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
-        return balB - balA;
-      });
-
-      const alternativeCollateral = candidates.find(t => {
-        const b = parseFloat(t.balance || '0');
-        const p = t.priceUsd || 1.0;
-        return (b * p) >= marginUsd;
-      });
-
-      if (alternativeCollateral) {
-        targetCollateral = alternativeCollateral;
-        currentBal = parseFloat(alternativeCollateral.balance || '0');
-        collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
-        currentBalUsd = currentBal * collateralPriceUsd;
-      } else if (!targetCollateral && candidates.length > 0) {
-        targetCollateral = candidates[0];
-        currentBal = parseFloat(candidates[0].balance || '0');
-        collateralPriceUsd = candidates[0].priceUsd || 1.0;
-        currentBalUsd = currentBal * collateralPriceUsd;
+    if (isDemoOrder) {
+      finalCollateralSymbol = 'USDT';
+      let currentDemo = demoFuturesBalance;
+      if (currentDemo < marginUsd) {
+        currentDemo += 10000;
       }
-    }
+      const newDemoBal = Math.max(0, currentDemo - marginUsd);
+      setDemoFuturesBalance(newDemoBal);
+      try {
+        localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(newDemoBal));
+      } catch {}
+    } else {
+      // Check user balance for margin reservation - Smart Multi-Asset Collateral
+      let targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralSymbol.toUpperCase());
+      let currentBal = parseFloat(targetCollateral?.balance || '0');
+      let collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
+      let currentBalUsd = currentBal * collateralPriceUsd;
 
-    if (!targetCollateral || currentBalUsd < marginUsd) {
-      const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
-      throw new Error(
-        `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk margin limit order $${marginUsd.toFixed(2)} USD. Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD.`
-      );
-    }
+      if (!targetCollateral || currentBalUsd < marginUsd) {
+        const candidates = [...tokens].sort((a, b) => {
+          const balA = parseFloat(a.balance || '0') * (a.priceUsd || 1.0);
+          const balB = parseFloat(b.balance || '0') * (b.priceUsd || 1.0);
+          return balB - balA;
+        });
 
-    // Deduct margin to reserve it for the limit order
-    const amountToDeductInToken = marginUsd / collateralPriceUsd;
-    const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+        const alternativeCollateral = candidates.find(t => {
+          const b = parseFloat(t.balance || '0');
+          const p = t.priceUsd || 1.0;
+          return (b * p) >= marginUsd;
+        });
 
-    setTokens(prev =>
-      prev.map(t => {
-        if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-          return { ...t, balance: newBal };
+        if (alternativeCollateral) {
+          targetCollateral = alternativeCollateral;
+          currentBal = parseFloat(alternativeCollateral.balance || '0');
+          collateralPriceUsd = alternativeCollateral.priceUsd || 1.0;
+          currentBalUsd = currentBal * collateralPriceUsd;
+        } else if (!targetCollateral && candidates.length > 0) {
+          targetCollateral = candidates[0];
+          currentBal = parseFloat(candidates[0].balance || '0');
+          collateralPriceUsd = candidates[0].priceUsd || 1.0;
+          currentBalUsd = currentBal * collateralPriceUsd;
         }
-        return t;
-      })
-    );
-    saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+      }
+
+      if (!targetCollateral || currentBalUsd < marginUsd) {
+        const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
+        throw new Error(
+          `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk margin limit order $${marginUsd.toFixed(2)} USD. Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD.`
+        );
+      }
+
+      finalCollateralSymbol = targetCollateral.symbol;
+
+      // Deduct margin to reserve it for the limit order
+      const amountToDeductInToken = marginUsd / collateralPriceUsd;
+      const newBal = Math.max(0, currentBal - amountToDeductInToken).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+
+      setTokens(prev =>
+        prev.map(t => {
+          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+            return { ...t, balance: newBal };
+          }
+          return t;
+        })
+      );
+      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+    }
 
     const orderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const txHash = ethers.hexlify(ethers.randomBytes(32));
@@ -8073,13 +8146,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       limitPrice,
       leverage,
       marginUsd,
-      collateralSymbol: targetCollateral.symbol,
+      collateralSymbol: finalCollateralSymbol,
       takeProfitPrice,
       stopLossPrice,
       status: 'pending',
       createdAt: Date.now(),
       userAddress,
-      txHash
+      txHash,
+      isDemo: isDemoOrder,
+      accountType: isDemoOrder ? 'demo' : 'real'
     };
 
     setFuturesOrders(prev => {
@@ -8091,7 +8166,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast({
       type: 'success',
       title: `Limit Order ${side.toUpperCase()} Dibuat!`,
-      message: `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} dicadangkan.`,
+      message: `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`,
       duration: 5000
     });
 
@@ -8102,30 +8177,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const order = futuresOrders.find(o => o.id === orderId);
     if (!order || order.status !== 'pending') return false;
 
-    // Refund reserved margin
-    const accounts = encryptedVault?.accounts || [];
-    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
-    const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
+    // Refund reserved margin (Demo vs On-Chain)
+    if (order.isDemo) {
+      setDemoFuturesBalance(prev => {
+        const next = Number((prev + order.marginUsd).toFixed(2));
+        try {
+          localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(next));
+        } catch {}
+        return next;
+      });
+    } else {
+      const accounts = encryptedVault?.accounts || [];
+      const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+      const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
 
-    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === order.collateralSymbol.toUpperCase()) ||
-                             tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
-                             tokens.find(t => t.isNative);
+      const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === order.collateralSymbol.toUpperCase()) ||
+                               tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+                               tokens.find(t => t.isNative);
 
-    if (targetCollateral && order.marginUsd > 0) {
-      const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
-      const currentBal = parseFloat(targetCollateral.balance || '0');
-      const returnedInTokens = order.marginUsd / collateralPriceUsd;
-      const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+      if (targetCollateral && order.marginUsd > 0) {
+        const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
+        const currentBal = parseFloat(targetCollateral.balance || '0');
+        const returnedInTokens = order.marginUsd / collateralPriceUsd;
+        const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
 
-      setTokens(prev =>
-        prev.map(t => {
-          if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-            return { ...t, balance: newBal };
-          }
-          return t;
-        })
-      );
-      saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+        setTokens(prev =>
+          prev.map(t => {
+            if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+              return { ...t, balance: newBal };
+            }
+            return t;
+          })
+        );
+        saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+      }
     }
 
     setFuturesOrders(prev => {
@@ -8156,30 +8241,48 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const claimDemoFuturesFunds = (amountUsd: number = 1000): boolean => {
+    setDemoFuturesBalance(prev => {
+      const next = prev + amountUsd;
+      try {
+        localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(next));
+      } catch {}
+      return next;
+    });
+
     let target = tokens.find(t => t.symbol.toUpperCase() === 'USDT');
     if (!target) {
       target = tokens.find(t => t.symbol.toUpperCase() === 'USDC') || tokens[0];
     }
-    if (!target) return false;
-
-    const currentBal = parseFloat(target.balance || '0');
-    const newBal = (currentBal + amountUsd).toFixed(2);
-
-    setTokens(prev =>
-      prev.map(t => t.symbol.toUpperCase() === target!.symbol.toUpperCase() ? { ...t, balance: newBal } : t)
-    );
-
-    const accounts = encryptedVault?.accounts || [];
-    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
-    const userAddress = activeAcc?.address || activeAccountId || 'default_account';
-    saveAccountTokenBalance(userAddress, activeNetworkId, target.symbol, newBal);
+    if (target) {
+      const currentBal = parseFloat(target.balance || '0');
+      const newBal = (currentBal + amountUsd).toFixed(2);
+      setTokens(prev =>
+        prev.map(t => t.symbol.toUpperCase() === target!.symbol.toUpperCase() ? { ...t, balance: newBal } : t)
+      );
+      const accounts = encryptedVault?.accounts || [];
+      const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+      const userAddress = activeAcc?.address || activeAccountId || 'default_account';
+      saveAccountTokenBalance(userAddress, activeNetworkId, target.symbol, newBal);
+    }
 
     showToast({
       type: 'success',
-      title: `+${amountUsd} ${target.symbol} Ditambahkan!`,
+      title: `+${amountUsd} USDT Demo Ditambahkan!`,
       message: `Saldo demo sebesar $${amountUsd} USD siap digunakan untuk trading Long/Short di market.`
     });
     return true;
+  };
+
+  const resetDemoFuturesBalance = (amountUsd: number = 10000) => {
+    setDemoFuturesBalance(amountUsd);
+    try {
+      localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(amountUsd));
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Saldo Demo Direset',
+      message: `Saldo demo futures Anda sekarang $${amountUsd.toLocaleString()} USDT.`
+    });
   };
 
   const updateFuturesConfig = async (newConfig: Partial<FuturesConfig>) => {
@@ -8751,6 +8854,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         futuresPositions,
         futuresOrders,
         futuresConfig,
+        demoFuturesBalance,
         openFuturesPosition,
         createFuturesLimitOrder,
         cancelFuturesLimitOrder,
@@ -8758,6 +8862,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updatePositionTpSl,
         fetchServerFuturesPositions,
         claimDemoFuturesFunds,
+        resetDemoFuturesBalance,
         updateFuturesConfig,
         settings,
         language: settings.language,

@@ -244,7 +244,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     formatCurrency,
     showToast,
     settings,
-    claimDemoFuturesFunds
+    claimDemoFuturesFunds,
+    demoFuturesBalance,
+    resetDemoFuturesBalance
   } = useWallet();
 
   // Language synchronization (ID / EN)
@@ -317,6 +319,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [orderBookSubTab, setOrderBookSubTab] = useState<'orderbook' | 'trades'>('orderbook');
 
   // Trade Form States
+  const [tradingAccountMode, setTradingAccountMode] = useState<'demo' | 'real'>('demo');
   const [tradingEngineMode, setTradingEngineMode] = useState<'futures' | 'binary'>('futures');
   const [orderSide, setOrderSide] = useState<'long' | 'short'>('long');
   const [orderType, setOrderType] = useState<'market' | 'limit'>('market');
@@ -614,29 +617,39 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     const currentAddr = activeAccount?.address?.toLowerCase();
     return (futuresPositions || []).filter(p => {
       if (p.status !== 'open') return false;
-      if (!currentAddr) return false;
-      return !p.userAddress || (p.userAddress && p.userAddress.toLowerCase() === currentAddr);
+      // Match demo vs real account mode
+      if (tradingAccountMode === 'demo' && p.isDemo === false) return false;
+      if (tradingAccountMode === 'real' && p.isDemo === true) return false;
+      if (!currentAddr) return true;
+      if (!p.userAddress || p.userAddress === 'default_account' || p.userAddress === 'guest') return true;
+      return p.userAddress.toLowerCase() === currentAddr;
     });
-  }, [futuresPositions, activeAccount]);
+  }, [futuresPositions, activeAccount, tradingAccountMode]);
 
   const closedPositions = useMemo(() => {
     const currentAddr = activeAccount?.address?.toLowerCase();
     return (futuresPositions || []).filter(p => {
       if (p.status !== 'closed' && p.status !== 'liquidated') return false;
-      if (!currentAddr) return false;
-      return !p.userAddress || (p.userAddress && p.userAddress.toLowerCase() === currentAddr);
+      if (tradingAccountMode === 'demo' && p.isDemo === false) return false;
+      if (tradingAccountMode === 'real' && p.isDemo === true) return false;
+      if (!currentAddr) return true;
+      if (!p.userAddress || p.userAddress === 'default_account' || p.userAddress === 'guest') return true;
+      return p.userAddress.toLowerCase() === currentAddr;
     });
-  }, [futuresPositions, activeAccount]);
+  }, [futuresPositions, activeAccount, tradingAccountMode]);
 
   // Active pending limit orders for current user
   const openOrders = useMemo(() => {
     const currentAddr = activeAccount?.address?.toLowerCase();
     return (futuresOrders || []).filter(o => {
       if (o.status !== 'pending') return false;
-      if (!currentAddr) return false;
-      return !o.userAddress || (o.userAddress && o.userAddress.toLowerCase() === currentAddr);
+      if (tradingAccountMode === 'demo' && o.isDemo === false) return false;
+      if (tradingAccountMode === 'real' && o.isDemo === true) return false;
+      if (!currentAddr) return true;
+      if (!o.userAddress || o.userAddress === 'default_account' || o.userAddress === 'guest') return true;
+      return o.userAddress.toLowerCase() === currentAddr;
     });
-  }, [futuresOrders, activeAccount]);
+  }, [futuresOrders, activeAccount, tradingAccountMode]);
 
   // Available collateral tokens in wallet
   const selectedCollateral = useMemo(() => {
@@ -654,6 +667,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   }, [tokens, collateralTokenSymbol]);
 
   const availableCollateralBalanceUsd = useMemo(() => {
+    if (tradingAccountMode === 'demo') {
+      return demoFuturesBalance;
+    }
+
     if (!selectedCollateral) return 0;
     const bal = parseFloat(selectedCollateral.balance || '0');
     const p = selectedCollateral.priceUsd || 1.0;
@@ -667,7 +684,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       return acc + (b * pr);
     }, 0);
     return totalLiquidUsd;
-  }, [selectedCollateral, tokens]);
+  }, [tradingAccountMode, demoFuturesBalance, selectedCollateral, tokens]);
 
   // Parsed Limit Price & Effective Reference Price for calculations
   const parsedLimitPrice = parseFloat(limitPriceInput) || 0;
@@ -760,6 +777,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   };
 
   // Execute Futures Position
+  // Execute Futures Position
   const handleExecuteFutures = async () => {
     if (numericMargin <= 0) {
       // Auto-fill default 10 USDT if amount was blank
@@ -768,27 +786,37 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       showToast({
         type: 'info',
         title: isId ? 'Jumlah Diisi Otomatis (10 USDT)' : 'Default Amount Set (10 USDT)',
-        message: isId ? 'Jumlah trading diset ke 10 USDT. Klik Beli Long / Jual Short lagi untuk konfirmasi.' : 'Amount set to 10 USDT. Click Long/Short button again to confirm.'
+        message: isId ? 'Jumlah trading diset ke 10 USDT. Silakan klik Beli Long / Jual Short lagi untuk eksekusi.' : 'Amount set to 10 USDT. Click Long/Short button again to confirm.'
       });
       return;
     }
 
-    if (availableCollateralBalanceUsd <= 0 || totalMarginWithFee > availableCollateralBalanceUsd) {
-      const ok = claimDemoFuturesFunds(1000);
-      if (ok) {
+    const isDemoMode = tradingAccountMode === 'demo';
+
+    // Account Balance Verification
+    if (isDemoMode) {
+      // Auto-replenish demo funds if demo balance is insufficient so test trading NEVER stalls
+      if (demoFuturesBalance < totalMarginWithFee) {
+        const topUpAmt = Math.max(10000, totalMarginWithFee * 2);
+        claimDemoFuturesFunds(topUpAmt);
         showToast({
-          type: 'success',
-          title: 'Saldo Demo +1,000 USDT Ditambahkan!',
-          message: 'Wallet Anda berhasil menerima 1,000 USDT demo trading. Silakan klik tombol untuk membuka posisi sekarang!'
+          type: 'info',
+          title: 'Saldo Demo Ditambahkan Otomatis',
+          message: `Saldo demo Anda otomatis ditambah +$${topUpAmt.toLocaleString()} USDT untuk mengeksekusi order.`
+        });
+      }
+    } else {
+      // Real On-Chain Mode: verify real wallet collateral
+      if (availableCollateralBalanceUsd <= 0 || totalMarginWithFee > availableCollateralBalanceUsd) {
+        showToast({
+          type: 'error',
+          title: isId ? 'Saldo On-Chain Tidak Cukup' : 'Insufficient On-Chain Balance',
+          message: isId
+            ? 'Saldo token jaminan di wallet Anda tidak mencukupi untuk membuka posisi On-Chain. Silakan beralih ke Akun Demo di bagian atas untuk simulasi gratis atau deposit USDT/USDC ke wallet.'
+            : 'Insufficient collateral balance in your wallet. Switch to Demo Account above or deposit tokens.'
         });
         return;
       }
-      showToast({
-        type: 'error',
-        title: isId ? 'Saldo Tidak Cukup' : 'Insufficient balance',
-        message: isId ? 'Silakan gunakan tombol "+ Klaim Demo (1,000 USDT)" di atas untuk mengisi saldo trading.' : 'Please click "+ Claim Demo (1,000 USDT)" above.'
-      });
-      return;
     }
 
     // Handle Limit Order
@@ -813,11 +841,18 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
             limitPrice: parsedLimitPrice,
             leverage,
             marginUsd: numericMargin,
-            collateralSymbol: selectedCollateral?.symbol || 'USDT',
+            collateralSymbol: isDemoMode ? 'USDT' : (selectedCollateral?.symbol || 'USDT'),
             takeProfitPrice: enableTpSl && takeProfitInput ? parseFloat(takeProfitInput) : undefined,
-            stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined
+            stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined,
+            isDemo: isDemoMode,
+            accountType: tradingAccountMode
           });
           setTradeBottomTab('orders');
+          showToast({
+            type: 'success',
+            title: isDemoMode ? '✅ [DEMO] Limit Order Dibuat!' : '✅ [ON-CHAIN] Limit Order Dibuat!',
+            message: `${orderSide.toUpperCase()} ${currentPairMeta.baseSymbol} pada harga $${parsedLimitPrice.toLocaleString()} (${isDemoMode ? 'Akun Demo' : 'Akun Real'})`
+          });
         } catch (err: any) {
           showToast({
             type: 'error',
@@ -840,17 +875,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         side: orderSide,
         leverage,
         marginUsd: numericMargin,
-        collateralSymbol: selectedCollateral?.symbol || 'USDT',
+        collateralSymbol: isDemoMode ? 'USDT' : (selectedCollateral?.symbol || 'USDT'),
         customEntryPrice: parsedCustomEntryPrice,
         takeProfitPrice: enableTpSl && takeProfitInput ? parseFloat(takeProfitInput) : undefined,
-        stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined
+        stopLossPrice: enableTpSl && stopLossInput ? parseFloat(stopLossInput) : undefined,
+        isDemo: isDemoMode,
+        accountType: tradingAccountMode
       });
       
       setTradeBottomTab('positions');
       showToast({
         type: 'success',
-        title: `✅ Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!`,
-        message: `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} senilai $${notionalSizeUsd.toFixed(2)} USD.`
+        title: isDemoMode
+          ? `✅ [DEMO] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!`
+          : `✅ [ON-CHAIN] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!`,
+        message: `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} senilai $${notionalSizeUsd.toFixed(2)} USD (${isDemoMode ? 'Saldo Demo' : 'Saldo On-Chain'}).`
       });
     } catch (err: any) {
       showToast({
@@ -1179,6 +1218,37 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 {/* -------------------------------------------------------- */}
                 <div className="col-span-7 space-y-2.5">
                   
+                  {/* Account Mode Switcher: Akun Demo (Simulasi) vs On-Chain (Real) */}
+                  <div className="bg-[#10141d] p-1 rounded-xl border border-neutral-800 flex items-center gap-1 shadow-inner">
+                    <button
+                      type="button"
+                      onClick={() => setTradingAccountMode('demo')}
+                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                        tradingAccountMode === 'demo'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${tradingAccountMode === 'demo' ? 'bg-amber-400 animate-pulse' : 'bg-neutral-600'}`} />
+                      <span>Akun Demo</span>
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/25 text-amber-200 font-mono font-normal">USDT</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTradingAccountMode('real')}
+                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                        tradingAccountMode === 'real'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${tradingAccountMode === 'real' ? 'bg-emerald-400' : 'bg-neutral-600'}`} />
+                      <span>On-Chain</span>
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-500/25 text-emerald-200 font-mono font-normal">Real</span>
+                    </button>
+                  </div>
+
                   {/* 1. Long / Short Switcher Button Pill */}
                   <div className="grid grid-cols-2 bg-[#141820] p-0.5 rounded-xl border border-neutral-800">
                     <button
@@ -1457,58 +1527,93 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       </span>
                     </div>
 
-                    {/* Available Balance & Instant Demo Faucet */}
-                    <div className="flex flex-col gap-1 py-1.5 px-2 bg-neutral-900/60 rounded-xl border border-neutral-800/80">
+                    {/* Available Balance & Collateral Section */}
+                    <div className="flex flex-col gap-1.5 py-2 px-2.5 bg-neutral-900/60 rounded-xl border border-neutral-800/80">
                       <div className="flex items-center justify-between text-neutral-400">
                         <div className="flex items-center gap-1.5">
                           <span>Available</span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-300 font-mono">
-                            {selectedCollateral?.symbol || 'USDT'}
+                          <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-bold ${
+                            tradingAccountMode === 'demo'
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                              : 'bg-neutral-800 text-neutral-300'
+                          }`}>
+                            {tradingAccountMode === 'demo' ? 'DEMO USDT' : (selectedCollateral?.symbol || 'USDT')}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-white font-semibold">
-                          <span className="font-mono text-xs">${availableCollateralBalanceUsd.toFixed(2)}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const ok = claimDemoFuturesFunds(1000);
-                              if (ok) {
+                        <div className="flex items-center gap-2 text-white font-semibold">
+                          <span className="font-mono text-xs">
+                            ${(tradingAccountMode === 'demo' ? demoFuturesBalance : availableCollateralBalanceUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          {tradingAccountMode === 'demo' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                resetDemoFuturesBalance(10000);
                                 showToast({
                                   type: 'success',
-                                  title: 'Saldo Demo Berhasil Ditambahkan!',
-                                  message: '+1,000 USDT demo telah masuk ke wallet Anda untuk trading futures.'
+                                  title: 'Saldo Demo Direset ke 10,000 USDT',
+                                  message: 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
                                 });
-                              }
-                            }}
-                            className="px-2 py-0.5 rounded-md bg-gradient-to-r from-emerald-500/20 to-[#00e5ff]/20 hover:from-emerald-500/30 hover:to-[#00e5ff]/30 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold flex items-center gap-1 transition-all"
-                            title="Klaim saldo demo 1,000 USDT langsung untuk test trading"
-                          >
-                            <PlusCircle className="w-3 h-3 text-emerald-400" />
-                            <span>+1,000 Demo</span>
-                          </button>
+                              }}
+                              className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 transition-all"
+                              title="Reset saldo demo ke 10,000 USDT"
+                            >
+                              <RefreshCw className="w-2.5 h-2.5" />
+                              <span>Reset 10k</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-0.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Wallet
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      {/* Collateral quick switch chips */}
-                      <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
-                        <span>Jaminan:</span>
-                        <div className="flex items-center gap-1">
-                          {['USDT', 'USDC', 'ETH'].map(sym => (
-                            <button
-                              key={sym}
-                              type="button"
-                              onClick={() => setCollateralTokenSymbol(sym)}
-                              className={`px-1.5 py-0.2 rounded font-mono text-[9px] transition-all ${
-                                (selectedCollateral?.symbol || collateralTokenSymbol).toUpperCase() === sym
-                                  ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-bold border border-[#00e5ff]/40'
-                                  : 'text-neutral-500 hover:text-neutral-300'
-                              }`}
-                            >
-                              {sym}
-                            </button>
-                          ))}
+                      {/* Collateral quick switch chips for On-Chain, or quick demo amounts */}
+                      {tradingAccountMode === 'real' ? (
+                        <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
+                          <span>Jaminan On-Chain:</span>
+                          <div className="flex items-center gap-1">
+                            {['USDT', 'USDC', 'ETH'].map(sym => (
+                              <button
+                                key={sym}
+                                type="button"
+                                onClick={() => setCollateralTokenSymbol(sym)}
+                                className={`px-1.5 py-0.2 rounded font-mono text-[9px] transition-all ${
+                                  (selectedCollateral?.symbol || collateralTokenSymbol).toUpperCase() === sym
+                                    ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-bold border border-[#00e5ff]/40'
+                                    : 'text-neutral-500 hover:text-neutral-300'
+                                }`}
+                              >
+                                {sym}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
+                          <span className="text-amber-400/80 font-sans">Top-up Demo:</span>
+                          <div className="flex items-center gap-1.5">
+                            {[500, 1000, 5000].map(amt => (
+                              <button
+                                key={amt}
+                                type="button"
+                                onClick={() => {
+                                  claimDemoFuturesFunds(amt);
+                                  showToast({
+                                    type: 'success',
+                                    title: `+${amt} Demo USDT Ditambahkan!`,
+                                    message: `Saldo demo Anda bertambah $${amt} USDT.`
+                                  });
+                                }}
+                                className="px-1.5 py-0.2 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-mono text-[9px]"
+                              >
+                                +${amt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between text-neutral-400">
@@ -1655,6 +1760,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                     {pos.side.toUpperCase()} {pos.leverage}x
                                   </span>
                                   <span className="font-bold text-white">{pos.symbol}</span>
+                                  <span
+                                    className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded border ${
+                                      pos.isDemo
+                                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    }`}
+                                  >
+                                    {pos.isDemo ? 'DEMO' : 'REAL'}
+                                  </span>
                                 </div>
                                 <div className={`font-mono font-bold ${isProfit ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                                   {isProfit ? '+' : ''}${pos.pnlUsd.toFixed(2)} ({pos.pnlPercent}%)
@@ -2163,9 +2277,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         return (
                           <div key={pos.id} className="bg-[#141820] border border-neutral-800 rounded-2xl p-3.5 space-y-2.5">
                             <div className="flex items-center justify-between">
-                              <span className={`px-2 py-0.5 text-[10px] font-black rounded-lg ${pos.side === 'long' ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-[#fa3481]/20 text-[#fa3481]'}`}>
-                                {pos.side.toUpperCase()} {pos.leverage}x
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className={`px-2 py-0.5 text-[10px] font-black rounded-lg ${pos.side === 'long' ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-[#fa3481]/20 text-[#fa3481]'}`}>
+                                  {pos.side.toUpperCase()} {pos.leverage}x
+                                </span>
+                                <span className="font-bold text-white text-xs">{pos.symbol}</span>
+                                <span
+                                  className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded border ${
+                                    pos.isDemo
+                                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  }`}
+                                >
+                                  {pos.isDemo ? 'DEMO' : 'REAL'}
+                                </span>
+                              </div>
                               <span className={`font-mono font-black text-sm ${isProfit ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                                 {isProfit ? '+' : ''}${pos.pnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{pos.pnlPercent}%)
                               </span>

@@ -253,6 +253,8 @@ export interface FuturesPosition {
   userAddress: string;
   txHash?: string;
   settlementNote?: string;
+  isDemo?: boolean;
+  accountType?: 'demo' | 'real';
 }
 
 export interface FuturesOrder {
@@ -273,6 +275,8 @@ export interface FuturesOrder {
   cancelledAt?: number;
   userAddress: string;
   txHash?: string;
+  isDemo?: boolean;
+  accountType?: 'demo' | 'real';
 }
 
 export interface FuturesMarketPair {

@@ -211,7 +211,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [ticketFilterStatus, setTicketFilterStatus] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
 
   // --- Admin Futures Positions Management State ---
-  const [adminFuturesFilter, setAdminFuturesFilter] = useState<'all' | 'open' | 'closed'>('all');
+  const [adminFuturesFilter, setAdminFuturesFilter] = useState<'all' | 'open' | 'closed' | 'demo' | 'real'>('all');
   const [adminFuturesSearch, setAdminFuturesSearch] = useState<string>('');
   const [isRefreshingFutures, setIsRefreshingFutures] = useState<boolean>(false);
   const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
@@ -6166,10 +6166,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 {/* Filters & Search Bar */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 text-xs">
                   {/* Status Tabs */}
-                  <div className="flex items-center gap-1 bg-[#0d121a] p-1 rounded-xl border border-[#212c3d]">
-                    {(['all', 'open', 'closed'] as const).map(tab => {
-                      const count = (futuresPositions || []).filter(p => tab === 'all' || p.status === tab).length;
-                      const labels = { all: 'Semua', open: 'Terbuka (Live)', closed: 'Ditutup' };
+                  <div className="flex flex-wrap items-center gap-1 bg-[#0d121a] p-1 rounded-xl border border-[#212c3d]">
+                    {(['all', 'open', 'closed', 'demo', 'real'] as const).map(tab => {
+                      const count = (futuresPositions || []).filter(p => {
+                        if (tab === 'all') return true;
+                        if (tab === 'open') return p.status === 'open';
+                        if (tab === 'closed') return p.status === 'closed' || p.status === 'liquidated';
+                        if (tab === 'demo') return p.isDemo === true;
+                        if (tab === 'real') return !p.isDemo;
+                        return true;
+                      }).length;
+                      const labels = { all: 'Semua', open: 'Live', closed: 'Ditutup', demo: 'Demo', real: 'On-Chain' };
                       return (
                         <button
                           key={tab}
@@ -6203,7 +6210,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 {/* Filtered positions list */}
                 {(() => {
                   const filtered = (futuresPositions || []).filter(pos => {
-                    if (adminFuturesFilter !== 'all' && pos.status !== adminFuturesFilter) return false;
+                    if (adminFuturesFilter === 'open' && pos.status !== 'open') return false;
+                    if (adminFuturesFilter === 'closed' && pos.status !== 'closed' && pos.status !== 'liquidated') return false;
+                    if (adminFuturesFilter === 'demo' && !pos.isDemo) return false;
+                    if (adminFuturesFilter === 'real' && pos.isDemo) return false;
+
                     if (adminFuturesSearch.trim()) {
                       const q = adminFuturesSearch.toLowerCase();
                       const matchAddr = (pos.userAddress || '').toLowerCase().includes(q);
@@ -6253,6 +6264,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                                   {pos.side.toUpperCase()} {pos.leverage}x
                                 </span>
                                 <span className="text-white font-extrabold text-sm">{pos.symbol}</span>
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  pos.isDemo
+                                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                }`}>
+                                  {pos.isDemo ? 'DEMO' : 'ON-CHAIN'}
+                                </span>
                                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                                   isPosOpen
                                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'

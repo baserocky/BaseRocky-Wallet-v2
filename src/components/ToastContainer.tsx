@@ -46,28 +46,28 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
 
         // Border and glow color styles
         let borderClass = 'border-[#212835]';
-        let bgClass = 'bg-[#121720]/95';
+        let bgClass = 'bg-[#121720]';
         let iconBgClass = 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30';
         let glowClass = 'shadow-lg shadow-black/40';
 
         if (isPending) {
           borderClass = 'border-cyan-500/50 shadow-cyan-500/10';
-          bgClass = 'bg-[#0e1622]/95 backdrop-blur-md';
+          bgClass = 'bg-[#0e1622]';
           iconBgClass = 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40';
           glowClass = 'shadow-xl shadow-cyan-950/40';
         } else if (isSuccess) {
           borderClass = 'border-emerald-500/50 shadow-emerald-500/15';
-          bgClass = 'bg-[#0e1c16]/95 backdrop-blur-md';
+          bgClass = 'bg-[#0e1c16]';
           iconBgClass = 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40';
           glowClass = 'shadow-xl shadow-emerald-950/40';
         } else if (isError) {
           borderClass = 'border-rose-500/50 shadow-rose-500/15';
-          bgClass = 'bg-[#1c1014]/95 backdrop-blur-md';
+          bgClass = 'bg-[#1c1014]';
           iconBgClass = 'bg-rose-500/20 text-rose-400 border-rose-500/40';
           glowClass = 'shadow-xl shadow-rose-950/40';
         } else if (isInfo) {
           borderClass = 'border-blue-500/40 shadow-blue-500/10';
-          bgClass = 'bg-[#101726]/95 backdrop-blur-md';
+          bgClass = 'bg-[#101726]';
           iconBgClass = 'bg-blue-500/20 text-blue-400 border-blue-500/30';
           glowClass = 'shadow-xl shadow-blue-950/30';
         }

@@ -2,24 +2,39 @@ import React, { useState, useEffect } from 'react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 
 const failedImageUrls = new Set<string>();
+const customLogoCache = new Map<string, string | undefined>();
+let lastCustomLogoCacheRefresh = 0;
 
 const getStoredCustomLogo = (sym: string): string | undefined => {
   if (typeof window === 'undefined' || !sym) return undefined;
+  const upperSym = sym.toUpperCase();
+  const now = Date.now();
+  if (now - lastCustomLogoCacheRefresh > 5000) {
+    customLogoCache.clear();
+    lastCustomLogoCacheRefresh = now;
+  }
+  if (customLogoCache.has(upperSym)) {
+    return customLogoCache.get(upperSym);
+  }
+  let resolved: string | undefined;
   try {
     const raw = localStorage.getItem('baserocky_custom_tokens');
     if (raw) {
       const list = JSON.parse(raw);
-      const found = list.find((t: any) => t.symbol?.toUpperCase() === sym.toUpperCase());
-      if (found?.logoUrl) return found.logoUrl;
+      const found = list.find((t: any) => t.symbol?.toUpperCase() === upperSym);
+      if (found?.logoUrl) resolved = found.logoUrl;
     }
-    const deployedRaw = localStorage.getItem('baserocky_deployed_tokens_v1');
-    if (deployedRaw) {
-      const list = JSON.parse(deployedRaw);
-      const found = list.find((t: any) => t.symbol?.toUpperCase() === sym.toUpperCase());
-      if (found?.logoUrl) return found.logoUrl;
+    if (!resolved) {
+      const deployedRaw = localStorage.getItem('baserocky_deployed_tokens_v1');
+      if (deployedRaw) {
+        const list = JSON.parse(deployedRaw);
+        const found = list.find((t: any) => t.symbol?.toUpperCase() === upperSym);
+        if (found?.logoUrl) resolved = found.logoUrl;
+      }
     }
   } catch {}
-  return undefined;
+  customLogoCache.set(upperSym, resolved);
+  return resolved;
 };
 
 interface CryptoIconProps {
@@ -31,7 +46,7 @@ interface CryptoIconProps {
   alt?: string;
 }
 
-export const CryptoIcon: React.FC<CryptoIconProps> = ({
+const CryptoIconBase: React.FC<CryptoIconProps> = ({
   symbol = '',
   size = 40,
   chainBadge,
@@ -690,3 +705,6 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({
     </div>
   );
 };
+
+export const CryptoIcon = React.memo(CryptoIconBase);
+

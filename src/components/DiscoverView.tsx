@@ -40,6 +40,102 @@ interface DiscoverViewProps {
   onOpenAddFuturesPair?: () => void;
 }
 
+interface MarketPairRowProps {
+  item: {
+    symbol: string;
+    baseSymbol: string;
+    name: string;
+    maxLeverage: number;
+    volume24hUsd: string;
+    isPopular?: boolean;
+    isCustom?: boolean;
+    createdAt?: number;
+    logoUrl?: string;
+    initialPriceUsd?: number;
+  };
+  priceUsd: number;
+  change24h: number;
+  formattedPrice: string;
+  onSelect: (symbol: string) => void;
+}
+
+const MarketPairRow = React.memo<MarketPairRowProps>(({
+  item,
+  priceUsd,
+  change24h,
+  formattedPrice,
+  onSelect
+}) => {
+  const isPos = change24h >= 0;
+  const isWithin24h = item.createdAt ? (Date.now() - item.createdAt < 24 * 60 * 60 * 1000) : false;
+  const showHot = item.isCustom ? isWithin24h : Boolean(item.isPopular);
+
+  return (
+    <div
+      onClick={() => {
+        NativeBridge.hapticFeedback('medium');
+        onSelect(item.symbol);
+      }}
+      className="py-2.5 flex items-center justify-between gap-1.5 sm:gap-2 cursor-pointer hover:bg-[#1c2430]/60 px-1 sm:px-2 rounded-xl transition-colors group"
+    >
+      {/* Left Item Info */}
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+        <div className="shrink-0">
+          <CryptoIcon symbol={item.baseSymbol} logoUrl={item.logoUrl} size={36} />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1 sm:gap-1.5 flex-nowrap min-w-0">
+            <span className="text-[13px] sm:text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors shrink-0 whitespace-nowrap">
+              {item.symbol}
+            </span>
+            {showHot && (
+              <span className="text-[8.5px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-bold shrink-0 border border-amber-500/30 flex items-center gap-0.5 whitespace-nowrap">
+                🔥 HOT
+              </span>
+            )}
+            <span className="text-[10px] text-slate-500 font-mono truncate whitespace-nowrap">
+              {item.maxLeverage}x
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1 truncate mt-0.5">
+            <span className="truncate">{item.volume24hUsd}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Right Live Price & Trade Button */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="text-right shrink-0 min-w-[74px] sm:min-w-[88px] tabular-nums">
+          <div className="text-xs sm:text-sm font-bold text-white font-mono leading-tight tabular-nums whitespace-nowrap">
+            {priceUsd >= 1 ? formattedPrice : `$${priceUsd.toFixed(5)}`}
+          </div>
+          <div
+            className={`text-[11px] font-semibold font-mono leading-tight tabular-nums whitespace-nowrap ${
+              isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'
+            }`}
+          >
+            {isPos ? '+' : ''}
+            {change24h.toFixed(2)}%
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            NativeBridge.hapticFeedback('medium');
+            onSelect(item.symbol);
+          }}
+          className="h-8 px-2.5 sm:px-3 min-w-[50px] sm:min-w-[56px] flex items-center justify-center bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black font-extrabold text-xs rounded-xl border border-[#00f0ff]/30 shadow-sm active:scale-95 transition-colors shrink-0 cursor-pointer"
+        >
+          Trade
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenFutures,
   onOpenDApps,
@@ -114,8 +210,12 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     return !p.userAddress || (p.userAddress && p.userAddress.toLowerCase() === activeAccount.address.toLowerCase());
   }).length;
 
+  const handleSelectFutures = React.useCallback((symbol: string) => {
+    onOpenFutures?.(symbol);
+  }, [onOpenFutures]);
+
   return (
-    <div className="space-y-4 select-none pb-16 max-w-md mx-auto">
+    <div className="space-y-4 select-none pb-16 max-w-md mx-auto [overflow-anchor:none]">
       {/* 1. Top Search Bar with QR Scanner Inside */}
       <div className="relative">
         <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -193,7 +293,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             NativeBridge.hapticFeedback('light');
             setActiveCategory('stocks');
           }}
-          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all cursor-pointer"
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-colors cursor-pointer whitespace-nowrap"
           title="Buka Pasar Saham QQQ"
         >
           <StockLogo symbol="QQQ" size={16} />
@@ -206,7 +306,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             NativeBridge.hapticFeedback('light');
             setActiveCategory('stocks');
           }}
-          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-all cursor-pointer"
+          className="flex items-center gap-1.5 shrink-0 bg-[#161c24] hover:bg-[#1f2733] px-2.5 py-1 rounded-xl border border-[#242f40] transition-colors cursor-pointer whitespace-nowrap"
           title="Buka Pasar Saham NVDA"
         >
           <StockLogo symbol="NVDA" size={16} />
@@ -511,7 +611,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           onOpenFutures={onOpenFutures}
         />
       ) : (
-        <div className="p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-md">
+        <div className="p-3 sm:p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-md [overflow-anchor:none]">
           <div className="flex items-center justify-between gap-2 border-b border-[#212835] pb-3">
             <div className="flex items-center gap-2 text-sm font-bold text-white min-w-0">
               <span className="truncate">{t('marketsAndFutures')}</span>
@@ -547,7 +647,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </div>
 
           {/* Rows with Real-Time Prices & One-Click Futures Launch */}
-          <div className="divide-y divide-[#212835]/60">
+          <div className="divide-y divide-[#212835]/60 [transform:translateZ(0)]">
             {filteredMarkets.map(item => {
               const priceInfo = livePrices[item.baseSymbol] || {
                 priceUsd: item.baseSymbol === 'BTC'
@@ -557,89 +657,19 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     : (typeof item.initialPriceUsd === 'number' && item.initialPriceUsd > 0 ? item.initialPriceUsd : 1.0),
                 change24h: 0.0
               };
+              const priceVal = Number(priceInfo.priceUsd || 0);
               const changeVal = Number(priceInfo.change24h || 0);
-              const isPos = changeVal >= 0;
+              const formattedPrice = priceVal >= 1 ? formatCurrency(priceVal) : `$${priceVal.toFixed(5)}`;
 
               return (
-                <div
+                <MarketPairRow
                   key={item.symbol}
-                  onClick={() => {
-                    NativeBridge.hapticFeedback('medium');
-                    onOpenFutures?.(item.symbol);
-                  }}
-                  className="py-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-[#1c2430]/60 px-1 sm:px-2 rounded-xl transition-colors group"
-                >
-                  {/* Left Item Info */}
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <div className="shrink-0">
-                      <CryptoIcon symbol={item.baseSymbol} logoUrl={item.logoUrl} size={36} />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
-                        <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors truncate">
-                          {item.symbol}
-                        </span>
-                        {(() => {
-                          const isWithin24h = item.createdAt ? (Date.now() - item.createdAt < 24 * 60 * 60 * 1000) : false;
-                          if (item.isCustom) {
-                            if (isWithin24h) {
-                              return (
-                                <span className="text-[9px] bg-gradient-to-r from-amber-500/25 to-orange-500/25 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0 border border-amber-500/40 flex items-center gap-0.5 shadow-sm whitespace-nowrap">
-                                  🔥 HOT
-                                </span>
-                              );
-                            }
-                            return null;
-                          }
-                          if (item.isPopular) {
-                            return (
-                              <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0 flex items-center gap-0.5 whitespace-nowrap">
-                                🔥 HOT
-                              </span>
-                            );
-                          }
-                          return null;
-                        })()}
-                        <span className="text-[10px] text-slate-500 font-mono shrink-0 whitespace-nowrap">
-                          {item.maxLeverage}x
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-mono flex items-center gap-1 truncate mt-0.5">
-                        <span className="truncate">{item.volume24hUsd}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right Live Price & Trade Button */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="text-right shrink-0 min-w-[90px] tabular-nums">
-                      <div className="text-xs sm:text-sm font-bold text-white font-mono leading-tight tabular-nums">
-                        {priceInfo.priceUsd >= 1 ? formatCurrency(priceInfo.priceUsd) : `$${priceInfo.priceUsd.toFixed(5)}`}
-                      </div>
-                      <div
-                        className={`text-[11px] font-semibold font-mono leading-tight tabular-nums ${
-                          isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'
-                        }`}
-                      >
-                        {isPos ? '+' : ''}
-                        {changeVal.toFixed(2)}%
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        NativeBridge.hapticFeedback('medium');
-                        onOpenFutures?.(item.symbol);
-                      }}
-                      className="h-8 px-3 min-w-[58px] flex items-center justify-center bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black font-extrabold text-xs rounded-xl border border-[#00f0ff]/30 shadow-sm active:scale-95 transition-colors shrink-0 cursor-pointer"
-                    >
-                      Trade
-                    </button>
-                  </div>
-                </div>
+                  item={item}
+                  priceUsd={priceVal}
+                  change24h={changeVal}
+                  formattedPrice={formattedPrice}
+                  onSelect={handleSelectFutures}
+                />
               );
             })}
           </div>

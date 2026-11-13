@@ -290,12 +290,12 @@ const WalletAppContent: React.FC = () => {
       </main>
 
       {/* 5 Bitget Bottom Navigation Tabs: Home, Markets, Trade, Pay, Wallet */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-[#0d1117]/95 backdrop-blur-md border-t border-[#1c2430] px-3 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom,6px))] select-none">
+      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-[#0d1117] border-t border-[#1c2430] px-3 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom,6px))] select-none [transform:translateZ(0)]">
         <div className="max-w-xl mx-auto grid grid-cols-5 gap-1">
           {/* Home */}
           <button
             onClick={() => handleTabChange('home')}
-            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
               activeTab === 'home' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
             }`}
           >
@@ -306,7 +306,7 @@ const WalletAppContent: React.FC = () => {
           {/* Markets (Screenshot 2) */}
           <button
             onClick={() => handleTabChange('markets')}
-            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
               activeTab === 'markets' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
             }`}
           >
@@ -317,7 +317,7 @@ const WalletAppContent: React.FC = () => {
           {/* Trade (Screenshot 1) */}
           <button
             onClick={() => handleTabChange('trade')}
-            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
               activeTab === 'trade' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
             }`}
           >
@@ -332,7 +332,7 @@ const WalletAppContent: React.FC = () => {
           {/* Pay */}
           <button
             onClick={() => handleTabChange('pay')}
-            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+            className={`flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
               activeTab === 'pay' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
             }`}
           >
@@ -343,7 +343,7 @@ const WalletAppContent: React.FC = () => {
           {/* Wallet */}
           <button
             onClick={() => handleTabChange('wallet')}
-            className={`relative flex flex-col items-center justify-center py-1 rounded-xl transition-all ${
+            className={`relative flex flex-col items-center justify-center py-1 rounded-xl transition-colors ${
               activeTab === 'wallet' ? 'text-white font-bold' : 'text-slate-500 hover:text-slate-300'
             }`}
           >

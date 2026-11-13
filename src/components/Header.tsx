@@ -35,7 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   const isId = settings.language === 'id';
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0d1117]/95 backdrop-blur-md border-b border-[#1c2430] px-4 py-2.5 select-none">
+    <header className="sticky top-0 z-30 bg-[#0d1117] border-b border-[#1c2430] px-4 py-2.5 select-none [transform:translateZ(0)]">
       <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
         {/* Left: Cute Frog Avatar with Pink Notification Dot (Screenshot 5) */}
         <button

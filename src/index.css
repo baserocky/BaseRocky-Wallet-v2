@@ -10,6 +10,8 @@
     overscroll-behavior: none;
     overscroll-behavior-y: none;
     overscroll-behavior-x: none;
+    overflow-anchor: none !important;
+    overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     width: 100%;
     min-height: 100%;
@@ -18,9 +20,11 @@
   }
 
   #root {
-    background-color: #0c0e12;
+    background-color: #0d1117;
     min-height: 100vh;
     overscroll-behavior: none;
+    overflow-anchor: none !important;
+    overflow-x: hidden;
   }
 }
 
@@ -31,11 +35,17 @@
   -webkit-tap-highlight-color: transparent !important;
 }
 
-*::-webkit-scrollbar {
+*::-webkit-scrollbar,
+.no-scrollbar::-webkit-scrollbar {
   display: none !important;
   width: 0px !important;
   height: 0px !important;
   background: transparent !important;
+}
+
+.no-scrollbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
 }
 
 .custom-scrollbar {

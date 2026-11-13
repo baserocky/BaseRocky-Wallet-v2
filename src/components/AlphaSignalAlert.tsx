@@ -105,7 +105,7 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: -45, scale: 0.94 }}
         transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[999999] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-[#0b121e]/95 backdrop-blur-xl border border-cyan-500/40 shadow-xl shadow-black/80 px-3 py-2 text-white overflow-hidden select-none"
+        className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[999999] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-[#0b121e] border border-cyan-500/40 shadow-xl shadow-black/80 px-3 py-2 text-white overflow-hidden select-none"
       >
         <div className="flex items-center justify-between gap-2.5">
           {/* Left: Mascot + Info Ringkas (Sentuh untuk buka grafik langsung atau radar) */}

@@ -49,10 +49,11 @@ export interface PriceChartProps {
   binaryPredictionSide?: 'call' | 'put' | null;
   binaryTimeRemaining?: number;
   binaryPayoutUsd?: number;
-  // Memecoin Bot TP / SL Target indicators
+  // Memecoin Bot / Futures Position Target indicators
   botTakeProfitPrice?: number | null;
   botStopLossPrice?: number | null;
   botEntryPrice?: number | null;
+  futuresLiquidationPrice?: number | null;
   // Pump.fun / FOMO specific props
   marketCapUsd?: number;
   bondingCurvePercent?: number;
@@ -81,6 +82,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   botTakeProfitPrice = null,
   botStopLossPrice = null,
   botEntryPrice = null,
+  futuresLiquidationPrice = null,
   marketCapUsd: externalMarketCap,
   bondingCurvePercent: externalBondingCurve,
   isPumpToken = true,
@@ -589,6 +591,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
     return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
   }, [botEntryPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+
+  const futuresLiqY = useMemo(() => {
+    if (!futuresLiquidationPrice || futuresLiquidationPrice <= 0) return null;
+    const val = toDisplayValue(futuresLiquidationPrice);
+    const priceRange = maxPrice - minPrice || 1;
+    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
+    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
+  }, [futuresLiquidationPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
 
   // Handle touch and mouse scrubbing
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1136,7 +1146,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               </g>
             )}
 
-            {/* Memecoin Bot Entry Price Line */}
+            {/* Memecoin Bot / Futures Entry Price Line */}
             {botEntryY !== null && (
               <g>
                 <line
@@ -1167,6 +1177,41 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   textAnchor="middle"
                 >
                   ENTRY
+                </text>
+              </g>
+            )}
+
+            {/* Futures Liquidation Price Line */}
+            {futuresLiqY !== null && (
+              <g>
+                <line
+                  x1={0}
+                  y1={futuresLiqY}
+                  x2={chartAreaWidth}
+                  y2={futuresLiqY}
+                  stroke="#fa3481"
+                  strokeWidth="1.3"
+                  strokeDasharray="2 3"
+                  opacity="0.85"
+                />
+                <rect
+                  x={chartAreaWidth}
+                  y={futuresLiqY - 7}
+                  width={rightAxisWidth}
+                  height="14"
+                  fill="#681236"
+                  rx="3"
+                />
+                <text
+                  x={chartAreaWidth + rightAxisWidth / 2}
+                  y={futuresLiqY + 3}
+                  fill="#fda4af"
+                  fontSize="8"
+                  fontWeight="800"
+                  fontFamily="monospace"
+                  textAnchor="middle"
+                >
+                  LIQ
                 </text>
               </g>
             )}

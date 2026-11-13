@@ -38,7 +38,7 @@ import {
   Bot,
   Check
 } from 'lucide-react';
-import { useWallet } from '../context/WalletContext';
+import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
 import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
 import {
   ChartTimeframe,
@@ -727,16 +727,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return maxUsd / effectivePrice;
   }, [availableCollateralBalanceUsd, leverage, effectivePrice]);
 
-  // Estimated Liquidation Price based on effective execution price
-  const maintenanceMargin = (futuresConfig?.maintenanceMarginPercent ?? 0.5) / 100;
+  // Estimated Liquidation Price based on effective execution price and clamped maintenance margin
   const estimatedLiqPrice = useMemo(() => {
     if (leverage <= 0 || effectivePrice <= 0 || numericMargin <= 0) return 0;
-    if (orderSide === 'long') {
-      return Math.max(0, effectivePrice * (1 - 1 / leverage + maintenanceMargin));
-    } else {
-      return effectivePrice * (1 + 1 / leverage - maintenanceMargin);
-    }
-  }, [effectivePrice, leverage, orderSide, maintenanceMargin, numericMargin]);
+    return calculateSafeLiquidationPrice(
+      effectivePrice,
+      orderSide,
+      leverage,
+      futuresConfig?.maintenanceMarginPercent
+    );
+  }, [effectivePrice, leverage, orderSide, futuresConfig?.maintenanceMarginPercent, numericMargin]);
 
   // Developer protocol fee on open (e.g. 0.08%)
   const devFeePercent = futuresConfig?.tradingFeePercent ?? 0.08;
@@ -1776,7 +1776,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     ) : (
                       <div className="space-y-2">
                         {openPositions.map(pos => {
-                          const isProfit = pos.pnlUsd >= 0;
+                          const liveMarkPrice = (livePrices[pos.baseSymbol]?.priceUsd && livePrices[pos.baseSymbol].priceUsd > 0)
+                            ? livePrices[pos.baseSymbol].priceUsd
+                            : pos.markPrice;
+                          const liveDiff = pos.side === 'long' ? (liveMarkPrice - pos.entryPrice) : (pos.entryPrice - liveMarkPrice);
+                          const livePnlUsd = Number((liveDiff * pos.contractQuantity).toFixed(2));
+                          const livePnlPercent = Number(((livePnlUsd / pos.marginUsd) * 100).toFixed(2));
+                          const safeLiqPrice = (
+                            pos.liquidationPrice > 0 &&
+                            ((pos.side === 'long' && pos.liquidationPrice < pos.entryPrice) ||
+                             (pos.side === 'short' && pos.liquidationPrice > pos.entryPrice))
+                          )
+                            ? pos.liquidationPrice
+                            : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, futuresConfig?.maintenanceMarginPercent);
+                          const isProfit = livePnlUsd >= 0;
                           return (
                             <div
                               key={pos.id}
@@ -1805,7 +1818,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                   </span>
                                 </div>
                                 <div className={`font-mono font-bold ${isProfit ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
-                                  {isProfit ? '+' : ''}${pos.pnlUsd.toFixed(2)} ({pos.pnlPercent}%)
+                                  {isProfit ? '+' : ''}${livePnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{livePnlPercent}%)
                                 </div>
                               </div>
 
@@ -1816,11 +1829,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 </div>
                                 <div>
                                   <span className="text-neutral-500 block">Mark</span>
-                                  <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(pos.markPrice)}</span>
+                                  <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(liveMarkPrice)}</span>
                                 </div>
                                 <div>
                                   <span className="text-neutral-500 block">Liq Price</span>
-                                  <span className="text-[#fa3481] font-bold">${formatCryptoPrice(pos.liquidationPrice)}</span>
+                                  <span className="text-[#fa3481] font-bold">${formatCryptoPrice(safeLiqPrice)}</span>
                                 </div>
                               </div>
 
@@ -2178,21 +2191,37 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
               {/* Candlestick Chart (Edge-to-edge full height) */}
               <div className="px-0 sm:px-2">
-                <PriceChart
-                  symbol={currentPairMeta.baseSymbol}
-                  currentPrice={currentPrice}
-                  change24h={basePriceData.change24h}
-                  height={340}
-                  timeframe={chartTimeframe}
-                  showControls={false}
-                  showIndicators={true}
-                  compact={true}
-                  volume24hUsd={liveVolumeUsd}
-                  binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
-                  binaryPredictionSide={activeBinaryTrade?.side || null}
-                  binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}
-                  binaryPayoutUsd={(activeBinaryTrade?.marginUsd || 0) * 0.9}
-                />
+                {(() => {
+                  const activePairPosition = openPositions.find(p => p.baseSymbol === currentPairMeta.baseSymbol);
+                  const activePairSafeLiq = activePairPosition
+                    ? ((activePairPosition.liquidationPrice > 0 &&
+                        ((activePairPosition.side === 'long' && activePairPosition.liquidationPrice < activePairPosition.entryPrice) ||
+                         (activePairPosition.side === 'short' && activePairPosition.liquidationPrice > activePairPosition.entryPrice)))
+                        ? activePairPosition.liquidationPrice
+                        : calculateSafeLiquidationPrice(activePairPosition.entryPrice, activePairPosition.side, activePairPosition.leverage, futuresConfig?.maintenanceMarginPercent))
+                    : null;
+                  return (
+                    <PriceChart
+                      symbol={currentPairMeta.baseSymbol}
+                      currentPrice={currentPrice}
+                      change24h={basePriceData.change24h}
+                      height={340}
+                      timeframe={chartTimeframe}
+                      showControls={false}
+                      showIndicators={true}
+                      compact={true}
+                      volume24hUsd={liveVolumeUsd}
+                      binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
+                      binaryPredictionSide={activeBinaryTrade?.side || null}
+                      binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}
+                      binaryPayoutUsd={(activeBinaryTrade?.marginUsd || 0) * 0.9}
+                      botEntryPrice={activePairPosition?.entryPrice || null}
+                      botTakeProfitPrice={activePairPosition?.takeProfitPrice || null}
+                      botStopLossPrice={activePairPosition?.stopLossPrice || null}
+                      futuresLiquidationPrice={activePairSafeLiq}
+                    />
+                  );
+                })()}
               </div>
 
               {/* Tabs: Overview | Positions */}
@@ -2336,7 +2365,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   ) : (
                     <div className="space-y-3">
                       {openPositions.map(pos => {
-                        const isProfit = pos.pnlUsd >= 0;
+                        const liveMarkPrice = (livePrices[pos.baseSymbol]?.priceUsd && livePrices[pos.baseSymbol].priceUsd > 0)
+                          ? livePrices[pos.baseSymbol].priceUsd
+                          : pos.markPrice;
+                        const liveDiff = pos.side === 'long' ? (liveMarkPrice - pos.entryPrice) : (pos.entryPrice - liveMarkPrice);
+                        const livePnlUsd = Number((liveDiff * pos.contractQuantity).toFixed(2));
+                        const livePnlPercent = Number(((livePnlUsd / pos.marginUsd) * 100).toFixed(2));
+                        const safeLiqPrice = (
+                          pos.liquidationPrice > 0 &&
+                          ((pos.side === 'long' && pos.liquidationPrice < pos.entryPrice) ||
+                           (pos.side === 'short' && pos.liquidationPrice > pos.entryPrice))
+                        )
+                          ? pos.liquidationPrice
+                          : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, futuresConfig?.maintenanceMarginPercent);
+                        const isProfit = livePnlUsd >= 0;
                         return (
                           <div key={pos.id} className="bg-[#141820] border border-neutral-800 rounded-2xl p-3.5 space-y-2.5">
                             <div className="flex items-center justify-between">
@@ -2356,7 +2398,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 </span>
                               </div>
                               <span className={`font-mono font-black text-sm ${isProfit ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
-                                {isProfit ? '+' : ''}${pos.pnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{pos.pnlPercent}%)
+                                {isProfit ? '+' : ''}${livePnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{livePnlPercent}%)
                               </span>
                             </div>
 
@@ -2367,11 +2409,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               </div>
                               <div>
                                 <span className="text-neutral-500 block">Mark</span>
-                                <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(pos.markPrice)}</span>
+                                <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(liveMarkPrice)}</span>
                               </div>
                               <div>
                                 <span className="text-neutral-500 block">Liq Price</span>
-                                <span className="text-[#fa3481] font-bold">${formatCryptoPrice(pos.liquidationPrice)}</span>
+                                <span className="text-[#fa3481] font-bold">${formatCryptoPrice(safeLiqPrice)}</span>
                               </div>
                             </div>
 

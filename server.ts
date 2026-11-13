@@ -2445,7 +2445,13 @@ async function startServer() {
   app.post('/api/admin/futures/config', (req, res) => {
     const { futuresConfig } = req.body;
     if (futuresConfig) {
-      serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+      const rawMm = Number(futuresConfig.maintenanceMarginPercent ?? serverConfig.futuresConfig.maintenanceMarginPercent);
+      const safeMm = (!Number.isFinite(rawMm) || rawMm <= 0 || rawMm > 5) ? 0.5 : Math.max(0.1, Math.min(2.5, rawMm));
+      serverConfig.futuresConfig = {
+        ...serverConfig.futuresConfig,
+        ...futuresConfig,
+        maintenanceMarginPercent: safeMm
+      };
       serverConfig.updatedAt = Date.now();
       saveDatabase(true, true);
     }
@@ -2467,6 +2473,24 @@ async function startServer() {
     }
     positionData.openedAt = Date.now();
     positionData.status = 'open';
+
+    // Validate directional liquidation price
+    const entry = Number(positionData.entryPrice) || 1;
+    const lev = Math.max(1, Number(positionData.leverage) || 1);
+    const rawMm = Number(serverConfig.futuresConfig?.maintenanceMarginPercent ?? 0.5);
+    const safeMmPct = (!Number.isFinite(rawMm) || rawMm <= 0 || rawMm > 5) ? 0.5 : Math.max(0.1, Math.min(2.5, rawMm));
+    const effectiveMm = Math.min(safeMmPct / 100, (1 / lev) * 0.85);
+    const liqInvalid =
+      !Number.isFinite(positionData.liquidationPrice) ||
+      positionData.liquidationPrice <= 0 ||
+      (positionData.side === 'long' && positionData.liquidationPrice >= entry) ||
+      (positionData.side === 'short' && positionData.liquidationPrice <= entry);
+    if (liqInvalid) {
+      const rawLiq = positionData.side === 'long'
+        ? Math.max(entry * 0.0001, entry * (1 - (1 / lev) + effectiveMm))
+        : entry * (1 + (1 / lev) - effectiveMm);
+      positionData.liquidationPrice = Number(rawLiq >= 1 ? rawLiq.toFixed(4) : rawLiq.toPrecision(6));
+    }
 
     // Calculate developer fee
     const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
@@ -2491,7 +2515,7 @@ async function startServer() {
   });
 
   app.post('/api/futures/close', (req, res) => {
-    const { positionId, closePrice, realizedPnlUsd } = req.body;
+    const { positionId, closePrice, realizedPnlUsd, status } = req.body;
     const pos = serverFuturesPositions.find(p => p.id === positionId);
     if (!pos) {
       return res.status(404).json({ success: false, message: 'Position not found on server' });
@@ -2500,10 +2524,11 @@ async function startServer() {
     const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
     const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
 
-    pos.status = 'closed';
+    pos.status = status === 'liquidated' ? 'liquidated' : 'closed';
     pos.closedAt = Date.now();
     pos.closePrice = Number(closePrice) || pos.markPrice;
-    pos.realizedPnlUsd = Number(realizedPnlUsd) || pos.pnlUsd;
+    pos.markPrice = pos.closePrice;
+    pos.realizedPnlUsd = realizedPnlUsd !== undefined ? Number(realizedPnlUsd) : pos.pnlUsd;
     pos.closeFeeUsd = closeFeeUsd;
 
     // Update server developer stats

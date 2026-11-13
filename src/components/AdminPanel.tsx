@@ -1916,7 +1916,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       feeRecipientAddress: futuresFeeRecipient,
       maxLeverage: futuresMaxLeverage,
       minMarginUsd: futuresMinMarginUsd,
-      maintenanceMarginPercent: futuresMaintenanceMargin,
+      maintenanceMarginPercent: (!Number.isFinite(futuresMaintenanceMargin) || futuresMaintenanceMargin <= 0 || futuresMaintenanceMargin > 5) ? 0.5 : Math.max(0.1, Math.min(2.5, futuresMaintenanceMargin)),
       enabled: futuresEnabled
     };
 

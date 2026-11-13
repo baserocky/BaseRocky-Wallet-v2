@@ -172,6 +172,96 @@ export const DEFAULT_FUTURES_CONFIG: FuturesConfig = {
 export const DEFAULT_FUTURES_POSITIONS: FuturesPosition[] = [];
 export const DEFAULT_FUTURES_ORDERS: FuturesOrder[] = [];
 
+export const clampMaintenanceMarginPercent = (val?: number): number => {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0 || n > 5) return 0.5;
+  return Math.max(0.1, Math.min(2.5, n));
+};
+
+export const calculateSafeLiquidationPrice = (
+  entryPrice: number,
+  side: 'long' | 'short',
+  leverage: number,
+  mmPercent?: number
+): number => {
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(leverage) || leverage <= 0) {
+    return 0;
+  }
+  const clampedMm = clampMaintenanceMarginPercent(mmPercent) / 100;
+  const maxSafeMm = (1 / leverage) * 0.85;
+  const effectiveMm = Math.min(clampedMm, maxSafeMm);
+
+  const rawLiqPrice = side === 'long'
+    ? Math.max(entryPrice * 0.0001, entryPrice * (1 - (1 / leverage) + effectiveMm))
+    : entryPrice * (1 + (1 / leverage) - effectiveMm);
+
+  return Number(rawLiqPrice >= 1 ? rawLiqPrice.toFixed(4) : rawLiqPrice.toPrecision(6));
+};
+
+export const sanitizeFuturesPosition = (pos: FuturesPosition, mmPercent?: number): FuturesPosition => {
+  const safeEntry = Number(pos.entryPrice) > 0 ? Number(pos.entryPrice) : 1;
+  const safeLev = Number(pos.leverage) >= 1 ? Number(pos.leverage) : 1;
+  const safeMargin = Number(pos.marginUsd) > 0 ? Number(pos.marginUsd) : 1;
+  const safeQty = Number(pos.contractQuantity) > 0
+    ? Number(pos.contractQuantity)
+    : (safeMargin * safeLev) / safeEntry;
+
+  const isLiqInvalid =
+    !Number.isFinite(pos.liquidationPrice) ||
+    pos.liquidationPrice <= 0 ||
+    (pos.side === 'long' && pos.liquidationPrice >= safeEntry) ||
+    (pos.side === 'short' && pos.liquidationPrice <= safeEntry);
+
+  const safeLiqPrice = isLiqInvalid
+    ? calculateSafeLiquidationPrice(safeEntry, pos.side, safeLev, mmPercent)
+    : pos.liquidationPrice;
+
+  const safeMark = Number(pos.markPrice) > 0 ? Number(pos.markPrice) : safeEntry;
+  const priceDiff = pos.side === 'long' ? (safeMark - safeEntry) : (safeEntry - safeMark);
+  const pnlUsd = pos.status === 'open' ? Number((priceDiff * safeQty).toFixed(2)) : (Number(pos.pnlUsd) || 0);
+  const pnlPercent = pos.status === 'open' ? Number(((pnlUsd / safeMargin) * 100).toFixed(2)) : (Number(pos.pnlPercent) || 0);
+
+  return {
+    ...pos,
+    entryPrice: safeEntry,
+    leverage: safeLev,
+    marginUsd: safeMargin,
+    contractQuantity: safeQty,
+    markPrice: safeMark,
+    liquidationPrice: safeLiqPrice,
+    pnlUsd,
+    pnlPercent
+  };
+};
+
+export const safeMergeFuturesPositions = (
+  incoming: FuturesPosition[],
+  existing: FuturesPosition[],
+  mmPercent?: number
+): FuturesPosition[] => {
+  const map = new Map<string, FuturesPosition>();
+  (incoming || []).forEach(p => {
+    if (p && p.id) map.set(p.id, sanitizeFuturesPosition(p, mmPercent));
+  });
+  (existing || []).forEach(local => {
+    if (!local || !local.id) return;
+    const remote = map.get(local.id);
+    if (!remote) {
+      map.set(local.id, sanitizeFuturesPosition(local, mmPercent));
+      return;
+    }
+    // Never revert a closed or liquidated position back to open from stale server state
+    const localEnded = local.status === 'closed' || local.status === 'liquidated';
+    const remoteOpen = remote.status === 'open';
+    if (localEnded && remoteOpen) {
+      map.set(local.id, sanitizeFuturesPosition(local, mmPercent));
+    } else {
+      map.set(local.id, sanitizeFuturesPosition({ ...remote, ...local, status: remote.status === 'liquidated' || local.status === 'liquidated' ? 'liquidated' : (remote.status === 'closed' || local.status === 'closed' ? 'closed' : 'open') }, mmPercent));
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0));
+};
+
 export const DEFAULT_PRESALE_CAMPAIGNS: PresaleCampaign[] = [
   {
     id: 'campaign_baserocky_stage1',
@@ -430,7 +520,8 @@ interface WalletContextType {
   cancelFuturesLimitOrder: (orderId: string) => Promise<boolean>;
   closeFuturesPosition: (
     positionId: string,
-    customClosePrice?: number
+    customClosePrice?: number,
+    forceLiquidation?: boolean
   ) => Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }>;
   updatePositionTpSl: (positionId: string, takeProfitPrice?: number, stopLossPrice?: number) => Promise<void>;
   fetchServerFuturesPositions: () => Promise<void>;
@@ -719,7 +810,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
   const autoClosingIdsRef = useRef<Set<string>>(new Set());
   const autoFillingOrderIdsRef = useRef<Set<string>>(new Set());
-  const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number) => Promise<any>) | null>(null);
+  const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number, forceLiquidation?: boolean) => Promise<any>) | null>(null);
   const [contractMonitorState, setContractMonitorState] = useState<ContractMonitorState>(contractMonitorService.getState());
   const [globalKeystoreStatus, setGlobalKeystoreStatus] = useState<GlobalKeystoreStatus>({
     status: 'online',
@@ -1167,7 +1258,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleFuturesUpdated = (e: Event) => {
       const updatedFutures = (e as CustomEvent).detail;
       if (updatedFutures && typeof updatedFutures === 'object') {
-        setFuturesConfig(prev => ({ ...prev, ...updatedFutures }));
+        setFuturesConfig(prev => ({
+          ...prev,
+          ...updatedFutures,
+          maintenanceMarginPercent: clampMaintenanceMarginPercent(updatedFutures.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
+        }));
       }
     };
     window.addEventListener('futures-config-updated', handleFuturesUpdated);
@@ -1216,15 +1311,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // 1b. Real-time Futures Mark Price, Unrealized PnL Updater & Auto-Execution Engine (TP/SL/Liq + Limit Orders)
   useEffect(() => {
-    // 1. Update open positions' mark price & unrealized PnL
+    const safeMmPercent = clampMaintenanceMarginPercent(futuresConfig.maintenanceMarginPercent);
+
+    // 1. Update open positions' mark price, unrealized PnL, and auto-repair any invalid liquidationPrice
     setFuturesPositions(prev => {
       let hasChanges = false;
       const updated = prev.map(pos => {
         if (pos.status !== 'open') return pos;
         const currentPriceObj = livePrices[pos.baseSymbol];
-        if (!currentPriceObj) return pos;
-        const currentMarkPrice = currentPriceObj.priceUsd;
-        if (currentMarkPrice === pos.markPrice) return pos;
+        const currentMarkPrice = (currentPriceObj && currentPriceObj.priceUsd > 0) ? currentPriceObj.priceUsd : pos.markPrice;
+
+        const isLiqInvalid =
+          !Number.isFinite(pos.liquidationPrice) ||
+          pos.liquidationPrice <= 0 ||
+          (pos.side === 'long' && pos.liquidationPrice >= pos.entryPrice) ||
+          (pos.side === 'short' && pos.liquidationPrice <= pos.entryPrice);
+
+        const safeLiqPrice = isLiqInvalid
+          ? calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, safeMmPercent)
+          : pos.liquidationPrice;
+
+        if (currentMarkPrice === pos.markPrice && !isLiqInvalid) return pos;
 
         hasChanges = true;
         const priceDiff = pos.side === 'long'
@@ -1236,11 +1343,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return {
           ...pos,
           markPrice: currentMarkPrice,
+          liquidationPrice: safeLiqPrice,
           pnlUsd,
           pnlPercent
         };
       });
-      return hasChanges ? updated : prev;
+      if (hasChanges) {
+        try {
+          localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
+        } catch {}
+        return updated;
+      }
+      return prev;
     });
 
     // 2. Automated TP / SL / Liquidation triggers for open positions
@@ -1252,26 +1366,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const price = currentPriceObj.priceUsd;
       if (!price || price <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
 
-      // Check Liquidation (Price crosses liquidation boundary)
-      // Only liquidate if liquidationPrice is strictly valid and bounded away from entry price!
-      let isLiquidated = false;
-      if (pos.liquidationPrice > 0) {
-        if (pos.side === 'long') {
-          // For LONG: liquidation price must be LOWER than entry price, and current price drops to/below it
-          if (pos.liquidationPrice < pos.entryPrice && price <= pos.liquidationPrice) {
-            isLiquidated = true;
-          }
-        } else {
-          // For SHORT: liquidation price must be HIGHER than entry price, and current price rises to/above it
-          if (pos.liquidationPrice > pos.entryPrice && price >= pos.liquidationPrice) {
-            isLiquidated = true;
-          }
-        }
-      }
+      // Always validate safe directional liquidation boundary
+      const safeLiqPrice = (
+        pos.liquidationPrice > 0 &&
+        ((pos.side === 'long' && pos.liquidationPrice < pos.entryPrice) ||
+         (pos.side === 'short' && pos.liquidationPrice > pos.entryPrice))
+      )
+        ? pos.liquidationPrice
+        : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, safeMmPercent);
 
-      if (isLiquidated) {
+      const livePriceDiff = pos.side === 'long'
+        ? (price - pos.entryPrice)
+        : (pos.entryPrice - price);
+      const livePnlUsd = livePriceDiff * pos.contractQuantity;
+      const isEquityDepleted = (pos.marginUsd + livePnlUsd) <= (pos.marginUsd * 0.05);
+
+      const hitLiqBoundary = pos.side === 'long'
+        ? (safeLiqPrice > 0 && safeLiqPrice < pos.entryPrice && price <= safeLiqPrice)
+        : (safeLiqPrice > pos.entryPrice && price >= safeLiqPrice);
+
+      if (hitLiqBoundary || isEquityDepleted) {
         autoClosingIdsRef.current.add(pos.id);
-        closeFuturesPositionRef.current?.(pos.id, price);
+        closeFuturesPositionRef.current?.(pos.id, price, true);
         return;
       }
 
@@ -1283,7 +1399,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isTp) {
           autoClosingIdsRef.current.add(pos.id);
-          closeFuturesPositionRef.current?.(pos.id, price);
+          closeFuturesPositionRef.current?.(pos.id, price, false);
           return;
         }
       }
@@ -1296,7 +1412,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isSl) {
           autoClosingIdsRef.current.add(pos.id);
-          closeFuturesPositionRef.current?.(pos.id, price);
+          closeFuturesPositionRef.current?.(pos.id, price, false);
           return;
         }
       }
@@ -1326,13 +1442,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // Convert into open FuturesPosition
         const notionalSizeUsd = order.marginUsd * order.leverage;
         const contractQuantity = notionalSizeUsd / order.limitPrice;
-        const mm = (futuresConfig.maintenanceMarginPercent || 0.5) / 100;
-        const liqPrice = order.side === 'long'
-          ? order.limitPrice * (1 - (1 / order.leverage) + mm)
-          : order.limitPrice * (1 + (1 / order.leverage) - mm);
+        const safeLiqPrice = calculateSafeLiquidationPrice(order.limitPrice, order.side, order.leverage, safeMmPercent);
 
         const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
         const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
+        const orderIsDemo = order.isDemo ?? (order.accountType === 'demo');
+
+        const priceDiff = order.side === 'long' ? (price - order.limitPrice) : (order.limitPrice - price);
+        const initialPnlUsd = Number((priceDiff * contractQuantity).toFixed(2));
+        const initialPnlPct = Number(((initialPnlUsd / order.marginUsd) * 100).toFixed(2));
 
         const filledPosition: FuturesPosition = {
           id: `pos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -1346,16 +1464,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           contractQuantity,
           entryPrice: order.limitPrice,
           markPrice: price,
-          liquidationPrice: Number(liqPrice.toFixed(4)),
+          liquidationPrice: safeLiqPrice,
           takeProfitPrice: order.takeProfitPrice,
           stopLossPrice: order.stopLossPrice,
-          pnlUsd: 0,
-          pnlPercent: 0,
+          pnlUsd: initialPnlUsd,
+          pnlPercent: initialPnlPct,
           openFeeUsd,
           status: 'open',
           openedAt: Date.now(),
           userAddress: order.userAddress,
-          txHash: order.txHash
+          txHash: order.txHash,
+          isDemo: orderIsDemo,
+          accountType: orderIsDemo ? 'demo' : 'real'
         };
 
         setFuturesPositions(prev => {
@@ -1363,6 +1483,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
           return updated;
         });
+
+        fetch('/api/futures/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(filledPosition)
+        }).catch(() => {});
 
         showToast({
           type: 'success',
@@ -1374,7 +1500,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
       }
     });
-  }, [livePrices, futuresPositions, futuresOrders]);
+  }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent]);
   useEffect(() => {
     // Initial fetch from Binance/CoinGecko
     fetchLiveCryptoPrices().then(prices => {
@@ -1600,18 +1726,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      const savedPositionsStr = localStorage.getItem(STORAGE_FUTURES_POSITIONS_KEY);
-      if (savedPositionsStr) {
-        try {
-          const loadedPos = JSON.parse(savedPositionsStr);
-          if (Array.isArray(loadedPos) && loadedPos.length > 0) {
-            setFuturesPositions(loadedPos);
-          }
-        } catch {
-          // ignore
-        }
-      }
-
+      let loadedMmPercent = DEFAULT_FUTURES_CONFIG.maintenanceMarginPercent;
       const savedFuturesConfigStr = localStorage.getItem(STORAGE_FUTURES_CONFIG_KEY);
       if (savedFuturesConfigStr) {
         try {
@@ -1619,7 +1734,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (loadedCfg?.feeRecipientAddress?.toLowerCase() === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
             loadedCfg.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
           }
-          setFuturesConfig(loadedCfg);
+          loadedMmPercent = clampMaintenanceMarginPercent(loadedCfg?.maintenanceMarginPercent);
+          const sanitizedCfg = { ...DEFAULT_FUTURES_CONFIG, ...loadedCfg, maintenanceMarginPercent: loadedMmPercent };
+          setFuturesConfig(sanitizedCfg);
+          localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(sanitizedCfg));
+        } catch {
+          // ignore
+        }
+      }
+
+      const savedPositionsStr = localStorage.getItem(STORAGE_FUTURES_POSITIONS_KEY);
+      if (savedPositionsStr) {
+        try {
+          const loadedPos = JSON.parse(savedPositionsStr);
+          if (Array.isArray(loadedPos) && loadedPos.length > 0) {
+            const sanitized = loadedPos.map((p: FuturesPosition) => sanitizeFuturesPosition(p, loadedMmPercent));
+            setFuturesPositions(sanitized);
+            localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(sanitized));
+          }
         } catch {
           // ignore
         }
@@ -2141,8 +2273,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(res => res.json())
         .then(data => {
           if (data.success && data.futuresConfig) {
-            setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
-            localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+            const clampedCfg = {
+              ...data.futuresConfig,
+              maintenanceMarginPercent: clampMaintenanceMarginPercent(data.futuresConfig.maintenanceMarginPercent)
+            };
+            setFuturesConfig(prev => {
+              const merged = { ...prev, ...clampedCfg };
+              localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(merged));
+              return merged;
+            });
           }
         })
         .catch(() => {});
@@ -2151,8 +2290,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.positions) && data.positions.length > 0) {
-            setFuturesPositions(data.positions);
-            localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(data.positions));
+            setFuturesPositions(prev => {
+              const merged = safeMergeFuturesPositions(data.positions, prev, futuresConfig.maintenanceMarginPercent);
+              localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(merged));
+              return merged;
+            });
           }
         })
         .catch(() => {});
@@ -2378,7 +2520,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       } catch {}
                     }
                     if (cfgData.futuresConfig && typeof cfgData.futuresConfig === 'object') {
-                      setFuturesConfig(prev => ({ ...prev, ...cfgData.futuresConfig }));
+                      setFuturesConfig(prev => ({
+                        ...prev,
+                        ...cfgData.futuresConfig,
+                        maintenanceMarginPercent: clampMaintenanceMarginPercent(cfgData.futuresConfig.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
+                      }));
                     }
                     if (cfgData.presaleCampaigns && Array.isArray(cfgData.presaleCampaigns) && cfgData.presaleCampaigns.length > 0) {
                       const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
@@ -7775,15 +7921,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     }
 
-    // Liquidation Price calculation with high precision
-    const mm = (futuresConfig.maintenanceMarginPercent || 0.5) / 100;
-    const rawLiqPrice = side === 'long'
-      ? Math.max(0, entryPrice * (1 - (1 / leverage) + mm))
-      : entryPrice * (1 + (1 / leverage) - mm);
-
-    const calculatedLiqPrice = rawLiqPrice > 0
-      ? Number(rawLiqPrice >= 1 ? rawLiqPrice.toFixed(4) : rawLiqPrice.toPrecision(6))
-      : 0;
+    // Liquidation Price calculation with strict directional & maintenance margin safety
+    const calculatedLiqPrice = calculateSafeLiquidationPrice(
+      entryPrice,
+      side,
+      leverage,
+      futuresConfig.maintenanceMarginPercent
+    );
 
     const positionId = `pos_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
@@ -7862,7 +8006,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const closeFuturesPosition = async (
     positionId: string,
-    customClosePrice?: number
+    customClosePrice?: number,
+    forceLiquidation?: boolean
   ): Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }> => {
     const pos = futuresPositions.find(p => p.id === positionId);
     if (!pos) throw new Error('Posisi futures tidak ditemukan');
@@ -7875,22 +8020,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const priceDiff = pos.side === 'long'
       ? (closePrice - pos.entryPrice)
       : (pos.entryPrice - closePrice);
-    const realizedPnlUsd = Number((priceDiff * pos.contractQuantity).toFixed(2));
+    const rawRealizedPnlUsd = Number((priceDiff * pos.contractQuantity).toFixed(2));
 
     // Developer Closing Fee
     const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
     const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
 
     // Net returned margin to user wallet: margin + PnL - closeFee
-    const returnedMarginUsd = Math.max(0, pos.marginUsd + realizedPnlUsd - closeFeeUsd);
+    const computedReturned = Math.max(0, pos.marginUsd + rawRealizedPnlUsd - closeFeeUsd);
+
+    // Check if position was liquidated (hit liquidation boundary OR total loss of margin)
+    const isLiquidated = Boolean(forceLiquidation) || computedReturned <= 0;
+    const returnedMarginUsd = isLiquidated ? 0 : computedReturned;
+    const realizedPnlUsd = isLiquidated ? Math.min(rawRealizedPnlUsd, -pos.marginUsd) : rawRealizedPnlUsd;
 
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
     const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
     const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
-    // Accrue developer & coin creator revenue from closing fee
-    if (closeFeeUsd > 0) {
+    // Accrue developer & coin creator revenue from closing fee (real trades only)
+    if (!pos.isDemo && closeFeeUsd > 0) {
       distributeTradeRevenue({
         symbol: pos.symbol,
         baseSymbol: pos.baseSymbol,
@@ -7903,9 +8053,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     }
 
-    // Check if position was liquidated (total loss of margin)
-    const isLiquidated = returnedMarginUsd <= 0;
-    if (isLiquidated && pos.marginUsd > 0) {
+    if (isLiquidated && !pos.isDemo && pos.marginUsd > 0) {
       // Liquidated margin is captured as liquidation fee/profit and distributed to Dev & Coin Creator
       distributeTradeRevenue({
         symbol: pos.symbol,
@@ -7956,11 +8104,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // Update position status
+    const finalStatus: 'closed' | 'liquidated' = isLiquidated ? 'liquidated' : 'closed';
     const updatedPos: FuturesPosition = {
       ...pos,
-      status: isLiquidated ? 'liquidated' : 'closed',
+      status: finalStatus,
       closedAt: Date.now(),
       closePrice,
+      markPrice: closePrice,
       realizedPnlUsd,
       closeFeeUsd,
       pnlUsd: realizedPnlUsd,
@@ -7974,7 +8124,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     // Record wallet transaction
-
     const newTx: TransactionRecord = {
       id: `tx_close_${Date.now()}`,
       hash: ethers.hexlify(ethers.randomBytes(32)),
@@ -7987,7 +8136,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       timestamp: Date.now(),
       networkId: activeNetworkId,
       feeEarnedUsd: closeFeeUsd,
-      settlementNote: `Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
+      settlementNote: isLiquidated
+        ? `${pos.isDemo ? '[DEMO] ' : ''}Likuidasi Posisi Futures ${pos.symbol} di $${closePrice}`
+        : `${pos.isDemo ? '[DEMO] ' : ''}Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
     };
 
     setTransactions(prev => {
@@ -8000,17 +8151,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     fetch('/api/futures/close', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ positionId, closePrice, realizedPnlUsd })
+      body: JSON.stringify({ positionId, closePrice, realizedPnlUsd, status: finalStatus })
     }).catch(() => {});
 
-    showToast({
-      type: realizedPnlUsd >= 0 ? 'success' : 'warning',
-      title: `Posisi ${pos.symbol} Berhasil Ditutup`,
-      message: `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${updatedPos.pnlPercent}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`,
-      duration: 6000
-    });
+    if (isLiquidated) {
+      showToast({
+        type: 'error',
+        title: `💥 Posisi ${pos.symbol} Terlikuidasi!`,
+        message: `Harga menyentuh batas likuidasi ($${closePrice >= 1 ? closePrice.toFixed(4) : closePrice.toPrecision(6)}). Margin $${pos.marginUsd.toFixed(2)} habis.`,
+        duration: 7000
+      });
+    } else {
+      showToast({
+        type: realizedPnlUsd >= 0 ? 'success' : 'warning',
+        title: `Posisi ${pos.symbol} Berhasil Ditutup`,
+        message: `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${updatedPos.pnlPercent}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`,
+        duration: 6000
+      });
+    }
 
-    if (realizedPnlUsd > 0) {
+    if (!isLiquidated && realizedPnlUsd > 0) {
       confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
     }
 
@@ -8265,8 +8425,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const res = await fetch('/api/futures/positions');
       const data = await res.json();
       if (data.success && Array.isArray(data.positions)) {
-        setFuturesPositions(data.positions);
-        localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(data.positions));
+        setFuturesPositions(prev => {
+          const merged = safeMergeFuturesPositions(data.positions, prev, futuresConfig.maintenanceMarginPercent);
+          localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(merged));
+          return merged;
+        });
       }
     } catch {}
   };
@@ -8317,7 +8480,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const updateFuturesConfig = async (newConfig: Partial<FuturesConfig>) => {
-    const updated = { ...futuresConfig, ...newConfig };
+    const updated: FuturesConfig = {
+      ...futuresConfig,
+      ...newConfig,
+      maintenanceMarginPercent: clampMaintenanceMarginPercent(newConfig.maintenanceMarginPercent ?? futuresConfig.maintenanceMarginPercent)
+    };
     setFuturesConfig(updated);
     localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(updated));
 

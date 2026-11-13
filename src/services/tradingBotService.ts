@@ -92,6 +92,7 @@ export function saveCustomFuturesPairs(pairs: FuturesMarketPair[]) {
   try {
     localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(pairs));
     localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(pairs));
+    localStorage.setItem('baserocky_custom_futures_pairs_ts_v1', String(Date.now()));
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: pairs }));
     
     // Broadcast directly to Express server API
@@ -120,7 +121,8 @@ export function saveCustomFuturesPairs(pairs: FuturesMarketPair[]) {
 export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]> {
   try {
     let serverPairs: FuturesMarketPair[] | null = null;
-    
+    let serverUpdatedAt = 0;
+
     // 1. Try dedicated endpoint
     try {
       const res = await fetch('/api/futures-pairs', { cache: 'no-store' });
@@ -128,6 +130,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         const data = await res.json();
         if (data && Array.isArray(data.pairs)) {
           serverPairs = data.pairs;
+          serverUpdatedAt = Number(data.updatedAt || 0);
         }
       }
     } catch {}
@@ -140,6 +143,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
           const cfg = await resConfig.json();
           if (cfg && Array.isArray(cfg.customFuturesPairs)) {
             serverPairs = cfg.customFuturesPairs;
+            serverUpdatedAt = Number(cfg.updatedAt || 0);
           }
         }
       } catch {}
@@ -154,6 +158,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         return deleted.has(sym) || deleted.has(base) || deleted.has(withoutUsdt) || deleted.has(`${base}/USDT`);
       };
 
+      const localUpdatedAt = Number(localStorage.getItem('baserocky_custom_futures_pairs_ts_v1') || 0);
       const local = getCustomFuturesPairs().filter(p => !isDeleted(p));
       const pairMap = new Map<string, FuturesMarketPair>();
       serverPairs.forEach(p => {
@@ -165,8 +170,12 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
       let needsPush = false;
       local.forEach(p => {
         if (!pairMap.has(p.symbol)) {
-          pairMap.set(p.symbol, p);
-          needsPush = true;
+          const createdTs = Number(p.createdAt || 0);
+          const isNewerThanServer = (createdTs > serverUpdatedAt) || (localUpdatedAt > serverUpdatedAt && serverUpdatedAt > 0);
+          if (isNewerThanServer || serverPairs!.length === 0) {
+            pairMap.set(p.symbol, p);
+            needsPush = true;
+          }
         }
       });
 
@@ -221,6 +230,7 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
     contractAddress: input.contractAddress,
     isCustom: true,
     createdAt: Date.now(),
+    initialPriceUsd: input.initialPriceUsd > 0 ? input.initialPriceUsd : undefined,
     logoUrl: input.logoUrl?.trim() || undefined,
     isPriceLocked: input.isPriceLocked !== undefined ? input.isPriceLocked : true,
     priceMovementMode: input.priceMovementMode || 'locked',

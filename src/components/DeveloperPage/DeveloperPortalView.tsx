@@ -54,6 +54,7 @@ import {
   atomicAddCustomToken,
   atomicDeleteCustomToken,
   atomicSaveDApp,
+  atomicUpdatePriceOverrides,
   atomicSaveDeveloperControl
 } from '../../services/adminFirestoreAtomicService';
 
@@ -208,6 +209,7 @@ export const DeveloperPortalView: React.FC = () => {
       addCustomTokenAtomic: (token) => wrapAtomic(() => atomicAddCustomToken(token)),
       deleteCustomTokenAtomic: (addr, net) => wrapAtomic(() => atomicDeleteCustomToken(addr, net)),
       saveDAppAtomic: (dapp) => wrapAtomic(() => atomicSaveDApp(dapp)),
+      updatePriceOverridesAtomic: (overrides, replaceAll) => wrapAtomic(() => atomicUpdatePriceOverrides(overrides, replaceAll)),
       saveDeveloperControlAtomic: (payload) => wrapAtomic(() => atomicSaveDeveloperControl(payload)),
       testConnection
     };

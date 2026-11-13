@@ -472,8 +472,27 @@ let serverConfig = {
     'base-sepolia': { feeAmount: 0.0001, currencySymbol: 'ETH', isEnabled: true }
   },
   hideDeveloperMode: false,
-  updatedAt: Date.now()
+  updatedAt: 0
 };
+
+let serverDbInitialized = false;
+let serverSectionTimestamps: Record<string, number> = {};
+
+function markSectionUpdated(section: string, ts = Date.now()) {
+  const safeTs = Number(ts) || Date.now();
+  serverSectionTimestamps[section] = Math.max(serverSectionTimestamps[section] || 0, safeTs);
+  serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, safeTs);
+}
+
+function atomicWriteFileSync(targetPath: string, content: string) {
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpPath, content, 'utf-8');
+  fs.renameSync(tmpPath, targetPath);
+}
 
 interface ServerFuturesPosition {
   id: string;
@@ -621,10 +640,10 @@ const DEFAULT_CUSTOM_TOKENS: ServerCustomToken[] = [
 
 let serverCustomTokens: ServerCustomToken[] = [...DEFAULT_CUSTOM_TOKENS];
 
-const DEFAULT_PRICE_OVERRIDES: Record<string, { priceUsd: number; change24h: number; updatedAt: number }> = {
-  BROCK: { priceUsd: 0.0000536, change24h: 12.4, updatedAt: Date.now() },
-  KONG: { priceUsd: 0.00005, change24h: 8.5, updatedAt: Date.now() },
-  HASH: { priceUsd: 0.00005, change24h: 5.2, updatedAt: Date.now() }
+const DEFAULT_PRICE_OVERRIDES: Record<string, { priceUsd: number; change24h: number; updatedAt: number; isLocked?: boolean; isPriceLocked?: boolean }> = {
+  BROCK: { priceUsd: 0.0000536, change24h: 12.4, updatedAt: 0 },
+  KONG: { priceUsd: 0.00005, change24h: 8.5, updatedAt: 0 },
+  HASH: { priceUsd: 0.00005, change24h: 5.2, updatedAt: 0 }
 };
 
 let serverPriceOverrides: Record<string, { priceUsd: number; change24h: number; updatedAt: number; isLocked?: boolean; isPriceLocked?: boolean }> = {
@@ -1069,6 +1088,33 @@ function getDb(): Firestore | null {
   }
 }
 
+function mergePriceOverridesMaps(
+  base: Record<string, any>,
+  incoming: Record<string, any>
+): Record<string, any> {
+  const merged: Record<string, any> = { ...(base || {}) };
+  if (!incoming || typeof incoming !== 'object') return merged;
+  Object.entries(incoming).forEach(([rawSym, val]: [string, any]) => {
+    const sym = String(rawSym || '').toUpperCase().trim();
+    if (!sym || !val || typeof val !== 'object') return;
+    const prev = merged[sym];
+    const prevTs = Number(prev?.updatedAt || 0);
+    const nextTs = Number(val?.updatedAt || 0);
+    if (!prev || nextTs >= prevTs) {
+      merged[sym] = {
+        ...prev,
+        ...val,
+        priceUsd: Number(val.priceUsd ?? prev?.priceUsd ?? 0),
+        change24h: Number(val.change24h ?? prev?.change24h ?? 0),
+        isLocked: val.isLocked !== undefined ? Boolean(val.isLocked) : Boolean(val.isPriceLocked ?? prev?.isLocked ?? false),
+        isPriceLocked: val.isPriceLocked !== undefined ? Boolean(val.isPriceLocked) : Boolean(val.isLocked ?? prev?.isPriceLocked ?? false),
+        updatedAt: Math.max(prevTs, nextTs)
+      };
+    }
+  });
+  return merged;
+}
+
 async function loadStateFromFirestore(): Promise<any | null> {
   const db = getDb();
   if (!db) return null;
@@ -1084,7 +1130,11 @@ async function loadStateFromFirestore(): Promise<any | null> {
       tokenFeesSnap,
       protoFeeSnap,
       futConfigSnap,
-      futuresPairsSnap
+      futuresPairsSnap,
+      balSnap,
+      priceOverridesSnap,
+      dappsSnap,
+      botConfigSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1096,129 +1146,258 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'token_creation_fees')),
       getDoc(doc(db, 'system_config', 'protocol_fee')),
       getDoc(doc(db, 'system_config', 'futures_config')),
-      getDoc(doc(db, 'system_config', 'futures_pairs'))
+      getDoc(doc(db, 'system_config', 'futures_pairs')),
+      getDoc(doc(db, 'system_config', 'account_balances')),
+      getDoc(doc(db, 'system_config', 'price_overrides')),
+      getDoc(doc(db, 'system_config', 'dapps')),
+      getDoc(doc(db, 'system_config', 'bot_config'))
     ]);
 
-    const result: any = { config: {} };
+    const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
+    const secTs: Record<string, number> = result.sectionTimestamps;
     let hasCloudData = false;
 
-    if (devDocSnap.exists()) {
+    const devData = devDocSnap.exists() ? devDocSnap.data() : null;
+    const devTs = Number(devData?.updatedAt || devData?.savedAt || 0);
+    const devSecTs: Record<string, number> = (devData?.sectionTimestamps && typeof devData.sectionTimestamps === 'object')
+      ? devData.sectionTimestamps
+      : {};
+    const getDevSecTs = (sec: string) => Number(devSecTs[sec] || devTs || 0);
+
+    if (devData) {
       hasCloudData = true;
-      const data = devDocSnap.data();
-      const camps = data.campaigns || data.presaleCampaigns;
-      if (Array.isArray(camps) && camps.length > 0) result.campaigns = camps;
-      if (data.activeCampaignId) result.activeCampaignId = data.activeCampaignId;
-      if (Array.isArray(data.customTokens) && data.customTokens.length > 0) result.customTokens = data.customTokens;
-      if (Array.isArray(data.depositOrders) && data.depositOrders.length > 0) result.depositOrders = data.depositOrders;
-      if (Array.isArray(data.withdrawalOrders) && data.withdrawalOrders.length > 0) result.withdrawalOrders = data.withdrawalOrders;
-      if (Array.isArray(data.customFuturesPairs) && data.customFuturesPairs.length > 0) result.customFuturesPairs = data.customFuturesPairs;
-      if (data.accountBalances && typeof data.accountBalances === 'object') result.accountBalances = data.accountBalances;
-      if (data.priceOverrides && typeof data.priceOverrides === 'object') result.priceOverrides = data.priceOverrides;
-      if (data.systemFeatures) result.config.systemFeatures = data.systemFeatures;
-      if (data.protocolFee) result.config.protocolFee = data.protocolFee;
-      if (data.futuresConfig) result.config.futuresConfig = data.futuresConfig;
-      if (data.qrisConfig) result.config.qrisConfig = data.qrisConfig;
-      if (data.tokenCreationFees) result.config.tokenCreationFees = data.tokenCreationFees;
-      if (data.config && typeof data.config === 'object') {
-        result.config = { ...result.config, ...data.config };
+      const camps = devData.campaigns || devData.presaleCampaigns;
+      if (Array.isArray(camps) && camps.length > 0) {
+        result.campaigns = camps;
+        secTs.campaigns = getDevSecTs('campaigns');
       }
-      if (typeof data.hideDeveloperMode === 'boolean') result.config.hideDeveloperMode = data.hideDeveloperMode;
-      if (data.masterDeveloperPin) result.config.masterDeveloperPin = data.masterDeveloperPin;
-      if (data.updatedAt) result.updatedAt = data.updatedAt;
+      if (devData.activeCampaignId) {
+        result.activeCampaignId = devData.activeCampaignId;
+        secTs.campaigns = Math.max(secTs.campaigns || 0, getDevSecTs('campaigns'));
+      }
+      if (Array.isArray(devData.customTokens)) {
+        result.customTokens = devData.customTokens;
+        secTs.customTokens = getDevSecTs('customTokens');
+      }
+      if (Array.isArray(devData.depositOrders)) {
+        result.depositOrders = devData.depositOrders;
+        secTs.depositOrders = getDevSecTs('depositOrders');
+      }
+      if (Array.isArray(devData.withdrawalOrders)) {
+        result.withdrawalOrders = devData.withdrawalOrders;
+        secTs.withdrawalOrders = getDevSecTs('withdrawalOrders');
+      }
+      if (Array.isArray(devData.customFuturesPairs)) {
+        result.customFuturesPairs = devData.customFuturesPairs;
+        secTs.customFuturesPairs = getDevSecTs('customFuturesPairs');
+      }
+      if (devData.accountBalances && typeof devData.accountBalances === 'object') {
+        result.accountBalances = devData.accountBalances;
+        secTs.accountBalances = getDevSecTs('accountBalances');
+      }
+      if (devData.priceOverrides && typeof devData.priceOverrides === 'object') {
+        result.priceOverrides = devData.priceOverrides;
+        secTs.priceOverrides = getDevSecTs('priceOverrides');
+      }
+      const incomingDapps = devData.customDApps || devData.dapps;
+      if (Array.isArray(incomingDapps)) {
+        result.dapps = incomingDapps;
+        secTs.dapps = getDevSecTs('dapps');
+      }
+      const incomingBotCfg = devData.botDevFeeConfig || devData.botConfig;
+      if (incomingBotCfg && typeof incomingBotCfg === 'object') {
+        result.botConfig = incomingBotCfg;
+        secTs.botConfig = getDevSecTs('botConfig');
+      }
+      if (devData.systemFeatures) {
+        result.config.systemFeatures = devData.systemFeatures;
+        secTs.systemFeatures = getDevSecTs('systemFeatures');
+      }
+      if (devData.protocolFee) {
+        result.config.protocolFee = devData.protocolFee;
+        secTs.protocolFee = getDevSecTs('protocolFee');
+      }
+      if (devData.futuresConfig) {
+        result.config.futuresConfig = devData.futuresConfig;
+        secTs.futuresConfig = getDevSecTs('futuresConfig');
+      }
+      if (devData.qrisConfig) {
+        result.config.qrisConfig = devData.qrisConfig;
+        secTs.qrisConfig = getDevSecTs('qrisConfig');
+      }
+      if (devData.tokenCreationFees) {
+        result.config.tokenCreationFees = devData.tokenCreationFees;
+        secTs.tokenCreationFees = getDevSecTs('tokenCreationFees');
+      }
+      if (devData.config && typeof devData.config === 'object') {
+        result.config = { ...result.config, ...devData.config };
+      }
+      if (typeof devData.hideDeveloperMode === 'boolean') {
+        result.config.hideDeveloperMode = devData.hideDeveloperMode;
+        secTs.coreConfig = getDevSecTs('coreConfig');
+      }
+      if (devData.masterDeveloperPin) {
+        result.config.masterDeveloperPin = devData.masterDeveloperPin;
+        secTs.coreConfig = getDevSecTs('coreConfig');
+      }
+      if (devTs > 0) result.updatedAt = devTs;
     }
 
     if (presaleSnap.exists()) {
       hasCloudData = true;
       const pData = presaleSnap.data();
-      if (Array.isArray(pData.campaigns) && pData.campaigns.length > 0) result.campaigns = pData.campaigns;
-      if (pData.activeCampaignId) result.activeCampaignId = pData.activeCampaignId;
+      const subTs = Number(pData?.updatedAt || pData?.savedAt || 0);
+      if (Array.isArray(pData.campaigns) && pData.campaigns.length > 0 && (!result.campaigns || subTs >= (secTs.campaigns || 0))) {
+        result.campaigns = pData.campaigns;
+        if (pData.activeCampaignId) result.activeCampaignId = pData.activeCampaignId;
+        secTs.campaigns = Math.max(secTs.campaigns || 0, subTs);
+      }
     }
 
     if (depSnap.exists()) {
       hasCloudData = true;
       const depData = depSnap.data();
-      if (Array.isArray(depData.orders) && depData.orders.length > 0) result.depositOrders = depData.orders;
+      const subTs = Number(depData?.updatedAt || depData?.savedAt || 0);
+      if (Array.isArray(depData.orders) && (!result.depositOrders || subTs >= (secTs.depositOrders || 0))) {
+        result.depositOrders = depData.orders;
+        secTs.depositOrders = Math.max(secTs.depositOrders || 0, subTs);
+      }
     }
 
     if (wdSnap.exists()) {
       hasCloudData = true;
       const wdData = wdSnap.data();
-      if (Array.isArray(wdData.orders) && wdData.orders.length > 0) result.withdrawalOrders = wdData.orders;
+      const subTs = Number(wdData?.updatedAt || wdData?.savedAt || 0);
+      if (Array.isArray(wdData.orders) && (!result.withdrawalOrders || subTs >= (secTs.withdrawalOrders || 0))) {
+        result.withdrawalOrders = wdData.orders;
+        secTs.withdrawalOrders = Math.max(secTs.withdrawalOrders || 0, subTs);
+      }
     }
 
     if (tokensSnap.exists()) {
       hasCloudData = true;
       const tData = tokensSnap.data();
-      if (Array.isArray(tData.tokens) && tData.tokens.length > 0) result.customTokens = tData.tokens;
+      const subTs = Number(tData?.updatedAt || tData?.savedAt || 0);
+      if (Array.isArray(tData.tokens) && (!result.customTokens || subTs >= (secTs.customTokens || 0))) {
+        result.customTokens = tData.tokens;
+        secTs.customTokens = Math.max(secTs.customTokens || 0, subTs);
+      }
     }
 
     if (futuresPairsSnap && futuresPairsSnap.exists()) {
       hasCloudData = true;
       const fpData = futuresPairsSnap.data();
-      if (Array.isArray(fpData.pairs) && fpData.pairs.length > 0) result.customFuturesPairs = fpData.pairs;
+      const subTs = Number(fpData?.updatedAt || fpData?.savedAt || 0);
+      if (Array.isArray(fpData.pairs) && (!result.customFuturesPairs || subTs >= (secTs.customFuturesPairs || 0))) {
+        result.customFuturesPairs = fpData.pairs;
+        secTs.customFuturesPairs = Math.max(secTs.customFuturesPairs || 0, subTs);
+      }
+    }
+
+    if (balSnap && balSnap.exists()) {
+      hasCloudData = true;
+      const bData = balSnap.data();
+      const subTs = Number(bData?.updatedAt || bData?.savedAt || 0);
+      if (bData?.balances && typeof bData.balances === 'object' && (!result.accountBalances || subTs >= (secTs.accountBalances || 0))) {
+        result.accountBalances = bData.balances;
+        secTs.accountBalances = Math.max(secTs.accountBalances || 0, subTs);
+      }
+    }
+
+    if (priceOverridesSnap && priceOverridesSnap.exists()) {
+      hasCloudData = true;
+      const poData = priceOverridesSnap.data();
+      const subTs = Number(poData?.updatedAt || poData?.savedAt || 0);
+      const poMap = poData?.overrides || poData?.priceOverrides;
+      if (poMap && typeof poMap === 'object') {
+        result.priceOverrides = result.priceOverrides
+          ? (subTs >= (secTs.priceOverrides || 0)
+              ? mergePriceOverridesMaps(result.priceOverrides, poMap)
+              : mergePriceOverridesMaps(poMap, result.priceOverrides))
+          : poMap;
+        secTs.priceOverrides = Math.max(secTs.priceOverrides || 0, subTs);
+      }
+    }
+
+    if (dappsSnap && dappsSnap.exists()) {
+      hasCloudData = true;
+      const dData = dappsSnap.data();
+      const subTs = Number(dData?.updatedAt || dData?.savedAt || 0);
+      if (Array.isArray(dData.dapps) && (!result.dapps || subTs >= (secTs.dapps || 0))) {
+        result.dapps = dData.dapps;
+        secTs.dapps = Math.max(secTs.dapps || 0, subTs);
+      }
+    }
+
+    if (botConfigSnap && botConfigSnap.exists()) {
+      hasCloudData = true;
+      const bcData = botConfigSnap.data();
+      const subTs = Number(bcData?.updatedAt || bcData?.savedAt || 0);
+      if (bcData && (!result.botConfig || subTs >= (secTs.botConfig || 0))) {
+        const { updatedAt: _u, savedAt: _s, ...restBot } = bcData;
+        result.botConfig = restBot;
+        secTs.botConfig = Math.max(secTs.botConfig || 0, subTs);
+      }
     }
 
     if (qrisSnap.exists()) {
       hasCloudData = true;
       const qData = qrisSnap.data();
-      if (qData && qData.merchantName) result.config.qrisConfig = qData;
+      const subTs = Number(qData?.updatedAt || qData?.savedAt || 0);
+      if (qData && qData.merchantName && (!result.config.qrisConfig || subTs >= (secTs.qrisConfig || 0))) {
+        result.config.qrisConfig = qData;
+        secTs.qrisConfig = Math.max(secTs.qrisConfig || 0, subTs);
+      }
     }
 
     if (featSnap.exists()) {
       hasCloudData = true;
       const fData = featSnap.data();
+      const subTs = Number(fData?.updatedAt || fData?.savedAt || 0);
       const features = fData.features || fData;
       if (features && (features.depositEnabled !== undefined || features.withdrawEnabled !== undefined || features.features !== undefined)) {
-        result.config.systemFeatures = features.features || features;
+        if (!result.config.systemFeatures || subTs >= (secTs.systemFeatures || 0)) {
+          result.config.systemFeatures = features.features || features;
+          secTs.systemFeatures = Math.max(secTs.systemFeatures || 0, subTs);
+        }
       }
     }
 
     if (tokenFeesSnap.exists()) {
       hasCloudData = true;
       const tfData = tokenFeesSnap.data();
+      const subTs = Number(tfData?.updatedAt || tfData?.savedAt || 0);
       const fees = tfData.fees || tfData.tokenCreationFees;
-      if (fees) {
+      if (fees && (!result.config.tokenCreationFees || subTs >= (secTs.tokenCreationFees || 0))) {
         result.tokenCreationFees = fees;
         result.config.tokenCreationFees = fees;
+        secTs.tokenCreationFees = Math.max(secTs.tokenCreationFees || 0, subTs);
       }
     }
 
     if (protoFeeSnap.exists()) {
       hasCloudData = true;
       const pfData = protoFeeSnap.data();
+      const subTs = Number(pfData?.updatedAt || pfData?.savedAt || 0);
       const fee = pfData.protocolFee || pfData.fee;
-      if (fee) result.config.protocolFee = fee;
+      if (fee && (!result.config.protocolFee || subTs >= (secTs.protocolFee || 0))) {
+        result.config.protocolFee = fee;
+        secTs.protocolFee = Math.max(secTs.protocolFee || 0, subTs);
+      }
     }
 
     if (futConfigSnap && futConfigSnap.exists()) {
       hasCloudData = true;
       const futData = futConfigSnap.data();
+      const subTs = Number(futData?.updatedAt || futData?.savedAt || 0);
       const cfg = futData.futuresConfig || futData;
-      if (cfg && cfg.maxLeverage) result.config.futuresConfig = cfg;
-    }
-
-    if (futuresPairsSnap && futuresPairsSnap.exists()) {
-      hasCloudData = true;
-      const fpData = futuresPairsSnap.data();
-      if (Array.isArray(fpData.pairs) && fpData.pairs.length > 0) {
-        result.customFuturesPairs = fpData.pairs;
+      if (cfg && cfg.maxLeverage && (!result.config.futuresConfig || subTs >= (secTs.futuresConfig || 0))) {
+        result.config.futuresConfig = cfg;
+        secTs.futuresConfig = Math.max(secTs.futuresConfig || 0, subTs);
       }
     }
 
-    const timestamps = [
-      devDocSnap.exists() ? (devDocSnap.data()?.updatedAt || devDocSnap.data()?.savedAt) : 0,
-      presaleSnap.exists() ? (presaleSnap.data()?.updatedAt || presaleSnap.data()?.savedAt) : 0,
-      depSnap.exists() ? (depSnap.data()?.updatedAt || depSnap.data()?.savedAt) : 0,
-      wdSnap.exists() ? (wdSnap.data()?.updatedAt || wdSnap.data()?.savedAt) : 0,
-      tokensSnap.exists() ? (tokensSnap.data()?.updatedAt || tokensSnap.data()?.savedAt) : 0,
-      qrisSnap.exists() ? (qrisSnap.data()?.updatedAt || qrisSnap.data()?.savedAt) : 0,
-      featSnap.exists() ? (featSnap.data()?.updatedAt || featSnap.data()?.savedAt) : 0,
-      tokenFeesSnap.exists() ? (tokenFeesSnap.data()?.updatedAt || tokenFeesSnap.data()?.savedAt) : 0,
-      protoFeeSnap.exists() ? (protoFeeSnap.data()?.updatedAt || protoFeeSnap.data()?.savedAt) : 0,
-      futConfigSnap && futConfigSnap.exists() ? (futConfigSnap.data()?.updatedAt || futConfigSnap.data()?.savedAt) : 0,
-      futuresPairsSnap && futuresPairsSnap.exists() ? (futuresPairsSnap.data()?.updatedAt || futuresPairsSnap.data()?.savedAt) : 0,
-    ].map(t => Number(t) || 0);
-    result.updatedAt = Math.max(...timestamps, result.updatedAt || 0);
+    result.updatedAt = Math.max(0, ...Object.values(secTs).map(Number), result.updatedAt || 0);
 
     if (hasCloudData) {
       console.log(`[Server Firestore] Restored cloud state successfully (ts: ${result.updatedAt}).`);
@@ -1236,10 +1415,15 @@ async function saveStateToFirestore(data: any): Promise<void> {
   if (!db) return;
   try {
     const tasks: Promise<any>[] = [];
-    const timestamp = Date.now();
+    const timestamp = Number(data.config?.updatedAt || data.savedAt || Date.now());
+    const secTs = data.sectionTimestamps || serverSectionTimestamps;
 
     const mainRef = doc(db, 'system_config', 'developer_control');
-    const mainPayload: any = { updatedAt: timestamp, savedAt: timestamp };
+    const mainPayload: any = {
+      updatedAt: timestamp,
+      savedAt: timestamp,
+      sectionTimestamps: secTs
+    };
     if (data.campaigns) mainPayload.campaigns = data.campaigns;
     if (data.activeCampaignId) mainPayload.activeCampaignId = data.activeCampaignId;
     if (data.customTokens) mainPayload.customTokens = data.customTokens;
@@ -1247,6 +1431,8 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.withdrawalOrders) mainPayload.withdrawalOrders = data.withdrawalOrders;
     if (data.customFuturesPairs) mainPayload.customFuturesPairs = data.customFuturesPairs;
     if (data.priceOverrides) mainPayload.priceOverrides = data.priceOverrides;
+    if (data.dapps) mainPayload.customDApps = data.dapps;
+    if (data.botConfig) mainPayload.botDevFeeConfig = data.botConfig;
     if (data.accountBalances) mainPayload.accountBalances = data.accountBalances;
     if (data.config?.qrisConfig) mainPayload.qrisConfig = data.config.qrisConfig;
     if (data.config?.systemFeatures) mainPayload.systemFeatures = data.config.systemFeatures;
@@ -1257,9 +1443,6 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
       mainPayload.tokenCreationFees = data.tokenCreationFees || data.config?.tokenCreationFees;
     }
-    if (Array.isArray(data.customFuturesPairs)) {
-      mainPayload.customFuturesPairs = data.customFuturesPairs;
-    }
     tasks.push(setDoc(mainRef, mainPayload, { merge: true }));
 
     if (data.campaigns && Array.isArray(data.campaigns)) {
@@ -1267,59 +1450,74 @@ async function saveStateToFirestore(data: any): Promise<void> {
       tasks.push(setDoc(presaleRef, {
         campaigns: data.campaigns,
         activeCampaignId: data.activeCampaignId || null,
-        updatedAt: timestamp
+        updatedAt: Math.max(secTs.campaigns || 0, timestamp)
       }, { merge: true }));
     }
 
     if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
       const futPairsRef = doc(db, 'system_config', 'futures_pairs');
-      tasks.push(setDoc(futPairsRef, { pairs: data.customFuturesPairs, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(futPairsRef, { pairs: data.customFuturesPairs, updatedAt: Math.max(secTs.customFuturesPairs || 0, timestamp) }, { merge: true }));
+    }
+
+    if (data.priceOverrides && typeof data.priceOverrides === 'object') {
+      const poRef = doc(db, 'system_config', 'price_overrides');
+      tasks.push(setDoc(poRef, { overrides: data.priceOverrides, updatedAt: Math.max(secTs.priceOverrides || 0, timestamp) }, { merge: true }));
+    }
+
+    if (data.dapps && Array.isArray(data.dapps)) {
+      const dappsRef = doc(db, 'system_config', 'dapps');
+      tasks.push(setDoc(dappsRef, { dapps: data.dapps, updatedAt: Math.max(secTs.dapps || 0, timestamp) }, { merge: true }));
+    }
+
+    if (data.botConfig && typeof data.botConfig === 'object') {
+      const bcRef = doc(db, 'system_config', 'bot_config');
+      tasks.push(setDoc(bcRef, { ...data.botConfig, updatedAt: Math.max(secTs.botConfig || 0, timestamp) }, { merge: true }));
     }
 
     if (data.depositOrders && Array.isArray(data.depositOrders)) {
       const depRef = doc(db, 'system_config', 'deposit_orders');
-      tasks.push(setDoc(depRef, { orders: data.depositOrders, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(depRef, { orders: data.depositOrders, updatedAt: Math.max(secTs.depositOrders || 0, timestamp) }, { merge: true }));
     }
 
     if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders)) {
       const wdRef = doc(db, 'system_config', 'withdrawal_orders');
-      tasks.push(setDoc(wdRef, { orders: data.withdrawalOrders, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(wdRef, { orders: data.withdrawalOrders, updatedAt: Math.max(secTs.withdrawalOrders || 0, timestamp) }, { merge: true }));
     }
 
     if (data.customTokens && Array.isArray(data.customTokens)) {
       const tokRef = doc(db, 'system_config', 'custom_tokens');
-      tasks.push(setDoc(tokRef, { tokens: data.customTokens, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(tokRef, { tokens: data.customTokens, updatedAt: Math.max(secTs.customTokens || 0, timestamp) }, { merge: true }));
     }
 
     if (data.config?.qrisConfig) {
       const qrisRef = doc(db, 'system_config', 'qris');
-      tasks.push(setDoc(qrisRef, { ...data.config.qrisConfig, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(qrisRef, { ...data.config.qrisConfig, updatedAt: Math.max(secTs.qrisConfig || 0, timestamp) }, { merge: true }));
     }
 
     if (data.config?.systemFeatures) {
       const featRef = doc(db, 'system_config', 'system_features');
-      tasks.push(setDoc(featRef, { features: data.config.systemFeatures, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(featRef, { features: data.config.systemFeatures, updatedAt: Math.max(secTs.systemFeatures || 0, timestamp) }, { merge: true }));
     }
 
     if (data.config?.protocolFee) {
       const feeRef = doc(db, 'system_config', 'protocol_fee');
-      tasks.push(setDoc(feeRef, { protocolFee: data.config.protocolFee, fee: data.config.protocolFee, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(feeRef, { protocolFee: data.config.protocolFee, fee: data.config.protocolFee, updatedAt: Math.max(secTs.protocolFee || 0, timestamp) }, { merge: true }));
     }
 
     if (data.config?.futuresConfig) {
       const futRef = doc(db, 'system_config', 'futures_config');
-      tasks.push(setDoc(futRef, { futuresConfig: data.config.futuresConfig, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(futRef, { futuresConfig: data.config.futuresConfig, updatedAt: Math.max(secTs.futuresConfig || 0, timestamp) }, { merge: true }));
     }
 
     if (data.config?.tokenCreationFees || data.tokenCreationFees) {
       const tfRef = doc(db, 'system_config', 'token_creation_fees');
       const tf = data.config?.tokenCreationFees || data.tokenCreationFees;
-      tasks.push(setDoc(tfRef, { fees: tf, tokenCreationFees: tf, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(tfRef, { fees: tf, tokenCreationFees: tf, updatedAt: Math.max(secTs.tokenCreationFees || 0, timestamp) }, { merge: true }));
     }
 
     if (data.accountBalances && typeof data.accountBalances === 'object') {
       const balRef = doc(db, 'system_config', 'account_balances');
-      tasks.push(setDoc(balRef, { balances: data.accountBalances, updatedAt: timestamp }, { merge: true }));
+      tasks.push(setDoc(balRef, { balances: data.accountBalances, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }, { merge: true }));
     }
 
     await Promise.allSettled(tasks);
@@ -1328,17 +1526,18 @@ async function saveStateToFirestore(data: any): Promise<void> {
   }
 }
 
-function setupFirestoreServerListener(onUpdate: (field: string, data: any) => void): (() => void) {
+function setupFirestoreServerListener(onUpdate: (field: string, payload: { value: any; updatedAt: number }) => void): (() => void) {
   const db = getDb();
   if (!db) return () => {};
   const unsubs: (() => void)[] = [];
+  const docTs = (d: any) => Number(d?.updatedAt || d?.savedAt || 0);
   try {
     const devDocRef = doc(db, 'system_config', 'developer_control');
     unsubs.push(
       onSnapshot(devDocRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (d) onUpdate('developer_control', d);
+          if (d) onUpdate('developer_control', { value: d, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1350,7 +1549,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
           const d = snap.data();
           const f = d?.features || d;
           if (f && (f.depositEnabled !== undefined || f.withdrawEnabled !== undefined || f.features !== undefined)) {
-            onUpdate('systemFeatures', f.features || f);
+            onUpdate('systemFeatures', { value: f.features || f, updatedAt: docTs(d) });
           }
         }
       }, () => {})
@@ -1363,7 +1562,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
           const d = snap.data();
           const p = d?.protocolFee || d?.fee;
           if (p && typeof p.feePercent === 'number') {
-            onUpdate('protocolFee', p);
+            onUpdate('protocolFee', { value: p, updatedAt: docTs(d) });
           }
         }
       }, () => {})
@@ -1374,7 +1573,9 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
       onSnapshot(presaleRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (Array.isArray(d.campaigns)) onUpdate('presale', { campaigns: d.campaigns, activeCampaignId: d.activeCampaignId });
+          if (Array.isArray(d.campaigns)) {
+            onUpdate('presale', { value: { campaigns: d.campaigns, activeCampaignId: d.activeCampaignId }, updatedAt: docTs(d) });
+          }
         }
       }, () => {})
     );
@@ -1384,7 +1585,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
       onSnapshot(tokRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (Array.isArray(d.tokens)) onUpdate('customTokens', d.tokens);
+          if (Array.isArray(d.tokens)) onUpdate('customTokens', { value: d.tokens, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1394,7 +1595,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
       onSnapshot(depRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (Array.isArray(d.orders)) onUpdate('depositOrders', d.orders);
+          if (Array.isArray(d.orders)) onUpdate('depositOrders', { value: d.orders, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1404,7 +1605,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
       onSnapshot(wdRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (Array.isArray(d.orders)) onUpdate('withdrawalOrders', d.orders);
+          if (Array.isArray(d.orders)) onUpdate('withdrawalOrders', { value: d.orders, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1414,7 +1615,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
       onSnapshot(qrisRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (d && d.merchantName) onUpdate('qris', d);
+          if (d && d.merchantName) onUpdate('qris', { value: d, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1425,7 +1626,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
         if (snap.exists()) {
           const d = snap.data();
           const fees = d?.fees || d?.tokenCreationFees;
-          if (fees) onUpdate('tokenCreationFees', fees);
+          if (fees) onUpdate('tokenCreationFees', { value: fees, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1436,7 +1637,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
         if (snap.exists()) {
           const d = snap.data();
           const cfg = d?.futuresConfig || d;
-          if (cfg && cfg.maxLeverage) onUpdate('futuresConfig', cfg);
+          if (cfg && cfg.maxLeverage) onUpdate('futuresConfig', { value: cfg, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1446,7 +1647,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
       onSnapshot(balRef, (snap) => {
         if (snap.exists()) {
           const d = snap.data();
-          if (d?.balances) onUpdate('accountBalances', d.balances);
+          if (d?.balances) onUpdate('accountBalances', { value: d.balances, updatedAt: docTs(d) });
         }
       }, () => {})
     );
@@ -1457,8 +1658,45 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
         if (snap.exists()) {
           const d = snap.data();
           if (Array.isArray(d.pairs)) {
-            serverCustomFuturesPairs = d.pairs;
-            saveDatabase(false);
+            onUpdate('customFuturesPairs', { value: d.pairs, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const poRef = doc(db, 'system_config', 'price_overrides');
+    unsubs.push(
+      onSnapshot(poRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const poMap = d?.overrides || d?.priceOverrides;
+          if (poMap && typeof poMap === 'object') {
+            onUpdate('priceOverrides', { value: poMap, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const dappsRef = doc(db, 'system_config', 'dapps');
+    unsubs.push(
+      onSnapshot(dappsRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d.dapps)) {
+            onUpdate('dapps', { value: d.dapps, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const bcRef = doc(db, 'system_config', 'bot_config');
+    unsubs.push(
+      onSnapshot(bcRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (d && typeof d === 'object') {
+            const { updatedAt: _u, savedAt: _s, ...rest } = d;
+            onUpdate('botConfig', { value: rest, updatedAt: docTs(d) });
           }
         }
       }, () => {})
@@ -1469,25 +1707,157 @@ function setupFirestoreServerListener(onUpdate: (field: string, data: any) => vo
   return () => { unsubs.forEach(u => { try { u(); } catch {} }); };
 }
 
+let firestoreSyncStarted = false;
+
 async function syncFromCloudFirestore() {
+  if (firestoreSyncStarted) return;
+  firestoreSyncStarted = true;
   try {
     const cloudState = await loadStateFromFirestore();
     const localTs = Number(serverConfig.updatedAt || 0);
     const cloudTs = Number(cloudState?.updatedAt || 0);
+    const cloudSecTs: Record<string, number> = cloudState?.sectionTimestamps || {};
 
-    console.log(`[Database] Cloud sync comparison: localTs=${localTs}, cloudTs=${cloudTs}`);
+    console.log(`[Database] Cloud sync comparison: diskInitialized=${serverDbInitialized}, localTs=${localTs}, cloudTs=${cloudTs}`);
 
-    // Always preserve and merge custom futures pairs from both cloud and disk
-    if (Array.isArray(cloudState?.customFuturesPairs) && cloudState.customFuturesPairs.length > 0) {
-      const pairMap = new Map<string, any>();
-      cloudState.customFuturesPairs.forEach((p: any) => pairMap.set(p.symbol, p));
-      serverCustomFuturesPairs.forEach((p: any) => pairMap.set(p.symbol, p));
-      serverCustomFuturesPairs = Array.from(pairMap.values());
-    }
+    if (cloudState) {
+      let adoptedFromCloud = false;
+      let localNewerThanCloud = false;
+      const shouldTakeSection = (sec: string) => {
+        const cTs = Number(cloudSecTs[sec] || cloudTs || 0);
+        const lTs = Number(serverSectionTimestamps[sec] || localTs || 0);
+        if (!serverDbInitialized) return true;
+        if (cTs > lTs) return true;
+        if (lTs > cTs) localNewerThanCloud = true;
+        return false;
+      };
 
-    // If local disk data is strictly newer than Cloud Firestore, sync local state UP to cloud!
-    if (localTs > cloudTs && localTs > 0) {
-      console.log(`[Database] Local disk data is newer (${localTs} > ${cloudTs}). Uploading local state to Cloud Firestore.`);
+      if (Array.isArray(cloudState.campaigns) && cloudState.campaigns.length > 0 && shouldTakeSection('campaigns')) {
+        serverCampaigns = sanitizeCampaigns(cloudState.campaigns);
+        if (cloudState.activeCampaignId) serverActiveCampaignId = cloudState.activeCampaignId;
+        serverSectionTimestamps.campaigns = Number(cloudSecTs.campaigns || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (Array.isArray(cloudState.customTokens) && shouldTakeSection('customTokens')) {
+        serverCustomTokens = cloudState.customTokens;
+        serverSectionTimestamps.customTokens = Number(cloudSecTs.customTokens || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (Array.isArray(cloudState.depositOrders) && shouldTakeSection('depositOrders')) {
+        serverDepositOrders = cloudState.depositOrders;
+        serverSectionTimestamps.depositOrders = Number(cloudSecTs.depositOrders || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (Array.isArray(cloudState.withdrawalOrders) && shouldTakeSection('withdrawalOrders')) {
+        serverWithdrawalOrders = cloudState.withdrawalOrders;
+        serverSectionTimestamps.withdrawalOrders = Number(cloudSecTs.withdrawalOrders || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (Array.isArray(cloudState.customFuturesPairs) && shouldTakeSection('customFuturesPairs')) {
+        serverCustomFuturesPairs = cloudState.customFuturesPairs;
+        serverSectionTimestamps.customFuturesPairs = Number(cloudSecTs.customFuturesPairs || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object') {
+        if (shouldTakeSection('priceOverrides')) {
+          serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, cloudState.priceOverrides);
+          serverSectionTimestamps.priceOverrides = Number(cloudSecTs.priceOverrides || cloudTs || 0);
+          adoptedFromCloud = true;
+        } else {
+          // Still merge any symbols that are strictly newer or missing on disk without downgrading existing disk overrides
+          const mergedPo = mergePriceOverridesMaps(cloudState.priceOverrides, serverPriceOverrides);
+          serverPriceOverrides = mergedPo;
+        }
+      }
+
+      if (Array.isArray(cloudState.dapps) && shouldTakeSection('dapps')) {
+        serverDapps = cloudState.dapps;
+        serverSectionTimestamps.dapps = Number(cloudSecTs.dapps || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (cloudState.botConfig && typeof cloudState.botConfig === 'object' && shouldTakeSection('botConfig')) {
+        serverBotConfig = { ...serverBotConfig, ...cloudState.botConfig };
+        serverSectionTimestamps.botConfig = Number(cloudSecTs.botConfig || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object' && shouldTakeSection('accountBalances')) {
+        serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...cloudState.accountBalances });
+        serverSectionTimestamps.accountBalances = Number(cloudSecTs.accountBalances || cloudTs || 0);
+        adoptedFromCloud = true;
+      }
+
+      if (cloudState.config && typeof cloudState.config === 'object') {
+        if (cloudState.config.qrisConfig && shouldTakeSection('qrisConfig')) {
+          serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...cloudState.config.qrisConfig };
+          serverSectionTimestamps.qrisConfig = Number(cloudSecTs.qrisConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.systemFeatures && shouldTakeSection('systemFeatures')) {
+          serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...cloudState.config.systemFeatures };
+          if (Array.isArray(cloudState.config.systemFeatures.p2pVerifiedMerchants)) {
+            serverVerifiedMerchants = cloudState.config.systemFeatures.p2pVerifiedMerchants;
+          }
+          serverSectionTimestamps.systemFeatures = Number(cloudSecTs.systemFeatures || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.protocolFee && shouldTakeSection('protocolFee')) {
+          serverConfig.protocolFee = { ...serverConfig.protocolFee, ...cloudState.config.protocolFee };
+          serverSectionTimestamps.protocolFee = Number(cloudSecTs.protocolFee || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.futuresConfig && shouldTakeSection('futuresConfig')) {
+          serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...cloudState.config.futuresConfig };
+          serverSectionTimestamps.futuresConfig = Number(cloudSecTs.futuresConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.tokenCreationFees && shouldTakeSection('tokenCreationFees')) {
+          serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...cloudState.config.tokenCreationFees };
+          serverSectionTimestamps.tokenCreationFees = Number(cloudSecTs.tokenCreationFees || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
+          serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
+          serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (cloudState.config.masterDeveloperPin && shouldTakeSection('coreConfig')) {
+          serverConfig.masterDeveloperPin = cloudState.config.masterDeveloperPin;
+          serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+      }
+
+      if (adoptedFromCloud) {
+        serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, cloudTs);
+        serverDbInitialized = true;
+        console.log(`[Database] Cloud Firestore state merged cleanly (cloudTs=${cloudTs}, localTs=${localTs}).`);
+        saveDatabase(localNewerThanCloud, localNewerThanCloud);
+      } else if (localTs > cloudTs || localNewerThanCloud) {
+        console.log(`[Database] Local disk data is newer (${localTs} > ${cloudTs}). Uploading local state to Cloud Firestore.`);
+        await saveStateToFirestore({
+          campaigns: serverCampaigns,
+          activeCampaignId: serverActiveCampaignId,
+          customTokens: serverCustomTokens,
+          depositOrders: serverDepositOrders,
+          withdrawalOrders: serverWithdrawalOrders,
+          customFuturesPairs: serverCustomFuturesPairs,
+          accountBalances: serverAccountBalances,
+          priceOverrides: serverPriceOverrides,
+          dapps: serverDapps,
+          botConfig: serverBotConfig,
+          config: serverConfig,
+          tokenCreationFees: serverConfig.tokenCreationFees,
+          sectionTimestamps: serverSectionTimestamps
+        });
+      }
+    } else if (serverDbInitialized && localTs > 0) {
       await saveStateToFirestore({
         campaigns: serverCampaigns,
         activeCampaignId: serverActiveCampaignId,
@@ -1497,170 +1867,210 @@ async function syncFromCloudFirestore() {
         customFuturesPairs: serverCustomFuturesPairs,
         accountBalances: serverAccountBalances,
         priceOverrides: serverPriceOverrides,
+        dapps: serverDapps,
+        botConfig: serverBotConfig,
         config: serverConfig,
-        tokenCreationFees: serverConfig.tokenCreationFees
+        tokenCreationFees: serverConfig.tokenCreationFees,
+        sectionTimestamps: serverSectionTimestamps
       });
-      return;
-    }
-
-    if (cloudState && cloudTs >= localTs) {
-      if (Array.isArray(cloudState.campaigns) && cloudState.campaigns.length > 0) {
-        serverCampaigns = sanitizeCampaigns(cloudState.campaigns);
-      }
-      if (cloudState.activeCampaignId) {
-        serverActiveCampaignId = cloudState.activeCampaignId;
-      }
-      if (Array.isArray(cloudState.customTokens) && cloudState.customTokens.length > 0) {
-        const map = new Map<string, ServerCustomToken>();
-        DEFAULT_CUSTOM_TOKENS.forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
-        cloudState.customTokens.forEach((t: ServerCustomToken) => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
-        serverCustomTokens = Array.from(map.values());
-      }
-      if (Array.isArray(cloudState.depositOrders) && cloudState.depositOrders.length > 0) {
-        serverDepositOrders = cloudState.depositOrders;
-      }
-      if (Array.isArray(cloudState.withdrawalOrders) && cloudState.withdrawalOrders.length > 0) {
-        serverWithdrawalOrders = cloudState.withdrawalOrders;
-      }
-      if (Array.isArray(cloudState.customFuturesPairs) && cloudState.customFuturesPairs.length > 0) {
-        serverCustomFuturesPairs = cloudState.customFuturesPairs;
-      }
-      if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object') {
-        serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...cloudState.accountBalances });
-      }
-      if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object') {
-        serverPriceOverrides = { ...serverPriceOverrides, ...cloudState.priceOverrides };
-      }
-      if (cloudState.config && typeof cloudState.config === 'object') {
-        serverConfig = {
-          ...serverConfig,
-          ...cloudState.config,
-          qrisConfig: cloudState.config.qrisConfig || serverConfig.qrisConfig,
-          systemFeatures: cloudState.config.systemFeatures || serverConfig.systemFeatures,
-          protocolFee: cloudState.config.protocolFee || serverConfig.protocolFee,
-          futuresConfig: cloudState.config.futuresConfig || serverConfig.futuresConfig,
-          tokenCreationFees: cloudState.config.tokenCreationFees || serverConfig.tokenCreationFees,
-          hideDeveloperMode: typeof cloudState.config.hideDeveloperMode === 'boolean' ? cloudState.config.hideDeveloperMode : serverConfig.hideDeveloperMode,
-          masterDeveloperPin: cloudState.config.masterDeveloperPin || serverConfig.masterDeveloperPin
-        };
-      }
-      if (cloudState.updatedAt) {
-        serverConfig.updatedAt = cloudState.updatedAt;
-      }
-      console.log(`[Database] Cloud Firestore state merged into server memory: ${serverCampaigns.length} campaigns, ${serverCustomTokens.length} tokens, ${serverDepositOrders.length} deposits, ${serverWithdrawalOrders.length} withdrawals.`);
-      saveDatabase(false);
     }
   } catch (err) {
     console.warn('[Database] Cloud Firestore initial sync error:', err);
   }
 
   try {
-    setupFirestoreServerListener((field, val) => {
-      const incomingTs = Number(val?.updatedAt || val?.savedAt || 0);
-      if (incomingTs > 0 && incomingTs < (serverConfig.updatedAt || 0)) {
-        // Discard stale incoming Firestore snapshot
+    setupFirestoreServerListener((field, payload) => {
+      const val = payload?.value;
+      const incomingTs = Number(payload?.updatedAt || 0);
+      // Never allow timestamp-less snapshots to overwrite persisted disk state
+      if (incomingTs <= 0 || val === undefined || val === null) {
         return;
       }
 
+      const sectionMap: Record<string, string> = {
+        systemFeatures: 'systemFeatures',
+        protocolFee: 'protocolFee',
+        presale: 'campaigns',
+        customTokens: 'customTokens',
+        depositOrders: 'depositOrders',
+        withdrawalOrders: 'withdrawalOrders',
+        qris: 'qrisConfig',
+        tokenCreationFees: 'tokenCreationFees',
+        futuresConfig: 'futuresConfig',
+        accountBalances: 'accountBalances',
+        customFuturesPairs: 'customFuturesPairs',
+        priceOverrides: 'priceOverrides',
+        dapps: 'dapps',
+        botConfig: 'botConfig'
+      };
+
       let changed = false;
-      if (field === 'developer_control' && val) {
-        if (val.systemFeatures) {
+      if (field === 'developer_control') {
+        const currentFloor = Number(serverConfig.updatedAt || 0);
+        if (incomingTs <= currentFloor) {
+          return;
+        }
+        const incomingSecTs: Record<string, number> = (val.sectionTimestamps && typeof val.sectionTimestamps === 'object')
+          ? val.sectionTimestamps
+          : {};
+        const allowDevSection = (sec: string) => {
+          const sIncoming = Number(incomingSecTs[sec] || incomingTs);
+          const sCurrent = Number(serverSectionTimestamps[sec] || 0);
+          return sIncoming > sCurrent;
+        };
+
+        if (val.systemFeatures && allowDevSection('systemFeatures')) {
           serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...val.systemFeatures };
+          if (Array.isArray(val.systemFeatures.p2pVerifiedMerchants)) {
+            serverVerifiedMerchants = val.systemFeatures.p2pVerifiedMerchants;
+          }
+          serverSectionTimestamps.systemFeatures = Number(incomingSecTs.systemFeatures || incomingTs);
           changed = true;
         }
-        if (val.protocolFee) {
+        if (val.protocolFee && allowDevSection('protocolFee')) {
           serverConfig.protocolFee = { ...serverConfig.protocolFee, ...val.protocolFee };
+          serverSectionTimestamps.protocolFee = Number(incomingSecTs.protocolFee || incomingTs);
           changed = true;
         }
-        if (val.futuresConfig) {
+        if (val.futuresConfig && allowDevSection('futuresConfig')) {
           serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val.futuresConfig };
+          serverSectionTimestamps.futuresConfig = Number(incomingSecTs.futuresConfig || incomingTs);
           changed = true;
         }
-        if (val.qrisConfig) {
+        if (val.qrisConfig && allowDevSection('qrisConfig')) {
           serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...val.qrisConfig };
+          serverSectionTimestamps.qrisConfig = Number(incomingSecTs.qrisConfig || incomingTs);
           changed = true;
         }
-        if (val.tokenCreationFees) {
+        if (val.tokenCreationFees && allowDevSection('tokenCreationFees')) {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...val.tokenCreationFees };
+          serverSectionTimestamps.tokenCreationFees = Number(incomingSecTs.tokenCreationFees || incomingTs);
           changed = true;
         }
-        if (typeof val.hideDeveloperMode === 'boolean') {
+        if (typeof val.hideDeveloperMode === 'boolean' && allowDevSection('coreConfig')) {
           serverConfig.hideDeveloperMode = val.hideDeveloperMode;
+          serverSectionTimestamps.coreConfig = Number(incomingSecTs.coreConfig || incomingTs);
           changed = true;
         }
-        if (val.masterDeveloperPin) {
+        if (val.masterDeveloperPin && allowDevSection('coreConfig')) {
           serverConfig.masterDeveloperPin = val.masterDeveloperPin;
+          serverSectionTimestamps.coreConfig = Number(incomingSecTs.coreConfig || incomingTs);
           changed = true;
         }
-        if (Array.isArray(val.campaigns) && val.campaigns.length > 0) {
+        if (Array.isArray(val.campaigns) && val.campaigns.length > 0 && allowDevSection('campaigns')) {
           serverCampaigns = sanitizeCampaigns(val.campaigns);
+          if (val.activeCampaignId) serverActiveCampaignId = val.activeCampaignId;
+          serverSectionTimestamps.campaigns = Number(incomingSecTs.campaigns || incomingTs);
           changed = true;
-        }
-        if (val.activeCampaignId) {
+        } else if (val.activeCampaignId && allowDevSection('campaigns')) {
           serverActiveCampaignId = val.activeCampaignId;
+          serverSectionTimestamps.campaigns = Number(incomingSecTs.campaigns || incomingTs);
           changed = true;
         }
-        if (Array.isArray(val.depositOrders)) {
+        if (Array.isArray(val.depositOrders) && allowDevSection('depositOrders')) {
           serverDepositOrders = val.depositOrders;
+          serverSectionTimestamps.depositOrders = Number(incomingSecTs.depositOrders || incomingTs);
           changed = true;
         }
-        if (Array.isArray(val.withdrawalOrders)) {
+        if (Array.isArray(val.withdrawalOrders) && allowDevSection('withdrawalOrders')) {
           serverWithdrawalOrders = val.withdrawalOrders;
+          serverSectionTimestamps.withdrawalOrders = Number(incomingSecTs.withdrawalOrders || incomingTs);
           changed = true;
         }
-        if (Array.isArray(val.customTokens)) {
+        if (Array.isArray(val.customTokens) && allowDevSection('customTokens')) {
           serverCustomTokens = val.customTokens;
+          serverSectionTimestamps.customTokens = Number(incomingSecTs.customTokens || incomingTs);
           changed = true;
         }
-        if (Array.isArray(val.customFuturesPairs)) {
+        if (Array.isArray(val.customFuturesPairs) && allowDevSection('customFuturesPairs')) {
           serverCustomFuturesPairs = val.customFuturesPairs;
+          serverSectionTimestamps.customFuturesPairs = Number(incomingSecTs.customFuturesPairs || incomingTs);
           changed = true;
         }
-        if (val.accountBalances) {
+        if (val.priceOverrides && typeof val.priceOverrides === 'object' && allowDevSection('priceOverrides')) {
+          serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, val.priceOverrides);
+          serverSectionTimestamps.priceOverrides = Number(incomingSecTs.priceOverrides || incomingTs);
+          changed = true;
+        }
+        const devDapps = val.customDApps || val.dapps;
+        if (Array.isArray(devDapps) && allowDevSection('dapps')) {
+          serverDapps = devDapps;
+          serverSectionTimestamps.dapps = Number(incomingSecTs.dapps || incomingTs);
+          changed = true;
+        }
+        const devBotCfg = val.botDevFeeConfig || val.botConfig;
+        if (devBotCfg && typeof devBotCfg === 'object' && allowDevSection('botConfig')) {
+          serverBotConfig = { ...serverBotConfig, ...devBotCfg };
+          serverSectionTimestamps.botConfig = Number(incomingSecTs.botConfig || incomingTs);
+          changed = true;
+        }
+        if (val.accountBalances && allowDevSection('accountBalances')) {
           serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val.accountBalances });
+          serverSectionTimestamps.accountBalances = Number(incomingSecTs.accountBalances || incomingTs);
           changed = true;
         }
-        if (val.updatedAt) serverConfig.updatedAt = val.updatedAt;
-      } else if (field === 'systemFeatures' && val) {
-        serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...val };
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'protocolFee' && val) {
-        serverConfig.protocolFee = { ...serverConfig.protocolFee, ...val };
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'presale' && val?.campaigns) {
-        serverCampaigns = sanitizeCampaigns(val.campaigns);
-        if (val.activeCampaignId) serverActiveCampaignId = val.activeCampaignId;
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'customTokens' && Array.isArray(val)) {
-        serverCustomTokens = val;
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'depositOrders' && Array.isArray(val)) {
-        serverDepositOrders = val;
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'withdrawalOrders' && Array.isArray(val)) {
-        serverWithdrawalOrders = val;
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'qris' && val?.merchantName) {
-        serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...val };
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'tokenCreationFees' && val) {
-        serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...val };
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'futuresConfig' && val) {
-        serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val };
-        serverConfig.updatedAt = Date.now();
-        changed = true;
-      } else if (field === 'accountBalances' && val) {
-        serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val });
-        changed = true;
+        if (changed) {
+          serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
+        }
+      } else {
+        const secName = sectionMap[field] || field;
+        const currentSecTs = Number(serverSectionTimestamps[secName] || serverConfig.updatedAt || 0);
+        if (incomingTs <= currentSecTs) {
+          return;
+        }
+
+        if (field === 'systemFeatures') {
+          serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...val };
+          if (Array.isArray(val.p2pVerifiedMerchants)) {
+            serverVerifiedMerchants = val.p2pVerifiedMerchants;
+          }
+          changed = true;
+        } else if (field === 'protocolFee') {
+          serverConfig.protocolFee = { ...serverConfig.protocolFee, ...val };
+          changed = true;
+        } else if (field === 'presale' && val?.campaigns) {
+          serverCampaigns = sanitizeCampaigns(val.campaigns);
+          if (val.activeCampaignId) serverActiveCampaignId = val.activeCampaignId;
+          changed = true;
+        } else if (field === 'customTokens' && Array.isArray(val)) {
+          serverCustomTokens = val;
+          changed = true;
+        } else if (field === 'depositOrders' && Array.isArray(val)) {
+          serverDepositOrders = val;
+          changed = true;
+        } else if (field === 'withdrawalOrders' && Array.isArray(val)) {
+          serverWithdrawalOrders = val;
+          changed = true;
+        } else if (field === 'qris' && val?.merchantName) {
+          serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...val };
+          changed = true;
+        } else if (field === 'tokenCreationFees') {
+          serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...val };
+          changed = true;
+        } else if (field === 'futuresConfig') {
+          serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val };
+          changed = true;
+        } else if (field === 'accountBalances') {
+          serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val });
+          changed = true;
+        } else if (field === 'customFuturesPairs' && Array.isArray(val)) {
+          serverCustomFuturesPairs = val;
+          changed = true;
+        } else if (field === 'priceOverrides' && typeof val === 'object') {
+          serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, val);
+          changed = true;
+        } else if (field === 'dapps' && Array.isArray(val)) {
+          serverDapps = val;
+          changed = true;
+        } else if (field === 'botConfig' && typeof val === 'object') {
+          serverBotConfig = { ...serverBotConfig, ...val };
+          changed = true;
+        }
+
+        if (changed) {
+          serverSectionTimestamps[secName] = incomingTs;
+          serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
+        }
       }
 
       if (changed) {
@@ -1678,26 +2088,37 @@ function loadDatabase() {
       const raw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
       if (raw.trim()) {
         const parsed = JSON.parse(raw);
+        serverDbInitialized = parsed.dbInitialized !== false;
+        const diskTs = Number(parsed.config?.updatedAt || parsed.updatedAt || parsed.savedAt || 0);
+
         if (Array.isArray(parsed.campaigns) && parsed.campaigns.length > 0) {
           serverCampaigns = parsed.campaigns;
         }
         if (parsed.activeCampaignId && typeof parsed.activeCampaignId === 'string') {
           serverActiveCampaignId = parsed.activeCampaignId;
         }
-        if (Array.isArray(parsed.customTokens) && parsed.customTokens.length > 0) {
-          const map = new Map<string, ServerCustomToken>();
-          DEFAULT_CUSTOM_TOKENS.forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
-          parsed.customTokens.forEach((t: ServerCustomToken) => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
-          serverCustomTokens = Array.from(map.values());
+        if (Array.isArray(parsed.customTokens)) {
+          if (serverDbInitialized) {
+            serverCustomTokens = parsed.customTokens;
+          } else {
+            const map = new Map<string, ServerCustomToken>();
+            DEFAULT_CUSTOM_TOKENS.forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+            parsed.customTokens.forEach((t: ServerCustomToken) => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+            serverCustomTokens = Array.from(map.values());
+          }
         }
         if (parsed.priceOverrides && typeof parsed.priceOverrides === 'object') {
-          serverPriceOverrides = { ...DEFAULT_PRICE_OVERRIDES, ...parsed.priceOverrides };
+          serverPriceOverrides = parsed.priceOverrides;
         }
-        if (Array.isArray(parsed.dapps) && parsed.dapps.length > 0) {
-          const map = new Map<string, ServerDApp>();
-          DEFAULT_DAPPS.forEach(d => map.set(d.id, d));
-          parsed.dapps.forEach((d: ServerDApp) => map.set(d.id, d));
-          serverDapps = Array.from(map.values());
+        if (Array.isArray(parsed.dapps)) {
+          if (serverDbInitialized) {
+            serverDapps = parsed.dapps;
+          } else {
+            const map = new Map<string, ServerDApp>();
+            DEFAULT_DAPPS.forEach(d => map.set(d.id, d));
+            parsed.dapps.forEach((d: ServerDApp) => map.set(d.id, d));
+            serverDapps = Array.from(map.values());
+          }
         }
         if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
           serverAccountBalances = sanitizeAccountBalances(parsed.accountBalances);
@@ -1721,7 +2142,16 @@ function loadDatabase() {
           serverFuturesStats = { ...serverFuturesStats, ...parsed.futuresStats };
         }
         if (parsed.config && typeof parsed.config === 'object') {
-          serverConfig = { ...serverConfig, ...parsed.config };
+          serverConfig = {
+            ...serverConfig,
+            ...parsed.config,
+            updatedAt: diskTs
+          };
+        } else if (diskTs > 0) {
+          serverConfig.updatedAt = diskTs;
+        }
+        if (parsed.sectionTimestamps && typeof parsed.sectionTimestamps === 'object') {
+          serverSectionTimestamps = { ...parsed.sectionTimestamps };
         }
         if (parsed.tokenCreationFees && typeof parsed.tokenCreationFees === 'object') {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...parsed.tokenCreationFees };
@@ -1762,7 +2192,7 @@ function loadDatabase() {
             );
           });
         }
-        if (!serverP2POffers.some(o => (o.creatorName || '').toLowerCase() === 'stakestore')) {
+        if (!serverDbInitialized && !serverP2POffers.some(o => (o.creatorName || '').toLowerCase() === 'stakestore')) {
           serverP2POffers.unshift(...INITIAL_SEED_OFFERS);
         }
         if (Array.isArray(parsed.p2pOrders)) {
@@ -1771,32 +2201,34 @@ function loadDatabase() {
         if (Array.isArray(parsed.presaleReferrals)) {
           serverPresaleReferrals = parsed.presaleReferrals;
         }
-        if (Array.isArray(parsed.verifiedMerchants) && parsed.verifiedMerchants.length > 0) {
+        if (Array.isArray(parsed.verifiedMerchants)) {
           serverVerifiedMerchants = parsed.verifiedMerchants;
         } else if (parsed.config?.systemFeatures?.p2pVerifiedMerchants && Array.isArray(parsed.config.systemFeatures.p2pVerifiedMerchants)) {
           serverVerifiedMerchants = parsed.config.systemFeatures.p2pVerifiedMerchants;
-        }
-        if (serverVerifiedMerchants.length === 0) {
+        } else if (!serverDbInitialized && serverVerifiedMerchants.length === 0) {
           serverVerifiedMerchants = [...INITIAL_VERIFIED_MERCHANTS];
         }
         serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
-        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns from disk cache.`);
+        console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverCustomFuturesPairs.length} futures pairs from disk cache (ts=${serverConfig.updatedAt}).`);
       }
     }
   } catch (err) {
     console.error('[Database] Failed to read database from disk, using defaults:', err);
   }
-
-  // Trigger cloud sync to pull live Firestore records
-  syncFromCloudFirestore();
 }
 
 let saveCloudDebounceTimeout: NodeJS.Timeout | null = null;
 
 function saveDatabase(syncToCloud = true, immediateCloud = false) {
   try {
+    serverDbInitialized = true;
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
+    if (!serverConfig.updatedAt) {
+      serverConfig.updatedAt = Date.now();
+    }
     const data = {
+      dbInitialized: true,
+      sectionTimestamps: serverSectionTimestamps,
       campaigns: serverCampaigns,
       activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
@@ -1820,9 +2252,9 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       verifiedMerchants: serverVerifiedMerchants,
       presaleReferrals: serverPresaleReferrals,
       tokenCreationFees: serverConfig.tokenCreationFees,
-      savedAt: Date.now()
+      savedAt: serverConfig.updatedAt
     };
-    fs.writeFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2), 'utf-8');
+    atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2));
 
     // Also mirror to public/api/config.json so static requests and direct APK fetches get the exact same live state
     try {
@@ -1839,13 +2271,18 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         activeCampaignId: serverActiveCampaignId,
         customTokens: serverCustomTokens,
         customFuturesPairs: serverCustomFuturesPairs,
+        priceOverrides: serverPriceOverrides,
+        dapps: serverDapps,
+        botConfig: serverBotConfig,
         depositOrders: serverDepositOrders,
         withdrawalOrders: serverWithdrawalOrders,
         accountBalances: serverAccountBalances,
+        verifiedMerchants: serverVerifiedMerchants,
         tokenCreationFees: serverConfig.tokenCreationFees,
-        updatedAt: serverConfig.updatedAt || Date.now()
+        sectionTimestamps: serverSectionTimestamps,
+        updatedAt: serverConfig.updatedAt
       };
-      fs.writeFileSync(publicConfigPath, JSON.stringify(publicData, null, 2), 'utf-8');
+      atomicWriteFileSync(publicConfigPath, JSON.stringify(publicData, null, 2));
     } catch {}
 
     // Persist to Cloud Firestore so state survives all container restarts and broadcasts globally
@@ -2117,7 +2554,7 @@ async function startServer() {
     if (req.body.setAsActive || req.body.activeCampaignId === campaign.id) {
       serverActiveCampaignId = campaign.id;
     }
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('campaigns');
     saveDatabase(true, true);
     res.json({
       success: true,
@@ -2136,7 +2573,7 @@ async function startServer() {
     if (activeCampaignId && typeof activeCampaignId === 'string') {
       serverActiveCampaignId = activeCampaignId;
     }
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('campaigns');
     saveDatabase(true, true);
     res.json({
       success: true,
@@ -2150,7 +2587,7 @@ async function startServer() {
     const { campaignId } = req.body;
     if (campaignId && typeof campaignId === 'string') {
       serverActiveCampaignId = campaignId;
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('campaigns');
       saveDatabase(true, true);
       return res.json({
         success: true,
@@ -2164,7 +2601,7 @@ async function startServer() {
   app.delete('/api/admin/presale/campaigns/:id', (req, res) => {
     const { id } = req.params;
     serverCampaigns = serverCampaigns.filter(c => c.id !== id);
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('campaigns');
     saveDatabase(true, true);
     res.json({
       success: true,
@@ -2183,7 +2620,7 @@ async function startServer() {
         approvalStatus: 'approved',
         updatedAt: Date.now()
       };
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('campaigns');
       saveDatabase(true, true);
       return res.json({
         success: true,
@@ -2207,7 +2644,7 @@ async function startServer() {
         rejectionReason: reason || 'Pengajuan listing koin ditolak oleh Tim Developer.',
         updatedAt: Date.now()
       };
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('campaigns');
       saveDatabase(true, true);
       return res.json({
         success: true,
@@ -2243,7 +2680,7 @@ async function startServer() {
     } else {
       serverDepositOrders.unshift(order);
     }
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('depositOrders');
     saveDatabase(true, true);
 
     // Broadcast notification to device status bar
@@ -2296,9 +2733,10 @@ async function startServer() {
       const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
       const addAmt = parseFloat(target.cryptoAmount) || 0;
       serverAccountBalances[addr][net][sym] = (current + addAmt).toFixed(4);
+      markSectionUpdated('accountBalances');
     }
 
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('depositOrders');
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
@@ -2320,7 +2758,7 @@ async function startServer() {
   app.delete('/api/admin/deposits/:id', (req, res) => {
     const id = req.params.id;
     serverDepositOrders = serverDepositOrders.filter(o => o.id !== id && o.orderId !== id);
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('depositOrders');
     saveDatabase(true, true);
     res.json({ success: true, orders: serverDepositOrders });
   });
@@ -2348,7 +2786,7 @@ async function startServer() {
     } else {
       serverWithdrawalOrders.unshift(order);
     }
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('withdrawalOrders');
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP
@@ -2404,9 +2842,10 @@ async function startServer() {
       const current = parseFloat(serverAccountBalances[addr][net][sym] || '0');
       const refundAmt = parseFloat(target.tokenAmount) || 0;
       serverAccountBalances[addr][net][sym] = (current + refundAmt).toFixed(4);
+      markSectionUpdated('accountBalances');
     }
 
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('withdrawalOrders');
     saveDatabase(true, true);
 
     // Broadcast Push ke perangkat pengguna di latar belakang / status bar HP (bahkan jika aplikasi sedang DITUTUP)
@@ -2432,7 +2871,7 @@ async function startServer() {
   app.delete('/api/admin/withdrawals/:id', (req, res) => {
     const id = req.params.id;
     serverWithdrawalOrders = serverWithdrawalOrders.filter(o => o.id !== id && o.orderId !== id);
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('withdrawalOrders');
     saveDatabase(true, true);
     res.json({ success: true, orders: serverWithdrawalOrders });
   });
@@ -2452,7 +2891,7 @@ async function startServer() {
         ...futuresConfig,
         maintenanceMarginPercent: safeMm
       };
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('futuresConfig');
       saveDatabase(true, true);
     }
     res.json({ success: true, futuresConfig: serverConfig.futuresConfig, stats: serverFuturesStats });
@@ -2504,7 +2943,7 @@ async function startServer() {
     serverFuturesStats.totalOpenInterestUsd += positionData.notionalSizeUsd;
 
     serverFuturesPositions.unshift(positionData);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       position: positionData,
@@ -2537,7 +2976,7 @@ async function startServer() {
     serverFuturesStats.totalTradesCount += 1;
     serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - pos.notionalSizeUsd);
 
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       position: pos,
@@ -2555,7 +2994,7 @@ async function startServer() {
     }
     if (takeProfitPrice !== undefined) pos.takeProfitPrice = takeProfitPrice;
     if (stopLossPrice !== undefined) pos.stopLossPrice = stopLossPrice;
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, position: pos });
   });
 
@@ -2579,7 +3018,7 @@ async function startServer() {
     serverFuturesStats.totalDevFeesUsd += closeFeeUsd;
     serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - pos.notionalSizeUsd);
 
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       message: `Posisi ${pos.symbol} milik ${pos.userAddress || 'user'} berhasil ditutup oleh admin.`,
@@ -2592,7 +3031,7 @@ async function startServer() {
   app.delete('/api/admin/futures/position/:id', (req, res) => {
     const { id } = req.params;
     serverFuturesPositions = serverFuturesPositions.filter(p => p.id !== id);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, message: 'Posisi berhasil dihapus dari server.', stats: serverFuturesStats });
   });
 
@@ -2608,6 +3047,7 @@ async function startServer() {
   // 5. Server Configuration & QRIS API (Supports /api/config, /api/config.php, /api/config.json)
   const handleGetConfig = (_req: express.Request, res: express.Response) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     res.json({
       success: true,
@@ -2621,12 +3061,16 @@ async function startServer() {
       activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
       customFuturesPairs: serverCustomFuturesPairs,
+      priceOverrides: serverPriceOverrides,
+      dapps: serverDapps,
+      botConfig: serverBotConfig,
       depositOrders: serverDepositOrders,
       withdrawalOrders: serverWithdrawalOrders,
       accountBalances: serverAccountBalances,
       verifiedMerchants: serverVerifiedMerchants,
       p2pVerifiedMerchants: serverVerifiedMerchants,
       tokenCreationFees: serverConfig.tokenCreationFees,
+      sectionTimestamps: serverSectionTimestamps,
       updatedAt: serverConfig.updatedAt || Date.now()
     });
   };
@@ -2651,7 +3095,7 @@ async function startServer() {
         ...serverConfig.tokenCreationFees,
         ...fees
       };
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('tokenCreationFees');
       saveDatabase(true, true);
     }
     res.json({
@@ -2683,7 +3127,7 @@ async function startServer() {
         qrisPayload: payload,
         qrisRawPayload: payload
       };
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('qrisConfig');
       saveDatabase(true, true);
     }
     res.json({ success: true, qrisConfig: serverConfig.qrisConfig, updatedAt: serverConfig.updatedAt });
@@ -2715,20 +3159,33 @@ async function startServer() {
       botDevFeeConfig
     } = req.body;
 
+    const nowTs = Date.now();
     if (systemFeatures) {
       serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...systemFeatures };
+      markSectionUpdated('systemFeatures', nowTs);
     }
     const incomingMerchants = verifiedMerchants || p2pVerifiedMerchants || systemFeatures?.p2pVerifiedMerchants;
-    if (Array.isArray(incomingMerchants) && incomingMerchants.length > 0) {
+    if (Array.isArray(incomingMerchants)) {
       serverVerifiedMerchants = incomingMerchants;
       serverConfig.systemFeatures.p2pVerifiedMerchants = incomingMerchants;
+      markSectionUpdated('systemFeatures', nowTs);
     }
-    if (protocolFee) serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
-    if (futuresConfig) serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+    if (protocolFee) {
+      serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
+      markSectionUpdated('protocolFee', nowTs);
+    }
+    if (futuresConfig) {
+      serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
+      markSectionUpdated('futuresConfig', nowTs);
+    }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
+      markSectionUpdated('tokenCreationFees', nowTs);
     }
-    if (typeof hideDeveloperMode === 'boolean') serverConfig.hideDeveloperMode = hideDeveloperMode;
+    if (typeof hideDeveloperMode === 'boolean') {
+      serverConfig.hideDeveloperMode = hideDeveloperMode;
+      markSectionUpdated('coreConfig', nowTs);
+    }
     if (qrisConfig) {
       const payload = qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || serverConfig.qrisConfig.qrisRawPayload || '';
       serverConfig.qrisConfig = {
@@ -2737,43 +3194,57 @@ async function startServer() {
         qrisPayload: payload,
         qrisRawPayload: payload
       };
+      markSectionUpdated('qrisConfig', nowTs);
     }
-    if (masterDeveloperPin) serverConfig.masterDeveloperPin = masterDeveloperPin;
+    if (masterDeveloperPin) {
+      serverConfig.masterDeveloperPin = masterDeveloperPin;
+      markSectionUpdated('coreConfig', nowTs);
+    }
     const incomingCampaigns = presaleCampaigns || campaigns;
     if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
       serverCampaigns = sanitizeCampaigns(incomingCampaigns);
+      markSectionUpdated('campaigns', nowTs);
     }
     if (activeCampaignId && typeof activeCampaignId === 'string') {
       serverActiveCampaignId = activeCampaignId;
+      markSectionUpdated('campaigns', nowTs);
     }
     if (priceOverrides && typeof priceOverrides === 'object') {
-      serverPriceOverrides = { ...serverPriceOverrides, ...priceOverrides };
+      serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, priceOverrides);
+      markSectionUpdated('priceOverrides', nowTs);
     }
     const incomingDapps = customDApps || dapps;
     if (Array.isArray(incomingDapps)) {
       serverDapps = incomingDapps;
+      markSectionUpdated('dapps', nowTs);
     }
     const incomingBotConfig = botDevFeeConfig || botConfig;
     if (incomingBotConfig && typeof incomingBotConfig === 'object') {
       serverBotConfig = { ...serverBotConfig, ...incomingBotConfig };
+      markSectionUpdated('botConfig', nowTs);
     }
     if (accountBalances && typeof accountBalances === 'object') {
-      serverAccountBalances = { ...serverAccountBalances, ...accountBalances };
+      serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...accountBalances });
+      markSectionUpdated('accountBalances', nowTs);
     }
     if (Array.isArray(customTokens)) {
       serverCustomTokens = customTokens;
+      markSectionUpdated('customTokens', nowTs);
     }
     if (Array.isArray(customFuturesPairs)) {
       serverCustomFuturesPairs = customFuturesPairs;
+      markSectionUpdated('customFuturesPairs', nowTs);
     }
     if (Array.isArray(depositOrders) && depositOrders.length > 0) {
       serverDepositOrders = depositOrders;
+      markSectionUpdated('depositOrders', nowTs);
     }
     if (Array.isArray(withdrawalOrders) && withdrawalOrders.length > 0) {
       serverWithdrawalOrders = withdrawalOrders;
+      markSectionUpdated('withdrawalOrders', nowTs);
     }
 
-    serverConfig.updatedAt = Date.now();
+    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
     saveDatabase(true, true);
     res.json({
       success: true,
@@ -2783,6 +3254,9 @@ async function startServer() {
       verifiedMerchants: serverVerifiedMerchants,
       customFuturesPairs: serverCustomFuturesPairs,
       customTokens: serverCustomTokens,
+      priceOverrides: serverPriceOverrides,
+      dapps: serverDapps,
+      botConfig: serverBotConfig,
       accountBalances: serverAccountBalances,
       updatedAt: serverConfig.updatedAt
     });
@@ -2800,11 +3274,11 @@ async function startServer() {
       serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...incomingFeatures };
     }
     const incoming = verifiedMerchants || p2pVerifiedMerchants || req.body.systemFeatures?.p2pVerifiedMerchants;
-    if (Array.isArray(incoming) && incoming.length > 0) {
+    if (Array.isArray(incoming)) {
       serverVerifiedMerchants = incoming;
       serverConfig.systemFeatures.p2pVerifiedMerchants = incoming;
     }
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('systemFeatures');
     saveDatabase(true, true);
     res.json({
       success: true,
@@ -2854,8 +3328,9 @@ async function startServer() {
   });
 
   app.post('/api/global-keystore/broadcast', (req, res) => {
-    const { message, forceRefresh } = req.body || {};
-    saveDatabase();
+    const { message } = req.body || {};
+    serverConfig.updatedAt = Date.now();
+    saveDatabase(true, true);
     console.log(`[Global Keystore] Broadcast initiated by Developer: ${message || 'Full Registry Sync'}`);
     res.json({
       success: true,
@@ -2907,11 +3382,14 @@ async function startServer() {
       serverPriceOverrides[tokenObj.symbol] = {
         priceUsd: Number(token.priceUsd) || 0,
         change24h: Number(token.change24h) || 0,
+        isLocked: true,
+        isPriceLocked: true,
         updatedAt: Date.now()
       };
+      markSectionUpdated('priceOverrides');
     }
 
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('customTokens');
     saveDatabase(true, true);
     res.json({ success: true, token: tokenObj, allTokens: serverCustomTokens });
   });
@@ -2927,41 +3405,46 @@ async function startServer() {
       return !(matchAddr && matchNet);
     });
 
-    serverConfig.updatedAt = Date.now();
+    markSectionUpdated('customTokens');
     saveDatabase(true, true);
     res.json({ success: true, allTokens: serverCustomTokens });
   });
 
   // Price Overrides API
   app.get('/api/prices/overrides', (_req, res) => {
-    res.json({ success: true, overrides: serverPriceOverrides });
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverSectionTimestamps.priceOverrides || serverConfig.updatedAt });
   });
 
   app.post('/api/prices/overrides', (req, res) => {
-    const { symbol, priceUsd, change24h, isLocked, overrides } = req.body;
+    const { symbol, priceUsd, change24h, isLocked, overrides, replaceAll } = req.body;
+    const nowTs = Date.now();
     if (overrides && typeof overrides === 'object') {
+      const nextOverrides: Record<string, any> = replaceAll ? {} : { ...serverPriceOverrides };
       Object.entries(overrides).forEach(([symKey, val]: [string, any]) => {
         const sym = String(symKey).toUpperCase().trim();
+        if (!sym) return;
         const existing: any = serverPriceOverrides[sym] || {};
         const newLocked = val?.isLocked !== undefined
           ? Boolean(val.isLocked)
           : val?.isPriceLocked !== undefined
             ? Boolean(val.isPriceLocked)
-            : false;
-        serverPriceOverrides[sym] = {
+            : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
+        nextOverrides[sym] = {
           priceUsd: typeof val?.priceUsd === 'number' ? val.priceUsd : (Number(val?.priceUsd) || existing.priceUsd || 0),
           change24h: typeof val?.change24h === 'number' ? val.change24h : (Number(val?.change24h) || existing.change24h || 0),
           isLocked: newLocked,
           isPriceLocked: newLocked,
-          updatedAt: Date.now()
+          updatedAt: Number(val?.updatedAt || nowTs)
         };
       });
-      serverConfig.updatedAt = Date.now();
+      serverPriceOverrides = nextOverrides;
+      markSectionUpdated('priceOverrides', nowTs);
       saveDatabase(true, true);
     } else if (symbol) {
       const sym = String(symbol).toUpperCase().trim();
       const existing: any = serverPriceOverrides[sym] || {};
-      const newPrice = typeof priceUsd === 'number' && !isNaN(priceUsd) && priceUsd > 0
+      const newPrice = typeof priceUsd === 'number' && !isNaN(priceUsd) && priceUsd >= 0
         ? priceUsd
         : (Number(priceUsd) || existing.priceUsd || 0);
       const newChange = typeof change24h === 'number' && !isNaN(change24h)
@@ -2978,12 +3461,22 @@ async function startServer() {
         change24h: newChange,
         isLocked: newLocked,
         isPriceLocked: newLocked,
-        updatedAt: Date.now()
+        updatedAt: nowTs
       };
-      serverConfig.updatedAt = Date.now();
+      markSectionUpdated('priceOverrides', nowTs);
       saveDatabase(true, true);
     }
-    res.json({ success: true, overrides: serverPriceOverrides });
+    res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverConfig.updatedAt });
+  });
+
+  app.delete('/api/prices/overrides/:symbol', (req, res) => {
+    const sym = decodeURIComponent(req.params.symbol || '').toUpperCase().trim();
+    if (sym && serverPriceOverrides[sym]) {
+      delete serverPriceOverrides[sym];
+      markSectionUpdated('priceOverrides');
+      saveDatabase(true, true);
+    }
+    res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverConfig.updatedAt });
   });
 
   // Solana High-Performance Resilient JSON-RPC Proxy & Node Health Registry
@@ -3167,14 +3660,16 @@ async function startServer() {
     } else {
       serverDapps.unshift(dapp);
     }
-    saveDatabase();
+    markSectionUpdated('dapps');
+    saveDatabase(true, true);
     res.json({ success: true, dapp, allDapps: serverDapps });
   });
 
   app.delete('/api/admin/dapps/:id', (req, res) => {
     const { id } = req.params;
     serverDapps = serverDapps.filter(d => d.id !== id);
-    saveDatabase();
+    markSectionUpdated('dapps');
+    saveDatabase(true, true);
     res.json({ success: true, allDapps: serverDapps });
   });
 
@@ -3183,7 +3678,8 @@ async function startServer() {
     const { dapps } = req.body;
     if (Array.isArray(dapps)) {
       serverDapps = dapps;
-      saveDatabase();
+      markSectionUpdated('dapps');
+      saveDatabase(true, true);
     }
     res.json({ success: true, dapps: serverDapps });
   });
@@ -3193,7 +3689,8 @@ async function startServer() {
     const { tokens } = req.body;
     if (Array.isArray(tokens)) {
       serverCustomTokens = tokens;
-      saveDatabase();
+      markSectionUpdated('customTokens');
+      saveDatabase(true, true);
     }
     res.json({ success: true, allTokens: serverCustomTokens });
   });
@@ -3210,23 +3707,41 @@ async function startServer() {
         ...serverBotConfig,
         ...botDevFeeConfig
       };
-      saveDatabase();
+      markSectionUpdated('botConfig');
+      saveDatabase(true, true);
     }
     res.json({ success: true, botConfig: serverBotConfig });
   });
 
   // Custom Futures Pairs synchronization
   app.get('/api/futures-pairs', (_req, res) => {
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({ success: true, pairs: serverCustomFuturesPairs, updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt });
   });
 
   app.post('/api/admin/futures-pairs/bulk', (req, res) => {
     const { pairs } = req.body;
     if (Array.isArray(pairs)) {
       serverCustomFuturesPairs = pairs;
-      saveDatabase();
+      // Preserve initialPriceUsd in serverPriceOverrides if not yet recorded
+      pairs.forEach((p: any) => {
+        const base = String(p?.baseSymbol || '').toUpperCase().trim();
+        const initP = Number(p?.initialPriceUsd);
+        if (base && Number.isFinite(initP) && initP > 0 && !serverPriceOverrides[base]) {
+          serverPriceOverrides[base] = {
+            priceUsd: initP,
+            change24h: 0,
+            isLocked: p?.isPriceLocked !== false,
+            isPriceLocked: p?.isPriceLocked !== false,
+            updatedAt: Date.now()
+          };
+          markSectionUpdated('priceOverrides');
+        }
+      });
+      markSectionUpdated('customFuturesPairs');
+      saveDatabase(true, true);
     }
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+    res.json({ success: true, pairs: serverCustomFuturesPairs, updatedAt: serverConfig.updatedAt });
   });
 
   const deleteFuturesPairHelper = (rawSymbol: string) => {
@@ -3241,7 +3756,8 @@ async function startServer() {
       return pSym !== cleanSym && pSym !== withoutUsdt && pSym !== withUsdt &&
              pBase !== cleanSym && pBase !== withoutUsdt;
     });
-    saveDatabase();
+    markSectionUpdated('customFuturesPairs');
+    saveDatabase(true, true);
   };
 
   app.post('/api/futures/delete-pair', (req, res) => {
@@ -3283,7 +3799,8 @@ async function startServer() {
     const { orders } = req.body;
     if (Array.isArray(orders)) {
       serverDepositOrders = orders;
-      saveDatabase();
+      markSectionUpdated('depositOrders');
+      saveDatabase(true, true);
     }
     res.json({ success: true, orders: serverDepositOrders });
   });
@@ -3293,7 +3810,8 @@ async function startServer() {
     const { orders } = req.body;
     if (Array.isArray(orders)) {
       serverWithdrawalOrders = orders;
-      saveDatabase();
+      markSectionUpdated('withdrawalOrders');
+      saveDatabase(true, true);
     }
     res.json({ success: true, orders: serverWithdrawalOrders });
   });
@@ -3307,7 +3825,8 @@ async function startServer() {
     const { balances } = req.body;
     if (balances && typeof balances === 'object') {
       serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...balances });
-      saveDatabase();
+      markSectionUpdated('accountBalances');
+      saveDatabase(true, true);
     }
     res.json({ success: true, balances: serverAccountBalances });
   });
@@ -3340,7 +3859,7 @@ async function startServer() {
       if (serverPresaleReferrals.length > 2000) {
         serverPresaleReferrals = serverPresaleReferrals.slice(0, 2000);
       }
-      saveDatabase();
+      saveDatabase(true, true);
       res.json({ success: true, referral: newRef });
     } else {
       res.status(400).json({ success: false, error: 'Invalid referral data' });
@@ -3729,7 +4248,7 @@ async function startServer() {
     tokenData.createdAt = tokenData.createdAt || Date.now();
     tokenData.status = tokenData.status || 'deployed';
     serverDeployedTokens.unshift(tokenData);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, token: tokenData, allTokens: serverDeployedTokens });
   });
 
@@ -3739,7 +4258,7 @@ async function startServer() {
     const idx = serverDeployedTokens.findIndex(t => t.id === id);
     if (idx >= 0) {
       serverDeployedTokens[idx] = { ...serverDeployedTokens[idx], ...updates };
-      saveDatabase();
+      saveDatabase(true, true);
       return res.json({ success: true, token: serverDeployedTokens[idx], allTokens: serverDeployedTokens });
     }
     res.status(404).json({ success: false, message: 'Token not found' });
@@ -3748,7 +4267,7 @@ async function startServer() {
   app.delete('/api/admin/tokens/:id', (req, res) => {
     const { id } = req.params;
     serverDeployedTokens = serverDeployedTokens.filter(t => t.id !== id);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, allTokens: serverDeployedTokens });
   });
 
@@ -3846,7 +4365,7 @@ async function startServer() {
     };
 
     serverUserLiquidityPositions.unshift(userPos);
-    saveDatabase();
+    saveDatabase(true, true);
 
     res.json({
       success: true,
@@ -3908,7 +4427,7 @@ async function startServer() {
       serverUserLiquidityPositions.unshift(userPos);
     }
 
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, pool, position: userPos, allPools: serverLiquidityPools, userPositions: serverUserLiquidityPositions });
   });
 
@@ -3941,7 +4460,7 @@ async function startServer() {
       serverUserLiquidityPositions.splice(posIdx, 1);
     }
 
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       returnedA,
@@ -4255,7 +4774,8 @@ async function startServer() {
     if (typeof defaultSlippagePercent === 'number') serverBotConfig.defaultSlippagePercent = defaultSlippagePercent;
     if (gasPriority) serverBotConfig.gasPriority = gasPriority;
     
-    saveDatabase();
+    markSectionUpdated('botConfig');
+    saveDatabase(true, true);
     res.json({ success: true, config: serverBotConfig });
   });
 
@@ -4278,7 +4798,7 @@ async function startServer() {
     } else {
       serverBotVault.isAutonomous24h = !serverBotVault.isAutonomous24h;
     }
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       isAutonomous24h: serverBotVault.isAutonomous24h,
@@ -4296,7 +4816,7 @@ async function startServer() {
     } else {
       serverBotVault.antiMevEnabled = !serverBotVault.antiMevEnabled;
     }
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       antiMevEnabled: serverBotVault.antiMevEnabled,
@@ -4312,7 +4832,7 @@ async function startServer() {
     const num = Math.max(1, parseFloat(String(amountUsd)) || 10);
     serverBotVault.availableBalanceUsd += num;
     serverBotVault.currentAllocatedCapitalUsd += num;
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       vault: serverBotVault,
@@ -4326,7 +4846,7 @@ async function startServer() {
     const withdrawAmount = amountUsd ? Math.min(serverBotVault.availableBalanceUsd, parseFloat(String(amountUsd))) : serverBotVault.availableBalanceUsd;
     
     serverBotVault.availableBalanceUsd = Math.max(0, serverBotVault.availableBalanceUsd - withdrawAmount);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({
       success: true,
       withdrawnUsd: withdrawAmount,
@@ -4383,7 +4903,8 @@ async function startServer() {
       serverVerifiedMerchants.unshift(merchantRecord);
     }
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
-    saveDatabase();
+    markSectionUpdated('systemFeatures');
+    saveDatabase(true, true);
     res.json({ success: true, merchant: merchantRecord, merchants: serverVerifiedMerchants });
   });
 
@@ -4393,7 +4914,8 @@ async function startServer() {
       m => (m.walletAddress || '').toLowerCase().trim() !== cleanAddr
     );
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
-    saveDatabase();
+    markSectionUpdated('systemFeatures');
+    saveDatabase(true, true);
     res.json({ success: true, message: 'Merchant berhasil dihapus', merchants: serverVerifiedMerchants });
   });
 
@@ -4429,7 +4951,7 @@ async function startServer() {
     } else {
       serverP2POffers.unshift(offer);
     }
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, offer });
   });
 
@@ -4437,7 +4959,7 @@ async function startServer() {
   app.delete('/api/p2p/offers/:id', (req, res) => {
     const { id } = req.params;
     serverP2POffers = serverP2POffers.filter(o => o.id !== id);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, message: 'Iklan P2P berhasil dihapus' });
   });
 
@@ -4448,7 +4970,7 @@ async function startServer() {
     const idx = serverP2POffers.findIndex(o => o.id === id);
     if (idx !== -1) {
       serverP2POffers[idx] = { ...serverP2POffers[idx], ...updates };
-      saveDatabase();
+      saveDatabase(true, true);
       return res.json({ success: true, offer: serverP2POffers[idx] });
     }
     res.status(404).json({ success: false, error: 'Offer tidak ditemukan' });
@@ -4475,7 +4997,7 @@ async function startServer() {
       );
     });
     const removedCount = countBefore - serverP2POffers.length;
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, removedCount, remainingOffers: serverP2POffers.length });
   });
 
@@ -4505,7 +5027,7 @@ async function startServer() {
     } else {
       serverP2POrders.unshift(order);
     }
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, order });
   });
 
@@ -4539,7 +5061,7 @@ async function startServer() {
         timestamp: Date.now() + 10
       });
     }
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, order });
   });
 
@@ -4562,7 +5084,7 @@ async function startServer() {
       timestamp: Date.now(),
       isSystem: true
     });
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, order });
   });
 
@@ -4586,7 +5108,7 @@ async function startServer() {
       timestamp: Date.now(),
       isSystem: true
     });
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, order });
   });
 
@@ -4610,7 +5132,7 @@ async function startServer() {
       timestamp: Date.now(),
       isSystem: true
     });
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, order });
   });
 
@@ -4624,7 +5146,7 @@ async function startServer() {
     }
     order.messages = order.messages || [];
     order.messages.push(msg);
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, message: msg });
   });
 
@@ -4665,7 +5187,7 @@ async function startServer() {
         isSystem: true
       });
     }
-    saveDatabase();
+    saveDatabase(true, true);
     res.json({ success: true, order });
   });
 
@@ -4696,6 +5218,12 @@ async function startServer() {
       res.status(500).json({ success: false, error: 'Internal server error handled safely' });
     }
   });
+
+  // Ensure Cloud Firestore sync finishes (or times out cleanly at 3s) before accepting API requests
+  await Promise.race([
+    syncFromCloudFirestore(),
+    new Promise<void>(resolve => setTimeout(resolve, 3000))
+  ]);
 
   app.listen(PORT, hostFromArgs, () => {
     console.log(`BaseRocky Wallet server running on http://${hostFromArgs}:${PORT}`);

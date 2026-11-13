@@ -191,6 +191,22 @@
         }
       },
       "required": ["balances", "updatedAt"]
+    },
+    "price_overrides": {
+      "title": "Custom Price Overrides Registry",
+      "description": "Custom token and futures pair USD prices, 24h changes, and static price locks configured in Developer Control.",
+      "type": "object",
+      "properties": {
+        "overrides": {
+          "type": "object",
+          "description": "Map of uppercase token symbol to { priceUsd, change24h, isLocked, isPriceLocked, updatedAt }"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["overrides", "updatedAt"]
     }
   }
 }

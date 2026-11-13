@@ -93,6 +93,7 @@ import {
   subscribeToLivePrices,
   applyLivePriceMicroTick,
   syncServerPriceOverrides,
+  applyServerPriceOverrides,
   LivePriceData,
   DEFAULT_PRICES,
   getLivePricesSnapshot
@@ -1830,6 +1831,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (data.futuresConfig) {
               setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
             }
+            if (data.priceOverrides && typeof data.priceOverrides === 'object') {
+              applyServerPriceOverrides(data.priceOverrides);
+            }
             if (Array.isArray(data.campaigns) && data.campaigns.length > 0) {
               setPresaleCampaigns(data.campaigns);
               try {
@@ -1976,6 +1980,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...latest.futuresConfig
           }));
         }
+        if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
+          applyServerPriceOverrides(latest.priceOverrides);
+        }
         if (latest.customTokens && Array.isArray(latest.customTokens) && latest.customTokens.length > 0) {
           setCustomTokens(prev => {
             const tokenMap = new Map<string, Token>();
@@ -2090,6 +2097,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
                   if (data.futuresConfig) {
                     setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+                  }
+                  if (data.priceOverrides && typeof data.priceOverrides === 'object') {
+                    applyServerPriceOverrides(data.priceOverrides);
                   }
                   if (data.protocolFee || typeof data.hideDeveloperMode === 'boolean') {
                     setSettings(prev => ({
@@ -2220,8 +2230,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             localStorage.getItem('baserocky_presale_customized_v1') === 'true'
           );
 
-          if (isIncomingDefaultOnly && hasLocalCustomizations) {
-            // Restore user's customized campaigns back to the restarted server
+          const serverCampaignUpdatedAt = Number(data.updatedAt || 0);
+          const lastPresaleSaveTs = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+          const isLocalPresaleNewer = lastPresaleSaveTs > 0 && lastPresaleSaveTs > serverCampaignUpdatedAt;
+
+          if (isIncomingDefaultOnly && hasLocalCustomizations && isLocalPresaleNewer) {
+            // Restore user's newer customized campaigns back to server
             const activeId = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) || localList[0]?.id;
             fetch('/api/admin/presale/bulk', {
               method: 'POST',
@@ -2526,6 +2540,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         maintenanceMarginPercent: clampMaintenanceMarginPercent(cfgData.futuresConfig.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
                       }));
                     }
+                    if (cfgData.priceOverrides && typeof cfgData.priceOverrides === 'object') {
+                      applyServerPriceOverrides(cfgData.priceOverrides);
+                    }
                     if (cfgData.presaleCampaigns && Array.isArray(cfgData.presaleCampaigns) && cfgData.presaleCampaigns.length > 0) {
                       const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
                       const isRecentLocal = lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000;
@@ -2682,7 +2699,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               localStorage.getItem('baserocky_presale_customized_v1') === 'true'
             );
 
-            if (isServerSeedOnly && isUserCustomized) {
+            const serverSyncUpdatedAt = Number(syncData.updatedAt || syncData.syncedAt || 0);
+            const lastPresaleSaveTs = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+            const isLocalPresaleNewer = lastPresaleSaveTs > 0 && lastPresaleSaveTs > serverSyncUpdatedAt;
+
+            if (isServerSeedOnly && isUserCustomized && isLocalPresaleNewer) {
               fetch('/api/admin/presale/bulk', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

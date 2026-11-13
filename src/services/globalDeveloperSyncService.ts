@@ -19,6 +19,7 @@ import {
   SupportTicket
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
+import { applyServerPriceOverrides } from './liveMarket';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -185,6 +186,8 @@ export const subscribeToDeveloperControl = (
   let unsubscribeSystemFeatures = () => {};
   let unsubscribeTokenFees = () => {};
   let unsubscribeProtocolFee = () => {};
+  let unsubscribePriceOverrides = () => {};
+  let unsubscribeFuturesConfig = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -229,14 +232,7 @@ export const subscribeToDeveloperControl = (
                 localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
               }
               if (data.priceOverrides) {
-                try {
-                  const rawCur = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
-                  const existingCur = rawCur ? JSON.parse(rawCur) : {};
-                  const mergedCur = { ...existingCur, ...data.priceOverrides };
-                  localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(mergedCur));
-                } catch {
-                  localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
-                }
+                applyServerPriceOverrides(data.priceOverrides);
               }
               if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0) {
                 safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, data.presaleCampaigns);
@@ -554,6 +550,44 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Protocol Fee snapshot error:', err)
       );
+
+      // Dedicated listener for Price Overrides
+      const poDocRef = doc(db, 'system_config', 'price_overrides');
+      unsubscribePriceOverrides = onSnapshot(
+        poDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const poData = snapshot.data();
+            const poMap = poData?.overrides || poData?.priceOverrides;
+            if (poMap && typeof poMap === 'object') {
+              if (shouldDiscardIncomingUpdate(poData.updatedAt)) {
+                return;
+              }
+              applyServerPriceOverrides(poMap);
+              onUpdate({ priceOverrides: poMap, updatedAt: poData.updatedAt || Date.now() });
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Price overrides snapshot error:', err)
+      );
+
+      // Dedicated listener for Futures Config
+      const futCfgDocRef = doc(db, 'system_config', 'futures_config');
+      unsubscribeFuturesConfig = onSnapshot(
+        futCfgDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const futData = snapshot.data();
+            const cfg = futData?.futuresConfig || futData;
+            if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(futData.updatedAt)) {
+              localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(cfg));
+              window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: cfg }));
+              onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Futures config snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -634,14 +668,7 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
             }
             if (data.priceOverrides) {
-              try {
-                const rawCur = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
-                const existingCur = rawCur ? JSON.parse(rawCur) : {};
-                const mergedCur = { ...existingCur, ...data.priceOverrides };
-                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(mergedCur));
-              } catch {
-                localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(data.priceOverrides));
-              }
+              applyServerPriceOverrides(data.priceOverrides);
             }
             const presaleList = Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 ? data.presaleCampaigns : null;
             const genericList = Array.isArray(data.campaigns) && data.campaigns.length > 0 ? data.campaigns : null;
@@ -749,7 +776,8 @@ export const subscribeToDeveloperControl = (
           featSnap,
           tokenFeesSnap,
           protoFeeSnap,
-          futConfigSnap
+          futConfigSnap,
+          poSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -764,11 +792,15 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'system_features')),
           getDoc(doc(db, 'system_config', 'token_creation_fees')),
           getDoc(doc(db, 'system_config', 'protocol_fee')),
-          getDoc(doc(db, 'system_config', 'futures_config'))
+          getDoc(doc(db, 'system_config', 'futures_config')),
+          getDoc(doc(db, 'system_config', 'price_overrides'))
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
           if (data && !shouldDiscardIncomingUpdate(data.updatedAt)) {
+            if (data.priceOverrides) {
+              applyServerPriceOverrides(data.priceOverrides);
+            }
             onUpdate(data);
           }
         }
@@ -911,6 +943,14 @@ export const subscribeToDeveloperControl = (
             onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
           }
         }
+        if (poSnap && poSnap.exists()) {
+          const poData = poSnap.data();
+          const poMap = poData?.overrides || poData?.priceOverrides;
+          if (poMap && typeof poMap === 'object' && !shouldDiscardIncomingUpdate(poData.updatedAt)) {
+            applyServerPriceOverrides(poMap);
+            onUpdate({ priceOverrides: poMap, updatedAt: poData.updatedAt || Date.now() });
+          }
+        }
       } catch (err) {
         // quiet fallback
       }
@@ -939,6 +979,8 @@ export const subscribeToDeveloperControl = (
     unsubscribeSystemFeatures();
     unsubscribeTokenFees();
     unsubscribeProtocolFee();
+    unsubscribePriceOverrides();
+    unsubscribeFuturesConfig();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -1018,14 +1060,7 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(payload.futuresConfig));
     }
     if (payload.priceOverrides) {
-      try {
-        const rawCur = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
-        const existingCur = rawCur ? JSON.parse(rawCur) : {};
-        const mergedCur = { ...existingCur, ...payload.priceOverrides };
-        localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(mergedCur));
-      } catch {
-        localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(payload.priceOverrides));
-      }
+      applyServerPriceOverrides(payload.priceOverrides);
     }
     if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
       safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, payload.presaleCampaigns);
@@ -1266,6 +1301,14 @@ export const broadcastDeveloperControlGlobally = async (
           secondaryPromises.push(setDoc(feesRef, {
             fees: payload.tokenCreationFees,
             tokenCreationFees: payload.tokenCreationFees,
+            updatedAt: Date.now()
+          }, { merge: true }));
+        }
+
+        if (payload.priceOverrides && typeof payload.priceOverrides === 'object') {
+          const poRef = doc(db, 'system_config', 'price_overrides');
+          secondaryPromises.push(setDoc(poRef, {
+            overrides: payload.priceOverrides,
             updatedAt: Date.now()
           }, { merge: true }));
         }

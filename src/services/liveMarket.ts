@@ -383,7 +383,76 @@ export function removeCustomTokenPrice(symbol: string): void {
     } catch {}
   }
 
+  if (typeof fetch !== 'undefined') {
+    fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
+      method: 'DELETE'
+    }).catch(() => {});
+  }
+
   notifySubscribers();
+}
+
+export function applyServerPriceOverrides(
+  overrides: Record<string, any> | undefined | null,
+  replaceAll = false
+): void {
+  if (!overrides || typeof overrides !== 'object') return;
+
+  let existingOverrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean }> = {};
+  let explicitLocks: Record<string, boolean> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      const rawCustom = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
+      if (rawCustom && !replaceAll) existingOverrides = JSON.parse(rawCustom) || {};
+    } catch {}
+    try {
+      const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+      if (rawLocks && !replaceAll) explicitLocks = JSON.parse(rawLocks) || {};
+    } catch {}
+  }
+
+  let changed = false;
+  Object.entries(overrides).forEach(([sym, item]: [string, any]) => {
+    const upperSym = String(sym || '').toUpperCase().trim();
+    if (!upperSym || !item || typeof item !== 'object') return;
+    const priceNum = Number(item.priceUsd);
+    if (!Number.isFinite(priceNum) || priceNum < 0) return;
+    const changeNum = Number(item.change24h);
+    const validChange = Number.isFinite(changeNum) ? changeNum : 0;
+    const isItemLocked = item.isLocked !== undefined
+      ? Boolean(item.isLocked)
+      : item.isPriceLocked !== undefined
+        ? Boolean(item.isPriceLocked)
+        : (explicitLocks[upperSym] !== undefined ? Boolean(explicitLocks[upperSym]) : Boolean(lockedPrices[upperSym]));
+
+    currentLivePrices[upperSym] = {
+      symbol: upperSym,
+      priceUsd: priceNum,
+      change24h: validChange,
+      high24h: currentLivePrices[upperSym]?.high24h || priceNum * 1.02,
+      low24h: currentLivePrices[upperSym]?.low24h || priceNum * 0.98,
+      volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
+    };
+    lockedPrices[upperSym] = isItemLocked;
+    explicitLocks[upperSym] = isItemLocked;
+    existingOverrides[upperSym] = {
+      priceUsd: priceNum,
+      change24h: validChange,
+      isLocked: isItemLocked
+    };
+    changed = true;
+  });
+
+  if (typeof window !== 'undefined' && changed) {
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(existingOverrides));
+      localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
+    } catch {}
+  }
+
+  if (changed) {
+    notifySubscribers();
+  }
 }
 
 export function adjustTokenPriceByPercent(
@@ -539,37 +608,18 @@ export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceD
     }
   } catch {}
 
-  // 2. Developer overrides from backend server always take precedence
+  // 2. Re-apply local overrides from localStorage, then let backend server overrides take authoritative precedence
+  initFromStorage();
+
   try {
-    const res = await fetch('/api/prices/overrides').catch(() => null);
+    const res = await fetch('/api/prices/overrides', { cache: 'no-store' }).catch(() => null);
     if (res && res.ok) {
       const data = await res.json().catch(() => null);
       if (data && data.overrides) {
-        Object.entries(data.overrides).forEach(([sym, item]: [string, any]) => {
-          const upperSym = sym.toUpperCase().trim();
-          if (typeof item?.priceUsd === 'number') {
-            currentLivePrices[upperSym] = {
-              symbol: upperSym,
-              priceUsd: item.priceUsd,
-              change24h: typeof item?.change24h === 'number' ? item.change24h : 0,
-              high24h: currentLivePrices[upperSym]?.high24h || item.priceUsd * 1.02,
-              low24h: currentLivePrices[upperSym]?.low24h || item.priceUsd * 0.98,
-              volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
-            };
-            const isItemLocked = item?.isLocked !== undefined
-              ? Boolean(item.isLocked)
-              : item?.isPriceLocked !== undefined
-                ? Boolean(item.isPriceLocked)
-                : false;
-            lockedPrices[upperSym] = isItemLocked;
-          }
-        });
+        applyServerPriceOverrides(data.overrides);
       }
     }
   } catch {}
-
-  // 3. Re-apply local overrides from localStorage to guarantee developer overrides never get lost
-  initFromStorage();
 
   notifySubscribers();
   return { ...currentLivePrices };
@@ -626,30 +676,11 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
 
 export async function syncServerPriceOverrides(): Promise<void> {
   try {
-    const res = await fetch('/api/prices/overrides');
+    const res = await fetch('/api/prices/overrides', { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     if (data?.overrides) {
-      Object.entries(data.overrides).forEach(([sym, item]: [string, any]) => {
-        const upperSym = sym.toUpperCase().trim();
-        if (typeof item?.priceUsd === 'number') {
-          currentLivePrices[upperSym] = {
-            symbol: upperSym,
-            priceUsd: item.priceUsd,
-            change24h: item.change24h || 0,
-            high24h: currentLivePrices[upperSym]?.high24h || item.priceUsd * 1.02,
-            low24h: currentLivePrices[upperSym]?.low24h || item.priceUsd * 0.98,
-            volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
-          };
-          const isItemLocked = item?.isLocked !== undefined
-            ? Boolean(item.isLocked)
-            : item?.isPriceLocked !== undefined
-              ? Boolean(item.isPriceLocked)
-              : false;
-          lockedPrices[upperSym] = isItemLocked;
-        }
-      });
-      notifySubscribers();
+      applyServerPriceOverrides(data.overrides);
     }
   } catch {}
 }

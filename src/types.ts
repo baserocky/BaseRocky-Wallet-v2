@@ -294,6 +294,7 @@ export interface FuturesMarketPair {
   contractAddress?: string;
   isCustom?: boolean;
   createdAt?: number;
+  initialPriceUsd?: number;
   logoUrl?: string;
   isPriceLocked?: boolean;
   priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';

@@ -540,7 +540,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           <div className="divide-y divide-[#212835]/60">
             {filteredMarkets.map(item => {
               const priceInfo = livePrices[item.baseSymbol] || {
-                priceUsd: item.baseSymbol === 'BTC' ? 68450 : item.baseSymbol === 'ETH' ? 2684.50 : 1.0,
+                priceUsd: item.baseSymbol === 'BTC'
+                  ? 68450
+                  : item.baseSymbol === 'ETH'
+                    ? 2684.50
+                    : (typeof item.initialPriceUsd === 'number' && item.initialPriceUsd > 0 ? item.initialPriceUsd : 1.0),
                 change24h: 0.0
               };
               const isPos = priceInfo.change24h >= 0;

@@ -863,6 +863,81 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
   }
 }
 
+/**
+ * 15. ATOMIC PRICE OVERRIDES UPDATE
+ */
+export async function atomicUpdatePriceOverrides(
+  overrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; isPriceLocked?: boolean }>,
+  replaceAll: boolean = false
+): Promise<Record<string, any>> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/price_overrides';
+
+  const normalized: Record<string, any> = {};
+  Object.entries(overrides || {}).forEach(([sym, val]) => {
+    const cleanSym = (sym || '').toUpperCase().trim();
+    if (!cleanSym || !val || typeof val !== 'object') return;
+    const isLocked = val.isLocked !== undefined
+      ? Boolean(val.isLocked)
+      : val.isPriceLocked !== undefined
+        ? Boolean(val.isPriceLocked)
+        : false;
+    normalized[cleanSym] = {
+      priceUsd: typeof val.priceUsd === 'number' ? val.priceUsd : (Number(val.priceUsd) || 0),
+      change24h: typeof val.change24h === 'number' ? val.change24h : (Number(val.change24h) || 0),
+      isLocked,
+      isPriceLocked: isLocked,
+      updatedAt: nowTs
+    };
+  });
+
+  if (!db) {
+    fetch('/api/prices/overrides', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ overrides: normalized, replaceAll }),
+      keepalive: true
+    }).catch(() => {});
+    await syncServerAndLocal({ priceOverrides: normalized }, nowTs);
+    return normalized;
+  }
+
+  try {
+    const poRef = doc(db, 'system_config', 'price_overrides');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const resultMap = await runTransaction(db, async (tx) => {
+      let finalMap: Record<string, any> = {};
+      if (!replaceAll) {
+        const snap = await tx.get(poRef);
+        if (snap.exists()) {
+          const d = snap.data();
+          const cur = d?.overrides || d?.priceOverrides;
+          if (cur && typeof cur === 'object') {
+            finalMap = { ...cur };
+          }
+        }
+      }
+      finalMap = { ...finalMap, ...normalized };
+      tx.set(poRef, { overrides: finalMap, updatedAt: nowTs }, { merge: !replaceAll });
+      tx.set(devDocRef, { priceOverrides: finalMap, updatedAt: nowTs }, { merge: true });
+      return finalMap;
+    });
+
+    fetch('/api/prices/overrides', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ overrides: resultMap, replaceAll }),
+      keepalive: true
+    }).catch(() => {});
+    await syncServerAndLocal({ priceOverrides: resultMap }, nowTs);
+    return resultMap;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export interface AdminAtomicPersistenceController {
   isSaving: boolean;
   activeTxCount: number;
@@ -881,6 +956,7 @@ export interface AdminAtomicPersistenceController {
   addCustomTokenAtomic: (token: Token) => Promise<Token[]>;
   deleteCustomTokenAtomic: (address: string, networkId: string) => Promise<Token[]>;
   saveDAppAtomic: (dapp: any) => Promise<any[]>;
+  updatePriceOverridesAtomic: (overrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; isPriceLocked?: boolean }>, replaceAll?: boolean) => Promise<Record<string, any>>;
   saveDeveloperControlAtomic: (payload: Partial<GlobalDeveloperControlPayload>) => Promise<void>;
   testConnection: () => Promise<boolean>;
 }

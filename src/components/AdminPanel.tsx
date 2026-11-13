@@ -128,7 +128,8 @@ import {
   atomicUpdateTokenCreationFees,
   atomicAddCustomToken,
   atomicDeleteCustomToken,
-  atomicSaveDApp
+  atomicSaveDApp,
+  atomicUpdatePriceOverrides
 } from '../services/adminFirestoreAtomicService';
 
 interface AdminPanelProps {
@@ -2327,6 +2328,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, tokenFormPriceLock);
       const overrides = getCustomPriceOverrides();
       setPriceOverridesMap(overrides);
+      if (atomicController) {
+        atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
+      } else {
+        atomicUpdatePriceOverrides(overrides).catch(() => {});
+      }
       broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
 
       // Reset form
@@ -2373,6 +2379,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap(overrides);
     setPriceEditorModal(null);
+    if (atomicController) {
+      atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
+    } else {
+      atomicUpdatePriceOverrides(overrides).catch(() => {});
+    }
     broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
 
     confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
@@ -2389,6 +2400,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     removeCustomTokenPrice(sym);
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap(overrides);
+    if (atomicController) {
+      atomicController.updatePriceOverridesAtomic(overrides, true).catch(() => {});
+    } else {
+      atomicUpdatePriceOverrides(overrides, true).catch(() => {});
+    }
     broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
     if (priceEditorModal?.symbol === sym) {
       setPriceEditorModal(null);
@@ -2406,6 +2422,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setCustomTokenPrice(sym, 0, 0, true);
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap(overrides);
+    if (atomicController) {
+      atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
+    } else {
+      atomicUpdatePriceOverrides(overrides).catch(() => {});
+    }
     broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
     showToast({
       type: 'info',
@@ -2428,6 +2449,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const { newPrice, newChange } = adjustTokenPriceByPercent(sym, delta);
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap(overrides);
+    if (atomicController) {
+      atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
+    } else {
+      atomicUpdatePriceOverrides(overrides).catch(() => {});
+    }
     broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
     setQuickPriceUsd(newPrice.toString());
     setQuickPriceChange(newChange.toString());
@@ -2453,6 +2479,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     // 2. Broadcast to Firestore and server database so exiting/reopening app never resets lock state
     try {
+      if (atomicController) {
+        atomicController.updatePriceOverridesAtomic(updatedOverrides).catch(() => {});
+      } else {
+        atomicUpdatePriceOverrides(updatedOverrides).catch(() => {});
+      }
       if (typeof broadcastDeveloperControlGlobally === 'function') {
         broadcastDeveloperControlGlobally({
           priceOverrides: updatedOverrides
@@ -6948,7 +6979,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         <div className="text-right">
                           <div className="text-white font-bold flex items-center justify-end gap-1.5">
                             <span className="text-[#00f0ff]">
-                              ${(priceOverridesMap[pair.baseSymbol]?.priceUsd ?? 0.005).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+                              ${(priceOverridesMap[pair.baseSymbol]?.priceUsd ?? (typeof pair.initialPriceUsd === 'number' && pair.initialPriceUsd > 0 ? pair.initialPriceUsd : 0.005)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
                             </span>
                             <span className={`text-[9px] px-1 py-0.2 rounded font-sans font-bold ${
                               isTokenPriceLocked(pair.baseSymbol)

@@ -2027,9 +2027,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (latest.customFuturesPairs && Array.isArray(latest.customFuturesPairs) && latest.customFuturesPairs.length > 0) {
           try {
-            localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(latest.customFuturesPairs));
-            localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(latest.customFuturesPairs));
-            window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: latest.customFuturesPairs }));
+            const nextJson = JSON.stringify(latest.customFuturesPairs);
+            if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
+              localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
+              localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: latest.customFuturesPairs }));
+            }
           } catch {}
         }
       });
@@ -2164,9 +2167,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 }
                 if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs) && data.customFuturesPairs.length > 0) {
                   try {
-                    localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(data.customFuturesPairs));
-                    localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(data.customFuturesPairs));
-                    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                    const nextJson = JSON.stringify(data.customFuturesPairs);
+                    if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
+                      localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
+                      localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+                      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                    }
                   } catch {}
                 }
                 const incomingMerchants = data.verifiedMerchants || data.p2pVerifiedMerchants || data.systemFeatures?.p2pVerifiedMerchants;

@@ -19,7 +19,7 @@ import {
   SupportTicket
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
-import { applyServerPriceOverrides } from './liveMarket';
+import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -254,8 +254,13 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: data.botDevFeeConfig }));
               }
               if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
-                localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(data.customFuturesPairs));
-                window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                syncFuturesPairLocks(data.customFuturesPairs);
+                const nextJson = JSON.stringify(data.customFuturesPairs);
+                if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
+                  localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
+                  localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+                  window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                }
               }
               if (data.depositOrders && Array.isArray(data.depositOrders)) {
                 localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.depositOrders));
@@ -376,9 +381,13 @@ export const subscribeToDeveloperControl = (
               if (shouldDiscardIncomingUpdate(fpData.updatedAt)) {
                 return;
               }
-              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(fpData.pairs));
-              localStorage.setItem('baserocky_futures_custom_pairs', JSON.stringify(fpData.pairs));
-              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
+              syncFuturesPairLocks(fpData.pairs);
+              const nextJson = JSON.stringify(fpData.pairs);
+              if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
+                localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
+                localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+                window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
+              }
               onUpdate({ customFuturesPairs: fpData.pairs, updatedAt: fpData.updatedAt });
             }
           }
@@ -696,9 +705,13 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
             }
             if (Array.isArray(data.customFuturesPairs)) {
-              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(data.customFuturesPairs));
-              localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(data.customFuturesPairs));
-              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+              syncFuturesPairLocks(data.customFuturesPairs);
+              const nextJson = JSON.stringify(data.customFuturesPairs);
+              if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
+                localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
+                localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+                window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+              }
             }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -846,8 +859,13 @@ export const subscribeToDeveloperControl = (
         if (pairsSnap.exists()) {
           const fpData = pairsSnap.data();
           if (fpData && Array.isArray(fpData.pairs) && !shouldDiscardIncomingUpdate(fpData.updatedAt)) {
-            localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(fpData.pairs));
-            window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
+            syncFuturesPairLocks(fpData.pairs);
+            const nextJson = JSON.stringify(fpData.pairs);
+            if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
+              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
+              localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
+            }
             onUpdate({ customFuturesPairs: fpData.pairs, updatedAt: fpData.updatedAt });
           }
         }
@@ -1085,9 +1103,10 @@ export const broadcastDeveloperControlGlobally = async (
       window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: payload.botDevFeeConfig }));
     }
     if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
+      syncFuturesPairLocks(payload.customFuturesPairs);
       const pairsJson = JSON.stringify(payload.customFuturesPairs);
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
-      localStorage.setItem('baserocky_futures_custom_pairs', pairsJson);
+      localStorage.setItem('baserocky_custom_futures_pairs', pairsJson);
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: payload.customFuturesPairs }));
     }
     if (payload.depositOrders && Array.isArray(payload.depositOrders)) {

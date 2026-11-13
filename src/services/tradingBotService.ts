@@ -16,7 +16,7 @@ import {
 import { ethers } from 'ethers';
 import { SUPPORTED_NETWORKS, getProviderForNetwork, normalizeNetworkId } from './networks';
 import { DEX_ROUTERS } from './swapRouter';
-import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice, isTokenPriceLocked } from './liveMarket';
+import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice, isTokenPriceLocked, syncFuturesPairLocks } from './liveMarket';
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 import { NotificationService } from './notificationService';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
@@ -79,8 +79,14 @@ export function getCustomFuturesPairs(): FuturesMarketPair[] {
     let arr2: any[] = [];
     try { if (raw1) arr1 = JSON.parse(raw1); } catch {}
     try { if (raw2) arr2 = JSON.parse(raw2); } catch {}
-    if (Array.isArray(arr1) && arr1.length > 0) return arr1;
-    if (Array.isArray(arr2) && arr2.length > 0) return arr2;
+    if (Array.isArray(arr1) && arr1.length > 0) {
+      syncFuturesPairLocks(arr1);
+      return arr1;
+    }
+    if (Array.isArray(arr2) && arr2.length > 0) {
+      syncFuturesPairLocks(arr2);
+      return arr2;
+    }
     return [];
   } catch (e) {
     console.error('Failed to load custom futures pairs:', e);
@@ -90,6 +96,7 @@ export function getCustomFuturesPairs(): FuturesMarketPair[] {
 
 export function saveCustomFuturesPairs(pairs: FuturesMarketPair[]) {
   try {
+    syncFuturesPairLocks(pairs);
     localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(pairs));
     localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(pairs));
     localStorage.setItem('baserocky_custom_futures_pairs_ts_v1', String(Date.now()));
@@ -180,9 +187,14 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
       });
 
       const merged = Array.from(pairMap.values());
-      localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(merged));
-      localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(merged));
-      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
+      syncFuturesPairLocks(merged);
+      const nextJson = JSON.stringify(merged);
+      const prevJson = localStorage.getItem(STORAGE_CUSTOM_PAIRS) || localStorage.getItem('baserocky_custom_futures_pairs_v1');
+      if (nextJson !== prevJson) {
+        localStorage.setItem(STORAGE_CUSTOM_PAIRS, nextJson);
+        localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
+        window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
+      }
 
       if (needsPush) {
         fetch('/api/admin/futures-pairs/bulk', {

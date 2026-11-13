@@ -121,7 +121,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
   }, [stocksList, activeTab, activeFilterChip, searchQuery, sortBy, sortDirection]);
 
   return (
-    <div className="space-y-3 font-sans select-none animate-fade-in pb-16">
+    <div className="space-y-3 font-sans select-none pb-16">
       {/* 1. TOP APP BAR (Back, Title "Saham", Search Icon) - Exact Match to Screenshot 1 */}
       <div className="flex items-center justify-between px-1 pt-1 pb-1">
         {onBack ? (
@@ -349,13 +349,13 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                   NativeBridge.hapticFeedback('light');
                   setSelectedStock(stock);
                 }}
-                className="py-3 px-2 flex items-center justify-between hover:bg-[#0f1622] rounded-2xl transition-all cursor-pointer group"
+                className="py-3 px-2 flex items-center justify-between hover:bg-[#0f1622] rounded-2xl transition-colors cursor-pointer group"
               >
                 {/* Left: Logo + Symbol + 24x7 badge + Name/Volume */}
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <StockLogo symbol={stock.symbol} size={38} />
 
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
                         {stock.symbol}
@@ -363,7 +363,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
 
                       {/* 24x7 Badge - Screenshot 1 */}
                       {stock.is24x7 && (
-                        <span className="flex items-center gap-0.5 text-[9px] font-bold text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded font-mono">
+                        <span className="flex items-center gap-0.5 text-[9px] font-bold text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded font-mono shrink-0">
                           <Clock className="w-2.5 h-2.5" />
                           <span>24x7</span>
                         </span>
@@ -373,22 +373,22 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                     <div className="text-[11px] text-slate-400 font-sans flex items-center gap-1 mt-0.5">
                       <span className="truncate max-w-[120px]">{stock.name}</span>
                       <span className="text-slate-600">|</span>
-                      <span className="font-mono text-slate-400">{stock.volume24h}</span>
+                      <span className="font-mono text-slate-400 tabular-nums">{stock.volume24h}</span>
                     </div>
                   </div>
                 </div>
 
                 {/* Right: Last Price + 24h Change */}
-                <div className="text-right">
-                  <div className="text-sm font-bold font-mono text-white">
-                    ${stock.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 })}
+                <div className="text-right shrink-0 min-w-[84px] tabular-nums">
+                  <div className="text-sm font-bold font-mono text-white tabular-nums">
+                    ${stock.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                   <div
-                    className={`text-xs font-bold font-mono mt-0.5 ${
+                    className={`text-xs font-bold font-mono mt-0.5 tabular-nums ${
                       isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
                     }`}
                   >
-                    {isPositive ? '+' : ''}{stock.change24h}%
+                    {isPositive ? '+' : ''}{Number(stock.change24h || 0).toFixed(2)}%
                   </div>
                 </div>
               </div>

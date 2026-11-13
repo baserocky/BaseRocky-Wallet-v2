@@ -190,9 +190,13 @@ export const STORAGE_PRICE_LOCKS_KEY = 'baserocky_token_price_locks_v1';
 // In-memory runtime state
 const currentLivePrices: Record<string, LivePriceData> = { ...DEFAULT_PRICES };
 const lockedPrices: Record<string, boolean> = {};
+const pairLockedPrices: Record<string, boolean> = {};
+const baseAnchorPrices: Record<string, number> = {};
+const lastAppliedServerOverrides: Record<string, { priceUsd: number; change24h: number; isLocked: boolean }> = {};
+let storageInitialized = false;
 
 // Initialize state from localStorage with explicit persistent lock support
-function initFromStorage(): void {
+function initFromStorage(overwriteExistingPrices: boolean = false): void {
   if (typeof window === 'undefined') return;
   try {
     let explicitLocks: Record<string, boolean> = {};
@@ -208,7 +212,7 @@ function initFromStorage(): void {
         Object.entries(parsed).forEach(([sym, data]: [string, any]) => {
           const upperSym = sym.toUpperCase().trim();
           const price = typeof data?.priceUsd === 'number' ? data.priceUsd : Number(data) || 0;
-          const change = typeof data?.change24h === 'number' ? data.change24h : 0;
+          const change = typeof data?.change24h === 'number' ? Number(data.change24h.toFixed(2)) : 0;
           const isLocked = explicitLocks[upperSym] !== undefined
             ? Boolean(explicitLocks[upperSym])
             : data?.isLocked !== undefined
@@ -217,16 +221,22 @@ function initFromStorage(): void {
                 ? Boolean(data.isPriceLocked)
                 : false;
 
-          currentLivePrices[upperSym] = {
-            symbol: upperSym,
-            priceUsd: price,
-            change24h: change,
-            high24h: Math.max(price * 1.02, currentLivePrices[upperSym]?.high24h || price),
-            low24h: Math.min(price * 0.98, currentLivePrices[upperSym]?.low24h || price),
-            volume24h: currentLivePrices[upperSym]?.volume24h || 1000000
-          };
-
           lockedPrices[upperSym] = isLocked;
+          if (!baseAnchorPrices[upperSym] && price > 0) {
+            baseAnchorPrices[upperSym] = price;
+          }
+
+          // Only overwrite in-memory price on initial boot, when explicitly requested, when missing, or when locked
+          if (overwriteExistingPrices || !storageInitialized || !currentLivePrices[upperSym] || isLocked) {
+            currentLivePrices[upperSym] = {
+              symbol: upperSym,
+              priceUsd: price,
+              change24h: change,
+              high24h: Math.max(price * 1.02, currentLivePrices[upperSym]?.high24h || price),
+              low24h: Math.min(price * 0.98, currentLivePrices[upperSym]?.low24h || price),
+              volume24h: currentLivePrices[upperSym]?.volume24h || 1000000
+            };
+          }
         });
       }
     }
@@ -235,12 +245,13 @@ function initFromStorage(): void {
     Object.entries(explicitLocks).forEach(([sym, lk]) => {
       lockedPrices[sym.toUpperCase().trim()] = Boolean(lk);
     });
+    storageInitialized = true;
   } catch (err) {
     console.error('Error loading custom token prices from localStorage:', err);
   }
 }
 
-initFromStorage();
+initFromStorage(true);
 
 // Subscribers
 type PriceSubscriber = (prices: Record<string, LivePriceData>) => void;
@@ -418,21 +429,29 @@ export function applyServerPriceOverrides(
     const priceNum = Number(item.priceUsd);
     if (!Number.isFinite(priceNum) || priceNum < 0) return;
     const changeNum = Number(item.change24h);
-    const validChange = Number.isFinite(changeNum) ? changeNum : 0;
+    const validChange = Number.isFinite(changeNum) ? Number(changeNum.toFixed(2)) : 0;
     const isItemLocked = item.isLocked !== undefined
       ? Boolean(item.isLocked)
       : item.isPriceLocked !== undefined
         ? Boolean(item.isPriceLocked)
         : (explicitLocks[upperSym] !== undefined ? Boolean(explicitLocks[upperSym]) : Boolean(lockedPrices[upperSym]));
 
-    currentLivePrices[upperSym] = {
-      symbol: upperSym,
+    const prevServer = lastAppliedServerOverrides[upperSym];
+    const serverChanged = !prevServer ||
+      prevServer.priceUsd !== priceNum ||
+      prevServer.change24h !== validChange ||
+      prevServer.isLocked !== isItemLocked;
+
+    lastAppliedServerOverrides[upperSym] = {
       priceUsd: priceNum,
       change24h: validChange,
-      high24h: currentLivePrices[upperSym]?.high24h || priceNum * 1.02,
-      low24h: currentLivePrices[upperSym]?.low24h || priceNum * 0.98,
-      volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
+      isLocked: isItemLocked
     };
+
+    if (priceNum > 0) {
+      baseAnchorPrices[upperSym] = priceNum;
+    }
+
     lockedPrices[upperSym] = isItemLocked;
     explicitLocks[upperSym] = isItemLocked;
     existingOverrides[upperSym] = {
@@ -440,7 +459,25 @@ export function applyServerPriceOverrides(
       change24h: validChange,
       isLocked: isItemLocked
     };
-    changed = true;
+
+    // Only overwrite the running in-memory price if the server override actually changed,
+    // if the price is missing, if replaceAll is requested, or if the price is strictly locked.
+    const existingPrice = currentLivePrices[upperSym];
+    const needsPriceUpdate = replaceAll || !existingPrice || serverChanged || isItemLocked;
+
+    if (needsPriceUpdate) {
+      if (!existingPrice || existingPrice.priceUsd !== priceNum || existingPrice.change24h !== validChange || serverChanged) {
+        currentLivePrices[upperSym] = {
+          symbol: upperSym,
+          priceUsd: priceNum,
+          change24h: validChange,
+          high24h: currentLivePrices[upperSym]?.high24h || priceNum * 1.02,
+          low24h: currentLivePrices[upperSym]?.low24h || priceNum * 0.98,
+          volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
+        };
+        changed = true;
+      }
+    }
   });
 
   if (typeof window !== 'undefined' && changed) {
@@ -451,6 +488,50 @@ export function applyServerPriceOverrides(
   }
 
   if (changed) {
+    notifySubscribers();
+  }
+}
+
+export function syncFuturesPairLocks(
+  pairs: Array<{ baseSymbol?: string; symbol?: string; isPriceLocked?: boolean; priceMovementMode?: string; initialPriceUsd?: number }>
+): void {
+  if (!Array.isArray(pairs)) return;
+  let explicitLocks: Record<string, boolean> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+      if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+    } catch {}
+  }
+
+  let updated = false;
+  pairs.forEach(p => {
+    const base = String(p?.baseSymbol || p?.symbol?.split('/')[0] || '').toUpperCase().trim();
+    if (!base) return;
+    const pairLocked = Boolean(p?.isPriceLocked) || p?.priceMovementMode === 'locked';
+    pairLockedPrices[base] = pairLocked;
+
+    if (explicitLocks[base] === undefined) {
+      lockedPrices[base] = pairLocked;
+    }
+
+    if (!currentLivePrices[base] && typeof p?.initialPriceUsd === 'number' && p.initialPriceUsd > 0) {
+      baseAnchorPrices[base] = p.initialPriceUsd;
+      currentLivePrices[base] = {
+        symbol: base,
+        priceUsd: p.initialPriceUsd,
+        change24h: 0,
+        high24h: p.initialPriceUsd * 1.02,
+        low24h: p.initialPriceUsd * 0.98,
+        volume24h: 850000
+      };
+      updated = true;
+    } else if (currentLivePrices[base] && !baseAnchorPrices[base] && currentLivePrices[base].priceUsd > 0) {
+      baseAnchorPrices[base] = currentLivePrices[base].priceUsd;
+    }
+  });
+
+  if (updated) {
     notifySubscribers();
   }
 }
@@ -556,7 +637,8 @@ export function isTokenPriceLocked(symbol: string): boolean {
     } catch {}
   }
 
-  return lockedPrices[sym] !== undefined ? Boolean(lockedPrices[sym]) : false;
+  if (lockedPrices[sym] !== undefined) return Boolean(lockedPrices[sym]);
+  return Boolean(pairLockedPrices[sym]);
 }
 
 export function getCachedPrice(symbol: string): LivePriceData | null {
@@ -573,7 +655,7 @@ export function getAllPrices(): Record<string, number> {
 }
 
 export function getLivePricesSnapshot(): Record<string, LivePriceData> {
-  initFromStorage();
+  initFromStorage(false);
   return { ...currentLivePrices };
 }
 
@@ -593,7 +675,8 @@ export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceD
           const high = parseFloat(item.highPrice);
           const low = parseFloat(item.lowPrice);
           const vol = parseFloat(item.quoteVolume);
-          if (!isNaN(price) && price > 0 && !lockedPrices[sym]) {
+          if (!isNaN(price) && price > 0 && !lockedPrices[sym] && !pairLockedPrices[sym]) {
+            baseAnchorPrices[sym] = price;
             currentLivePrices[sym] = {
               symbol: sym,
               priceUsd: price,
@@ -608,8 +691,8 @@ export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceD
     }
   } catch {}
 
-  // 2. Re-apply local overrides from localStorage, then let backend server overrides take authoritative precedence
-  initFromStorage();
+  // 2. Sync locks/missing entries from localStorage without clobbering unlocked live prices, then check server overrides
+  initFromStorage(false);
 
   try {
     const res = await fetch('/api/prices/overrides', { cache: 'no-store' }).catch(() => null);
@@ -637,30 +720,33 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
   const stableCoins = new Set(['USDT', 'USDC']);
 
   Object.keys(currentLivePrices).forEach(sym => {
-    if (lockedPrices[sym] || stableCoins.has(sym)) {
+    if (lockedPrices[sym] || pairLockedPrices[sym] || stableCoins.has(sym)) {
       return;
     }
 
     const item = currentLivePrices[sym];
     if (!item || item.priceUsd <= 0) return;
 
-    // Aggressive dynamic volatility: tokens < $1 and memecoins have high momentum swings
+    if (!baseAnchorPrices[sym] || baseAnchorPrices[sym] <= 0) {
+      baseAnchorPrices[sym] = item.priceUsd;
+    }
+    const anchor = baseAnchorPrices[sym];
+
+    // Smooth, realistic micro-tick (±0.02% to ±0.12%) with gentle mean reversion
+    // so prices feel alive without erratic runaway jumps or snapbacks
+    const deviationRatio = (item.priceUsd - anchor) / anchor;
+    const meanReversionBias = -deviationRatio * 0.08;
     const isSmallCap = item.priceUsd < 1;
-    const isMidCap = item.priceUsd < 100;
-    const volMultiplier = item.priceUsd < 0.001 ? 1.8 : isSmallCap ? 1.3 : isMidCap ? 0.8 : 0.45;
+    const stepAmplitude = isSmallCap ? 0.0012 : 0.0006;
+    const deltaRatio = (Math.random() - 0.5) * 2 * stepAmplitude + meanReversionBias;
 
-    // 25% chance of aggressive momentum breakout or pullback burst
-    const isBurst = Math.random() < 0.25;
-    const burstMagnitude = isBurst ? (Math.random() - 0.48) * 1.8 : (Math.random() - 0.49) * 0.75;
-    const deltaPercent = burstMagnitude * volMultiplier;
-
-    const newPrice = Math.max(0.00000001, item.priceUsd * (1 + deltaPercent / 100));
-
-    const precision = item.priceUsd < 0.0001 ? 8 : item.priceUsd < 0.01 ? 6 : item.priceUsd < 1 ? 5 : 2;
-    const roundedPrice = Number(newPrice.toFixed(precision));
+    const rawNext = Math.max(0.00000001, item.priceUsd * (1 + deltaRatio));
+    const precision = anchor < 0.0001 ? 8 : anchor < 0.01 ? 6 : anchor < 1 ? 5 : 2;
+    const roundedPrice = Number(rawNext.toFixed(precision));
 
     item.priceUsd = roundedPrice;
-    item.direction = deltaPercent >= 0 ? 'up' : 'down';
+    item.change24h = Number((item.change24h || 0).toFixed(2));
+    item.direction = deltaRatio >= 0 ? 'up' : 'down';
     if (item.high24h && roundedPrice > item.high24h) item.high24h = roundedPrice;
     if (item.low24h && roundedPrice < item.low24h) item.low24h = roundedPrice;
   });

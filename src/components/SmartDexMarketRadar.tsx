@@ -47,6 +47,42 @@ interface SmartDexMarketRadarProps {
   searchQuery?: string;
 }
 
+const AutoScanCountdown: React.FC<{ isId: boolean; resetKey: number; onCycleComplete: () => void }> = ({
+  isId,
+  resetKey,
+  onCycleComplete
+}) => {
+  const [countdown, setCountdown] = useState<number>(12);
+  const onCycleRef = React.useRef(onCycleComplete);
+  onCycleRef.current = onCycleComplete;
+
+  useEffect(() => {
+    setCountdown(12);
+  }, [resetKey]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCountdown(prev => {
+        if (prev <= 1) {
+          onCycleRef.current();
+          return 12;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="flex items-center gap-1.5 tabular-nums">
+      <Clock className="w-3 h-3 text-[#00f0ff]" />
+      <span>
+        {isId ? 'Auto-scan dalam' : 'Auto-scan in'}: <b className="text-white inline-block min-w-[22px] text-right">{countdown}s</b>
+      </span>
+    </div>
+  );
+};
+
 export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
   onSelectTokenForTrade,
   onOpenTradingBot,
@@ -60,7 +96,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
   const [selectedChain, setSelectedChain] = useState<string>('all');
   const [selectedSort, setSelectedSort] = useState<'newest' | 'trending' | 'liquidity'>('newest');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [countdown, setCountdown] = useState<number>(12);
+  const [scanResetCounter, setScanResetCounter] = useState<number>(0);
   const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
 
   // Active smart automation counts
@@ -121,44 +157,28 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
     };
   }, [isId]);
 
-  // Initial fetch and 12-second live auto-scan loop
+  const loadRadarData = React.useCallback(async (showLoading: boolean = false) => {
+    if (showLoading) setIsRefreshing(true);
+    try {
+      const data = await fetchLiveDexNewListings(selectedChain);
+      if (data.length > 0) {
+        setListings(data);
+        evaluateSmartAutoRules(data, activeAccount?.address).catch(() => {});
+      }
+    } catch (err) {
+      console.warn('Radar auto-scan error:', err);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [selectedChain, activeAccount?.address]);
+
+  // Initial fetch & external listing event listener (countdown ticks isolated in AutoScanCountdown)
   useEffect(() => {
     let isMounted = true;
-
-    const loadData = async (showLoading: boolean = false) => {
-      if (showLoading) setIsRefreshing(true);
-      try {
-        const data = await fetchLiveDexNewListings(selectedChain);
-        if (isMounted && data.length > 0) {
-          setListings(data);
-          // Evaluate smart auto trade triggers on-chain
-          evaluateSmartAutoRules(data, activeAccount?.address).catch(() => {});
-        }
-      } catch (err) {
-        console.warn('Radar auto-scan error:', err);
-      } finally {
-        if (isMounted) {
-          setIsRefreshing(false);
-          setCountdown(12);
-        }
-      }
-    };
-
-    loadData(false);
-
-    // Countdown and interval timer
-    const timer = setInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) {
-          loadData(false);
-          return 12;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    loadRadarData(false);
 
     const handleUpdate = (e: any) => {
-      if (e?.detail?.items) {
+      if (isMounted && e?.detail?.items) {
         setListings(e.detail.items);
         evaluateSmartAutoRules(e.detail.items, activeAccount?.address).catch(() => {});
       }
@@ -167,24 +187,14 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
 
     return () => {
       isMounted = false;
-      clearInterval(timer);
       window.removeEventListener('smart-dex-listings-updated', handleUpdate);
     };
-  }, [selectedChain, activeAccount?.address]);
+  }, [loadRadarData, activeAccount?.address]);
 
   const handleManualScan = async () => {
     NativeBridge.hapticFeedback('medium');
-    setIsRefreshing(true);
-    try {
-      const data = await fetchLiveDexNewListings(selectedChain);
-      if (data.length > 0) {
-        setListings(data);
-        evaluateSmartAutoRules(data, activeAccount?.address).catch(() => {});
-      }
-    } finally {
-      setIsRefreshing(false);
-      setCountdown(12);
-    }
+    setScanResetCounter(c => c + 1);
+    await loadRadarData(true);
   };
 
   const handleCopyCA = (address: string, e: React.MouseEvent) => {
@@ -281,12 +291,11 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
 
         {/* Live Auto-Scan Progress Bar & Auto Trade Indicators */}
         <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 border-t border-[#1e2a3c]">
-          <div className="flex items-center gap-1.5">
-            <Clock className="w-3 h-3 text-[#00f0ff]" />
-            <span>
-              {isId ? 'Auto-scan dalam' : 'Auto-scan in'}: <b className="text-white">{countdown}s</b>
-            </span>
-          </div>
+          <AutoScanCountdown
+            isId={isId}
+            resetKey={scanResetCounter}
+            onCycleComplete={() => loadRadarData(false)}
+          />
 
           <div className="flex items-center gap-2">
             {(activeBuyCount > 0 || activeSellCount > 0) && (
@@ -381,9 +390,9 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
             </button>
           </div>
         ) : (
-          filteredListings.map((item, index) => {
+          filteredListings.map((item) => {
             const isPos = item.change5m >= 0;
-            const uniqueKey = `${item.id}-${index}`;
+            const uniqueKey = `${item.chainId}-${item.address.toLowerCase()}`;
 
             return (
               <div
@@ -392,7 +401,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                   NativeBridge.hapticFeedback('light');
                   onSelectTokenForTrade(item, 'swap');
                 }}
-                className="p-3 bg-[#161c24] hover:bg-[#1a222e] border border-[#212835] hover:border-[#00f0ff]/40 rounded-2xl transition-all cursor-pointer group shadow-sm hover:shadow-md space-y-2.5"
+                className="p-3 bg-[#161c24] hover:bg-[#1a222e] border border-[#212835] hover:border-[#00f0ff]/40 rounded-2xl transition-colors cursor-pointer group shadow-sm hover:shadow-md space-y-2.5"
               >
                 {/* Top Row: Token Logo, Symbol, Network, DEX badge & Price */}
                 <div className="flex items-center justify-between gap-2">
@@ -435,12 +444,12 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
 
                   {/* Price & Action Buttons */}
                   <div className="flex items-center gap-2 shrink-0">
-                    <div className="text-right">
-                      <div className="text-xs sm:text-sm font-black font-mono text-white tracking-tight leading-tight">
+                    <div className="text-right min-w-[78px] tabular-nums">
+                      <div className="text-xs sm:text-sm font-black font-mono text-white tracking-tight leading-tight tabular-nums">
                         {item.priceUsd < 0.0001 ? `$${item.priceUsd.toFixed(7)}` : `$${item.priceUsd.toFixed(4)}`}
                       </div>
-                      <div className={`text-[11px] font-semibold font-mono leading-tight ${isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                        {isPos ? '+' : ''}{item.change5m}% (5m)
+                      <div className={`text-[11px] font-semibold font-mono leading-tight tabular-nums ${isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+                        {isPos ? '+' : ''}{Number(item.change5m || 0).toFixed(2)}% (5m)
                       </div>
                     </div>
 

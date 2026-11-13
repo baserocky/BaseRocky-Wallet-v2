@@ -1,4 +1,5 @@
 import { StockAsset } from '../types';
+import { isTokenPriceLocked } from './liveMarket';
 
 const STORAGE_FAVORITES_KEY = 'baserocky_stock_favorites_v1';
 const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_stock_prices_v1';
@@ -507,10 +508,11 @@ function startLiveTicker() {
     for (let i = 0; i < count; i++) {
       const idx = Math.floor(Math.random() * updated.length);
       const stock = updated[idx];
-      // Subtle micro-tick: -0.15% to +0.15%
-      const deltaPercent = (Math.random() * 0.30 - 0.14) * 0.4;
+      if (isTokenPriceLocked(stock.symbol)) continue;
+      // Subtle micro-tick: -0.05% to +0.05%
+      const deltaPercent = (Math.random() * 0.10 - 0.05);
       const newPrice = Number(Math.max(1, stock.priceUsd * (1 + deltaPercent / 100)).toFixed(2));
-      const newChange = Number((stock.change24h + deltaPercent * 0.5).toFixed(2));
+      const newChange = Number((stock.change24h + deltaPercent * 0.3).toFixed(2));
       const newChangeUsd = Number((newPrice * (newChange / 100)).toFixed(2));
       const newHigh = Math.max(stock.high24h, newPrice);
       const newLow = Math.min(stock.low24h, newPrice);

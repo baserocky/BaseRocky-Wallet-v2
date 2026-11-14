@@ -987,7 +987,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md animate-fade-in select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 select-none">
       
       {/* ================================================================ */}
       {/* MAIN CONTAINER (Responsive Full-screen Mobile / Modal Desktop)   */}
@@ -2470,7 +2470,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
             </div>
 
             {/* Fixed Bottom Action Buttons -> Opens Trade View! */}
-            <div className="absolute bottom-0 left-0 right-0 px-3 sm:px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,16px))] bg-[#0c0e12]/95 backdrop-blur-lg border-t border-neutral-800/90 flex items-center gap-3 z-30">
+            <div className="absolute bottom-0 left-0 right-0 px-3 sm:px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,16px))] bg-[#0c0e12] border-t border-neutral-800 flex items-center gap-3 z-30">
               <button
                 type="button"
                 onClick={() => handleStartTrade('long')}

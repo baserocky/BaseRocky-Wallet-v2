@@ -1072,7 +1072,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   const responsiveChartHeight = isExpandedChart ? (isMobile ? 360 : 470) : (isMobile ? 240 : 330);
 
   return (
-    <div className="fixed inset-0 z-[999999] bg-black/90 backdrop-blur-md flex items-center justify-center p-0 sm:p-4 animate-fade-in select-none">
+    <div className="fixed inset-0 z-[999999] bg-black/95 flex items-center justify-center p-0 sm:p-4 select-none">
       <div className="bg-[#0b0e14] border-0 sm:border border-cyan-500/40 w-full max-w-4xl h-full sm:h-auto max-h-screen sm:max-h-[94vh] rounded-none sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         
         {/* ========================================================================= */}
@@ -1426,7 +1426,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 ) : (
                   <>
                     {/* Bot Target Overlays (TP / SL Markers) */}
-                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex items-center gap-1.5 bg-black/70 backdrop-blur-md px-2 py-0.5 rounded-lg border border-neutral-700 text-[9px] sm:text-[10px] font-mono pointer-events-none">
+                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex items-center gap-1.5 bg-[#0a0f17] px-2 py-0.5 rounded-lg border border-neutral-700 text-[9px] sm:text-[10px] font-mono pointer-events-none">
                       <span className="flex items-center gap-1 text-emerald-400 font-bold">
                         <span className="w-1.5 h-0.5 bg-emerald-400 rounded-full" />
                         TP: +{token.takeProfitPercent || 40}%

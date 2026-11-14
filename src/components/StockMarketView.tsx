@@ -187,7 +187,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('favorites');
           }}
-          className={`pb-2.5 transition-all relative ${
+          className={`pb-2.5 transition-colors relative ${
             activeTab === 'favorites'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -205,7 +205,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('stocks');
           }}
-          className={`pb-2.5 transition-all relative ${
+          className={`pb-2.5 transition-colors relative ${
             activeTab === 'stocks'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -223,7 +223,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('etfs');
           }}
-          className={`pb-2.5 transition-all relative ${
+          className={`pb-2.5 transition-colors relative ${
             activeTab === 'etfs'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -241,7 +241,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('commodities');
           }}
-          className={`pb-2.5 transition-all relative ${
+          className={`pb-2.5 transition-colors relative ${
             activeTab === 'commodities'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -262,7 +262,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveFilterChip('turnover');
           }}
-          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 ${
+          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors shrink-0 ${
             activeFilterChip === 'turnover'
               ? 'bg-[#182333] text-white border border-[#273852] shadow-sm'
               : 'bg-[#0f141c] text-slate-400 hover:text-white border border-transparent'
@@ -277,7 +277,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveFilterChip('popular');
           }}
-          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 ${
+          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors shrink-0 ${
             activeFilterChip === 'popular'
               ? 'bg-[#182333] text-white border border-[#273852] shadow-sm'
               : 'bg-[#0f141c] text-slate-400 hover:text-white border border-transparent'
@@ -292,7 +292,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveFilterChip('earnings');
           }}
-          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 ${
+          className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors shrink-0 ${
             activeFilterChip === 'earnings'
               ? 'bg-[#182333] text-white border border-[#273852] shadow-sm'
               : 'bg-[#0f141c] text-slate-400 hover:text-white border border-transparent'

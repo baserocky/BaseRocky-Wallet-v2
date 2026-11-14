@@ -76,7 +76,7 @@ const MarketPairRow = React.memo<MarketPairRowProps>(({
         NativeBridge.hapticFeedback('medium');
         onSelect(item.symbol);
       }}
-      className="py-2.5 flex items-center justify-between gap-1.5 sm:gap-2 cursor-pointer hover:bg-[#1c2430]/60 px-1 sm:px-2 rounded-xl transition-colors group"
+      className="py-2.5 flex items-center justify-between gap-1.5 sm:gap-2 cursor-pointer hover:bg-[#1a222e] px-1 sm:px-2 rounded-xl transition-colors group"
     >
       {/* Left Item Info */}
       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
@@ -326,7 +326,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
                 <span className="truncate">{web3Connection.isConnected ? web3Connection.walletName : 'Web3 Wallet Connect'}</span>
                 {web3Connection.isConnected && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 )}
               </div>
               <div className="text-[10px] text-slate-400 font-mono truncate">
@@ -346,7 +346,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     NativeBridge.hapticFeedback('light');
                     onOpenWeb3Connect?.();
                   }}
-                  className="px-3 py-1.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-slate-200 text-xs font-bold rounded-xl transition-all"
+                  className="px-3 py-1.5 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-slate-200 text-xs font-bold rounded-xl transition-colors"
                 >
                   {t('change')}
                 </button>
@@ -356,7 +356,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     NativeBridge.hapticFeedback('light');
                     disconnectWeb3Wallet();
                   }}
-                  className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold rounded-xl transition-all"
+                  className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold rounded-xl transition-colors"
                 >
                   {t('disconnect')}
                 </button>
@@ -368,7 +368,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   NativeBridge.hapticFeedback('medium');
                   onOpenWeb3Connect?.();
                 }}
-                className="px-4 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-black text-xs font-extrabold rounded-xl shadow-md shadow-[#00f0ff]/20 transition-all active:scale-95 flex items-center gap-1.5"
+                className="px-4 py-2 bg-[#00f0ff] hover:bg-[#00d8e6] text-black text-xs font-extrabold rounded-xl shadow-md shadow-[#00f0ff]/20 transition-colors active:scale-95 flex items-center gap-1.5"
               >
                 <Wallet className="w-3.5 h-3.5 text-black" />
                 <span>Connect</span>
@@ -385,7 +385,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               NativeBridge.hapticFeedback('light');
               onOpenDApps();
             }}
-            className="w-full py-2 px-3 bg-[#0d1117] hover:bg-[#131922] border border-[#1f2837] text-slate-300 hover:text-white rounded-xl flex items-center justify-between text-xs transition-all group"
+            className="w-full py-2 px-3 bg-[#0d1117] hover:bg-[#131922] border border-[#1f2837] text-slate-300 hover:text-white rounded-xl flex items-center justify-between text-xs transition-colors group"
           >
             <div className="flex items-center gap-2">
               <Globe className="w-3.5 h-3.5 text-[#00f0ff]" />
@@ -420,7 +420,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 NativeBridge.hapticFeedback('medium');
                 onOpenFutures?.('BTC/USDT');
               }}
-              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 transition-all active:scale-95"
+              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 transition-colors active:scale-95"
             >
               <span>{t('startFuturesTrading')}</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -473,10 +473,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               NativeBridge.hapticFeedback('light');
               onOpenTradingBot('memecoin');
             }}
-            className="w-full py-2.5 px-3.5 bg-[#171e2a] hover:bg-[#1f2838] border border-purple-500/30 hover:border-purple-500/60 rounded-2xl flex items-center justify-between text-xs font-bold text-white transition-all cursor-pointer group"
+            className="w-full py-2.5 px-3.5 bg-[#171e2a] hover:bg-[#1f2838] border border-purple-500/30 hover:border-purple-500/60 rounded-2xl flex items-center justify-between text-xs font-bold text-white transition-colors cursor-pointer group"
           >
             <div className="flex items-center gap-2">
-              <Zap className="w-3.5 h-3.5 text-purple-400 group-hover:scale-110 transition-transform" />
+              <Zap className="w-3.5 h-3.5 text-purple-400" />
               <span>{isId ? 'Buka Konsol Bot Memecoin' : 'Open Memecoin Bot Console'}</span>
             </div>
             <span className="text-[10px] text-purple-300 flex items-center gap-1 font-semibold">
@@ -493,7 +493,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             NativeBridge.hapticFeedback('light');
             setActiveCategory('crypto');
           }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-colors shrink-0 ${
             activeCategory === 'crypto'
               ? 'bg-[#1c2430] text-white border border-[#2b3749]'
               : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
@@ -508,7 +508,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             NativeBridge.hapticFeedback('light');
             setActiveCategory('perps');
           }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-colors shrink-0 ${
             activeCategory === 'perps'
               ? 'bg-[#1c2430] text-white border border-[#2b3749]'
               : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
@@ -524,7 +524,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             setActiveCategory('hot');
             setHotSubTab('radar');
           }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-colors shrink-0 ${
             activeCategory === 'hot'
               ? 'bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-cyan-500/20 text-white border border-amber-500/40 shadow-md shadow-amber-500/10'
               : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
@@ -542,7 +542,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             NativeBridge.hapticFeedback('light');
             setActiveCategory('stocks');
           }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-colors shrink-0 ${
             activeCategory === 'stocks'
               ? 'bg-gradient-to-r from-emerald-500/25 via-teal-500/25 to-cyan-500/25 text-white border border-emerald-500/40 shadow-md shadow-emerald-500/10 font-black'
               : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
@@ -565,7 +565,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               NativeBridge.hapticFeedback('light');
               setHotSubTab('radar');
             }}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-extrabold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
               hotSubTab === 'radar'
                 ? 'bg-gradient-to-r from-[#00f0ff] to-cyan-400 text-black shadow-md shadow-[#00f0ff]/20'
                 : 'text-slate-400 hover:text-white'
@@ -584,7 +584,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               NativeBridge.hapticFeedback('light');
               setHotSubTab('hot_pairs');
             }}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer ${
               hotSubTab === 'hot_pairs'
                 ? 'bg-[#1e2634] text-white border border-[#2c3749]'
                 : 'text-slate-400 hover:text-white'
@@ -611,7 +611,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           onOpenFutures={onOpenFutures}
         />
       ) : (
-        <div className="p-3 sm:p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-md [overflow-anchor:none]">
+        <div className="p-3 sm:p-4 bg-[#161c24] border border-[#212835] rounded-3xl space-y-3 shadow-md [overflow-anchor:none] [contain:layout_style]">
           <div className="flex items-center justify-between gap-2 border-b border-[#212835] pb-3">
             <div className="flex items-center gap-2 text-sm font-bold text-white min-w-0">
               <span className="truncate">{t('marketsAndFutures')}</span>
@@ -647,7 +647,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </div>
 
           {/* Rows with Real-Time Prices & One-Click Futures Launch */}
-          <div className="divide-y divide-[#212835]/60 [transform:translateZ(0)]">
+          <div className="divide-y divide-[#1d2532]">
             {filteredMarkets.map(item => {
               const priceInfo = livePrices[item.baseSymbol] || {
                 priceUsd: item.baseSymbol === 'BTC'

@@ -162,7 +162,20 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
     try {
       const data = await fetchLiveDexNewListings(selectedChain);
       if (data.length > 0) {
-        setListings(data);
+        setListings(prev => {
+          if (
+            prev.length === data.length &&
+            prev.every((item, i) =>
+              item.address === data[i]?.address &&
+              item.chainId === data[i]?.chainId &&
+              item.priceUsd === data[i]?.priceUsd &&
+              item.change5m === data[i]?.change5m
+            )
+          ) {
+            return prev;
+          }
+          return data;
+        });
         evaluateSmartAutoRules(data, activeAccount?.address).catch(() => {});
       }
     } catch (err) {
@@ -257,9 +270,9 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
       <div className="p-3.5 bg-gradient-to-r from-[#121824] via-[#162132] to-[#121824] border border-[#212b3d] rounded-3xl shadow-lg space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="relative flex items-center justify-center w-8 h-8 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff]">
-              <Radio className="w-4 h-4 animate-pulse" />
-              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#00f0ff] animate-ping" />
+            <div className="relative flex items-center justify-center w-8 h-8 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 text-[#00f0ff] shrink-0">
+              <Radio className="w-4 h-4" />
+              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#00f0ff]" />
             </div>
 
             <div className="min-w-0">
@@ -282,7 +295,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
           <button
             onClick={handleManualScan}
             disabled={isRefreshing}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black font-extrabold text-[11px] border border-[#00f0ff]/40 shadow-sm transition-all active:scale-95 cursor-pointer shrink-0 disabled:opacity-50"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black font-extrabold text-[11px] border border-[#00f0ff]/40 shadow-sm transition-colors active:scale-95 cursor-pointer shrink-0 disabled:opacity-50"
           >
             <RefreshCw className={`w-3 h-3 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>{isRefreshing ? (isId ? 'Memindai...' : 'Scanning...') : (isId ? 'Pindai' : 'Scan')}</span>
@@ -336,7 +349,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
               NativeBridge.hapticFeedback('light');
               setSelectedChain(chain.id);
             }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer ${
               selectedChain === chain.id
                 ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/20'
                 : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-[#212835]'
@@ -362,7 +375,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
             <button
               key={sort.id}
               onClick={() => setSelectedSort(sort.id as any)}
-              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
                 selectedSort === sort.id
                   ? 'bg-[#243044] text-[#00f0ff] border border-[#00f0ff]/40'
                   : 'bg-[#131720] text-slate-400 hover:text-slate-200'
@@ -375,10 +388,10 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
       </div>
 
       {/* 4. Token Cards List */}
-      <div className="space-y-2">
+      <div className="space-y-2 [overflow-anchor:none] [contain:layout_style]">
         {filteredListings.length === 0 ? (
           <div className="text-center py-10 bg-[#161c24] border border-[#212835] rounded-3xl p-6 text-slate-400 space-y-2">
-            <Radio className="w-8 h-8 text-slate-500 mx-auto animate-pulse" />
+            <Radio className="w-8 h-8 text-slate-500 mx-auto" />
             <p className="text-xs font-medium">
               {isId ? 'Tidak ada koin yang sesuai dengan filter.' : 'No memecoins match the current filter.'}
             </p>
@@ -462,7 +475,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                           NativeBridge.hapticFeedback('medium');
                           onSelectTokenForTrade(item, 'futures');
                         }}
-                        className="h-8 px-2 flex items-center justify-center bg-amber-500/15 hover:bg-amber-400 text-amber-300 hover:text-black font-extrabold text-[10px] rounded-xl border border-amber-500/30 transition-all cursor-pointer shadow-sm"
+                        className="h-8 px-2 flex items-center justify-center bg-amber-500/15 hover:bg-amber-400 text-amber-300 hover:text-black font-extrabold text-[10px] rounded-xl border border-amber-500/30 transition-colors cursor-pointer shadow-sm"
                         title="Futures 50x Perpetual Trade"
                       >
                         <Flame className="w-3 h-3 mr-0.5 text-amber-400 fill-current" />
@@ -476,7 +489,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                           NativeBridge.hapticFeedback('medium');
                           onSelectTokenForTrade(item, 'auto_buy');
                         }}
-                        className="h-8 px-2 flex items-center justify-center bg-emerald-500/15 hover:bg-emerald-500 text-emerald-400 hover:text-black font-extrabold text-[10px] rounded-xl border border-emerald-500/30 transition-all cursor-pointer"
+                        className="h-8 px-2 flex items-center justify-center bg-emerald-500/15 hover:bg-emerald-500 text-emerald-400 hover:text-black font-extrabold text-[10px] rounded-xl border border-emerald-500/30 transition-colors cursor-pointer"
                         title="Auto Buy Smart"
                       >
                         <Target className="w-3 h-3 mr-0.5" />
@@ -490,7 +503,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                           NativeBridge.hapticFeedback('medium');
                           onSelectTokenForTrade(item, 'auto_sell');
                         }}
-                        className="h-8 px-2 flex items-center justify-center bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white font-extrabold text-[10px] rounded-xl border border-rose-500/30 transition-all cursor-pointer"
+                        className="h-8 px-2 flex items-center justify-center bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white font-extrabold text-[10px] rounded-xl border border-rose-500/30 transition-colors cursor-pointer"
                         title="Auto Sell Smart"
                       >
                         <ShieldCheck className="w-3 h-3 mr-0.5" />
@@ -504,7 +517,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                           NativeBridge.hapticFeedback('medium');
                           onSelectTokenForTrade(item, 'swap');
                         }}
-                        className="h-8 px-2.5 min-w-[54px] flex items-center justify-center bg-gradient-to-r from-[#00f0ff] to-cyan-400 hover:from-[#00d8e6] hover:to-cyan-300 text-black font-black text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 active:scale-95 transition-all shrink-0 cursor-pointer"
+                        className="h-8 px-2.5 min-w-[54px] flex items-center justify-center bg-gradient-to-r from-[#00f0ff] to-cyan-400 hover:from-[#00d8e6] hover:to-cyan-300 text-black font-black text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 active:scale-95 transition-colors shrink-0 cursor-pointer"
                       >
                         <Zap className="w-3 h-3 fill-black mr-0.5" />
                         <span>Trade</span>
@@ -514,7 +527,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                 </div>
 
                 {/* Bottom Row: Quick Tags & CA Copy */}
-                <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1.5 border-t border-[#212835]/60">
+                <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1.5 border-t border-[#1e2634]">
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     {item.safetyBadges.slice(0, 2).map((badge, bIdx) => (
                       <span key={bIdx} className="px-1.5 py-0.5 rounded bg-[#10151f] text-slate-300 border border-[#212b3d] shrink-0 font-mono text-[9px]">

@@ -168,7 +168,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     <div className="fixed inset-0 z-50 bg-[#070b12] text-white flex flex-col justify-between overflow-y-auto select-none animate-fade-in custom-scrollbar">
       <div className="max-w-md mx-auto w-full pb-24">
         {/* 1. TOP HEADER (Back, Logo, Symbol ▾, Favorite, Share) */}
-        <div className="sticky top-0 z-20 bg-[#070b12]/95 backdrop-blur-md px-4 py-3 flex items-center justify-between border-b border-[#141d2a]">
+        <div className="sticky top-0 z-20 bg-[#070b12] px-4 py-3 flex items-center justify-between border-b border-[#141d2a]">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -274,7 +274,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
             {/* Session Badge (Screenshot 2: 🌙 Semalam or 🟢 Buka 24x7) */}
             <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121c2a] border border-[#1f2e42] text-[11px] font-mono text-cyan-300">
-              <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-ping" />
+              <span className="w-2 h-2 rounded-full bg-[#00f0ff]" />
               <span>{currentStock.is24x7 ? (isId ? 'Buka 24x7' : '24x7 Market') : (isId ? 'Sesi Reguler' : 'Regular Session')}</span>
             </div>
           </div>
@@ -442,7 +442,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
       </div>
 
       {/* 6. STICKY BOTTOM ACTION BAR (Beli / Long & Jual / Short) */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 bg-[#070b12]/95 backdrop-blur-md border-t border-[#15202e] p-3">
+      <div className="fixed bottom-0 left-0 right-0 z-30 bg-[#070b12] border-t border-[#15202e] p-3">
         <div className="max-w-md mx-auto grid grid-cols-2 gap-3">
           <button
             type="button"

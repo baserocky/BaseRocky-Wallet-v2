@@ -170,21 +170,31 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
   }, [currentTokenPrice, smoothPrice]);
 
+  const smoothPriceRef = useRef<number>(smoothPrice);
+  smoothPriceRef.current = smoothPrice;
+
   useEffect(() => {
-    let animId: number;
+    let animId = 0;
     const animate = () => {
-      setSmoothPrice(prev => {
-        const target = targetPriceRef.current;
-        const diff = target - prev;
-        if (Math.abs(diff) < 0.0000000001) return target;
-        // Smooth 18% linear interpolation per animation frame
-        return prev + diff * 0.18;
-      });
-      animId = requestAnimationFrame(animate);
+      const target = targetPriceRef.current;
+      const current = smoothPriceRef.current;
+      const diff = target - current;
+      const threshold = Math.max(0.0000000001, Math.abs(target) * 0.0001);
+      if (Math.abs(diff) > threshold) {
+        const nextVal = current + diff * 0.22;
+        smoothPriceRef.current = nextVal;
+        setSmoothPrice(nextVal);
+        animId = requestAnimationFrame(animate);
+      } else if (current !== target) {
+        smoothPriceRef.current = target;
+        setSmoothPrice(target);
+      }
     };
     animId = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animId);
-  }, []);
+    return () => {
+      if (animId) cancelAnimationFrame(animId);
+    };
+  }, [currentTokenPrice]);
 
   // Update active live candle with smooth interpolated price without corrupting high/low
   useEffect(() => {
@@ -193,6 +203,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - smoothPrice) < 0.0000000001) return prev;
+
+      // If historical candles are on a wildly different price scale (e.g. initial fallback before live price arrived),
+      // proportionally rescale historical series so the chart never renders a sudden vertical jump at the last candle.
+      if (last.close > 0 && Math.abs(last.close - smoothPrice) / Math.max(last.close, smoothPrice) > 0.25) {
+        const scale = smoothPrice / last.close;
+        const rescaled = prev.map(c => ({
+          ...c,
+          open: c.open * scale,
+          high: c.high * scale,
+          low: c.low * scale,
+          close: c.close * scale
+        }));
+        return enrichWithIndicators(rescaled);
+      }
 
       // Bound high and low to avoid spurious spike artifacts across coin transitions
       const maxAllowedHigh = Math.max(last.high, last.open * 1.05);
@@ -219,6 +243,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const remaining = Math.max(0, intervalMs - (now - currentPeriod));
       setCountdownSeconds(Math.ceil(remaining / 1000));
 
+      const latestPrice = smoothPriceRef.current;
       setCandles(prev => {
         if (!prev || prev.length === 0) return prev;
         const last = prev[prev.length - 1];
@@ -228,9 +253,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           const newCandle: ChartCandle = {
             time: currentPeriod,
             open: last.close,
-            high: Math.max(last.close, smoothPrice),
-            low: Math.min(last.close, smoothPrice),
-            close: smoothPrice,
+            high: Math.max(last.close, latestPrice),
+            low: Math.min(last.close, latestPrice),
+            close: latestPrice,
             volume: Math.floor(Math.random() * 15) + 5
           };
           return enrichWithIndicators([...prev.slice(-55), newCandle]);
@@ -239,10 +264,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       });
     };
 
-    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 150 : 500);
+    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 250 : 1000);
     checkRollover();
     return () => clearInterval(timer);
-  }, [intervalMs, activeTimeframe, smoothPrice]);
+  }, [intervalMs, activeTimeframe]);
 
   // Smooth cross-fade when switching timeframes
   useEffect(() => {
@@ -719,7 +744,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 NativeBridge.hapticFeedback('light');
                 setActiveIndicator(prev => (prev === 'MA' ? 'EMA' : prev === 'EMA' ? 'BOLL' : prev === 'BOLL' ? 'RSI' : prev === 'RSI' ? 'none' : 'MA'));
               }}
-              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
                 activeIndicator !== 'none'
                   ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
                   : 'text-slate-400 hover:text-white'
@@ -735,7 +760,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
       {/* 4. Binary Live Prediction Overlay (if active) */}
       {binaryStrikePrice && binaryPredictionSide && (
-        <div className={`p-2.5 rounded-xl border flex items-center justify-between transition-all font-mono text-xs ${
+        <div className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors font-mono text-xs ${
           isBinaryWinning 
             ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' 
             : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
@@ -750,7 +775,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-amber-300 font-bold animate-pulse">{binaryTimeRemaining}s</span>
+            <span className="text-amber-300 font-bold tabular-nums">{binaryTimeRemaining}s</span>
             <strong>{isBinaryWinning ? `+$${binaryPayoutUsd.toFixed(2)}` : 'OUT OF MONEY'}</strong>
           </div>
         </div>
@@ -794,10 +819,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           </div>
 
           {/* Real-time Candle Interval Countdown Badge ("mengikuti waktu yang dipilih") */}
-          <div className="absolute top-2 right-2 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/85 backdrop-blur-md border border-neutral-800 text-[10px] font-mono shadow-sm">
+          <div className="absolute top-2 right-2 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13] border border-neutral-800 text-[10px] font-mono shadow-sm">
             <Clock className="w-3 h-3 text-[#00e5ff]" />
             <span className="text-neutral-400 font-medium">{activeTimeframe}:</span>
-            <span className="text-[#00e5ff] font-bold">
+            <span className="text-[#00e5ff] font-bold tabular-nums">
               {countdownSeconds < 60 ? `${countdownSeconds}s` : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
             </span>
           </div>
@@ -831,7 +856,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
           {/* Interactive HUD / Crosshair Tooltip Box */}
           {activePoint && hoverIndex !== null && (
-            <div className="absolute top-2 left-2 pointer-events-none z-30 bg-[#0a101b]/95 border border-[#1f2b3e] p-2 rounded-xl text-[10px] font-mono text-slate-300 shadow-2xl backdrop-blur-md space-y-1">
+            <div className="absolute top-2 left-2 pointer-events-none z-30 bg-[#0a101b] border border-[#1f2b3e] p-2 rounded-xl text-[10px] font-mono text-slate-300 shadow-2xl space-y-1">
               <div className="flex items-center gap-2 border-b border-[#182333] pb-1">
                 <span className="text-white font-bold">{activePoint.candle.timeLabel}</span>
                 <span className={`font-black ${activePoint.isUp ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1005,18 +1030,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       stroke={candleColor}
                       strokeWidth={isLiveCandle ? "1" : "0.5"}
                       rx="1"
-                      style={isLiveCandle ? { transition: 'y 140ms ease-out, height 140ms ease-out' } : undefined}
                     />
-                    {/* Active Live Candle Pulse Beacon */}
+                    {/* Active Live Candle Beacon */}
                     {isLiveCandle && (
-                      <g style={{ transition: 'all 140ms ease-out' }}>
+                      <g>
                         <circle
                           cx={p.x}
                           cy={p.y}
                           r="6"
                           fill={candleColor}
-                          opacity="0.3"
-                          className="animate-ping"
+                          opacity="0.25"
                         />
                         <circle
                           cx={p.x}
@@ -1252,10 +1275,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           {bubbles.map(b => (
             <div
               key={b.id}
-              className={`absolute pointer-events-none px-2 py-0.5 rounded-full text-[9px] font-mono font-black border shadow-lg flex items-center gap-1 z-20 animate-bounce transition-all ${
+              className={`absolute pointer-events-none px-2 py-0.5 rounded-full text-[9px] font-mono font-black border shadow-lg flex items-center gap-1 z-20 ${
                 b.type === 'buy'
-                  ? 'bg-emerald-500/90 text-black border-emerald-300 shadow-emerald-500/20'
-                  : 'bg-rose-500/90 text-white border-rose-300 shadow-rose-500/20'
+                  ? 'bg-emerald-500 text-black border-emerald-300 shadow-emerald-500/20'
+                  : 'bg-rose-500 text-white border-rose-300 shadow-rose-500/20'
               }`}
               style={{
                 left: `${Math.min(chartAreaWidth - 65, Math.max(10, b.x - 28))}px`,

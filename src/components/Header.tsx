@@ -35,7 +35,7 @@ export const Header: React.FC<HeaderProps> = ({
   const isId = settings.language === 'id';
 
   return (
-    <header className="sticky top-0 z-30 bg-[#0d1117] border-b border-[#1c2430] px-4 py-2.5 select-none [transform:translateZ(0)]">
+    <header className="sticky top-0 z-30 bg-[#0d1117] border-b border-[#1c2430] px-4 py-2.5 select-none">
       <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
         {/* Left: Cute Frog Avatar with Pink Notification Dot (Screenshot 5) */}
         <button
@@ -43,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
             NativeBridge.hapticFeedback('light');
             onOpenProfileDrawer();
           }}
-          className="relative shrink-0 w-10 h-10 rounded-full bg-[#99e2b4]/20 border border-[#52b788]/40 flex items-center justify-center text-xl shadow-md hover:scale-105 transition-all group active:scale-95"
+          className="relative shrink-0 w-10 h-10 rounded-full bg-[#99e2b4]/20 border border-[#52b788]/40 flex items-center justify-center text-xl shadow-md hover:scale-105 transition-colors group active:scale-95"
           title="Profile & Settings"
         >
           🐸
@@ -53,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Center: Search bar with integrated QR scanner (Screenshot 5) */}
         <div
           onClick={onSearchClick}
-          className="flex-1 flex items-center justify-between px-4 py-2 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-full transition-all cursor-pointer group"
+          className="flex-1 flex items-center justify-between px-4 py-2 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-full transition-colors cursor-pointer group"
         >
           <div className="flex items-center gap-2.5 text-slate-400 group-hover:text-slate-300">
             <Search className="w-4 h-4 text-slate-500" />
@@ -81,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
               NativeBridge.hapticFeedback('light');
               toggleLanguage();
             }}
-            className="h-9 px-2.5 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] text-[11px] font-extrabold text-slate-200 hover:text-white transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer shadow-sm"
+            className="h-9 px-2.5 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] text-[11px] font-extrabold text-slate-200 hover:text-white transition-colors flex items-center gap-1.5 active:scale-95 cursor-pointer shadow-sm"
             title={settings.language === 'id' ? 'Ganti ke English' : 'Switch to Bahasa Indonesia'}
           >
             <span className="text-xs">{settings.language === 'id' ? '🇮🇩' : '🇺🇸'}</span>
@@ -93,7 +93,7 @@ export const Header: React.FC<HeaderProps> = ({
               NativeBridge.hapticFeedback('light');
               onOpenNetworkModal();
             }}
-            className="w-9 h-9 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] flex items-center justify-center text-slate-300 hover:text-white transition-all"
+            className="w-9 h-9 rounded-full bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] flex items-center justify-center text-slate-300 hover:text-white transition-colors"
             title={t('network')}
           >
             <Globe className="w-4 h-4 text-slate-300" />
@@ -110,7 +110,7 @@ export const Header: React.FC<HeaderProps> = ({
               }
             }}
             title={isId ? 'Keluar / Kunci Dompet' : 'Exit / Lock Wallet'}
-            className="w-9 h-9 rounded-full bg-[#161c24] hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-[#212835] flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-sm"
+            className="w-9 h-9 rounded-full bg-[#161c24] hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-[#212835] flex items-center justify-center transition-colors active:scale-95 cursor-pointer shadow-sm"
           >
             <LogOut className="w-4 h-4" />
           </button>

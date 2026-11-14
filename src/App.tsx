@@ -290,7 +290,7 @@ const WalletAppContent: React.FC = () => {
       </main>
 
       {/* 5 Bitget Bottom Navigation Tabs: Home, Markets, Trade, Pay, Wallet */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-[#0d1117] border-t border-[#1c2430] px-3 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom,6px))] select-none [transform:translateZ(0)]">
+      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-[#0d1117] border-t border-[#1c2430] px-3 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom,6px))] select-none">
         <div className="max-w-xl mx-auto grid grid-cols-5 gap-1">
           {/* Home */}
           <button
@@ -509,71 +509,89 @@ const WalletAppContent: React.FC = () => {
       )}
 
       {/* BaseRocky Presale Modal */}
-      <PresaleModal
-        isOpen={showPresaleModal}
-        onClose={() => setShowPresaleModal(false)}
-        initialTab={presaleInitialTab}
-      />
+      {showPresaleModal && (
+        <PresaleModal
+          isOpen={showPresaleModal}
+          onClose={() => setShowPresaleModal(false)}
+          initialTab={presaleInitialTab}
+        />
+      )}
 
       {/* Official Customer Support & WhatsApp Modal */}
-      <CustomerSupportModal
-        isOpen={showCustomerSupportModal}
-        onClose={() => setShowCustomerSupportModal(false)}
-        initialCategory={supportInitialData.category}
-        initialSubject={supportInitialData.subject}
-      />
+      {showCustomerSupportModal && (
+        <CustomerSupportModal
+          isOpen={showCustomerSupportModal}
+          onClose={() => setShowCustomerSupportModal(false)}
+          initialCategory={supportInitialData.category}
+          initialSubject={supportInitialData.subject}
+        />
+      )}
 
       {/* Real-time Futures Trading Modal (100x Leverage, Auto-Fee Deduction & Kas Dev) */}
-      <FuturesTradingModal
-        isOpen={showFuturesModal}
-        initialPair={futuresInitialPair}
-        onClose={() => setShowFuturesModal(false)}
-      />
+      {showFuturesModal && (
+        <FuturesTradingModal
+          isOpen={showFuturesModal}
+          initialPair={futuresInitialPair}
+          onClose={() => setShowFuturesModal(false)}
+        />
+      )}
 
       {/* Automated Trading Bot & Market Maker Modal */}
-      <TradingBotModal
-        isOpen={showTradingBotModal}
-        onClose={() => setShowTradingBotModal(false)}
-        initialTab={botInitialTab}
-        onOpenListingModal={() => setShowAddFuturesPairModal(true)}
-        onOpenFomoChart={handleOpenFomoChart}
-      />
+      {showTradingBotModal && (
+        <TradingBotModal
+          isOpen={showTradingBotModal}
+          onClose={() => setShowTradingBotModal(false)}
+          initialTab={botInitialTab}
+          onOpenListingModal={() => setShowAddFuturesPairModal(true)}
+          onOpenFomoChart={handleOpenFomoChart}
+        />
+      )}
 
       {/* Add Custom Futures Market Listing Modal */}
-      <AddFuturesPairModal
-        isOpen={showAddFuturesPairModal}
-        onClose={() => setShowAddFuturesPairModal(false)}
-        onPairAdded={(newSym) => {
-          setFuturesInitialPair(newSym);
-          setShowFuturesModal(true);
-        }}
-      />
+      {showAddFuturesPairModal && (
+        <AddFuturesPairModal
+          isOpen={showAddFuturesPairModal}
+          onClose={() => setShowAddFuturesPairModal(false)}
+          onPairAdded={(newSym) => {
+            setFuturesInitialPair(newSym);
+            setShowFuturesModal(true);
+          }}
+        />
+      )}
 
       {/* BaseRocky Referral Center */}
-      <ReferralCenterModal
-        isOpen={showReferralCenterModal}
-        onClose={() => setShowReferralCenterModal(false)}
-      />
+      {showReferralCenterModal && (
+        <ReferralCenterModal
+          isOpen={showReferralCenterModal}
+          onClose={() => setShowReferralCenterModal(false)}
+        />
+      )}
 
       {/* P2P Trading Marketplace Modal (BCA, Mandiri, BRI, DANA, GoPay, Escrow, Live Chat) */}
-      <P2PTradingModal
-        isOpen={showP2PModal}
-        initialTab={p2pInitialTab}
-        onClose={() => setShowP2PModal(false)}
-      />
+      {showP2PModal && (
+        <P2PTradingModal
+          isOpen={showP2PModal}
+          initialTab={p2pInitialTab}
+          onClose={() => setShowP2PModal(false)}
+        />
+      )}
 
       {/* Google Drive Cloud Backup & Sync */}
-      <GoogleDriveBackupModal
-        isOpen={showGoogleDriveModal}
-        onClose={() => setShowGoogleDriveModal(false)}
-      />
+      {showGoogleDriveModal && (
+        <GoogleDriveBackupModal
+          isOpen={showGoogleDriveModal}
+          onClose={() => setShowGoogleDriveModal(false)}
+        />
+      )}
 
       {/* Provably Fair Slot Machine & GameFi Arcade Modal */}
-      <SlotMachineModal
-        isOpen={showSlotModal}
-        onClose={() => setShowSlotModal(false)}
-        onOpenDeposit={() => setShowDepositModal(true)}
-      />
+      {showSlotModal && (
+        <SlotMachineModal
+          isOpen={showSlotModal}
+          onClose={() => setShowSlotModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
+        />
+      )}
 
       {/* Real-Time 100x Alpha Signal Interactive Floating Alert Banner */}
       <AlphaSignalAlert
@@ -586,21 +604,25 @@ const WalletAppContent: React.FC = () => {
       />
 
       {/* Global FOMO Live Chart Terminal Modal (Candlestick, Ticking Prices & Live Tape) */}
-      <FomoLiveChartModal
-        isOpen={showFomoChartModal}
-        onClose={() => setShowFomoChartModal(false)}
-        token={fomoChartTarget}
-        onBotCreated={() => {
-          setBotInitialTab('memecoin');
-          setShowTradingBotModal(true);
-        }}
-      />
+      {showFomoChartModal && (
+        <FomoLiveChartModal
+          isOpen={showFomoChartModal}
+          onClose={() => setShowFomoChartModal(false)}
+          token={fomoChartTarget}
+          onBotCreated={() => {
+            setBotInitialTab('memecoin');
+            setShowTradingBotModal(true);
+          }}
+        />
+      )}
 
       {/* Global Exit & Phone Home Screen Guidance Modal */}
-      <ExitAppModal
-        isOpen={showExitAppModal}
-        onClose={() => setShowExitAppModal(false)}
-      />
+      {showExitAppModal && (
+        <ExitAppModal
+          isOpen={showExitAppModal}
+          onClose={() => setShowExitAppModal(false)}
+        />
+      )}
     </div>
   );
 };

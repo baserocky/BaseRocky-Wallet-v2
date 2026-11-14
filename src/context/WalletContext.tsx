@@ -2482,6 +2482,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     if (cfgData.systemFeatures) {
                       setSettings(prev => {
                         const mergedFeatures = { ...prev.systemFeatures, ...cfgData.systemFeatures };
+                        if (JSON.stringify(prev.systemFeatures) === JSON.stringify(mergedFeatures)) {
+                          return prev;
+                        }
                         try {
                           localStorage.setItem('baserocky_system_features_v1', JSON.stringify(mergedFeatures));
                         } catch {}
@@ -2494,6 +2497,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                         const validIncoming = cfgData.depositOrders.filter((o: BuyOrderRecord) => !deletedList.includes(o.id || o.orderId));
                         const mergedOrders = safeMergeDepositOrders(validIncoming, prev);
+                        if (JSON.stringify(prev) === JSON.stringify(mergedOrders)) {
+                          return prev;
+                        }
                         try {
                           localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(mergedOrders));
                         } catch {}
@@ -2506,6 +2512,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                         const validIncoming = cfgData.withdrawalOrders.filter((w: WithdrawalOrderRecord) => !deletedList.includes(w.id || w.orderId));
                         const mergedWd = safeMergeWithdrawalOrders(validIncoming, prev);
+                        if (JSON.stringify(prev) === JSON.stringify(mergedWd)) {
+                          return prev;
+                        }
                         try {
                           localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(mergedWd));
                         } catch {}
@@ -2518,14 +2527,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         let currentParsed: any = {};
                         if (currentRaw) currentParsed = JSON.parse(currentRaw);
                         const merged = { ...currentParsed, ...cfgData.accountBalances };
-                        localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
-                        window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+                        const mergedStr = JSON.stringify(merged);
+                        if (mergedStr !== currentRaw) {
+                          localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
+                          window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+                        }
                       } catch {}
                     }
                     if (cfgData.protocolFee || typeof cfgData.hideDeveloperMode === 'boolean') {
                       setSettings(prev => {
                         const nextFee = cfgData.protocolFee ? { ...prev.protocolFee, ...cfgData.protocolFee } : prev.protocolFee;
                         const nextHide = typeof cfgData.hideDeveloperMode === 'boolean' ? cfgData.hideDeveloperMode : prev.hideDeveloperMode;
+                        if (
+                          JSON.stringify(prev.protocolFee) === JSON.stringify(nextFee) &&
+                          prev.hideDeveloperMode === nextHide
+                        ) {
+                          return prev;
+                        }
                         const updated = { ...prev, protocolFee: nextFee, hideDeveloperMode: nextHide };
                         try {
                           localStorage.setItem('baserocky_protocol_fee_v1', JSON.stringify(nextFee));
@@ -2535,16 +2553,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     }
                     if (cfgData.tokenCreationFees && typeof cfgData.tokenCreationFees === 'object') {
                       try {
-                        localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(cfgData.tokenCreationFees));
-                        window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: cfgData.tokenCreationFees }));
+                        const nextStr = JSON.stringify(cfgData.tokenCreationFees);
+                        if (nextStr !== localStorage.getItem(STORAGE_TOKEN_CREATION_FEES_KEY)) {
+                          localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, nextStr);
+                          window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: cfgData.tokenCreationFees }));
+                        }
                       } catch {}
                     }
                     if (cfgData.futuresConfig && typeof cfgData.futuresConfig === 'object') {
-                      setFuturesConfig(prev => ({
-                        ...prev,
-                        ...cfgData.futuresConfig,
-                        maintenanceMarginPercent: clampMaintenanceMarginPercent(cfgData.futuresConfig.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
-                      }));
+                      setFuturesConfig(prev => {
+                        const nextCfg = {
+                          ...prev,
+                          ...cfgData.futuresConfig,
+                          maintenanceMarginPercent: clampMaintenanceMarginPercent(cfgData.futuresConfig.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
+                        };
+                        if (JSON.stringify(prev) === JSON.stringify(nextCfg)) {
+                          return prev;
+                        }
+                        return nextCfg;
+                      });
                     }
                     if (cfgData.priceOverrides && typeof cfgData.priceOverrides === 'object') {
                       applyServerPriceOverrides(cfgData.priceOverrides);
@@ -2553,8 +2580,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
                       const isRecentLocal = lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000;
                       if (!isRecentLocal) {
-                        setPresaleCampaigns(cfgData.presaleCampaigns);
-                        safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, cfgData.presaleCampaigns);
+                        setPresaleCampaigns(prev => {
+                          if (JSON.stringify(prev) === JSON.stringify(cfgData.presaleCampaigns)) {
+                            return prev;
+                          }
+                          safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, cfgData.presaleCampaigns);
+                          return cfgData.presaleCampaigns;
+                        });
                       }
                     }
                     break;

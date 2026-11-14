@@ -2329,8 +2329,14 @@ async function startServer() {
 
   // In AI Studio development, dev server must run on port 3000 with Vite middlewares.
   // In production (Cloud Run deployment), it listens on process.env.PORT (e.g. 8080) and serves static dist files.
+  const hasExplicitPortArg = portArgIndex !== -1 && Boolean(process.argv[portArgIndex + 1]);
   const isProduction = process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
-  const PORT = process.env.PORT ? (Number(process.env.PORT) || 8080) : portFromArgs;
+  const envPort = process.env.PORT ? Number(process.env.PORT) : 0;
+  const PORT = hasExplicitPortArg
+    ? portFromArgs
+    : isProduction
+      ? (envPort || 8080)
+      : (envPort && envPort !== 8080 ? envPort : 3000);
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));

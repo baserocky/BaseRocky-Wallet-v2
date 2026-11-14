@@ -1181,10 +1181,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleFeeUpdated = (e: Event) => {
       const updatedFee = (e as CustomEvent).detail;
       if (updatedFee && typeof updatedFee.feePercent === 'number') {
-        setSettings(prev => ({
-          ...prev,
-          protocolFee: { ...prev.protocolFee, ...updatedFee }
-        }));
+        setSettings(prev => {
+          const nextProtocolFee = { ...prev.protocolFee, ...updatedFee };
+          if (JSON.stringify(prev.protocolFee) === JSON.stringify(nextProtocolFee)) return prev;
+          return { ...prev, protocolFee: nextProtocolFee };
+        });
       }
     };
     window.addEventListener('baserocky-protocol-fee-updated', handleFeeUpdated);
@@ -1196,10 +1197,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleFeaturesUpdated = (e: Event) => {
       const updatedFeatures = (e as CustomEvent).detail;
       if (updatedFeatures && typeof updatedFeatures === 'object') {
-        setSettings(prev => ({
-          ...prev,
-          systemFeatures: { ...prev.systemFeatures, ...updatedFeatures }
-        }));
+        setSettings(prev => {
+          const nextFeatures = { ...prev.systemFeatures, ...updatedFeatures };
+          if (JSON.stringify(prev.systemFeatures) === JSON.stringify(nextFeatures)) return prev;
+          return { ...prev, systemFeatures: nextFeatures };
+        });
       }
     };
     window.addEventListener('system-features-updated', handleFeaturesUpdated);
@@ -1213,8 +1215,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (updatedQris && typeof updatedQris === 'object') {
         setQrisConfig(prev => {
           const merged = { ...prev, ...updatedQris };
+          const nextStr = JSON.stringify(merged);
+          if (JSON.stringify(prev) === nextStr) return prev;
           try {
-            localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(merged));
+            localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
           } catch {}
           return merged;
         });
@@ -1229,10 +1233,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleDepositOrdersUpdated = (e: Event) => {
       const updatedOrders = (e as CustomEvent).detail;
       if (Array.isArray(updatedOrders)) {
-        setBuyOrders(updatedOrders);
-        try {
-          localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(updatedOrders));
-        } catch {}
+        setBuyOrders(prev => {
+          const nextStr = JSON.stringify(updatedOrders);
+          if (JSON.stringify(prev) === nextStr) return prev;
+          try {
+            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, nextStr);
+          } catch {}
+          return updatedOrders;
+        });
       }
     };
     window.addEventListener('deposit-orders-updated', handleDepositOrdersUpdated);
@@ -1244,10 +1252,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleWithdrawalOrdersUpdated = (e: Event) => {
       const updatedOrders = (e as CustomEvent).detail;
       if (Array.isArray(updatedOrders)) {
-        setWithdrawalOrders(updatedOrders);
-        try {
-          localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(updatedOrders));
-        } catch {}
+        setWithdrawalOrders(prev => {
+          const nextStr = JSON.stringify(updatedOrders);
+          if (JSON.stringify(prev) === nextStr) return prev;
+          try {
+            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, nextStr);
+          } catch {}
+          return updatedOrders;
+        });
       }
     };
     window.addEventListener('withdrawal-orders-updated', handleWithdrawalOrdersUpdated);
@@ -1259,11 +1271,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handleFuturesUpdated = (e: Event) => {
       const updatedFutures = (e as CustomEvent).detail;
       if (updatedFutures && typeof updatedFutures === 'object') {
-        setFuturesConfig(prev => ({
-          ...prev,
-          ...updatedFutures,
-          maintenanceMarginPercent: clampMaintenanceMarginPercent(updatedFutures.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
-        }));
+        setFuturesConfig(prev => {
+          const nextCfg = {
+            ...prev,
+            ...updatedFutures,
+            maintenanceMarginPercent: clampMaintenanceMarginPercent(updatedFutures.maintenanceMarginPercent ?? prev.maintenanceMarginPercent)
+          };
+          if (JSON.stringify(prev) === JSON.stringify(nextCfg)) return prev;
+          return nextCfg;
+        });
       }
     };
     window.addEventListener('futures-config-updated', handleFuturesUpdated);
@@ -1275,7 +1291,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const handlePresaleUpdated = (e: Event) => {
       const updatedCampaigns = (e as CustomEvent).detail;
       if (Array.isArray(updatedCampaigns) && updatedCampaigns.length > 0) {
-        setPresaleCampaigns(updatedCampaigns);
+        setPresaleCampaigns(prev => {
+          if (JSON.stringify(prev) === JSON.stringify(updatedCampaigns)) return prev;
+          return updatedCampaigns;
+        });
       }
     };
     window.addEventListener('baserocky-presale-campaigns-updated', handlePresaleUpdated);
@@ -1312,6 +1331,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // 1b. Real-time Futures Mark Price, Unrealized PnL Updater & Auto-Execution Engine (TP/SL/Liq + Limit Orders)
   useEffect(() => {
+    const hasOpenPosition = futuresPositions.some(p => p.status === 'open');
+    const hasPendingOrder = futuresOrders.some(o => o.status === 'pending');
+    if (!hasOpenPosition && !hasPendingOrder) return;
+
     const safeMmPercent = clampMaintenanceMarginPercent(futuresConfig.maintenanceMarginPercent);
 
     // 1. Update open positions' mark price, unrealized PnL, and auto-repair any invalid liquidationPrice
@@ -1928,37 +1951,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           lastDeveloperControlTimestampRef.current = Math.max(lastDeveloperControlTimestampRef.current, updateTs);
         }
 
-        if (latest.systemFeatures) {
+        if (latest.systemFeatures || latest.protocolFee || typeof latest.hideDeveloperMode === 'boolean') {
           setSettings(prev => {
-            const merged = { ...prev.systemFeatures, ...latest.systemFeatures };
-            try {
-              localStorage.setItem('baserocky_system_features_v1', JSON.stringify(merged));
-            } catch {}
-            return {
-              ...prev,
-              systemFeatures: merged
-            };
-          });
-        }
-        if (latest.qrisConfig) {
-          setQrisConfig(prev => {
-            const prevStr = JSON.stringify(prev);
-            const nextStr = JSON.stringify(latest.qrisConfig);
-            if (prevStr !== nextStr) {
-              try {
-                localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
-              } catch {}
-              return { ...prev, ...latest.qrisConfig };
+            const nextSystemFeatures = latest.systemFeatures
+              ? { ...prev.systemFeatures, ...latest.systemFeatures }
+              : prev.systemFeatures;
+            const nextProtocolFee = latest.protocolFee
+              ? { ...prev.protocolFee, ...latest.protocolFee }
+              : prev.protocolFee;
+            const nextHideDev = typeof latest.hideDeveloperMode === 'boolean'
+              ? latest.hideDeveloperMode
+              : prev.hideDeveloperMode;
+
+            if (
+              JSON.stringify(prev.systemFeatures) === JSON.stringify(nextSystemFeatures) &&
+              JSON.stringify(prev.protocolFee) === JSON.stringify(nextProtocolFee) &&
+              prev.hideDeveloperMode === nextHideDev
+            ) {
+              return prev;
             }
-            return prev;
-          });
-        }
-        if (latest.protocolFee || typeof latest.hideDeveloperMode === 'boolean') {
-          setSettings(prev => {
-            const nextProtocolFee = latest.protocolFee ? { ...prev.protocolFee, ...latest.protocolFee } : prev.protocolFee;
-            const nextHideDev = typeof latest.hideDeveloperMode === 'boolean' ? latest.hideDeveloperMode : prev.hideDeveloperMode;
+
+            if (latest.systemFeatures) {
+              try {
+                localStorage.setItem('baserocky_system_features_v1', JSON.stringify(nextSystemFeatures));
+              } catch {}
+            }
+
             const updated = {
               ...prev,
+              systemFeatures: nextSystemFeatures,
               protocolFee: nextProtocolFee,
               hideDeveloperMode: nextHideDev
             };
@@ -1968,17 +1989,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return updated;
           });
         }
+        if (latest.qrisConfig) {
+          setQrisConfig(prev => {
+            const merged = { ...prev, ...latest.qrisConfig };
+            const prevStr = JSON.stringify(prev);
+            const nextStr = JSON.stringify(merged);
+            if (prevStr !== nextStr) {
+              try {
+                localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, nextStr);
+              } catch {}
+              return merged;
+            }
+            return prev;
+          });
+        }
         if (latest.tokenCreationFees && typeof latest.tokenCreationFees === 'object') {
           try {
-            localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(latest.tokenCreationFees));
-            window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: latest.tokenCreationFees }));
+            const nextStr = JSON.stringify(latest.tokenCreationFees);
+            if (localStorage.getItem(STORAGE_TOKEN_CREATION_FEES_KEY) !== nextStr) {
+              localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, nextStr);
+              window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: latest.tokenCreationFees }));
+            }
           } catch {}
         }
         if (latest.futuresConfig) {
-          setFuturesConfig(prev => ({
-            ...prev,
-            ...latest.futuresConfig
-          }));
+          setFuturesConfig(prev => {
+            const nextCfg = { ...prev, ...latest.futuresConfig };
+            if (JSON.stringify(prev) === JSON.stringify(nextCfg)) return prev;
+            return nextCfg;
+          });
         }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides);
@@ -1988,32 +2027,49 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const tokenMap = new Map<string, Token>();
             prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
             latest.customTokens!.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
-            return Array.from(tokenMap.values());
+            const nextArr = Array.from(tokenMap.values());
+            if (JSON.stringify(prev) === JSON.stringify(nextArr)) return prev;
+            return nextArr;
           });
         }
         if (latest.presaleCampaigns && Array.isArray(latest.presaleCampaigns) && latest.presaleCampaigns.length > 0) {
-          setPresaleCampaigns(latest.presaleCampaigns);
-          try {
-            localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(latest.presaleCampaigns));
-          } catch {}
+          setPresaleCampaigns(prev => {
+            const nextStr = JSON.stringify(latest.presaleCampaigns);
+            if (JSON.stringify(prev) === nextStr) return prev;
+            try {
+              localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, nextStr);
+            } catch {}
+            return latest.presaleCampaigns!;
+          });
         }
         if (latest.activeCampaignId && typeof latest.activeCampaignId === 'string') {
-          setActiveCampaignIdState(latest.activeCampaignId);
-          try {
-            localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, latest.activeCampaignId);
-          } catch {}
+          setActiveCampaignIdState(prev => {
+            if (prev === latest.activeCampaignId) return prev;
+            try {
+              localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, latest.activeCampaignId!);
+            } catch {}
+            return latest.activeCampaignId!;
+          });
         }
         if (latest.depositOrders && Array.isArray(latest.depositOrders)) {
-          setBuyOrders(latest.depositOrders);
-          try {
-            localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(latest.depositOrders));
-          } catch {}
+          setBuyOrders(prev => {
+            const nextStr = JSON.stringify(latest.depositOrders);
+            if (JSON.stringify(prev) === nextStr) return prev;
+            try {
+              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, nextStr);
+            } catch {}
+            return latest.depositOrders!;
+          });
         }
         if (latest.withdrawalOrders && Array.isArray(latest.withdrawalOrders)) {
-          setWithdrawalOrders(latest.withdrawalOrders);
-          try {
-            localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(latest.withdrawalOrders));
-          } catch {}
+          setWithdrawalOrders(prev => {
+            const nextStr = JSON.stringify(latest.withdrawalOrders);
+            if (JSON.stringify(prev) === nextStr) return prev;
+            try {
+              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, nextStr);
+            } catch {}
+            return latest.withdrawalOrders!;
+          });
         }
         if (latest.accountBalances && typeof latest.accountBalances === 'object') {
           try {
@@ -2021,8 +2077,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             let currentParsed: any = {};
             if (currentRaw) currentParsed = JSON.parse(currentRaw);
             const merged = { ...currentParsed, ...latest.accountBalances };
-            localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
-            window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+            const mergedStr = JSON.stringify(merged);
+            if (mergedStr !== currentRaw) {
+              localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
+              window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+            }
           } catch {}
         }
         if (latest.customFuturesPairs && Array.isArray(latest.customFuturesPairs) && latest.customFuturesPairs.length > 0) {
@@ -2410,8 +2469,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
             if (Array.isArray(incomingList) && incomingList.length > 0) {
               setPresaleCampaigns(prev => {
+                let nextList: PresaleCampaign[];
                 if (isRecentLocal) {
-                  // Merge retaining any locally edited campaign with a newer or equal timestamp
                   const map = new Map<string, PresaleCampaign>();
                   incomingList.forEach(inc => map.set(inc.id, inc));
                   (prev || []).forEach(local => {
@@ -2420,20 +2479,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       map.set(local.id, local);
                     }
                   });
-                  const merged = Array.from(map.values());
-                  safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, merged);
-                  return merged;
+                  nextList = Array.from(map.values());
                 } else {
-                  safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, incomingList);
-                  return incomingList;
+                  nextList = incomingList;
                 }
+                if (JSON.stringify(prev) === JSON.stringify(nextList)) return prev;
+                safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, nextList);
+                return nextList;
               });
             }
             if (!isRecentLocal && campData && campData.activeCampaignId && typeof campData.activeCampaignId === 'string') {
-              setActiveCampaignIdState(campData.activeCampaignId);
-              try {
-                localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, campData.activeCampaignId);
-              } catch {}
+              setActiveCampaignIdState(prev => {
+                if (prev === campData.activeCampaignId) return prev;
+                try {
+                  localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, campData.activeCampaignId);
+                } catch {}
+                return campData.activeCampaignId;
+              });
             }
           }
         } catch {}
@@ -2614,6 +2676,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                 const validIncoming = depData.orders.filter((o: BuyOrderRecord) => !deletedList.includes(o.id || o.orderId));
                 const mergedOrders = safeMergeDepositOrders(validIncoming, prev);
+                if (JSON.stringify(prev) === JSON.stringify(mergedOrders)) return prev;
                 try {
                   localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(mergedOrders));
                 } catch {}
@@ -2629,6 +2692,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const deletedList: string[] = deletedRaw ? JSON.parse(deletedRaw) : [];
                 const validIncoming = wdData.orders.filter((w: WithdrawalOrderRecord) => !deletedList.includes(w.id || w.orderId));
                 const mergedWd = safeMergeWithdrawalOrders(validIncoming, prev);
+                if (JSON.stringify(prev) === JSON.stringify(mergedWd)) return prev;
                 try {
                   localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(mergedWd));
                 } catch {}
@@ -2638,14 +2702,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         } catch {}
 
-        // 6. Update status object timestamp
-        setGlobalKeystoreStatus(prev => ({
-          ...prev,
-          status: 'online',
-          lastSyncedAt: Date.now(),
-          totalTokens: (tokensData?.tokens?.length || 0) + 8,
-          totalCampaigns: campData?.campaigns?.length || 2
-        }));
+        // 6. Update status object only when counts or status actually changed
+        const nextTotalTokens = (tokensData?.tokens?.length || 0) + 8;
+        const nextTotalCampaigns = campData?.campaigns?.length || 2;
+        setGlobalKeystoreStatus(prev => {
+          if (
+            prev.status === 'online' &&
+            prev.totalTokens === nextTotalTokens &&
+            prev.totalCampaigns === nextTotalCampaigns
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            status: 'online',
+            lastSyncedAt: Date.now(),
+            totalTokens: nextTotalTokens,
+            totalCampaigns: nextTotalCampaigns
+          };
+        });
       } catch {
         // silent sync error
       } finally {
@@ -2655,12 +2730,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const handleActiveCampaignEvent = (e: any) => {
       if (e.detail && typeof e.detail === 'string') {
-        setActiveCampaignIdState(e.detail);
+        setActiveCampaignIdState(prev => (prev === e.detail ? prev : e.detail));
       }
     };
     window.addEventListener('active-campaign-updated', handleActiveCampaignEvent);
 
-    const interval = setInterval(syncGlobalData, 12000);
+    const interval = setInterval(syncGlobalData, 20000);
     return () => {
       clearInterval(interval);
       window.removeEventListener('active-campaign-updated', handleActiveCampaignEvent);

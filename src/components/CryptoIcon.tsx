@@ -54,6 +54,7 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
   logoUrl,
   alt
 }) => {
+  const uid = React.useId().replace(/:/g, '');
   let rawSym = (symbol || '').toUpperCase().trim();
   // Strip quote pair or delimiters like /USDT, -USDT, /USDC, /USD, _USDT
   if (rawSym.includes('/')) {
@@ -135,17 +136,17 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
         <div className="relative w-full h-full rounded-full overflow-hidden border border-amber-400/60 bg-[#160f24] shadow-md flex items-center justify-center">
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <defs>
-              <linearGradient id="kong-grad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+              <linearGradient id={`kong-grad-${uid}`} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
                 <stop stopColor="#3b1366" />
                 <stop offset="1" stopColor="#0f071a" />
               </linearGradient>
-              <linearGradient id="kong-gold" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+              <linearGradient id={`kong-gold-${uid}`} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
                 <stop stopColor="#F59E0B" />
                 <stop offset="1" stopColor="#FBBF24" />
               </linearGradient>
             </defs>
-            <circle cx="16" cy="16" r="16" fill="url(#kong-grad)" />
-            <path d="M10 9L13 12L16 7L19 12L22 9L21 14H11L10 9Z" fill="url(#kong-gold)" />
+            <circle cx="16" cy="16" r="16" fill={`url(#kong-grad-${uid})`} />
+            <path d="M10 9L13 12L16 7L19 12L22 9L21 14H11L10 9Z" fill={`url(#kong-gold-${uid})`} />
             <path d="M9 16C9 13.5 12 13 16 13C20 13 23 13.5 23 16C23 20 20 25 16 25C12 25 9 20 9 16Z" fill="#2d1e47" stroke="#F59E0B" strokeWidth="1" />
             <circle cx="13" cy="17" r="1.5" fill="#00FFA3" />
             <circle cx="19" cy="17" r="1.5" fill="#00FFA3" />
@@ -232,19 +233,19 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
         return (
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <circle cx="16" cy="16" r="16" fill="#14151a" />
-            <path d="M8.5 20.8a1 1 0 01.7-.3h14.6a.6.6 0 01.4 1l-2.4 2.4a1 1 0 01-.7.3H6.5a.6.6 0 01-.4-1l2.4-2.4z" fill="url(#solana-g1)" />
-            <path d="M8.5 8a1 1 0 01.7-.3h14.6a.6.6 0 01.4 1l-2.4 2.4a1 1 0 01-.7.3H6.5a.6.6 0 01-.4-1L8.5 8z" fill="url(#solana-g2)" />
-            <path d="M23.5 14.4a1 1 0 01-.7.3H8.2a.6.6 0 01-.4-1l2.4-2.4a1 1 0 01.7-.3h14.6a.6.6 0 01.4 1l-2.4 2.4z" fill="url(#solana-g3)" />
+            <path d="M8.5 20.8a1 1 0 01.7-.3h14.6a.6.6 0 01.4 1l-2.4 2.4a1 1 0 01-.7.3H6.5a.6.6 0 01-.4-1l2.4-2.4z" fill={`url(#solana-g1-${uid})`} />
+            <path d="M8.5 8a1 1 0 01.7-.3h14.6a.6.6 0 01.4 1l-2.4 2.4a1 1 0 01-.7.3H6.5a.6.6 0 01-.4-1L8.5 8z" fill={`url(#solana-g2-${uid})`} />
+            <path d="M23.5 14.4a1 1 0 01-.7.3H8.2a.6.6 0 01-.4-1l2.4-2.4a1 1 0 01.7-.3h14.6a.6.6 0 01.4 1l-2.4 2.4z" fill={`url(#solana-g3-${uid})`} />
             <defs>
-              <linearGradient id="solana-g1" x1="6.5" y1="22" x2="24" y2="22" gradientUnits="userSpaceOnUse">
+              <linearGradient id={`solana-g1-${uid}`} x1="6.5" y1="22" x2="24" y2="22" gradientUnits="userSpaceOnUse">
                 <stop stopColor="#00FFA3" />
                 <stop offset="1" stopColor="#DC1FFF" />
               </linearGradient>
-              <linearGradient id="solana-g2" x1="6.5" y1="9" x2="24" y2="9" gradientUnits="userSpaceOnUse">
+              <linearGradient id={`solana-g2-${uid}`} x1="6.5" y1="9" x2="24" y2="9" gradientUnits="userSpaceOnUse">
                 <stop stopColor="#00FFA3" />
                 <stop offset="1" stopColor="#DC1FFF" />
               </linearGradient>
-              <linearGradient id="solana-g3" x1="6.5" y1="13" x2="24" y2="13" gradientUnits="userSpaceOnUse">
+              <linearGradient id={`solana-g3-${uid}`} x1="6.5" y1="13" x2="24" y2="13" gradientUnits="userSpaceOnUse">
                 <stop stopColor="#00FFA3" />
                 <stop offset="1" stopColor="#DC1FFF" />
               </linearGradient>
@@ -650,13 +651,13 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
           <div className="relative w-full h-full rounded-full overflow-hidden border border-amber-300/50 shadow-sm flex items-center justify-center">
             <svg viewBox="0 0 32 32" className="w-full h-full">
               <defs>
-                <linearGradient id="gold-tether-grad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <linearGradient id={`gold-tether-grad-${uid}`} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
                   <stop stopColor="#FFE066" />
                   <stop offset="0.5" stopColor="#E5A910" />
                   <stop offset="1" stopColor="#996F00" />
                 </linearGradient>
               </defs>
-              <circle cx="16" cy="16" r="16" fill="url(#gold-tether-grad)" />
+              <circle cx="16" cy="16" r="16" fill={`url(#gold-tether-grad-${uid})`} />
               <path
                 d="M17.5 12.5v-1.8h4.5V8.5H10v2.2h4.5v1.8c-3.2.1-5.7.8-5.7 1.7 0 .9 2.5 1.6 5.7 1.7v7.6h3v-7.6c3.2-.1 5.7-.8 5.7-1.7 0-.9-2.5-1.6-5.7-1.7zm0 2.4c-2.4 0-4.4-.4-4.5-1 0-.6 2-1 4.5-1s4.5.4 4.5 1c-.1.6-2.1 1-4.5 1z"
                 fill="#FFFFFF"

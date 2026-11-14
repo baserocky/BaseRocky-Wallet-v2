@@ -67,8 +67,7 @@ const MarketPairRow = React.memo<MarketPairRowProps>(({
   onSelect
 }) => {
   const isPos = change24h >= 0;
-  const isWithin24h = item.createdAt ? (Date.now() - item.createdAt < 24 * 60 * 60 * 1000) : false;
-  const showHot = item.isCustom ? isWithin24h : Boolean(item.isPopular);
+  const showHot = Boolean(item.isPopular || item.isCustom);
 
   return (
     <div
@@ -184,35 +183,44 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   const isId = settings?.language === 'id';
 
+  const onOpenFuturesRef = React.useRef(onOpenFutures);
+  onOpenFuturesRef.current = onOpenFutures;
+
   // Filter pairs based on search and category
-  const filteredMarkets = futuresMarketsList.filter(m => {
-    const matchesSearch =
-      m.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.baseSymbol.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredMarkets = React.useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    return futuresMarketsList.filter(m => {
+      const matchesSearch =
+        m.symbol.toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q) ||
+        m.baseSymbol.toLowerCase().includes(q);
 
-    if (!matchesSearch) return false;
+      if (!matchesSearch) return false;
 
-    if (activeCategory === 'perps') return true;
-    if (activeCategory === 'hot') return m.isPopular;
-    if (activeCategory === 'stocks') return ['XAUT', 'BROCK'].includes(m.baseSymbol);
-    return true;
-  });
+      if (activeCategory === 'perps') return true;
+      if (activeCategory === 'hot') return m.isPopular;
+      if (activeCategory === 'stocks') return ['XAUT', 'BROCK'].includes(m.baseSymbol);
+      return true;
+    });
+  }, [futuresMarketsList, searchQuery, activeCategory]);
 
   const btcPrice = livePrices['BTC'] || { priceUsd: 68450, change24h: 2.45 };
   const ethPrice = livePrices['ETH'] || { priceUsd: 2684.50, change24h: 3.82 };
   const solPrice = livePrices['SOL'] || { priceUsd: 168.80, change24h: 4.12 };
   const brockPrice = livePrices['BROCK'] || { priceUsd: 0.00015, change24h: 12.8 };
 
-  const openPositionsCount = (futuresPositions || []).filter(p => {
-    if (p.status !== 'open') return false;
-    if (!activeAccount?.address) return false;
-    return !p.userAddress || (p.userAddress && p.userAddress.toLowerCase() === activeAccount.address.toLowerCase());
-  }).length;
+  const openPositionsCount = React.useMemo(() => {
+    const addrLower = activeAccount?.address?.toLowerCase();
+    if (!addrLower) return 0;
+    return (futuresPositions || []).filter(p => {
+      if (p.status !== 'open') return false;
+      return !p.userAddress || p.userAddress.toLowerCase() === addrLower;
+    }).length;
+  }, [futuresPositions, activeAccount?.address]);
 
   const handleSelectFutures = React.useCallback((symbol: string) => {
-    onOpenFutures?.(symbol);
-  }, [onOpenFutures]);
+    onOpenFuturesRef.current?.(symbol);
+  }, []);
 
   return (
     <div className="space-y-4 select-none pb-16 max-w-md mx-auto [overflow-anchor:none]">

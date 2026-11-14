@@ -62,7 +62,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const solLive = livePrices['SOL'] || { priceUsd: 168.80, change24h: 4.12 };
 
   return (
-    <div className="space-y-4 select-none animate-fade-in pb-16 max-w-md mx-auto">
+    <div className="space-y-4 select-none pb-16 max-w-md mx-auto">
       {/* 1. Big Balance & "Add funds" Cyan Button */}
       <div className="flex items-center justify-between pt-1 gap-2">
         <div className="space-y-1 min-w-0">
@@ -70,7 +70,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span className="text-xs sm:text-sm font-black text-[#00f0ff] font-mono tracking-wider px-1.5 py-0.5 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 shrink-0">
               {currencySymbol}
             </span>
-            <span className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight font-mono transition-all duration-300 truncate">
+            <span className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight font-mono truncate">
               {Math.round(convertCurrency(totalPortfolioUsd || 0)).toLocaleString(settings?.currency === 'IDR' ? 'id-ID' : 'en-US')}
             </span>
           </div>
@@ -126,7 +126,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <span className="flex items-center gap-1">
             <span>Presale ${currentPresale?.tokenSymbol || 'TOKEN'}</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
           </span>
         </button>
 
@@ -361,7 +361,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-[#00f0ff] p-0.5 shrink-0 flex items-center justify-center shadow-md group-hover/airdrop:scale-105 transition-transform">
                   <div className="w-full h-full bg-[#07171d] rounded-[10px] flex items-center justify-center">
-                    <Sparkles className="w-4 h-4 text-emerald-300 animate-pulse" />
+                    <Sparkles className="w-4 h-4 text-emerald-300" />
                   </div>
                 </div>
                 <div className="min-w-0">

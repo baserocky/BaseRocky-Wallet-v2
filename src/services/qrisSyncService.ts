@@ -27,8 +27,11 @@ export const subscribeToQRISConfig = (onUpdate: (config: QRISMerchantConfig) => 
           if (snapshot.exists()) {
             const data = snapshot.data() as QRISMerchantConfig;
             if (data && data.merchantName) {
-              localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
-              onUpdate(data);
+              const nextJson = JSON.stringify(data);
+              if (nextJson !== localStorage.getItem(LOCAL_STORAGE_KEY)) {
+                localStorage.setItem(LOCAL_STORAGE_KEY, nextJson);
+                onUpdate(data);
+              }
             }
           }
         },
@@ -64,34 +67,47 @@ export const subscribeToQRISConfig = (onUpdate: (config: QRISMerchantConfig) => 
   window.addEventListener('storage', handleStorageEvent);
 
   // 3. Fallback Periodic Polling from server and Firestore
+  let isPolling = false;
   const pollServer = async () => {
+    if (isPolling) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    isPolling = true;
+    let loadedFromServer = false;
     try {
       const res = await fetch('/api/config');
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && data.qrisConfig) {
-          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data.qrisConfig));
-          onUpdate(data.qrisConfig);
+          loadedFromServer = true;
+          const nextJson = JSON.stringify(data.qrisConfig);
+          if (nextJson !== localStorage.getItem(LOCAL_STORAGE_KEY)) {
+            localStorage.setItem(LOCAL_STORAGE_KEY, nextJson);
+            onUpdate(data.qrisConfig);
+          }
         }
       }
     } catch {}
 
-    if (db) {
+    if (!loadedFromServer && db) {
       try {
         const snap = await getDoc(doc(db, 'system_config', 'qris'));
         if (snap.exists()) {
           const cfg = snap.data() as QRISMerchantConfig;
           if (cfg && cfg.merchantName) {
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(cfg));
-            onUpdate(cfg);
+            const nextJson = JSON.stringify(cfg);
+            if (nextJson !== localStorage.getItem(LOCAL_STORAGE_KEY)) {
+              localStorage.setItem(LOCAL_STORAGE_KEY, nextJson);
+              onUpdate(cfg);
+            }
           }
         }
       } catch {}
     }
+    isPolling = false;
   };
 
   pollServer();
-  const intervalId = setInterval(pollServer, 3000);
+  const intervalId = setInterval(pollServer, 15000);
 
   return () => {
     unsubscribeFirestore();

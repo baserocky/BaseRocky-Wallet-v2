@@ -204,6 +204,30 @@ export const subscribeToDeveloperControl = (
     return false;
   };
 
+  // Section-level hash cache so unchanged payloads never spam events or React state updates
+  const sectionHashMap: Record<string, string> = {};
+  const hasSectionChanged = (section: string, value: any): boolean => {
+    try {
+      const nextJson = JSON.stringify(value);
+      if (sectionHashMap[section] === nextJson) return false;
+      sectionHashMap[section] = nextJson;
+      return true;
+    } catch {
+      return true;
+    }
+  };
+
+  const setJsonIfChanged = (key: string, value: any): boolean => {
+    try {
+      const nextJson = JSON.stringify(value);
+      if (localStorage.getItem(key) === nextJson) return false;
+      localStorage.setItem(key, nextJson);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   // 1. Firebase Firestore Real-Time Listeners across all devices & domains (baserocky.com, APK, web)
   if (db) {
     try {
@@ -218,39 +242,38 @@ export const subscribeToDeveloperControl = (
               if (shouldDiscardIncomingUpdate(data.updatedAt)) {
                 return;
               }
-              if (data.systemFeatures) {
-                localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
+              if (!hasSectionChanged('developer_control', data)) {
+                return;
+              }
+              if (data.systemFeatures && setJsonIfChanged(STORAGE_SYSTEM_FEATURES_KEY, data.systemFeatures)) {
                 window.dispatchEvent(new CustomEvent('system-features-updated', { detail: data.systemFeatures }));
               }
               if (data.qrisConfig) {
-                localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+                setJsonIfChanged(STORAGE_QRIS_KEY, data.qrisConfig);
               }
               if (data.protocolFee) {
-                localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
+                setJsonIfChanged(STORAGE_PROTOCOL_FEE_KEY, data.protocolFee);
               }
               if (data.futuresConfig) {
-                localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+                setJsonIfChanged(STORAGE_FUTURES_CONFIG_KEY, data.futuresConfig);
               }
               if (data.priceOverrides) {
                 applyServerPriceOverrides(data.priceOverrides);
               }
-              if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0) {
+              if (data.presaleCampaigns && Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 && hasSectionChanged('presale_from_dev', data.presaleCampaigns)) {
                 safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, data.presaleCampaigns);
               }
-              if (data.activeCampaignId) {
+              if (data.activeCampaignId && localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) !== data.activeCampaignId) {
                 localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
                 window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
               }
-              if (data.customDApps && Array.isArray(data.customDApps)) {
-                localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
+              if (data.customDApps && Array.isArray(data.customDApps) && setJsonIfChanged(STORAGE_CUSTOM_DAPPS_KEY, data.customDApps)) {
                 window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
               }
-              if (data.customTokens && Array.isArray(data.customTokens)) {
-                localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(data.customTokens));
+              if (data.customTokens && Array.isArray(data.customTokens) && setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, data.customTokens)) {
                 window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
               }
-              if (data.botDevFeeConfig) {
-                localStorage.setItem(STORAGE_BOT_DEV_FEE_KEY, JSON.stringify(data.botDevFeeConfig));
+              if (data.botDevFeeConfig && setJsonIfChanged(STORAGE_BOT_DEV_FEE_KEY, data.botDevFeeConfig)) {
                 window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: data.botDevFeeConfig }));
               }
               if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
@@ -262,16 +285,13 @@ export const subscribeToDeveloperControl = (
                   window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
                 }
               }
-              if (data.depositOrders && Array.isArray(data.depositOrders)) {
-                localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(data.depositOrders));
+              if (data.depositOrders && Array.isArray(data.depositOrders) && setJsonIfChanged(STORAGE_BUY_ORDERS_KEY, data.depositOrders)) {
                 window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: data.depositOrders }));
               }
-              if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders)) {
-                localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(data.withdrawalOrders));
+              if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders) && setJsonIfChanged(STORAGE_WITHDRAW_ORDERS_KEY, data.withdrawalOrders)) {
                 window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: data.withdrawalOrders }));
               }
-              if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
-                localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(data.tokenCreationFees));
+              if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object' && setJsonIfChanged(STORAGE_TOKEN_CREATION_FEES_KEY, data.tokenCreationFees)) {
                 window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
               }
               onUpdate(data);
@@ -291,11 +311,11 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const pData = snapshot.data();
             if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0) {
-              if (shouldDiscardIncomingUpdate(pData.updatedAt)) {
+              if (shouldDiscardIncomingUpdate(pData.updatedAt) || !hasSectionChanged('snap_presale', pData)) {
                 return;
               }
               safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
-              if (pData.activeCampaignId) {
+              if (pData.activeCampaignId && localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) !== pData.activeCampaignId) {
                 localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, pData.activeCampaignId);
                 window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: pData.activeCampaignId }));
               }
@@ -318,11 +338,12 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const dData = snapshot.data();
             if (dData && Array.isArray(dData.dapps)) {
-              if (shouldDiscardIncomingUpdate(dData.updatedAt)) {
+              if (shouldDiscardIncomingUpdate(dData.updatedAt) || !hasSectionChanged('snap_dapps', dData.dapps)) {
                 return;
               }
-              localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(dData.dapps));
-              window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: dData.dapps }));
+              if (setJsonIfChanged(STORAGE_CUSTOM_DAPPS_KEY, dData.dapps)) {
+                window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: dData.dapps }));
+              }
               onUpdate({ customDApps: dData.dapps, updatedAt: dData.updatedAt });
             }
           }
@@ -338,11 +359,12 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const tData = snapshot.data();
             if (tData && Array.isArray(tData.tokens)) {
-              if (shouldDiscardIncomingUpdate(tData.updatedAt)) {
+              if (shouldDiscardIncomingUpdate(tData.updatedAt) || !hasSectionChanged('snap_tokens', tData.tokens)) {
                 return;
               }
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(tData.tokens));
-              window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: tData.tokens }));
+              if (setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, tData.tokens)) {
+                window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: tData.tokens }));
+              }
               onUpdate({ customTokens: tData.tokens, updatedAt: tData.updatedAt });
             }
           }
@@ -358,11 +380,12 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const bData = snapshot.data() as BotDevFeeConfig;
             if (bData && typeof bData.feePercent === 'number') {
-              if (shouldDiscardIncomingUpdate((bData as any).updatedAt)) {
+              if (shouldDiscardIncomingUpdate((bData as any).updatedAt) || !hasSectionChanged('snap_bot', bData)) {
                 return;
               }
-              localStorage.setItem(STORAGE_BOT_DEV_FEE_KEY, JSON.stringify(bData));
-              window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: bData }));
+              if (setJsonIfChanged(STORAGE_BOT_DEV_FEE_KEY, bData)) {
+                window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: bData }));
+              }
               onUpdate({ botDevFeeConfig: bData });
             }
           }
@@ -378,7 +401,7 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const fpData = snapshot.data();
             if (fpData && Array.isArray(fpData.pairs)) {
-              if (shouldDiscardIncomingUpdate(fpData.updatedAt)) {
+              if (shouldDiscardIncomingUpdate(fpData.updatedAt) || !hasSectionChanged('snap_futures_pairs', fpData.pairs)) {
                 return;
               }
               syncFuturesPairLocks(fpData.pairs);
@@ -409,9 +432,10 @@ export const subscribeToDeveloperControl = (
                 if (raw) currentOrders = JSON.parse(raw);
               } catch {}
               const merged = safeMergeDepositOrders(depData.orders, currentOrders);
-              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
-              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
-              onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
+              if (setJsonIfChanged(STORAGE_BUY_ORDERS_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
+                onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
+              }
             }
           }
         },
@@ -432,9 +456,10 @@ export const subscribeToDeveloperControl = (
                 if (raw) currentOrders = JSON.parse(raw);
               } catch {}
               const merged = safeMergeWithdrawalOrders(wdData.orders, currentOrders);
-              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
-              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
-              onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
+              if (setJsonIfChanged(STORAGE_WITHDRAW_ORDERS_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
+                onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
+              }
             }
           }
         },
@@ -453,9 +478,10 @@ export const subscribeToDeveloperControl = (
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
               const merged = { ...currentParsed, ...balData.balances };
-              localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
-              window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
-              onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
+              if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+                onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
+              }
             }
           }
         },
@@ -475,11 +501,13 @@ export const subscribeToDeveloperControl = (
                 return;
               }
               const qrisStr = JSON.stringify(qData);
-              localStorage.setItem(STORAGE_QRIS_KEY, qrisStr);
-              localStorage.setItem('baserocky_qris_config_v1', qrisStr);
-              localStorage.setItem('baserocky_qris_config_v2', qrisStr);
-              window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qData }));
-              onUpdate({ qrisConfig: qData, updatedAt: qrisTs || Date.now() });
+              if (qrisStr !== localStorage.getItem(STORAGE_QRIS_KEY)) {
+                localStorage.setItem(STORAGE_QRIS_KEY, qrisStr);
+                localStorage.setItem('baserocky_qris_config_v1', qrisStr);
+                localStorage.setItem('baserocky_qris_config_v2', qrisStr);
+                window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qData }));
+                onUpdate({ qrisConfig: qData, updatedAt: qrisTs || Date.now() });
+              }
             }
           }
         },
@@ -509,9 +537,10 @@ export const subscribeToDeveloperControl = (
                 ...curParsed,
                 ...rawIncoming
               };
-              localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(mergedFeatures));
-              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: mergedFeatures }));
-              onUpdate({ systemFeatures: mergedFeatures, updatedAt: featTs || Date.now() });
+              if (setJsonIfChanged(STORAGE_SYSTEM_FEATURES_KEY, mergedFeatures)) {
+                window.dispatchEvent(new CustomEvent('system-features-updated', { detail: mergedFeatures }));
+                onUpdate({ systemFeatures: mergedFeatures, updatedAt: featTs || Date.now() });
+              }
             }
           }
         },
@@ -530,9 +559,10 @@ export const subscribeToDeveloperControl = (
               if (shouldDiscardIncomingUpdate(fData.updatedAt)) {
                 return;
               }
-              localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
-              window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
-              onUpdate({ tokenCreationFees: fees, updatedAt: fData.updatedAt || Date.now() });
+              if (setJsonIfChanged(STORAGE_TOKEN_CREATION_FEES_KEY, fees)) {
+                window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: fees }));
+                onUpdate({ tokenCreationFees: fees, updatedAt: fData.updatedAt || Date.now() });
+              }
             }
           }
         },
@@ -551,9 +581,10 @@ export const subscribeToDeveloperControl = (
               if (shouldDiscardIncomingUpdate(pData.updatedAt)) {
                 return;
               }
-              localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(fee));
-              window.dispatchEvent(new CustomEvent('protocol-fee-updated', { detail: fee }));
-              onUpdate({ protocolFee: fee, updatedAt: pData?.updatedAt || Date.now() });
+              if (setJsonIfChanged(STORAGE_PROTOCOL_FEE_KEY, fee)) {
+                window.dispatchEvent(new CustomEvent('protocol-fee-updated', { detail: fee }));
+                onUpdate({ protocolFee: fee, updatedAt: pData?.updatedAt || Date.now() });
+              }
             }
           }
         },
@@ -569,7 +600,7 @@ export const subscribeToDeveloperControl = (
             const poData = snapshot.data();
             const poMap = poData?.overrides || poData?.priceOverrides;
             if (poMap && typeof poMap === 'object') {
-              if (shouldDiscardIncomingUpdate(poData.updatedAt)) {
+              if (shouldDiscardIncomingUpdate(poData.updatedAt) || !hasSectionChanged('snap_price_overrides', poMap)) {
                 return;
               }
               applyServerPriceOverrides(poMap);
@@ -589,9 +620,10 @@ export const subscribeToDeveloperControl = (
             const futData = snapshot.data();
             const cfg = futData?.futuresConfig || futData;
             if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(futData.updatedAt)) {
-              localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(cfg));
-              window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: cfg }));
-              onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
+              if (setJsonIfChanged(STORAGE_FUTURES_CONFIG_KEY, cfg)) {
+                window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: cfg }));
+                onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
+              }
             }
           }
         },
@@ -633,6 +665,8 @@ export const subscribeToDeveloperControl = (
         `/api/config.json?_t=${ts}`
       ];
 
+      let loadedFromServer = false;
+
       for (const url of endpointsToTry) {
         try {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -647,23 +681,25 @@ export const subscribeToDeveloperControl = (
           const text = await res.text();
           const data = safeParseJson(text);
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
+            loadedFromServer = true;
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
             // Guard: Only skip if user made an in-flight local edit within the last 2 minutes and server data is older or unversioned
             if (shouldDiscardIncomingUpdate(incomingUpdatedAt)) {
-              continue;
+              break;
             }
 
-            if (data.systemFeatures) {
-              localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(data.systemFeatures));
+            if (!hasSectionChanged('poll_api_config', data)) {
+              break;
+            }
+
+            if (data.systemFeatures && setJsonIfChanged(STORAGE_SYSTEM_FEATURES_KEY, data.systemFeatures)) {
               window.dispatchEvent(new CustomEvent('system-features-updated', { detail: data.systemFeatures }));
             }
-            if (data.qrisConfig) {
-              localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(data.qrisConfig));
+            if (data.qrisConfig && setJsonIfChanged(STORAGE_QRIS_KEY, data.qrisConfig)) {
               window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: data.qrisConfig }));
             }
-            if (data.protocolFee) {
-              localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(data.protocolFee));
+            if (data.protocolFee && setJsonIfChanged(STORAGE_PROTOCOL_FEE_KEY, data.protocolFee)) {
               try {
                 const rawSettings = localStorage.getItem(STORAGE_SETTINGS_KEY);
                 const parsedSettings = rawSettings ? JSON.parse(rawSettings) : {};
@@ -672,8 +708,7 @@ export const subscribeToDeveloperControl = (
               } catch {}
               window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: data.protocolFee }));
             }
-            if (data.futuresConfig) {
-              localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(data.futuresConfig));
+            if (data.futuresConfig && setJsonIfChanged(STORAGE_FUTURES_CONFIG_KEY, data.futuresConfig)) {
               window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
             }
             if (data.priceOverrides) {
@@ -688,20 +723,18 @@ export const subscribeToDeveloperControl = (
               campaigns = presaleTs >= genericTs ? presaleList : genericList;
             }
 
-            if (Array.isArray(campaigns) && campaigns.length > 0) {
+            if (Array.isArray(campaigns) && campaigns.length > 0 && hasSectionChanged('poll_presale', campaigns)) {
               safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, campaigns);
               window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: campaigns }));
             }
-            if (data.activeCampaignId && typeof data.activeCampaignId === 'string') {
+            if (data.activeCampaignId && typeof data.activeCampaignId === 'string' && localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) !== data.activeCampaignId) {
               localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
               window.dispatchEvent(new CustomEvent('active-campaign-updated', { detail: data.activeCampaignId }));
             }
-            if (Array.isArray(data.customDApps) && data.customDApps.length > 0) {
-              localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(data.customDApps));
+            if (Array.isArray(data.customDApps) && data.customDApps.length > 0 && setJsonIfChanged(STORAGE_CUSTOM_DAPPS_KEY, data.customDApps)) {
               window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
             }
-            if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(data.customTokens));
+            if (Array.isArray(data.customTokens) && data.customTokens.length > 0 && setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, data.customTokens)) {
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
             }
             if (Array.isArray(data.customFuturesPairs)) {
@@ -718,11 +751,11 @@ export const subscribeToDeveloperControl = (
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
               const merged = { ...currentParsed, ...data.accountBalances };
-              localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
-              window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+              if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+              }
             }
-            if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
-              localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(data.tokenCreationFees));
+            if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object' && setJsonIfChanged(STORAGE_TOKEN_CREATION_FEES_KEY, data.tokenCreationFees)) {
               window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
             }
             if (Array.isArray(data.depositOrders)) {
@@ -732,8 +765,9 @@ export const subscribeToDeveloperControl = (
                 if (raw) currentOrders = JSON.parse(raw);
               } catch {}
               const merged = safeMergeDepositOrders(data.depositOrders, currentOrders);
-              localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(merged));
-              window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
+              if (setJsonIfChanged(STORAGE_BUY_ORDERS_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
+              }
             }
             if (Array.isArray(data.withdrawalOrders)) {
               let currentOrders: WithdrawalOrderRecord[] = [];
@@ -742,8 +776,9 @@ export const subscribeToDeveloperControl = (
                 if (raw) currentOrders = JSON.parse(raw);
               } catch {}
               const merged = safeMergeWithdrawalOrders(data.withdrawalOrders, currentOrders);
-              localStorage.setItem(STORAGE_WITHDRAW_ORDERS_KEY, JSON.stringify(merged));
-              window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
+              if (setJsonIfChanged(STORAGE_WITHDRAW_ORDERS_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
+              }
             }
             onUpdate({
               systemFeatures: data.systemFeatures,
@@ -772,8 +807,8 @@ export const subscribeToDeveloperControl = (
       }
     }
 
-    // Direct Firestore fetch (crucial for newly installed or updated APKs)
-    if (db) {
+    // Direct Firestore fallback ONLY when /api/config could not be reached (e.g. offline APK)
+    if (!loadedFromServer && db) {
       try {
         const [
           snap,

@@ -285,14 +285,28 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   // Listen to custom pairs additions/removals and sync with server
   useEffect(() => {
-    syncFuturesPairsWithServer().then(() => {
-      setFuturesPairsList(getAllFuturesPairs());
-    });
-    const handleUpdate = () => {
-      setFuturesPairsList(getAllFuturesPairs());
+    const applyIfChanged = () => {
+      const next = getAllFuturesPairs();
+      setFuturesPairsList(prev => {
+        if (
+          prev.length === next.length &&
+          prev.every(
+            (p, i) =>
+              p.symbol === next[i]?.symbol &&
+              p.maxLeverage === next[i]?.maxLeverage &&
+              p.volume24hUsd === next[i]?.volume24hUsd &&
+              p.isPopular === next[i]?.isPopular
+          )
+        ) {
+          return prev;
+        }
+        return next;
+      });
     };
-    window.addEventListener('futures-pairs-updated', handleUpdate);
-    return () => window.removeEventListener('futures-pairs-updated', handleUpdate);
+
+    syncFuturesPairsWithServer().then(applyIfChanged);
+    window.addEventListener('futures-pairs-updated', applyIfChanged);
+    return () => window.removeEventListener('futures-pairs-updated', applyIfChanged);
   }, []);
 
   // Main page tab on chart screen: 'overview' | 'positions'
@@ -433,37 +447,45 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     setLiveVolumeUsd(parseVolumeToNumber(currentPairMeta?.volume24hUsd, currentPrice));
   }, [currentPairMeta?.symbol]);
 
-  // Real-time automatic volume ticker: increments automatically every 2s with simulated on-chain/market order flow
+  const currentPriceRef = useRef<number>(currentPrice);
+  currentPriceRef.current = currentPrice;
+
+  // Real-time automatic volume ticker: uses refs so interval never tears down on 1.5s price ticks
   useEffect(() => {
+    const pairSym = currentPairMeta.symbol;
+    const baseSym = currentPairMeta.baseSymbol;
+
+    const persistVol = (val: number) => {
+      try {
+        localStorage.setItem(`baserocky_pair_vol_${pairSym}`, String(val));
+      } catch {}
+    };
+
     const volInterval = setInterval(() => {
-      // Natural incremental volume tick proportional to market tier
-      const baseTick = currentPrice > 10000 
-        ? Math.floor(Math.random() * 8500 + 1500) 
-        : currentPrice > 100 
+      const p = currentPriceRef.current;
+      const baseTick = p > 10000
+        ? Math.floor(Math.random() * 8500 + 1500)
+        : p > 100
         ? Math.floor(Math.random() * 2500 + 400)
-        : currentPrice > 1
+        : p > 1
         ? Math.floor(Math.random() * 850 + 120)
         : Math.floor(Math.random() * 350 + 50);
 
       setLiveVolumeUsd(prev => {
         const next = prev + baseTick;
-        try {
-          localStorage.setItem(`baserocky_pair_vol_${currentPairMeta.symbol}`, String(next));
-        } catch {}
+        persistVol(next);
         return next;
       });
-    }, 2000);
+    }, 2500);
 
     // Also listen to chart-bot-tick events
     const handleBotTick = (e: Event) => {
       const detail = (e as CustomEvent).detail;
-      if (detail && detail.symbol === currentPairMeta.baseSymbol) {
+      if (detail && detail.symbol === baseSym) {
         const botVol = Math.floor(Math.random() * 1500 + 300);
         setLiveVolumeUsd(prev => {
           const next = prev + botVol;
-          try {
-            localStorage.setItem(`baserocky_pair_vol_${currentPairMeta.symbol}`, String(next));
-          } catch {}
+          persistVol(next);
           return next;
         });
       }
@@ -474,7 +496,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       clearInterval(volInterval);
       window.removeEventListener('chart-bot-tick', handleBotTick);
     };
-  }, [currentPairMeta.symbol, currentPairMeta.baseSymbol, currentPrice]);
+  }, [currentPairMeta.symbol, currentPairMeta.baseSymbol]);
 
   // Real-time animated orderbook generation based on current market price
   const [orderBookTicks, setOrderBookTicks] = useState<{ asks: OrderBookRow[]; bids: OrderBookRow[] }>({
@@ -524,16 +546,23 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return getEffectiveTokenSupply(currentPairMeta.baseSymbol);
   }, [currentPairMeta.baseSymbol]);
 
-  // Generate realistic order book depth based on coin supply & current market price
-  useEffect(() => {
-    if (!currentPrice || currentPrice <= 0) return;
+  // Generate realistic order book depth using refs so interval never tears down on price ticks
+  const currentPairMetaRef = useRef(currentPairMeta);
+  currentPairMetaRef.current = currentPairMeta;
+  const currentPairTokenSupplyRef = useRef(currentPairTokenSupply);
+  currentPairTokenSupplyRef.current = currentPairTokenSupply;
 
+  useEffect(() => {
     const generateBook = () => {
-      const tokenSupply = currentPairTokenSupply;
-      const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
+      const priceNow = currentPriceRef.current;
+      if (!priceNow || priceNow <= 0) return;
+
+      const pairMeta = currentPairMetaRef.current;
+      const tokenSupply = currentPairTokenSupplyRef.current;
+      const precision = pairMeta.pricePrecision ?? (priceNow < 0.0001 ? 7 : priceNow < 0.01 ? 5 : priceNow < 1 ? 4 : 2);
       
       const minStep = Math.pow(10, -precision);
-      const rawStep = currentPrice * 0.0006;
+      const rawStep = priceNow * 0.0006;
       const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
 
       const asks: OrderBookRow[] = [];
@@ -549,14 +578,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       const generatedAsks: { p: number; amt: number }[] = [];
       for (let i = 6; i >= 0; i--) {
         const jitter = Math.sin(now / 3000 + i * 1.5) * step * 0.25;
-        const p = Math.max(minStep, currentPrice + (i + 1) * step + jitter);
+        const p = Math.max(minStep, priceNow + (i + 1) * step + jitter);
         
         const depthNoise = Math.sin(now / 2500 + i * 2.2) * 0.35 + 0.65;
         const isWall = i === 1 || i === 4;
         const wallMultiplier = isWall ? 2.6 : 1.0;
-        const targetNotionalUsd = priceTierUsd(currentPrice) * depthNoise * wallMultiplier;
+        const targetNotionalUsd = priceTierUsd(priceNow) * depthNoise * wallMultiplier;
         
-        let amt = targetNotionalUsd / Math.max(minStep, currentPrice);
+        let amt = targetNotionalUsd / Math.max(minStep, priceNow);
         const supplyOrderRatio = tokenSupply * 0.0000025 * depthNoise * wallMultiplier;
         amt = (amt * 0.75) + (supplyOrderRatio * 0.25);
         amt = Math.max(minStep, amt);
@@ -579,14 +608,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       const generatedBids: { p: number; amt: number }[] = [];
       for (let i = 0; i < 7; i++) {
         const jitter = Math.cos(now / 3000 + i * 1.5) * step * 0.25;
-        const p = Math.max(minStep * 0.5, currentPrice - (i + 1) * step - jitter);
+        const p = Math.max(minStep * 0.5, priceNow - (i + 1) * step - jitter);
 
         const depthNoise = Math.cos(now / 2500 + i * 2.2) * 0.35 + 0.65;
         const isWall = i === 2 || i === 5;
         const wallMultiplier = isWall ? 2.6 : 1.0;
-        const targetNotionalUsd = priceTierUsd(currentPrice) * depthNoise * wallMultiplier;
+        const targetNotionalUsd = priceTierUsd(priceNow) * depthNoise * wallMultiplier;
 
-        let amt = targetNotionalUsd / Math.max(minStep, currentPrice);
+        let amt = targetNotionalUsd / Math.max(minStep, priceNow);
         const supplyOrderRatio = tokenSupply * 0.0000025 * depthNoise * wallMultiplier;
         amt = (amt * 0.75) + (supplyOrderRatio * 0.25);
         amt = Math.max(minStep, amt);
@@ -609,9 +638,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     };
 
     generateBook();
-    const interval = setInterval(generateBook, 1500);
+    const interval = setInterval(generateBook, 2000);
     return () => clearInterval(interval);
-  }, [currentPrice, currentPairMeta]);
+  }, [currentPairMeta.symbol, currentPairMeta.baseSymbol]);
 
   // Active positions for current user
   const openPositions = useMemo(() => {
@@ -998,7 +1027,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         {/* VIEW 1: DEDICATED TRADE SCREEN (Screenshot 1: Buy long/Sell short) */}
         {/* ============================================================== */}
         {viewMode === 'trade' && (
-          <div className="flex-1 flex flex-col h-full overflow-hidden animate-fade-in pb-[env(safe-area-inset-bottom,0px)]">
+          <div className="flex-1 flex flex-col h-full overflow-hidden pb-[env(safe-area-inset-bottom,0px)]">
             
             {/* Header: < [Icon] BTC ▾  $78,042 -0.82%    [Wallet] [Chart] [···] */}
             <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#0c0e12] border-b border-neutral-900 shrink-0 z-20">
@@ -1017,7 +1046,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsPairDropdownOpen(!isPairDropdownOpen)}
-                    className="flex items-center gap-2 py-1 px-1 hover:bg-neutral-800/50 rounded-xl transition-all"
+                    className="flex items-center gap-2 py-1 px-1 hover:bg-neutral-800/50 rounded-xl transition-colors"
                   >
                     {renderCoinIcon(currentPairMeta.baseSymbol, true)}
                     <div className="text-left">
@@ -1093,7 +1122,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     setIsBotModalOpen(true);
                   }}
                   title="Buka Bot Trading Memecoin"
-                  className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-all"
+                  className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
                 >
                   <Bot className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Bot Meme</span>
@@ -1257,13 +1286,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setTradingAccountMode('demo')}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 ${
                         tradingAccountMode === 'demo'
                           ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
                           : 'text-neutral-400 hover:text-white'
                       }`}
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${tradingAccountMode === 'demo' ? 'bg-amber-400 animate-pulse' : 'bg-neutral-600'}`} />
+                      <span className={`w-1.5 h-1.5 rounded-full ${tradingAccountMode === 'demo' ? 'bg-amber-400' : 'bg-neutral-600'}`} />
                       <span>Akun Demo</span>
                       <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/25 text-amber-200 font-mono font-normal">USDT</span>
                     </button>
@@ -1271,7 +1300,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setTradingAccountMode('real')}
-                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                      className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 ${
                         tradingAccountMode === 'real'
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
                           : 'text-neutral-400 hover:text-white'
@@ -1288,7 +1317,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setOrderSide('long')}
-                      className={`py-2 rounded-lg text-xs font-extrabold transition-all ${
+                      className={`py-2 rounded-lg text-xs font-extrabold transition-colors ${
                         orderSide === 'long'
                           ? 'bg-[#00e5ff] text-black shadow-md'
                           : 'text-neutral-400 hover:text-white'
@@ -1299,7 +1328,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setOrderSide('short')}
-                      className={`py-2 rounded-lg text-xs font-extrabold transition-all ${
+                      className={`py-2 rounded-lg text-xs font-extrabold transition-colors ${
                         orderSide === 'short'
                           ? 'bg-[#fa3481] text-white shadow-md'
                           : 'text-neutral-400 hover:text-white'
@@ -1316,7 +1345,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsOrderTypeMenuOpen(!isOrderTypeMenuOpen)}
-                        className={`w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-[#1b222d] border rounded-xl text-xs font-bold transition-all ${
+                        className={`w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-[#1b222d] border rounded-xl text-xs font-bold transition-colors ${
                           isOrderTypeMenuOpen ? 'border-[#00e5ff] text-white shadow-sm' : 'border-neutral-800 text-white'
                         }`}
                       >
@@ -1334,14 +1363,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                             className="fixed inset-0 z-30"
                             onClick={() => setIsOrderTypeMenuOpen(false)}
                           />
-                          <div className="absolute left-0 top-full mt-1.5 w-full bg-[#161c26] border border-neutral-700/90 rounded-xl shadow-2xl z-40 p-1 space-y-0.5 backdrop-blur-lg animate-fade-in">
+                          <div className="absolute left-0 top-full mt-1.5 w-full bg-[#161c26] border border-neutral-700/90 rounded-xl shadow-2xl z-40 p-1 space-y-0.5">
                           <button
                             type="button"
                             onClick={() => {
                               setOrderType('market');
                               setIsOrderTypeMenuOpen(false);
                             }}
-                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-all ${
+                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors ${
                               orderType === 'market'
                                 ? 'bg-[#00e5ff]/15 text-[#00e5ff] font-bold'
                                 : 'text-neutral-300 hover:bg-neutral-800/80 hover:text-white'
@@ -1369,7 +1398,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 setLimitPriceInput(currentPrice.toFixed(precision));
                               }
                             }}
-                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-all ${
+                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left transition-colors ${
                               orderType === 'limit'
                                 ? 'bg-amber-500/15 text-amber-300 font-bold'
                                 : 'text-neutral-300 hover:bg-neutral-800/80 hover:text-white'
@@ -1393,7 +1422,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                     {/* Limit Price Input Box if limit order is active */}
                     {orderType === 'limit' && (
-                      <div className="bg-[#141820] border border-amber-500/40 rounded-xl p-2.5 space-y-1 animate-fade-in shadow-inner">
+                      <div className="bg-[#141820] border border-amber-500/40 rounded-xl p-2.5 space-y-1 shadow-inner">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="text-neutral-400 font-medium">
                             {isId ? 'Harga Limit' : 'Limit Price'}
@@ -1452,7 +1481,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsLeverageModalOpen(true)}
-                      className="w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-neutral-800/80 border border-neutral-800 rounded-xl text-xs font-bold text-white transition-all font-mono"
+                      className="w-full flex items-center justify-between px-3 py-2 bg-[#141820] hover:bg-neutral-800/80 border border-neutral-800 rounded-xl text-xs font-bold text-white transition-colors font-mono"
                     >
                       <div className="flex items-center gap-1.5">
                         <span className="capitalize">{marginMode}</span>
@@ -1500,7 +1529,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               setAmountInput(amt.toString());
                               setSliderPercentage(0);
                             }}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-all ${
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors ${
                               amountUnit === 'USDT' && amountInput === amt.toString()
                                 ? 'bg-[#00e5ff] text-black'
                                 : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white'
@@ -1589,7 +1618,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                   message: 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
                                 });
                               }}
-                              className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 transition-all"
+                              className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 transition-colors"
                               title="Reset saldo demo ke 10,000 USDT"
                             >
                               <RefreshCw className="w-2.5 h-2.5" />
@@ -1613,7 +1642,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 key={sym}
                                 type="button"
                                 onClick={() => setCollateralTokenSymbol(sym)}
-                                className={`px-1.5 py-0.2 rounded font-mono text-[9px] transition-all ${
+                                className={`px-1.5 py-0.2 rounded font-mono text-[9px] transition-colors ${
                                   (selectedCollateral?.symbol || collateralTokenSymbol).toUpperCase() === sym
                                     ? 'bg-[#00e5ff]/20 text-[#00e5ff] font-bold border border-[#00e5ff]/40'
                                     : 'text-neutral-500 hover:text-neutral-300'
@@ -1692,7 +1721,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       type="button"
                       disabled={isSubmitting}
                       onClick={handleExecuteFutures}
-                      className={`w-full py-3.5 font-extrabold text-sm rounded-full shadow-lg transition-all text-center tracking-tight disabled:opacity-50 ${
+                      className={`w-full py-3.5 font-extrabold text-sm rounded-full shadow-lg transition-colors text-center tracking-tight disabled:opacity-50 ${
                         orderSide === 'long'
                           ? 'bg-[#00e5ff] hover:bg-[#00d0e6] text-black shadow-[#00e5ff]/20'
                           : 'bg-[#fa3481] hover:bg-[#e92773] text-white shadow-[#fa3481]/20'
@@ -1719,7 +1748,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setTradeBottomTab('positions')}
-                      className={`pb-1 relative transition-all ${
+                      className={`pb-1 relative transition-colors ${
                         tradeBottomTab === 'positions' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                       }`}
                     >
@@ -1737,7 +1766,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setTradeBottomTab('orders')}
-                      className={`pb-1 relative transition-all ${
+                      className={`pb-1 relative transition-colors ${
                         tradeBottomTab === 'orders' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                       }`}
                     >
@@ -1864,16 +1893,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleOpenAiTpSl(pos)}
-                                    className="px-2.5 py-1 bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-[#00e5ff]/30 hover:from-purple-600/50 hover:to-[#00e5ff]/50 text-cyan-200 border border-purple-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-all active:scale-95"
+                                    className="px-2.5 py-1 bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-[#00e5ff]/30 hover:from-purple-600/50 hover:to-[#00e5ff]/50 text-cyan-200 border border-purple-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors active:scale-95"
                                   >
-                                    <Sparkles className="w-3 h-3 text-[#00e5ff] animate-pulse" />
+                                    <Sparkles className="w-3 h-3 text-[#00e5ff]" />
                                     <span>Smart AI TP/SL</span>
                                   </button>
                                   <button
                                     type="button"
                                     disabled={closingPositionId === pos.id}
                                     onClick={() => handleClosePosition(pos.id)}
-                                    className="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold transition-all"
+                                    className="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold transition-colors"
                                   >
                                     {closingPositionId === pos.id ? 'Menutup...' : 'Market Close'}
                                   </button>
@@ -1921,7 +1950,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => cancelFuturesLimitOrder(order.id)}
-                                  className="px-2 py-0.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold border border-rose-500/30 transition-all"
+                                  className="px-2 py-0.5 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold border border-rose-500/30 transition-colors"
                                 >
                                   {isId ? 'Batalkan' : 'Cancel'}
                                 </button>
@@ -1972,7 +2001,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         {/* VIEW 2: CHART & OVERVIEW SCREEN (Previous Screenshot)          */}
         {/* ============================================================== */}
         {viewMode === 'chart' && (
-          <div className="flex-1 flex flex-col h-full overflow-hidden animate-fade-in">
+          <div className="flex-1 flex flex-col h-full overflow-hidden">
             
             {/* Header: < [Coin Icon] BTC Perp ▾ ★ */}
             <div className="flex items-center justify-between px-4 py-3 bg-[#0c0e12] border-b border-neutral-900 shrink-0 z-20">
@@ -1990,7 +2019,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsPairDropdownOpen(!isPairDropdownOpen)}
-                    className="flex items-center gap-2 py-1 px-1.5 hover:bg-neutral-800/50 rounded-xl transition-all"
+                    className="flex items-center gap-2 py-1 px-1.5 hover:bg-neutral-800/50 rounded-xl transition-colors"
                   >
                     {renderCoinIcon(currentPairMeta.baseSymbol)}
                     <span className="font-extrabold text-base text-white tracking-tight">
@@ -2061,7 +2090,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     setIsBotModalOpen(true);
                   }}
                   title="Buka Bot Trading Memecoin"
-                  className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-all"
+                  className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
                 >
                   <Bot className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Bot Meme</span>
@@ -2126,7 +2155,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
 
                 {isStatsExpanded && (
-                  <div className="grid grid-cols-3 gap-2 pt-2 text-[10px] font-mono text-neutral-400 animate-fade-in">
+                  <div className="grid grid-cols-3 gap-2 pt-2 text-[10px] font-mono text-neutral-400">
                     <div>
                       <span className="text-neutral-500 block">24h High</span>
                       <span className="text-emerald-400 font-semibold">
@@ -2164,7 +2193,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           key={String(tf)}
                           type="button"
                           onClick={() => setChartTimeframe(tf)}
-                          className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
                             isCurrent
                               ? 'bg-neutral-800 text-white shadow-sm ring-1 ring-[#00e5ff]/50'
                               : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-900/60'
@@ -2229,7 +2258,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('overview')}
-                  className={`pb-2.5 transition-all relative ${
+                  className={`pb-2.5 transition-colors relative ${
                     activeTab === 'overview' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
@@ -2242,7 +2271,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('positions')}
-                  className={`pb-2.5 transition-all relative flex items-center gap-1.5 ${
+                  className={`pb-2.5 transition-colors relative flex items-center gap-1.5 ${
                     activeTab === 'positions' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
@@ -2260,7 +2289,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
               {/* Overview Tab Content */}
               {activeTab === 'overview' && (
-                <div className="px-4 space-y-3.5 animate-fade-in">
+                <div className="px-4 space-y-3.5">
                   
                   {/* News card */}
                   <div className="p-3.5 bg-[#141820] border border-neutral-800/80 rounded-2xl space-y-1">
@@ -2278,7 +2307,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   {/* Order book card (Clickable to open Full Order Book Modal!) */}
                   <div
                     onClick={() => setIsOrderBookModalOpen(true)}
-                    className="p-4 bg-[#141820] hover:bg-[#181d27] border border-neutral-800/80 rounded-2xl space-y-3.5 cursor-pointer transition-all"
+                    className="p-4 bg-[#141820] hover:bg-[#181d27] border border-neutral-800/80 rounded-2xl space-y-3.5 cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-extrabold text-white">{isId ? 'Buku Pesanan' : 'Order book'}</h3>
@@ -2354,7 +2383,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
               {/* Positions Tab Content */}
               {activeTab === 'positions' && (
-                <div className="px-4 space-y-3 animate-fade-in">
+                <div className="px-4 space-y-3">
                   {openPositions.length === 0 ? (
                     <div className="py-12 text-center text-xs text-neutral-500 space-y-3 bg-[#141820] border border-neutral-800 rounded-2xl p-6">
                       <p>{isId ? 'Belum ada posisi futures yang aktif.' : 'No active futures positions.'}</p>
@@ -2444,16 +2473,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleOpenAiTpSl(pos)}
-                                  className="px-2.5 py-1 bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-[#00e5ff]/30 hover:from-purple-600/50 hover:to-[#00e5ff]/50 text-cyan-200 border border-purple-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-all active:scale-95"
+                                  className="px-2.5 py-1 bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-[#00e5ff]/30 hover:from-purple-600/50 hover:to-[#00e5ff]/50 text-cyan-200 border border-purple-500/40 rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors active:scale-95"
                                 >
-                                  <Sparkles className="w-3 h-3 text-[#00e5ff] animate-pulse" />
+                                  <Sparkles className="w-3 h-3 text-[#00e5ff]" />
                                   <span>Smart AI TP/SL</span>
                                 </button>
                                 <button
                                   type="button"
                                   disabled={closingPositionId === pos.id}
                                   onClick={() => handleClosePosition(pos.id)}
-                                  className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-bold transition-all"
+                                  className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-bold transition-colors"
                                 >
                                   {closingPositionId === pos.id ? (isId ? 'Menutup...' : 'Closing...') : (isId ? 'Tutup Posisi' : 'Market Close')}
                                 </button>
@@ -2474,7 +2503,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleStartTrade('long')}
-                className="flex-1 h-12 sm:h-14 bg-[#00e5ff] hover:bg-[#00d0e6] active:scale-[0.98] text-black font-extrabold text-sm sm:text-base rounded-2xl shadow-lg shadow-[#00e5ff]/25 transition-all flex items-center justify-center tracking-tight"
+                className="flex-1 h-12 sm:h-14 bg-[#00e5ff] hover:bg-[#00d0e6] active:scale-[0.98] text-black font-extrabold text-sm sm:text-base rounded-2xl shadow-lg shadow-[#00e5ff]/25 transition-colors flex items-center justify-center tracking-tight"
               >
                 {isId ? 'Beli / Long' : 'Buy long'}
               </button>
@@ -2482,7 +2511,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleStartTrade('short')}
-                className="flex-1 h-12 sm:h-14 bg-[#fa3481] hover:bg-[#e92773] active:scale-[0.98] text-white font-extrabold text-sm sm:text-base rounded-2xl shadow-lg shadow-[#fa3481]/25 transition-all flex items-center justify-center tracking-tight"
+                className="flex-1 h-12 sm:h-14 bg-[#fa3481] hover:bg-[#e92773] active:scale-[0.98] text-white font-extrabold text-sm sm:text-base rounded-2xl shadow-lg shadow-[#fa3481]/25 transition-colors flex items-center justify-center tracking-tight"
               >
                 {isId ? 'Jual / Short' : 'Sell short'}
               </button>
@@ -2495,7 +2524,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         {/* 3. FULL ORDER BOOK DRAWER / MODAL (Screenshot 2)               */}
         {/* ============================================================== */}
         {isOrderBookModalOpen && (
-          <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-md flex flex-col justify-end animate-fade-in">
+          <div className="absolute inset-0 z-50 bg-black/95 flex flex-col justify-end">
             <div className="w-full bg-[#10141c] border-t border-neutral-800 rounded-t-3xl p-4 space-y-3.5 max-h-[90vh] flex flex-col shadow-2xl">
               
               {/* Drawer Handle */}
@@ -2518,7 +2547,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setOrderBookSubTab('orderbook')}
-                  className={`pb-2 transition-all relative ${
+                  className={`pb-2 transition-colors relative ${
                     orderBookSubTab === 'orderbook' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
@@ -2530,7 +2559,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setOrderBookSubTab('trades')}
-                  className={`pb-2 transition-all relative ${
+                  className={`pb-2 transition-colors relative ${
                     orderBookSubTab === 'trades' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
@@ -2565,20 +2594,22 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 {/* 16 Parallel Bid/Ask Rows synced with supply */}
                 {Array.from({ length: 16 }).map((_, i) => {
                   const sym = currentPairMeta.baseSymbol;
-                  const tokenSupply = getEffectiveTokenSupply(sym);
+                  const tokenSupply = currentPairTokenSupply;
                   const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
                   const minStep = Math.pow(10, -precision);
                   const rawStep = currentPrice * 0.0006;
                   const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
 
-                  const jitterBuy = Math.cos(Date.now() / 3000 + i * 1.5) * step * 0.25;
+                  const tickWave = orderBookTicks.bids[i % Math.max(1, orderBookTicks.bids.length)]?.price ?? currentPrice;
+                  const phaseSeed = (tickWave * 13.7 + i * 1.5);
+                  const jitterBuy = Math.cos(phaseSeed) * step * 0.2;
                   const buyPrice = Math.max(minStep * 0.5, currentPrice - (i + 1) * step - jitterBuy);
 
-                  const jitterSell = Math.sin(Date.now() / 3000 + i * 1.5) * step * 0.25;
+                  const jitterSell = Math.sin(phaseSeed) * step * 0.2;
                   const sellPrice = Math.max(minStep, currentPrice + (i + 1) * step + jitterSell);
 
-                  const depthNoiseBuy = Math.cos(Date.now() / 2500 + i * 2.2) * 0.35 + 0.65;
-                  const depthNoiseSell = Math.sin(Date.now() / 2500 + i * 2.2) * 0.35 + 0.65;
+                  const depthNoiseBuy = Math.cos(phaseSeed * 1.3 + i * 2.2) * 0.35 + 0.65;
+                  const depthNoiseSell = Math.sin(phaseSeed * 1.3 + i * 2.2) * 0.35 + 0.65;
 
                   const targetNotionalUsdBuy = priceTierUsd(currentPrice) * depthNoiseBuy * (i === 3 || i === 8 ? 2.5 : 1.0);
                   let rawBuyAmt = targetNotionalUsdBuy / Math.max(minStep, currentPrice);
@@ -2639,7 +2670,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         {/* 4. LEVERAGE & MARGIN MODAL                                     */}
         {/* ============================================================== */}
         {isLeverageModalOpen && (
-          <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col justify-end animate-fade-in">
+          <div className="absolute inset-0 z-50 bg-black/95 flex flex-col justify-end">
             <div className="w-full bg-[#141820] border-t border-neutral-800 rounded-t-3xl p-5 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
                 <h3 className="text-base font-extrabold text-white">Adjust Leverage & Margin Mode</h3>
@@ -2657,7 +2688,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMarginMode('cross')}
-                  className={`py-2.5 rounded-xl text-xs font-extrabold transition-all ${
+                  className={`py-2.5 rounded-xl text-xs font-extrabold transition-colors ${
                     marginMode === 'cross' ? 'bg-[#00e5ff] text-black shadow' : 'text-neutral-400'
                   }`}
                 >
@@ -2666,7 +2697,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMarginMode('isolated')}
-                  className={`py-2.5 rounded-xl text-xs font-extrabold transition-all ${
+                  className={`py-2.5 rounded-xl text-xs font-extrabold transition-colors ${
                     marginMode === 'isolated' ? 'bg-[#00e5ff] text-black shadow' : 'text-neutral-400'
                   }`}
                 >
@@ -2697,7 +2728,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       key={lvl}
                       type="button"
                       onClick={() => setLeverage(lvl)}
-                      className={`py-1.5 rounded-xl font-bold transition-all ${
+                      className={`py-1.5 rounded-xl font-bold transition-colors ${
                         leverage === lvl
                           ? 'bg-[#00e5ff] text-black font-black'
                           : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
@@ -2724,7 +2755,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         {/* 5. TP / SL MODAL                                               */}
         {/* ============================================================== */}
         {isTpSlModalOpen && (
-          <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col justify-end animate-fade-in">
+          <div className="absolute inset-0 z-50 bg-black/95 flex flex-col justify-end">
             <div className="w-full bg-[#141820] border-t border-neutral-800 rounded-t-3xl p-5 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
                 <h3 className="text-base font-extrabold text-white">Take Profit & Stop Loss</h3>

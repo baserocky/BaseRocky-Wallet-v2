@@ -198,7 +198,7 @@ const WalletAppContent: React.FC = () => {
       {/* Live Developer Announcement Ticker (Sync from Developer Control) */}
       {settings.systemFeatures?.announcementNotice && (
         <div className="bg-gradient-to-r from-[#00f0ff]/15 via-[#00a8ff]/20 to-[#00f0ff]/15 border-b border-[#00f0ff]/30 py-2 px-4 text-center text-xs font-semibold text-[#00f0ff] flex items-center justify-center gap-2 select-none shadow-sm">
-          <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-pulse"></span>
+          <span className="w-2 h-2 rounded-full bg-[#00f0ff]"></span>
           <span>{settings.systemFeatures.announcementNotice}</span>
         </div>
       )}
@@ -229,7 +229,7 @@ const WalletAppContent: React.FC = () => {
             onOpenRewards={() => setShowReferralCenterModal(true)}
             onOpenDApps={handleOpenDApps}
             onOpenPresale={handleOpenPresale}
-            onOpenFutures={(pair) => handleOpenFutures(pair)}
+            onOpenFutures={handleOpenFutures}
             onOpenTradingBot={(tab) => {
               setBotInitialTab(tab || 'memecoin');
               setShowTradingBotModal(true);
@@ -245,7 +245,7 @@ const WalletAppContent: React.FC = () => {
 
         {activeTab === 'markets' && (
           <DiscoverView
-            onOpenFutures={(pair) => handleOpenFutures(pair)}
+            onOpenFutures={handleOpenFutures}
             onOpenDApps={handleOpenDApps}
             onOpenWeb3Connect={() => setShowWeb3ConnectModal(true)}
             onOpenTradingBot={(tab) => {

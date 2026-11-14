@@ -281,7 +281,8 @@ export function generateDeterministicPriceSeries(
 
   const stepMs = (tfMinutesMap[timeframe] || 15) * 60 * 1000;
   const now = Date.now();
-  const startTime = now - targetCount * stepMs;
+  const currentPeriod = Math.floor(now / stepMs) * stepMs;
+  const startTime = currentPeriod - (targetCount - 1) * stepMs;
 
   // Deterministic seed based on symbol name
   const seed = symbol.split('').reduce((acc, char, i) => acc + char.charCodeAt(0) * (i + 1) * 31, 1337);

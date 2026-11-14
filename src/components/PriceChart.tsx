@@ -61,7 +61,7 @@ export interface PriceChartProps {
   volume24hUsd?: number;
 }
 
-export const PriceChart: React.FC<PriceChartProps> = ({
+const PriceChartBase: React.FC<PriceChartProps> = ({
   symbol,
   currentPrice,
   change24h,
@@ -140,74 +140,34 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
   // Timeframe interval tracking & candle rollover ("mengikuti waktu yang dipilih")
   const intervalMs = useMemo(() => getTimeframeDurationMs(activeTimeframe), [activeTimeframe]);
-  const [countdownSeconds, setCountdownSeconds] = useState<number>(0);
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(() => {
+    const now = Date.now();
+    const curPeriod = Math.floor(now / getTimeframeDurationMs(activeTimeframe)) * getTimeframeDurationMs(activeTimeframe);
+    return Math.ceil(Math.max(0, getTimeframeDurationMs(activeTimeframe) - (now - curPeriod)) / 1000);
+  });
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
-  const [isFading, setIsFading] = useState<boolean>(false);
 
-  // Smooth lerp animated price state for buttery-smooth up/down transitions
-  const [smoothPrice, setSmoothPrice] = useState<number>(currentTokenPrice);
-  const targetPriceRef = useRef<number>(currentTokenPrice);
-  targetPriceRef.current = currentTokenPrice;
-  const lastSymbolRef = useRef<string>(symbol || '');
+  const latestPriceRef = useRef<number>(currentTokenPrice);
+  latestPriceRef.current = currentTokenPrice;
 
-  // Instant snap on symbol change to avoid lerping from old coin price (e.g. BTC 78k down to AAPL 345)
+  const lastCandleTimeRef = useRef<number>(candles[candles.length - 1]?.time || 0);
   useEffect(() => {
-    if (symbol && symbol !== lastSymbolRef.current) {
-      lastSymbolRef.current = symbol;
-      setSmoothPrice(currentTokenPrice);
-      targetPriceRef.current = currentTokenPrice;
+    if (candles.length > 0) {
+      lastCandleTimeRef.current = candles[candles.length - 1].time;
     }
-  }, [symbol, currentTokenPrice]);
+  }, [candles]);
 
-  // If price diverged by > 5% (e.g. initial price resolution or sudden external jump), snap immediately
+  // Update active live candle strictly on discrete price ticks (no 60fps RAF churn)
   useEffect(() => {
-    if (currentTokenPrice > 0 && smoothPrice > 0) {
-      const divergence = Math.abs(currentTokenPrice - smoothPrice) / smoothPrice;
-      if (divergence > 0.05) {
-        setSmoothPrice(currentTokenPrice);
-        targetPriceRef.current = currentTokenPrice;
-      }
-    }
-  }, [currentTokenPrice, smoothPrice]);
-
-  const smoothPriceRef = useRef<number>(smoothPrice);
-  smoothPriceRef.current = smoothPrice;
-
-  useEffect(() => {
-    let animId = 0;
-    const animate = () => {
-      const target = targetPriceRef.current;
-      const current = smoothPriceRef.current;
-      const diff = target - current;
-      const threshold = Math.max(0.0000000001, Math.abs(target) * 0.0001);
-      if (Math.abs(diff) > threshold) {
-        const nextVal = current + diff * 0.22;
-        smoothPriceRef.current = nextVal;
-        setSmoothPrice(nextVal);
-        animId = requestAnimationFrame(animate);
-      } else if (current !== target) {
-        smoothPriceRef.current = target;
-        setSmoothPrice(target);
-      }
-    };
-    animId = requestAnimationFrame(animate);
-    return () => {
-      if (animId) cancelAnimationFrame(animId);
-    };
-  }, [currentTokenPrice]);
-
-  // Update active live candle with smooth interpolated price without corrupting high/low
-  useEffect(() => {
-    if (!smoothPrice || smoothPrice <= 0) return;
+    if (!currentTokenPrice || currentTokenPrice <= 0) return;
     setCandles(prev => {
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
-      if (Math.abs(last.close - smoothPrice) < 0.0000000001) return prev;
+      if (Math.abs(last.close - currentTokenPrice) < 0.0000000001) return prev;
 
-      // If historical candles are on a wildly different price scale (e.g. initial fallback before live price arrived),
-      // proportionally rescale historical series so the chart never renders a sudden vertical jump at the last candle.
-      if (last.close > 0 && Math.abs(last.close - smoothPrice) / Math.max(last.close, smoothPrice) > 0.25) {
-        const scale = smoothPrice / last.close;
+      // Proportionally rescale historical series only if scale diverges sharply (> 25%)
+      if (last.close > 0 && Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.25) {
+        const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({
           ...c,
           open: c.open * scale,
@@ -221,19 +181,19 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       // Bound high and low to avoid spurious spike artifacts across coin transitions
       const maxAllowedHigh = Math.max(last.high, last.open * 1.05);
       const minAllowedLow = Math.min(last.low, last.open * 0.95);
-      const safeHigh = Math.min(maxAllowedHigh, Math.max(last.high, smoothPrice));
-      const safeLow = Math.max(minAllowedLow, Math.min(last.low, smoothPrice));
+      const safeHigh = Math.min(maxAllowedHigh, Math.max(last.high, currentTokenPrice));
+      const safeLow = Math.max(minAllowedLow, Math.min(last.low, currentTokenPrice));
 
       const updatedLast: ChartCandle = {
         ...last,
-        close: smoothPrice,
+        close: currentTokenPrice,
         high: safeHigh,
         low: safeLow,
-        volume: last.volume + Math.round(Math.abs(smoothPrice - last.close) * (last.volume > 0 ? 50 : 10))
+        volume: last.volume + Math.round(Math.abs(currentTokenPrice - last.close) * (last.volume > 0 ? 50 : 10))
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
-  }, [smoothPrice]);
+  }, [currentTokenPrice]);
 
   // Real-time candle rollover following the selected timeframe
   useEffect(() => {
@@ -241,15 +201,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const now = Date.now();
       const currentPeriod = Math.floor(now / intervalMs) * intervalMs;
       const remaining = Math.max(0, intervalMs - (now - currentPeriod));
-      setCountdownSeconds(Math.ceil(remaining / 1000));
+      const nextSec = Math.ceil(remaining / 1000);
+      setCountdownSeconds(prev => (prev === nextSec ? prev : nextSec));
 
-      const latestPrice = smoothPriceRef.current;
+      if (lastCandleTimeRef.current > 0 && now < lastCandleTimeRef.current + intervalMs) {
+        return;
+      }
+
+      const latestPrice = latestPriceRef.current;
       setCandles(prev => {
         if (!prev || prev.length === 0) return prev;
         const last = prev[prev.length - 1];
 
-        // If current candle period has completed according to chosen timeframe, create new candle
         if (now >= last.time + intervalMs) {
+          lastCandleTimeRef.current = currentPeriod;
           const newCandle: ChartCandle = {
             time: currentPeriod,
             open: last.close,
@@ -264,17 +229,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       });
     };
 
-    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 250 : 1000);
+    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 500 : 1000);
     checkRollover();
     return () => clearInterval(timer);
   }, [intervalMs, activeTimeframe]);
-
-  // Smooth cross-fade when switching timeframes
-  useEffect(() => {
-    setIsFading(true);
-    const t = setTimeout(() => setIsFading(false), 150);
-    return () => clearTimeout(t);
-  }, [activeTimeframe]);
 
   const handleTimeframeSelect = (tf: ChartTimeframe) => {
     NativeBridge.hapticFeedback('light');
@@ -509,9 +467,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const currentLiveY = useMemo(() => {
     if (!points.length) return null;
     const priceRange = maxPrice - minPrice || 1;
-    const currentVal = toDisplayValue(smoothPrice);
+    const currentVal = toDisplayValue(currentTokenPrice);
     return topPadding + chartHeight - ((currentVal - minPrice) / priceRange) * chartHeight;
-  }, [smoothPrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
+  }, [currentTokenPrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
 
   // Generate SVG Paths for Indicators
   const { linePath, areaPath, ma7Path, ma25Path, ma99Path, emaPath, bbUpperPath, bbLowerPath, bbAreaPath, rsiPath } = useMemo(() => {
@@ -645,8 +603,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     ? (hoverIndex !== null && points[hoverIndex] ? points[hoverIndex] : points[points.length - 1])
     : null;
 
+  const safeGradientId = useMemo(
+    () => `chart-grad-${(symbol || 'TOKEN').replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+    [symbol]
+  );
+
   return (
-    <div className={`w-full select-none relative font-sans transition-all ${
+    <div className={`w-full select-none relative font-sans ${
       compact 
         ? 'bg-transparent p-0 space-y-1.5' 
         : 'bg-[#080c14] border border-[#1a2333] rounded-2xl p-2 sm:p-2.5 space-y-2 shadow-lg'
@@ -661,7 +624,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 key={tf}
                 type="button"
                 onClick={() => handleTimeframeSelect(tf)}
-                className={`px-2 py-0.8 rounded-lg text-[10px] font-black font-mono transition-all cursor-pointer ${
+                className={`px-2 py-0.8 rounded-lg text-[10px] font-black font-mono transition-colors cursor-pointer ${
                   activeTimeframe === tf
                     ? 'bg-amber-400 text-black shadow-sm font-black'
                     : 'text-slate-400 hover:text-white hover:bg-[#151d2a]'
@@ -677,7 +640,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 NativeBridge.hapticFeedback('light');
                 setIsTimeframeModalOpen(true);
               }}
-              className="p-1 px-1.5 rounded-lg text-[10px] font-bold font-mono text-neutral-400 hover:text-[#00e5ff] hover:bg-[#151d2a] transition-all flex items-center gap-1 cursor-pointer"
+              className="p-1 px-1.5 rounded-lg text-[10px] font-bold font-mono text-neutral-400 hover:text-[#00e5ff] hover:bg-[#151d2a] transition-colors flex items-center gap-1 cursor-pointer"
               title="Pengaturan waktu kustom & kerangka waktu lengkap"
             >
               <SlidersHorizontal className="w-3 h-3 text-[#00e5ff]" />
@@ -692,7 +655,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   NativeBridge.hapticFeedback('medium');
                   setShowDexEmbed(!showDexEmbed);
                 }}
-                className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+                className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
                   showDexEmbed
                     ? 'bg-purple-600 text-white shadow-sm'
                     : 'text-purple-300 bg-purple-500/15 border border-purple-500/30 hover:bg-purple-500/25'
@@ -710,7 +673,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 NativeBridge.hapticFeedback('light');
                 setChartType(chartType === 'candle' ? 'line' : 'candle');
               }}
-              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
                 chartType === 'candle'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-white'
@@ -727,7 +690,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 NativeBridge.hapticFeedback('light');
                 setShowBubbles(!showBubbles);
               }}
-              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-all flex items-center gap-1 cursor-pointer ${
+              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
                 showBubbles
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   : 'text-slate-500 hover:text-white'
@@ -880,7 +843,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           >
             <defs>
               {/* Neon Green Area Gradient */}
-              <linearGradient id={`chart-grad-${symbol}`} x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={safeGradientId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={strokeColor} stopOpacity="0.32" />
                 <stop offset="70%" stopColor={strokeColor} stopOpacity="0.06" />
                 <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
@@ -933,7 +896,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   strokeWidth="1.2"
                   strokeDasharray="4 3"
                   opacity="0.9"
-                  style={{ transition: 'y1 140ms ease-out, y2 140ms ease-out' }}
                 />
                 <rect
                   x={chartAreaWidth}
@@ -942,7 +904,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   height="18"
                   fill={isPositive ? '#00ffa3' : '#ff3b69'}
                   rx="3"
-                  style={{ transition: 'y 140ms ease-out' }}
                 />
                 <text
                   x={chartAreaWidth + rightAxisWidth / 2}
@@ -952,9 +913,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   fontWeight="900"
                   fontFamily="monospace"
                   textAnchor="middle"
-                  style={{ transition: 'y 140ms ease-out' }}
                 >
-                  {formatPrice(toDisplayValue(smoothPrice))}
+                  {formatPrice(toDisplayValue(currentTokenPrice))}
                 </text>
               </g>
             )}
@@ -984,7 +944,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             {/* LINE CHART MODE */}
             {chartType === 'line' && (
               <>
-                <path d={areaPath} fill={`url(#chart-grad-${symbol})`} />
+                <path d={areaPath} fill={`url(#${safeGradientId})`} />
                 <path
                   d={linePath}
                   fill="none"
@@ -996,7 +956,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               </>
             )}
 
-            {/* CANDLESTICK MODE (Authentic Dynamic Candlesticks with Smooth Morphing) */}
+            {/* CANDLESTICK MODE */}
             {chartType === 'candle' &&
               points.map((p, idx) => {
                 const spacing = points.length > 1 ? (chartAreaWidth - 16) / (points.length - 1) : 10;
@@ -1018,7 +978,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       stroke={candleColor}
                       strokeWidth={isLiveCandle ? "2" : "1.5"}
                       strokeLinecap="round"
-                      style={isLiveCandle ? { transition: 'y1 140ms ease-out, y2 140ms ease-out' } : undefined}
                     />
                     {/* Candle Body */}
                     <rect
@@ -1349,7 +1308,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
         {/* Live update status */}
         <div className="flex items-center gap-1.5 text-slate-500">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           <span>Live Ticker</span>
         </div>
       </div>
@@ -1364,3 +1323,5 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     </div>
   );
 };
+
+export const PriceChart = React.memo(PriceChartBase);

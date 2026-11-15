@@ -92,19 +92,50 @@ const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
 const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
 
+const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
+
+function stripUndefinedDeep<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map(item => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, any> = {};
+    Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    });
+    return out as T;
+  }
+  return input;
+}
+
 // Helper to notify Express backend & broadcast locally
 async function syncServerAndLocal(patch: Partial<GlobalDeveloperControlPayload>, nowTs: number) {
   try {
+    const cleanPatch = stripUndefinedDeep(patch);
     localStorage.setItem(STORAGE_DEV_TS_KEY, nowTs.toString());
-    window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { ...patch, updatedAt: nowTs } }));
+    if (Array.isArray(cleanPatch.customFuturesPairs)) {
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, nowTs.toString());
+    }
+    window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { ...cleanPatch, updatedAt: nowTs } }));
 
     // Send to Express server in background
     fetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...patch, updatedAt: nowTs }),
+      body: JSON.stringify({ ...cleanPatch, updatedAt: nowTs }),
       keepalive: true
     }).catch(() => {});
+
+    if (Array.isArray(cleanPatch.customFuturesPairs)) {
+      fetch('/api/admin/futures-pairs/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairs: cleanPatch.customFuturesPairs }),
+        keepalive: true
+      }).catch(() => {});
+    }
   } catch {}
 }
 
@@ -165,20 +196,21 @@ export async function atomicToggleFeatureFlag(
       // Atomic multi-doc write inside the transaction
       transaction.set(
         featRef,
-        {
+        stripUndefinedDeep({
           features: nextFeatures,
           ...nextFeatures,
           updatedAt: nowTs
-        },
+        }),
         { merge: true }
       );
 
       transaction.set(
         devDocRef,
-        {
+        stripUndefinedDeep({
           systemFeatures: nextFeatures,
+          sectionTimestamps: { systemFeatures: nowTs },
           updatedAt: nowTs
-        },
+        }),
         { merge: true }
       );
 
@@ -240,8 +272,8 @@ export async function atomicUpdateFeatureFlags(
         ...features
       };
 
-      tx.set(featRef, { features: merged, ...merged, updatedAt: nowTs }, { merge: true });
-      tx.set(devDocRef, { systemFeatures: merged, updatedAt: nowTs }, { merge: true });
+      tx.set(featRef, stripUndefinedDeep({ features: merged, ...merged, updatedAt: nowTs }), { merge: true });
+      tx.set(devDocRef, stripUndefinedDeep({ systemFeatures: merged, sectionTimestamps: { systemFeatures: nowTs }, updatedAt: nowTs }), { merge: true });
 
       return merged;
     });
@@ -280,8 +312,8 @@ export async function atomicUpdateQRISConfig(
     const devDocRef = doc(db, 'system_config', 'developer_control');
 
     const batch = writeBatch(db);
-    batch.set(qrisRef, { ...qrisConfig, updatedAt: nowTs }, { merge: true });
-    batch.set(devDocRef, { qrisConfig, updatedAt: nowTs }, { merge: true });
+    batch.set(qrisRef, stripUndefinedDeep({ ...qrisConfig, updatedAt: nowTs }), { merge: true });
+    batch.set(devDocRef, stripUndefinedDeep({ qrisConfig, sectionTimestamps: { qrisConfig: nowTs }, updatedAt: nowTs }), { merge: true });
     await batch.commit();
 
     try {
@@ -306,17 +338,42 @@ export async function atomicAddCustomFuturesPair(
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
   const path = 'system_config/futures_pairs';
+  const cleanPair = stripUndefinedDeep({
+    ...pair,
+    createdAt: pair.createdAt || nowTs
+  });
+  const cleanPairSym = (cleanPair.symbol || '').toUpperCase().trim();
+
+  const getLocalNonDeletedPairs = (): FuturesMarketPair[] => {
+    try {
+      const deletedRaw = localStorage.getItem('baserocky_deleted_futures_pairs_v1');
+      const deletedSet = new Set<string>(
+        deletedRaw ? (JSON.parse(deletedRaw) || []).map((s: string) => String(s).toUpperCase().trim()) : []
+      );
+      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .map(p => stripUndefinedDeep(p))
+        .filter((p: FuturesMarketPair) => {
+          const sym = (p?.symbol || '').toUpperCase().trim();
+          const base = (p?.baseSymbol || '').toUpperCase().trim();
+          return sym && !deletedSet.has(sym) && !deletedSet.has(base) && !deletedSet.has(`${base}/USDT`);
+        });
+    } catch {
+      return [];
+    }
+  };
 
   if (!db) {
-    let current: FuturesMarketPair[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const filtered = current.filter(p => p.symbol.toUpperCase() !== pair.symbol.toUpperCase());
-    filtered.unshift(pair);
-    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(filtered));
-    localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(filtered));
+    const current = getLocalNonDeletedPairs();
+    const filtered = current.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanPairSym);
+    filtered.unshift(cleanPair);
+    const json = JSON.stringify(filtered);
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
+    localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
     await syncServerAndLocal({ customFuturesPairs: filtered }, nowTs);
     return filtered;
   }
@@ -324,30 +381,57 @@ export async function atomicAddCustomFuturesPair(
   try {
     const pairsRef = doc(db, 'system_config', 'futures_pairs');
     const devDocRef = doc(db, 'system_config', 'developer_control');
+    const localPairs = getLocalNonDeletedPairs();
 
     const resultPairs = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(pairsRef);
+      const [snap, devSnap] = await Promise.all([tx.get(pairsRef), tx.get(devDocRef)]);
       let currentPairs: FuturesMarketPair[] = [];
 
       if (snap.exists()) {
         const d = snap.data();
         if (Array.isArray(d.pairs)) currentPairs = d.pairs;
+      } else if (devSnap.exists()) {
+        const devData = devSnap.data();
+        if (Array.isArray(devData?.customFuturesPairs)) {
+          currentPairs = devData.customFuturesPairs;
+        }
       }
 
-      const filtered = currentPairs.filter(
-        p => (p.symbol || '').toUpperCase().trim() !== (pair.symbol || '').toUpperCase().trim()
+      // Preserve any locally added pairs that haven't been saved to Firestore yet
+      const map = new Map<string, FuturesMarketPair>();
+      currentPairs.forEach(p => {
+        const cleaned = stripUndefinedDeep(p);
+        const sym = (cleaned?.symbol || '').toUpperCase().trim();
+        if (sym) map.set(sym, cleaned);
+      });
+      localPairs.forEach(lp => {
+        const sym = (lp?.symbol || '').toUpperCase().trim();
+        if (sym && !map.has(sym)) {
+          map.set(sym, lp);
+        }
+      });
+
+      const filtered = Array.from(map.values()).filter(
+        p => (p.symbol || '').toUpperCase().trim() !== cleanPairSym
       );
-      filtered.unshift({ ...pair, createdAt: pair.createdAt || nowTs });
+      filtered.unshift(cleanPair);
+      const cleanResult = stripUndefinedDeep(filtered);
 
-      tx.set(pairsRef, { pairs: filtered, updatedAt: nowTs }, { merge: true });
-      tx.set(devDocRef, { customFuturesPairs: filtered, updatedAt: nowTs }, { merge: true });
+      tx.set(pairsRef, { pairs: cleanResult, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, {
+        customFuturesPairs: cleanResult,
+        sectionTimestamps: { customFuturesPairs: nowTs },
+        updatedAt: nowTs
+      }, { merge: true });
 
-      return filtered;
+      return cleanResult;
     });
 
     try {
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(resultPairs));
-      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(resultPairs));
+      const json = JSON.stringify(resultPairs);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
+      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
     } catch {}
     await syncServerAndLocal({ customFuturesPairs: resultPairs }, nowTs);
@@ -369,16 +453,26 @@ export async function atomicDeleteCustomFuturesPair(
   const nowTs = Date.now();
   const path = 'system_config/futures_pairs';
   const cleanSym = (pairSymbol || '').toUpperCase().trim();
+  const withoutUsdt = cleanSym.replace('/USDT', '');
+  const withUsdt = `${withoutUsdt}/USDT`;
+
+  const matchesTarget = (p: FuturesMarketPair) => {
+    const pSym = (p?.symbol || '').toUpperCase().trim();
+    const pBase = (p?.baseSymbol || '').toUpperCase().trim();
+    return pSym === cleanSym || pSym === withoutUsdt || pSym === withUsdt || pBase === cleanSym || pBase === withoutUsdt;
+  };
 
   if (!db) {
     let current: FuturesMarketPair[] = [];
     try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY);
+      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY);
       if (raw) current = JSON.parse(raw);
     } catch {}
-    const filtered = current.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanSym);
-    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(filtered));
-    localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(filtered));
+    const filtered = stripUndefinedDeep(current.filter(p => !matchesTarget(p)));
+    const json = JSON.stringify(filtered);
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
+    localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
     await syncServerAndLocal({ customFuturesPairs: filtered }, nowTs);
     return filtered;
   }
@@ -388,27 +482,36 @@ export async function atomicDeleteCustomFuturesPair(
     const devDocRef = doc(db, 'system_config', 'developer_control');
 
     const resultPairs = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(pairsRef);
+      const [snap, devSnap] = await Promise.all([tx.get(pairsRef), tx.get(devDocRef)]);
       let currentPairs: FuturesMarketPair[] = [];
 
       if (snap.exists()) {
         const d = snap.data();
         if (Array.isArray(d.pairs)) currentPairs = d.pairs;
+      } else if (devSnap.exists()) {
+        const devData = devSnap.data();
+        if (Array.isArray(devData?.customFuturesPairs)) {
+          currentPairs = devData.customFuturesPairs;
+        }
       }
 
-      const filtered = currentPairs.filter(
-        p => (p.symbol || '').toUpperCase().trim() !== cleanSym
-      );
+      const filtered = stripUndefinedDeep(currentPairs.filter(p => !matchesTarget(p)));
 
       tx.set(pairsRef, { pairs: filtered, updatedAt: nowTs }, { merge: true });
-      tx.set(devDocRef, { customFuturesPairs: filtered, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, {
+        customFuturesPairs: filtered,
+        sectionTimestamps: { customFuturesPairs: nowTs },
+        updatedAt: nowTs
+      }, { merge: true });
 
       return filtered;
     });
 
     try {
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, JSON.stringify(resultPairs));
-      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, JSON.stringify(resultPairs));
+      const json = JSON.stringify(resultPairs);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
+      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
     } catch {}
     await syncServerAndLocal({ customFuturesPairs: resultPairs }, nowTs);
@@ -621,37 +724,49 @@ export async function atomicSaveDeveloperControl(
   try {
     const devDocRef = doc(db, 'system_config', 'developer_control');
     const batch = writeBatch(db);
+    const cleanPayload = stripUndefinedDeep(payload);
+    const secTs: Record<string, number> = {};
+    if (cleanPayload.systemFeatures) secTs.systemFeatures = nowTs;
+    if (cleanPayload.qrisConfig) secTs.qrisConfig = nowTs;
+    if (cleanPayload.protocolFee) secTs.protocolFee = nowTs;
+    if (cleanPayload.futuresConfig) secTs.futuresConfig = nowTs;
+    if (cleanPayload.customFuturesPairs) secTs.customFuturesPairs = nowTs;
+    if (cleanPayload.presaleCampaigns) secTs.campaigns = nowTs;
+    if (cleanPayload.tokenCreationFees) secTs.tokenCreationFees = nowTs;
+    if (cleanPayload.customTokens) secTs.customTokens = nowTs;
+    if (cleanPayload.customDApps) secTs.dapps = nowTs;
+    if (cleanPayload.priceOverrides) secTs.priceOverrides = nowTs;
 
-    batch.set(devDocRef, { ...payload, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, stripUndefinedDeep({ ...cleanPayload, sectionTimestamps: secTs, updatedAt: nowTs }), { merge: true });
 
-    if (payload.systemFeatures) {
-      batch.set(doc(db, 'system_config', 'system_features'), { features: payload.systemFeatures, updatedAt: nowTs }, { merge: true });
+    if (cleanPayload.systemFeatures) {
+      batch.set(doc(db, 'system_config', 'system_features'), { features: cleanPayload.systemFeatures, updatedAt: nowTs }, { merge: true });
     }
-    if (payload.qrisConfig) {
-      batch.set(doc(db, 'system_config', 'qris'), { ...payload.qrisConfig, updatedAt: nowTs }, { merge: true });
+    if (cleanPayload.qrisConfig) {
+      batch.set(doc(db, 'system_config', 'qris'), { ...cleanPayload.qrisConfig, updatedAt: nowTs }, { merge: true });
     }
-    if (payload.protocolFee) {
-      batch.set(doc(db, 'system_config', 'protocol_fee'), { protocolFee: payload.protocolFee, fee: payload.protocolFee, updatedAt: nowTs }, { merge: true });
+    if (cleanPayload.protocolFee) {
+      batch.set(doc(db, 'system_config', 'protocol_fee'), { protocolFee: cleanPayload.protocolFee, fee: cleanPayload.protocolFee, updatedAt: nowTs }, { merge: true });
     }
-    if (payload.futuresConfig) {
-      batch.set(doc(db, 'system_config', 'futures_config'), { futuresConfig: payload.futuresConfig, updatedAt: nowTs }, { merge: true });
+    if (cleanPayload.futuresConfig) {
+      batch.set(doc(db, 'system_config', 'futures_config'), { futuresConfig: cleanPayload.futuresConfig, updatedAt: nowTs }, { merge: true });
     }
-    if (payload.customFuturesPairs) {
-      batch.set(doc(db, 'system_config', 'futures_pairs'), { pairs: payload.customFuturesPairs, updatedAt: nowTs }, { merge: true });
+    if (cleanPayload.customFuturesPairs) {
+      batch.set(doc(db, 'system_config', 'futures_pairs'), { pairs: cleanPayload.customFuturesPairs, updatedAt: nowTs }, { merge: true });
     }
-    if (payload.presaleCampaigns) {
+    if (cleanPayload.presaleCampaigns) {
       batch.set(doc(db, 'system_config', 'presale_campaigns'), {
-        campaigns: payload.presaleCampaigns,
-        ...(payload.activeCampaignId ? { activeCampaignId: payload.activeCampaignId } : {}),
+        campaigns: cleanPayload.presaleCampaigns,
+        ...(cleanPayload.activeCampaignId ? { activeCampaignId: cleanPayload.activeCampaignId } : {}),
         updatedAt: nowTs
       }, { merge: true });
     }
-    if (payload.tokenCreationFees) {
-      batch.set(doc(db, 'system_config', 'token_creation_fees'), { fees: payload.tokenCreationFees, updatedAt: nowTs }, { merge: true });
+    if (cleanPayload.tokenCreationFees) {
+      batch.set(doc(db, 'system_config', 'token_creation_fees'), { fees: cleanPayload.tokenCreationFees, updatedAt: nowTs }, { merge: true });
     }
 
     await batch.commit();
-    await syncServerAndLocal(payload, nowTs);
+    await syncServerAndLocal(cleanPayload, nowTs);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -920,8 +1035,8 @@ export async function atomicUpdatePriceOverrides(
         }
       }
       finalMap = { ...finalMap, ...normalized };
-      tx.set(poRef, { overrides: finalMap, updatedAt: nowTs }, { merge: !replaceAll });
-      tx.set(devDocRef, { priceOverrides: finalMap, updatedAt: nowTs }, { merge: true });
+      tx.set(poRef, stripUndefinedDeep({ overrides: finalMap, updatedAt: nowTs }), { merge: !replaceAll });
+      tx.set(devDocRef, stripUndefinedDeep({ priceOverrides: finalMap, sectionTimestamps: { priceOverrides: nowTs }, updatedAt: nowTs }), { merge: true });
       return finalMap;
     });
 

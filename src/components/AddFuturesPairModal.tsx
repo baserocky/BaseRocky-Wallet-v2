@@ -17,7 +17,9 @@ import {
 } from 'lucide-react';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId } from '../types';
-import { addCustomFuturesPair } from '../services/tradingBotService';
+import { addCustomFuturesPair, getCustomFuturesPairs } from '../services/tradingBotService';
+import { atomicAddCustomFuturesPair } from '../services/adminFirestoreAtomicService';
+import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
 import { useWallet } from '../context/WalletContext';
 import { CryptoIcon } from './CryptoIcon';
 
@@ -96,23 +98,32 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
 
     setIsSubmitting(true);
     try {
+      const cleanContract = contractAddress.trim();
+      const cleanLogo = logoUrl.trim();
+      const cleanCreatorWallet = creatorWalletAddress.trim();
+
       const added = addCustomFuturesPair({
         symbol: pairSymbol,
         baseSymbol: cleanBase,
         name: name.trim() || `${cleanBase} Perpetual`,
         networkId,
-        contractAddress: contractAddress.trim() || undefined,
         maxLeverage,
         fundingRate: parseFloat(fundingRate) || 0.00015,
         initialPriceUsd: priceNum,
         pricePrecision: priceNum < 0.001 ? 7 : priceNum < 1 ? 4 : 2,
         volume24hUsd: volume24h.trim() || '$1.5M',
         openInterestUsd: parseFloat(openInterest) || 250000,
-        logoUrl: logoUrl.trim() || undefined,
         isPriceLocked,
         priceMovementMode,
-        creatorWalletAddress: creatorWalletAddress.trim() || undefined,
-        creatorFeeSharePercent: creatorWalletAddress.trim() ? creatorFeeSharePercent : 0
+        creatorFeeSharePercent: cleanCreatorWallet ? creatorFeeSharePercent : 0,
+        ...(cleanContract ? { contractAddress: cleanContract } : {}),
+        ...(cleanLogo ? { logoUrl: cleanLogo } : {}),
+        ...(cleanCreatorWallet ? { creatorWalletAddress: cleanCreatorWallet } : {})
+      }, { skipFirestoreBroadcast: true });
+
+      atomicAddCustomFuturesPair(added).catch((err) => {
+        console.warn('[AddFuturesPairModal] Atomic add fallback:', err);
+        broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
       });
 
       showToast({

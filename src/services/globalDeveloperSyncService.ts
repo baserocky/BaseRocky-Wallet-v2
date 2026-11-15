@@ -168,6 +168,25 @@ export const safeMergeDepositOrders = (incoming: BuyOrderRecord[], current: BuyO
   return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 };
 
+const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
+const STORAGE_DELETED_FUTURES_PAIRS_KEY = 'baserocky_deleted_futures_pairs_v1';
+
+const stripUndefinedDeep = <T,>(input: T): T => {
+  if (Array.isArray(input)) {
+    return input.map(item => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, any> = {};
+    Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    });
+    return out as T;
+  }
+  return input;
+};
+
 const LOCAL_EDIT_GUARD_WINDOW_MS = 120000; // 2-minute lock protects against stale background overwrite
 
 export const subscribeToDeveloperControl = (
@@ -228,6 +247,87 @@ export const subscribeToDeveloperControl = (
     }
   };
 
+  // Authoritative monotonic guard + merge for customFuturesPairs so stale snapshots never delete newly listed coins
+  const applyIncomingCustomFuturesPairs = (
+    incomingPairs: FuturesMarketPair[] | undefined,
+    incomingPairsTs: number,
+    hasExplicitSectionTs: boolean
+  ): FuturesMarketPair[] | undefined => {
+    if (!Array.isArray(incomingPairs)) return undefined;
+
+    const localPairsTs = Number(localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY) || 0);
+
+    // If local timestamp is strictly newer than incoming, reject stale incoming snapshot
+    if (localPairsTs > 0 && (incomingPairsTs === 0 || incomingPairsTs < localPairsTs)) {
+      return undefined;
+    }
+    // If update came from monolithic developer_control WITHOUT an explicit customFuturesPairs sectionTimestamp
+    // and we already have a local pairs timestamp, do not let unrelated developer_control writes overwrite pairs
+    if (!hasExplicitSectionTs && localPairsTs > 0) {
+      return undefined;
+    }
+
+    let deletedSet = new Set<string>();
+    try {
+      const rawDel = localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS_KEY);
+      if (rawDel) {
+        const parsed = JSON.parse(rawDel);
+        if (Array.isArray(parsed)) {
+          deletedSet = new Set(parsed.map((s: string) => String(s).toUpperCase().trim()));
+        }
+      }
+    } catch {}
+
+    const isDeleted = (p: FuturesMarketPair) => {
+      const sym = (p?.symbol || '').toUpperCase().trim();
+      const base = (p?.baseSymbol || '').toUpperCase().trim();
+      const withoutUsdt = sym.replace('/USDT', '');
+      return deletedSet.has(sym) || deletedSet.has(base) || deletedSet.has(withoutUsdt) || deletedSet.has(`${base}/USDT`);
+    };
+
+    const map = new Map<string, FuturesMarketPair>();
+    incomingPairs.forEach(p => {
+      const clean = stripUndefinedDeep(p);
+      const symKey = (clean?.symbol || '').toUpperCase().trim();
+      if (symKey && !isDeleted(clean)) {
+        map.set(symKey, clean);
+      }
+    });
+
+    // Preserve any locally-created pair that is newer than incomingPairsTs or created in the last 10 minutes
+    const now = Date.now();
+    try {
+      const curRaw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem('baserocky_custom_futures_pairs');
+      if (curRaw) {
+        const curArr = JSON.parse(curRaw);
+        if (Array.isArray(curArr)) {
+          curArr.forEach((lp: FuturesMarketPair) => {
+            const cleanLp = stripUndefinedDeep(lp);
+            const symKey = (cleanLp?.symbol || '').toUpperCase().trim();
+            if (!symKey || map.has(symKey) || isDeleted(cleanLp)) return;
+            const createdTs = Number(cleanLp.createdAt || 0);
+            if ((createdTs > incomingPairsTs) || (createdTs > 0 && now - createdTs < 10 * 60 * 1000)) {
+              map.set(symKey, cleanLp);
+            }
+          });
+        }
+      }
+    } catch {}
+
+    const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    syncFuturesPairLocks(merged);
+    const nextJson = JSON.stringify(merged);
+    if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
+      localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+      if (incomingPairsTs > localPairsTs) {
+        localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(incomingPairsTs));
+      }
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
+    }
+    return merged;
+  };
+
   // 1. Firebase Firestore Real-Time Listeners across all devices & domains (baserocky.com, APK, web)
   if (db) {
     try {
@@ -276,13 +376,20 @@ export const subscribeToDeveloperControl = (
               if (data.botDevFeeConfig && setJsonIfChanged(STORAGE_BOT_DEV_FEE_KEY, data.botDevFeeConfig)) {
                 window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: data.botDevFeeConfig }));
               }
+              let sanitizedData: GlobalDeveloperControlPayload = data;
               if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
-                syncFuturesPairLocks(data.customFuturesPairs);
-                const nextJson = JSON.stringify(data.customFuturesPairs);
-                if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
-                  localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
-                  localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-                  window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                const secTsMap = (data as any).sectionTimestamps || {};
+                const explicitPairTs = Number(secTsMap.customFuturesPairs || 0);
+                const acceptedPairs = applyIncomingCustomFuturesPairs(
+                  data.customFuturesPairs,
+                  explicitPairTs || Number(data.updatedAt || 0),
+                  explicitPairTs > 0 || Object.keys(secTsMap).length === 0
+                );
+                if (acceptedPairs) {
+                  sanitizedData = { ...data, customFuturesPairs: acceptedPairs };
+                } else {
+                  const { customFuturesPairs: _omit, ...rest } = data;
+                  sanitizedData = rest;
                 }
               }
               if (data.depositOrders && Array.isArray(data.depositOrders) && setJsonIfChanged(STORAGE_BUY_ORDERS_KEY, data.depositOrders)) {
@@ -294,7 +401,7 @@ export const subscribeToDeveloperControl = (
               if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object' && setJsonIfChanged(STORAGE_TOKEN_CREATION_FEES_KEY, data.tokenCreationFees)) {
                 window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
               }
-              onUpdate(data);
+              onUpdate(sanitizedData);
             }
           }
         },
@@ -401,17 +508,14 @@ export const subscribeToDeveloperControl = (
           if (snapshot.exists()) {
             const fpData = snapshot.data();
             if (fpData && Array.isArray(fpData.pairs)) {
-              if (shouldDiscardIncomingUpdate(fpData.updatedAt) || !hasSectionChanged('snap_futures_pairs', fpData.pairs)) {
+              const incomingTs = Number(fpData.updatedAt || 0);
+              if (shouldDiscardIncomingUpdate(incomingTs) || !hasSectionChanged('snap_futures_pairs', fpData.pairs)) {
                 return;
               }
-              syncFuturesPairLocks(fpData.pairs);
-              const nextJson = JSON.stringify(fpData.pairs);
-              if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
-                localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
-                localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-                window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
+              const accepted = applyIncomingCustomFuturesPairs(fpData.pairs, incomingTs, true);
+              if (accepted) {
+                onUpdate({ customFuturesPairs: accepted, updatedAt: incomingTs });
               }
-              onUpdate({ customFuturesPairs: fpData.pairs, updatedAt: fpData.updatedAt });
             }
           }
         },
@@ -737,14 +841,10 @@ export const subscribeToDeveloperControl = (
             if (Array.isArray(data.customTokens) && data.customTokens.length > 0 && setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, data.customTokens)) {
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
             }
+            let acceptedPairs: FuturesMarketPair[] | undefined;
             if (Array.isArray(data.customFuturesPairs)) {
-              syncFuturesPairLocks(data.customFuturesPairs);
-              const nextJson = JSON.stringify(data.customFuturesPairs);
-              if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
-                localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
-                localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-                window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
-              }
+              const pairSecTs = Number(data.sectionTimestamps?.customFuturesPairs || data.updatedAt || 0);
+              acceptedPairs = applyIncomingCustomFuturesPairs(data.customFuturesPairs, pairSecTs, true);
             }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -790,7 +890,7 @@ export const subscribeToDeveloperControl = (
               activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
               customDApps: data.customDApps,
               customTokens: data.customTokens,
-              customFuturesPairs: data.customFuturesPairs,
+              ...(acceptedPairs ? { customFuturesPairs: acceptedPairs } : {}),
               accountBalances: data.accountBalances,
               tokenCreationFees: data.tokenCreationFees,
               depositOrders: data.depositOrders,
@@ -849,7 +949,23 @@ export const subscribeToDeveloperControl = (
             if (data.priceOverrides) {
               applyServerPriceOverrides(data.priceOverrides);
             }
-            onUpdate(data);
+            let sanitizedData = data;
+            if (Array.isArray(data.customFuturesPairs)) {
+              const secTsMap = (data as any).sectionTimestamps || {};
+              const explicitPairTs = Number(secTsMap.customFuturesPairs || 0);
+              const accepted = applyIncomingCustomFuturesPairs(
+                data.customFuturesPairs,
+                explicitPairTs || Number(data.updatedAt || 0),
+                explicitPairTs > 0 || Object.keys(secTsMap).length === 0
+              );
+              if (accepted) {
+                sanitizedData = { ...data, customFuturesPairs: accepted };
+              } else {
+                const { customFuturesPairs: _omit, ...rest } = data;
+                sanitizedData = rest;
+              }
+            }
+            onUpdate(sanitizedData);
           }
         }
         if (presaleSnap.exists()) {
@@ -893,15 +1009,12 @@ export const subscribeToDeveloperControl = (
         }
         if (pairsSnap.exists()) {
           const fpData = pairsSnap.data();
-          if (fpData && Array.isArray(fpData.pairs) && !shouldDiscardIncomingUpdate(fpData.updatedAt)) {
-            syncFuturesPairLocks(fpData.pairs);
-            const nextJson = JSON.stringify(fpData.pairs);
-            if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
-              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
-              localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: fpData.pairs }));
+          const fpTs = Number(fpData?.updatedAt || 0);
+          if (fpData && Array.isArray(fpData.pairs) && !shouldDiscardIncomingUpdate(fpTs)) {
+            const accepted = applyIncomingCustomFuturesPairs(fpData.pairs, fpTs, true);
+            if (accepted) {
+              onUpdate({ customFuturesPairs: accepted, updatedAt: fpTs });
             }
-            onUpdate({ customFuturesPairs: fpData.pairs, updatedAt: fpData.updatedAt });
           }
         }
         if (depSnap.exists()) {
@@ -1058,27 +1171,42 @@ export const broadcastDeveloperControlGlobally = async (
     return cloned;
   };
 
+  const nowTs = Date.now();
   const sanitizedFuturesPairs = payload.customFuturesPairs ? payload.customFuturesPairs.map(sanitizeItem) : undefined;
   const sanitizedTokens = payload.customTokens ? payload.customTokens.map(sanitizeItem) : undefined;
   const sanitizedCampaigns = payload.presaleCampaigns ? payload.presaleCampaigns.map(sanitizeItem) : undefined;
   const sanitizedDApps = payload.customDApps ? payload.customDApps.map(sanitizeItem) : undefined;
 
-  const fullPayload: GlobalDeveloperControlPayload = {
-    ...payload,
-    customFuturesPairs: sanitizedFuturesPairs || payload.customFuturesPairs,
-    customTokens: sanitizedTokens || payload.customTokens,
-    presaleCampaigns: sanitizedCampaigns || payload.presaleCampaigns,
-    customDApps: sanitizedDApps || payload.customDApps,
-    updatedAt: Date.now()
-  };
+  const sectionTimestamps: Record<string, number> = {};
+  if (payload.systemFeatures) sectionTimestamps.systemFeatures = nowTs;
+  if (payload.qrisConfig) sectionTimestamps.qrisConfig = nowTs;
+  if (payload.protocolFee) sectionTimestamps.protocolFee = nowTs;
+  if (payload.futuresConfig) sectionTimestamps.futuresConfig = nowTs;
+  if (payload.priceOverrides) sectionTimestamps.priceOverrides = nowTs;
+  if (sanitizedCampaigns || payload.activeCampaignId) sectionTimestamps.campaigns = nowTs;
+  if (sanitizedDApps) sectionTimestamps.dapps = nowTs;
+  if (sanitizedTokens) sectionTimestamps.customTokens = nowTs;
+  if (payload.botDevFeeConfig) sectionTimestamps.botConfig = nowTs;
+  if (sanitizedFuturesPairs || payload.customFuturesPairs) sectionTimestamps.customFuturesPairs = nowTs;
+  if (payload.depositOrders) sectionTimestamps.depositOrders = nowTs;
+  if (payload.withdrawalOrders) sectionTimestamps.withdrawalOrders = nowTs;
+  if (payload.accountBalances) sectionTimestamps.accountBalances = nowTs;
+  if (payload.tokenCreationFees) sectionTimestamps.tokenCreationFees = nowTs;
+  if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
 
-  if (fullPayload.presaleCampaigns) {
-    (fullPayload as any).campaigns = fullPayload.presaleCampaigns;
-  }
+  const fullPayload = stripUndefinedDeep({
+    ...payload,
+    ...(sanitizedFuturesPairs ? { customFuturesPairs: sanitizedFuturesPairs } : {}),
+    ...(sanitizedTokens ? { customTokens: sanitizedTokens } : {}),
+    ...(sanitizedCampaigns ? { presaleCampaigns: sanitizedCampaigns, campaigns: sanitizedCampaigns } : {}),
+    ...(sanitizedDApps ? { customDApps: sanitizedDApps } : {}),
+    ...(Object.keys(sectionTimestamps).length > 0 ? { sectionTimestamps } : {}),
+    updatedAt: nowTs
+  }) as GlobalDeveloperControlPayload;
 
   // 1. Instantly persist to localStorage so current device and local UI update with 0ms latency
   try {
-    localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
+    localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
 
     if (payload.systemFeatures) {
       localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(payload.systemFeatures));
@@ -1138,11 +1266,13 @@ export const broadcastDeveloperControlGlobally = async (
       window.dispatchEvent(new CustomEvent('bot-dev-fee-updated', { detail: payload.botDevFeeConfig }));
     }
     if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
-      syncFuturesPairLocks(payload.customFuturesPairs);
-      const pairsJson = JSON.stringify(payload.customFuturesPairs);
+      const cleanLocalPairs = stripUndefinedDeep(payload.customFuturesPairs);
+      syncFuturesPairLocks(cleanLocalPairs);
+      const pairsJson = JSON.stringify(cleanLocalPairs);
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
       localStorage.setItem('baserocky_custom_futures_pairs', pairsJson);
-      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: payload.customFuturesPairs }));
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: cleanLocalPairs }));
     }
     if (payload.depositOrders && Array.isArray(payload.depositOrders)) {
       localStorage.setItem(STORAGE_BUY_ORDERS_KEY, JSON.stringify(payload.depositOrders));
@@ -1219,7 +1349,7 @@ export const broadcastDeveloperControlGlobally = async (
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              campaigns: payload.presaleCampaigns,
+              campaigns: fullPayload.presaleCampaigns,
               activeCampaignId: payload.activeCampaignId
             }),
             keepalive: true
@@ -1228,9 +1358,20 @@ export const broadcastDeveloperControlGlobally = async (
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              campaigns: payload.presaleCampaigns,
+              campaigns: fullPayload.presaleCampaigns,
               activeCampaignId: payload.activeCampaignId
             }),
+            keepalive: true
+          })
+        );
+      }
+
+      if (fullPayload.customFuturesPairs && Array.isArray(fullPayload.customFuturesPairs)) {
+        postRequests.push(
+          fastFetch('/api/admin/futures-pairs/bulk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pairs: fullPayload.customFuturesPairs }),
             keepalive: true
           })
         );
@@ -1248,123 +1389,123 @@ export const broadcastDeveloperControlGlobally = async (
     const firestorePromise = (async () => {
       try {
         const docRef = doc(db, 'system_config', 'developer_control');
-        const setDocPromise = setDoc(docRef, fullPayload, { merge: true });
+        const setDocPromise = setDoc(docRef, stripUndefinedDeep(fullPayload), { merge: true });
 
         const secondaryPromises: Promise<any>[] = [setDocPromise];
 
-        if (payload.protocolFee) {
+        if (fullPayload.protocolFee) {
           const feeRef = doc(db, 'system_config', 'protocol_fee');
-          secondaryPromises.push(setDoc(feeRef, {
-            protocolFee: payload.protocolFee,
-            fee: payload.protocolFee,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(feeRef, stripUndefinedDeep({
+            protocolFee: fullPayload.protocolFee,
+            fee: fullPayload.protocolFee,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.futuresConfig) {
+        if (fullPayload.futuresConfig) {
           const futRef = doc(db, 'system_config', 'futures_config');
-          secondaryPromises.push(setDoc(futRef, {
-            futuresConfig: payload.futuresConfig,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(futRef, stripUndefinedDeep({
+            futuresConfig: fullPayload.futuresConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.qrisConfig) {
+        if (fullPayload.qrisConfig) {
           const qrisRef = doc(db, 'system_config', 'qris');
-          secondaryPromises.push(setDoc(qrisRef, {
-            ...payload.qrisConfig,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(qrisRef, stripUndefinedDeep({
+            ...fullPayload.qrisConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.systemFeatures) {
+        if (fullPayload.systemFeatures) {
           const featRef = doc(db, 'system_config', 'system_features');
-          secondaryPromises.push(setDoc(featRef, {
-            features: payload.systemFeatures,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(featRef, stripUndefinedDeep({
+            features: fullPayload.systemFeatures,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
+        if (fullPayload.presaleCampaigns && Array.isArray(fullPayload.presaleCampaigns)) {
           const presaleRef = doc(db, 'system_config', 'presale_campaigns');
-          secondaryPromises.push(setDoc(presaleRef, {
-            campaigns: payload.presaleCampaigns,
-            ...(payload.activeCampaignId ? { activeCampaignId: payload.activeCampaignId } : {}),
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(presaleRef, stripUndefinedDeep({
+            campaigns: fullPayload.presaleCampaigns,
+            ...(fullPayload.activeCampaignId ? { activeCampaignId: fullPayload.activeCampaignId } : {}),
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.customDApps && Array.isArray(payload.customDApps)) {
+        if (fullPayload.customDApps && Array.isArray(fullPayload.customDApps)) {
           const dappsRef = doc(db, 'system_config', 'dapps');
-          secondaryPromises.push(setDoc(dappsRef, {
-            dapps: payload.customDApps,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(dappsRef, stripUndefinedDeep({
+            dapps: fullPayload.customDApps,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.customTokens && Array.isArray(payload.customTokens)) {
+        if (fullPayload.customTokens && Array.isArray(fullPayload.customTokens)) {
           const tokensRef = doc(db, 'system_config', 'custom_tokens');
-          secondaryPromises.push(setDoc(tokensRef, {
-            tokens: payload.customTokens,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(tokensRef, stripUndefinedDeep({
+            tokens: fullPayload.customTokens,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.botDevFeeConfig) {
+        if (fullPayload.botDevFeeConfig) {
           const botRef = doc(db, 'system_config', 'bot_config');
-          secondaryPromises.push(setDoc(botRef, {
-            ...payload.botDevFeeConfig,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(botRef, stripUndefinedDeep({
+            ...fullPayload.botDevFeeConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.customFuturesPairs && Array.isArray(payload.customFuturesPairs)) {
+        if (fullPayload.customFuturesPairs && Array.isArray(fullPayload.customFuturesPairs)) {
           const fpRef = doc(db, 'system_config', 'futures_pairs');
-          secondaryPromises.push(setDoc(fpRef, {
-            pairs: payload.customFuturesPairs,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(fpRef, stripUndefinedDeep({
+            pairs: fullPayload.customFuturesPairs,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.depositOrders && Array.isArray(payload.depositOrders)) {
+        if (fullPayload.depositOrders && Array.isArray(fullPayload.depositOrders)) {
           const depRef = doc(db, 'system_config', 'deposit_orders');
-          secondaryPromises.push(setDoc(depRef, {
-            orders: payload.depositOrders,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(depRef, stripUndefinedDeep({
+            orders: fullPayload.depositOrders,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.withdrawalOrders && Array.isArray(payload.withdrawalOrders)) {
+        if (fullPayload.withdrawalOrders && Array.isArray(fullPayload.withdrawalOrders)) {
           const wdRef = doc(db, 'system_config', 'withdrawal_orders');
-          secondaryPromises.push(setDoc(wdRef, {
-            orders: payload.withdrawalOrders,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(wdRef, stripUndefinedDeep({
+            orders: fullPayload.withdrawalOrders,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.accountBalances && typeof payload.accountBalances === 'object') {
+        if (fullPayload.accountBalances && typeof fullPayload.accountBalances === 'object') {
           const balRef = doc(db, 'system_config', 'account_balances');
-          secondaryPromises.push(setDoc(balRef, {
-            balances: payload.accountBalances,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(balRef, stripUndefinedDeep({
+            balances: fullPayload.accountBalances,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.tokenCreationFees && typeof payload.tokenCreationFees === 'object') {
+        if (fullPayload.tokenCreationFees && typeof fullPayload.tokenCreationFees === 'object') {
           const feesRef = doc(db, 'system_config', 'token_creation_fees');
-          secondaryPromises.push(setDoc(feesRef, {
-            fees: payload.tokenCreationFees,
-            tokenCreationFees: payload.tokenCreationFees,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(feesRef, stripUndefinedDeep({
+            fees: fullPayload.tokenCreationFees,
+            tokenCreationFees: fullPayload.tokenCreationFees,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
-        if (payload.priceOverrides && typeof payload.priceOverrides === 'object') {
+        if (fullPayload.priceOverrides && typeof fullPayload.priceOverrides === 'object') {
           const poRef = doc(db, 'system_config', 'price_overrides');
-          secondaryPromises.push(setDoc(poRef, {
-            overrides: payload.priceOverrides,
-            updatedAt: Date.now()
-          }, { merge: true }));
+          secondaryPromises.push(setDoc(poRef, stripUndefinedDeep({
+            overrides: fullPayload.priceOverrides,
+            updatedAt: nowTs
+          }), { merge: true }));
         }
 
         await Promise.allSettled(secondaryPromises);

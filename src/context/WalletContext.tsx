@@ -74,7 +74,15 @@ import {
 } from '../services/solana';
 import { contractMonitorService } from '../services/contractMonitor';
 import { executeOnChainTokenDeployment, getLocalDeployedTokens, getTokenCreationFees } from '../services/tokenDeployer';
-import { getAllFuturesPairs, recordCreatorTradeEarning } from '../services/tradingBotService';
+import {
+  getAllFuturesPairs,
+  recordCreatorTradeEarning,
+  getLocalFuturesPairsTimestamp,
+  setLocalFuturesPairsTimestamp,
+  getDeletedFuturesPairSymbols,
+  stripUndefinedDeep,
+  getCustomFuturesPairs
+} from '../services/tradingBotService';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
 import { DEFAULT_TOKENS, fetchTokenMetadata } from '../services/tokens';
@@ -2084,13 +2092,52 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           } catch {}
         }
-        if (latest.customFuturesPairs && Array.isArray(latest.customFuturesPairs) && latest.customFuturesPairs.length > 0) {
+        if (Array.isArray(latest.customFuturesPairs)) {
           try {
-            const nextJson = JSON.stringify(latest.customFuturesPairs);
-            if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
-              localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
-              localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-              window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: latest.customFuturesPairs }));
+            const incomingSecMap = (latest as any).sectionTimestamps;
+            const hasExplicitSecTs = Boolean(incomingSecMap && typeof incomingSecMap === 'object' && Number(incomingSecMap.customFuturesPairs) > 0);
+            const incomingPairsTs = Number(incomingSecMap?.customFuturesPairs || latest.updatedAt || 0);
+            const localPairsTs = getLocalFuturesPairsTimestamp();
+            const isStaleUnstamped = !hasExplicitSecTs && localPairsTs > 0 && incomingPairsTs <= localPairsTs;
+            const isOlder = incomingPairsTs > 0 && localPairsTs > 0 && incomingPairsTs < localPairsTs;
+            const shouldAllow = !isStaleUnstamped && !isOlder && (latest.customFuturesPairs.length > 0 || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
+            if (shouldAllow) {
+              const deleted = getDeletedFuturesPairSymbols();
+              const isDeleted = (p: any) => {
+                const sym = String(p?.symbol || '').toUpperCase().trim();
+                const base = String(p?.baseSymbol || '').toUpperCase().trim();
+                const withoutUsdt = sym.replace('/USDT', '');
+                return deleted.has(sym) || deleted.has(base) || deleted.has(withoutUsdt) || deleted.has(`${base}/USDT`);
+              };
+              const pairMap = new Map<string, any>();
+              latest.customFuturesPairs.forEach((p: any) => {
+                const clean = stripUndefinedDeep(p);
+                const key = String(clean?.symbol || '').toUpperCase().trim();
+                if (key && !isDeleted(clean)) {
+                  pairMap.set(key, clean);
+                }
+              });
+              const nowMs = Date.now();
+              let preservedLocal = false;
+              getCustomFuturesPairs().filter((p: any) => !isDeleted(p)).forEach((p: any) => {
+                const key = String(p?.symbol || '').toUpperCase().trim();
+                if (!key || pairMap.has(key)) return;
+                const createdTs = Number(p?.createdAt || 0);
+                if ((createdTs > incomingPairsTs) || (createdTs > 0 && nowMs - createdTs < 10 * 60 * 1000)) {
+                  pairMap.set(key, stripUndefinedDeep(p));
+                  preservedLocal = true;
+                }
+              });
+              const merged = Array.from(pairMap.values()).sort((a: any, b: any) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
+              const nextJson = JSON.stringify(merged);
+              if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
+                localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
+                localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+                if (!preservedLocal && incomingPairsTs > 0) {
+                  setLocalFuturesPairsTimestamp(incomingPairsTs);
+                }
+                window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
+              }
             }
           } catch {}
         }
@@ -2224,13 +2271,51 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, data.activeCampaignId);
                   } catch {}
                 }
-                if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs) && data.customFuturesPairs.length > 0) {
+                if (Array.isArray(data.customFuturesPairs)) {
                   try {
-                    const nextJson = JSON.stringify(data.customFuturesPairs);
-                    if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
-                      localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
-                      localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-                      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: data.customFuturesPairs }));
+                    const hasExplicitSecTs = Boolean(data.sectionTimestamps && typeof data.sectionTimestamps === 'object' && Number(data.sectionTimestamps.customFuturesPairs) > 0);
+                    const incomingPairsTs = Number(data.sectionTimestamps?.customFuturesPairs || data.updatedAt || 0);
+                    const localPairsTs = getLocalFuturesPairsTimestamp();
+                    const isStaleUnstamped = !hasExplicitSecTs && localPairsTs > 0 && incomingPairsTs <= localPairsTs;
+                    const isOlder = incomingPairsTs > 0 && localPairsTs > 0 && incomingPairsTs < localPairsTs;
+                    const shouldAllow = !isStaleUnstamped && !isOlder && (data.customFuturesPairs.length > 0 || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
+                    if (shouldAllow) {
+                      const deleted = getDeletedFuturesPairSymbols();
+                      const isDeleted = (p: any) => {
+                        const sym = String(p?.symbol || '').toUpperCase().trim();
+                        const base = String(p?.baseSymbol || '').toUpperCase().trim();
+                        const withoutUsdt = sym.replace('/USDT', '');
+                        return deleted.has(sym) || deleted.has(base) || deleted.has(withoutUsdt) || deleted.has(`${base}/USDT`);
+                      };
+                      const pairMap = new Map<string, any>();
+                      data.customFuturesPairs.forEach((p: any) => {
+                        const clean = stripUndefinedDeep(p);
+                        const key = String(clean?.symbol || '').toUpperCase().trim();
+                        if (key && !isDeleted(clean)) {
+                          pairMap.set(key, clean);
+                        }
+                      });
+                      const nowMs = Date.now();
+                      let preservedLocal = false;
+                      getCustomFuturesPairs().filter((p: any) => !isDeleted(p)).forEach((p: any) => {
+                        const key = String(p?.symbol || '').toUpperCase().trim();
+                        if (!key || pairMap.has(key)) return;
+                        const createdTs = Number(p?.createdAt || 0);
+                        if ((createdTs > incomingPairsTs) || (createdTs > 0 && nowMs - createdTs < 10 * 60 * 1000)) {
+                          pairMap.set(key, stripUndefinedDeep(p));
+                          preservedLocal = true;
+                        }
+                      });
+                      const merged = Array.from(pairMap.values()).sort((a: any, b: any) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
+                      const nextJson = JSON.stringify(merged);
+                      if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
+                        localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
+                        localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+                        if (!preservedLocal && incomingPairsTs > 0) {
+                          setLocalFuturesPairsTimestamp(incomingPairsTs);
+                        }
+                        window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
+                      }
                     }
                   } catch {}
                 }

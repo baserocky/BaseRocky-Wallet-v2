@@ -1084,23 +1084,44 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       showToast?.('Symbol koin wajib diisi!', 'error');
       return;
     }
-    const cleanBase = listingForm.baseSymbol.toUpperCase().trim();
-    const cleanSymbol = listingForm.symbol.trim() || `${cleanBase}/USDT`;
+    const cleanBase = listingForm.baseSymbol.toUpperCase().trim().replace('/USDT', '');
+    const cleanSymbol = listingForm.symbol.trim() ? listingForm.symbol.toUpperCase().trim() : `${cleanBase}/USDT`;
+    const cleanLogoUrl = listingForm.logoUrl?.trim();
+    const cleanContract = listingForm.contractAddress?.trim();
+    const cleanCreatorWallet = listingForm.creatorWalletAddress?.trim();
 
-    const added = addCustomFuturesPair({
+    const pairPayload: CustomFuturesPairInput = {
       ...listingForm,
       symbol: cleanSymbol,
       baseSymbol: cleanBase,
       name: listingForm.name.trim() || `${cleanBase} Perpetual`,
-      logoUrl: listingForm.logoUrl?.trim() || undefined
-    });
-
-    // Atomic transaction directly to Cloud Firestore
-    if (atomicController) {
-      atomicController.addFuturesPairAtomic(added).catch(() => {});
+    };
+    if (cleanLogoUrl) {
+      pairPayload.logoUrl = cleanLogoUrl;
     } else {
-      atomicAddCustomFuturesPair(added).catch(() => {});
+      delete pairPayload.logoUrl;
     }
+    if (cleanContract) {
+      pairPayload.contractAddress = cleanContract;
+    } else {
+      delete pairPayload.contractAddress;
+    }
+    if (cleanCreatorWallet) {
+      pairPayload.creatorWalletAddress = cleanCreatorWallet;
+    } else {
+      delete pairPayload.creatorWalletAddress;
+    }
+
+    const added = addCustomFuturesPair(pairPayload, { skipFirestoreBroadcast: true });
+
+    // Single authoritative ACID transaction to Cloud Firestore (both futures_pairs & developer_control)
+    const atomicPromise = atomicController
+      ? atomicController.addFuturesPairAtomic(added)
+      : atomicAddCustomFuturesPair(added);
+    atomicPromise.catch((err) => {
+      console.warn('[AdminPanel] Atomic add futures pair fallback to global broadcast:', err);
+      broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    });
 
     setListedPairs(getAllFuturesPairs());
     setIsListingFormOpen(false);
@@ -1127,13 +1148,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const handleSavePairCreator = (symbol: string, newWallet: string, newPercent: number) => {
     NativeBridge.hapticFeedback('success');
-    const updated = updateCustomFuturesPairCreator(symbol, newWallet, newPercent);
+    const updated = updateCustomFuturesPairCreator(symbol, newWallet, newPercent, { skipFirestoreBroadcast: true });
     if (updated) {
-      if (atomicController) {
-        atomicController.addFuturesPairAtomic(updated).catch(() => {});
-      } else {
-        atomicAddCustomFuturesPair(updated).catch(() => {});
-      }
+      const atomicPromise = atomicController
+        ? atomicController.addFuturesPairAtomic(updated)
+        : atomicAddCustomFuturesPair(updated);
+      atomicPromise.catch((err) => {
+        console.warn('[AdminPanel] Atomic update pair creator fallback:', err);
+        broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+      });
       setListedPairs(getAllFuturesPairs());
       setEditingPairCreator(null);
       showToast?.(`Wallet pemilik & bagi hasil fee untuk ${symbol} berhasil disimpan!`, 'success');
@@ -1142,15 +1165,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const handleDeletePair = (pairSymbol: string) => {
     NativeBridge.hapticFeedback('warning');
-    removeCustomFuturesPair(pairSymbol);
-    if (atomicController) {
-      atomicController.deleteFuturesPairAtomic(pairSymbol).catch(() => {});
-    } else {
-      atomicDeleteCustomFuturesPair(pairSymbol).catch(() => {});
-    }
+    removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true });
+    const atomicPromise = atomicController
+      ? atomicController.deleteFuturesPairAtomic(pairSymbol)
+      : atomicDeleteCustomFuturesPair(pairSymbol);
+    atomicPromise.catch((err) => {
+      console.warn('[AdminPanel] Atomic delete futures pair fallback:', err);
+      broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    });
     const updated = getAllFuturesPairs();
     setListedPairs(updated);
-    broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
     showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing market future.`, 'success');
   };
 

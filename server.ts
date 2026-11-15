@@ -1088,6 +1088,22 @@ function getDb(): Firestore | null {
   }
 }
 
+function stripUndefinedDeep<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map(item => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, any> = {};
+    Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    });
+    return out as T;
+  }
+  return input;
+}
+
 function mergePriceOverridesMaps(
   base: Record<string, any>,
   incoming: Record<string, any>
@@ -1162,7 +1178,13 @@ async function loadStateFromFirestore(): Promise<any | null> {
     const devSecTs: Record<string, number> = (devData?.sectionTimestamps && typeof devData.sectionTimestamps === 'object')
       ? devData.sectionTimestamps
       : {};
-    const getDevSecTs = (sec: string) => Number(devSecTs[sec] || devTs || 0);
+    const hasDevSecTsMap = Object.keys(devSecTs).length > 0;
+    const getDevSecTs = (sec: string) => {
+      if (hasDevSecTsMap) {
+        return Number(devSecTs[sec] || 0);
+      }
+      return Number(devTs || 0);
+    };
 
     if (devData) {
       hasCloudData = true;
@@ -1443,81 +1465,81 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
       mainPayload.tokenCreationFees = data.tokenCreationFees || data.config?.tokenCreationFees;
     }
-    tasks.push(setDoc(mainRef, mainPayload, { merge: true }));
+    tasks.push(setDoc(mainRef, stripUndefinedDeep(mainPayload), { merge: true }));
 
     if (data.campaigns && Array.isArray(data.campaigns)) {
       const presaleRef = doc(db, 'system_config', 'presale_campaigns');
-      tasks.push(setDoc(presaleRef, {
+      tasks.push(setDoc(presaleRef, stripUndefinedDeep({
         campaigns: data.campaigns,
         activeCampaignId: data.activeCampaignId || null,
         updatedAt: Math.max(secTs.campaigns || 0, timestamp)
-      }, { merge: true }));
+      }), { merge: true }));
     }
 
     if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
       const futPairsRef = doc(db, 'system_config', 'futures_pairs');
-      tasks.push(setDoc(futPairsRef, { pairs: data.customFuturesPairs, updatedAt: Math.max(secTs.customFuturesPairs || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(futPairsRef, stripUndefinedDeep({ pairs: data.customFuturesPairs, updatedAt: Math.max(secTs.customFuturesPairs || 0, timestamp) }), { merge: true }));
     }
 
     if (data.priceOverrides && typeof data.priceOverrides === 'object') {
       const poRef = doc(db, 'system_config', 'price_overrides');
-      tasks.push(setDoc(poRef, { overrides: data.priceOverrides, updatedAt: Math.max(secTs.priceOverrides || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(poRef, stripUndefinedDeep({ overrides: data.priceOverrides, updatedAt: Math.max(secTs.priceOverrides || 0, timestamp) }), { merge: true }));
     }
 
     if (data.dapps && Array.isArray(data.dapps)) {
       const dappsRef = doc(db, 'system_config', 'dapps');
-      tasks.push(setDoc(dappsRef, { dapps: data.dapps, updatedAt: Math.max(secTs.dapps || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(dappsRef, stripUndefinedDeep({ dapps: data.dapps, updatedAt: Math.max(secTs.dapps || 0, timestamp) }), { merge: true }));
     }
 
     if (data.botConfig && typeof data.botConfig === 'object') {
       const bcRef = doc(db, 'system_config', 'bot_config');
-      tasks.push(setDoc(bcRef, { ...data.botConfig, updatedAt: Math.max(secTs.botConfig || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(bcRef, stripUndefinedDeep({ ...data.botConfig, updatedAt: Math.max(secTs.botConfig || 0, timestamp) }), { merge: true }));
     }
 
     if (data.depositOrders && Array.isArray(data.depositOrders)) {
       const depRef = doc(db, 'system_config', 'deposit_orders');
-      tasks.push(setDoc(depRef, { orders: data.depositOrders, updatedAt: Math.max(secTs.depositOrders || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(depRef, stripUndefinedDeep({ orders: data.depositOrders, updatedAt: Math.max(secTs.depositOrders || 0, timestamp) }), { merge: true }));
     }
 
     if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders)) {
       const wdRef = doc(db, 'system_config', 'withdrawal_orders');
-      tasks.push(setDoc(wdRef, { orders: data.withdrawalOrders, updatedAt: Math.max(secTs.withdrawalOrders || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(wdRef, stripUndefinedDeep({ orders: data.withdrawalOrders, updatedAt: Math.max(secTs.withdrawalOrders || 0, timestamp) }), { merge: true }));
     }
 
     if (data.customTokens && Array.isArray(data.customTokens)) {
       const tokRef = doc(db, 'system_config', 'custom_tokens');
-      tasks.push(setDoc(tokRef, { tokens: data.customTokens, updatedAt: Math.max(secTs.customTokens || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(tokRef, stripUndefinedDeep({ tokens: data.customTokens, updatedAt: Math.max(secTs.customTokens || 0, timestamp) }), { merge: true }));
     }
 
     if (data.config?.qrisConfig) {
       const qrisRef = doc(db, 'system_config', 'qris');
-      tasks.push(setDoc(qrisRef, { ...data.config.qrisConfig, updatedAt: Math.max(secTs.qrisConfig || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(qrisRef, stripUndefinedDeep({ ...data.config.qrisConfig, updatedAt: Math.max(secTs.qrisConfig || 0, timestamp) }), { merge: true }));
     }
 
     if (data.config?.systemFeatures) {
       const featRef = doc(db, 'system_config', 'system_features');
-      tasks.push(setDoc(featRef, { features: data.config.systemFeatures, updatedAt: Math.max(secTs.systemFeatures || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(featRef, stripUndefinedDeep({ features: data.config.systemFeatures, updatedAt: Math.max(secTs.systemFeatures || 0, timestamp) }), { merge: true }));
     }
 
     if (data.config?.protocolFee) {
       const feeRef = doc(db, 'system_config', 'protocol_fee');
-      tasks.push(setDoc(feeRef, { protocolFee: data.config.protocolFee, fee: data.config.protocolFee, updatedAt: Math.max(secTs.protocolFee || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(feeRef, stripUndefinedDeep({ protocolFee: data.config.protocolFee, fee: data.config.protocolFee, updatedAt: Math.max(secTs.protocolFee || 0, timestamp) }), { merge: true }));
     }
 
     if (data.config?.futuresConfig) {
       const futRef = doc(db, 'system_config', 'futures_config');
-      tasks.push(setDoc(futRef, { futuresConfig: data.config.futuresConfig, updatedAt: Math.max(secTs.futuresConfig || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(futRef, stripUndefinedDeep({ futuresConfig: data.config.futuresConfig, updatedAt: Math.max(secTs.futuresConfig || 0, timestamp) }), { merge: true }));
     }
 
     if (data.config?.tokenCreationFees || data.tokenCreationFees) {
       const tfRef = doc(db, 'system_config', 'token_creation_fees');
       const tf = data.config?.tokenCreationFees || data.tokenCreationFees;
-      tasks.push(setDoc(tfRef, { fees: tf, tokenCreationFees: tf, updatedAt: Math.max(secTs.tokenCreationFees || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(tfRef, stripUndefinedDeep({ fees: tf, tokenCreationFees: tf, updatedAt: Math.max(secTs.tokenCreationFees || 0, timestamp) }), { merge: true }));
     }
 
     if (data.accountBalances && typeof data.accountBalances === 'object') {
       const balRef = doc(db, 'system_config', 'account_balances');
-      tasks.push(setDoc(balRef, { balances: data.accountBalances, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }, { merge: true }));
+      tasks.push(setDoc(balRef, stripUndefinedDeep({ balances: data.accountBalances, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }), { merge: true }));
     }
 
     await Promise.allSettled(tasks);
@@ -1913,10 +1935,20 @@ async function syncFromCloudFirestore() {
         const incomingSecTs: Record<string, number> = (val.sectionTimestamps && typeof val.sectionTimestamps === 'object')
           ? val.sectionTimestamps
           : {};
+        const hasSecTsMap = Object.keys(incomingSecTs).length > 0;
         const allowDevSection = (sec: string) => {
-          const sIncoming = Number(incomingSecTs[sec] || incomingTs);
           const sCurrent = Number(serverSectionTimestamps[sec] || 0);
-          return sIncoming > sCurrent;
+          const explicitSecTs = Number(incomingSecTs[sec] || 0);
+          if (explicitSecTs > 0) {
+            return explicitSecTs > sCurrent;
+          }
+          if (hasSecTsMap && sCurrent > 0) {
+            return false;
+          }
+          if (sCurrent > 0) {
+            return false;
+          }
+          return incomingTs > sCurrent;
         };
 
         if (val.systemFeatures && allowDevSection('systemFeatures')) {
@@ -1983,7 +2015,7 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (Array.isArray(val.customFuturesPairs) && allowDevSection('customFuturesPairs')) {
-          serverCustomFuturesPairs = val.customFuturesPairs;
+          serverCustomFuturesPairs = stripUndefinedDeep(val.customFuturesPairs);
           serverSectionTimestamps.customFuturesPairs = Number(incomingSecTs.customFuturesPairs || incomingTs);
           changed = true;
         }
@@ -2054,7 +2086,7 @@ async function syncFromCloudFirestore() {
           serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val });
           changed = true;
         } else if (field === 'customFuturesPairs' && Array.isArray(val)) {
-          serverCustomFuturesPairs = val;
+          serverCustomFuturesPairs = stripUndefinedDeep(val);
           changed = true;
         } else if (field === 'priceOverrides' && typeof val === 'object') {
           serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, val);
@@ -3238,7 +3270,7 @@ async function startServer() {
       markSectionUpdated('customTokens', nowTs);
     }
     if (Array.isArray(customFuturesPairs)) {
-      serverCustomFuturesPairs = customFuturesPairs;
+      serverCustomFuturesPairs = stripUndefinedDeep(customFuturesPairs);
       markSectionUpdated('customFuturesPairs', nowTs);
     }
     if (Array.isArray(depositOrders) && depositOrders.length > 0) {
@@ -3728,9 +3760,9 @@ async function startServer() {
   app.post('/api/admin/futures-pairs/bulk', (req, res) => {
     const { pairs } = req.body;
     if (Array.isArray(pairs)) {
-      serverCustomFuturesPairs = pairs;
+      serverCustomFuturesPairs = stripUndefinedDeep(pairs);
       // Preserve initialPriceUsd in serverPriceOverrides if not yet recorded
-      pairs.forEach((p: any) => {
+      serverCustomFuturesPairs.forEach((p: any) => {
         const base = String(p?.baseSymbol || '').toUpperCase().trim();
         const initP = Number(p?.initialPriceUsd);
         if (base && Number.isFinite(initP) && initP > 0 && !serverPriceOverrides[base]) {
@@ -3747,7 +3779,7 @@ async function startServer() {
       markSectionUpdated('customFuturesPairs');
       saveDatabase(true, true);
     }
-    res.json({ success: true, pairs: serverCustomFuturesPairs, updatedAt: serverConfig.updatedAt });
+    res.json({ success: true, pairs: serverCustomFuturesPairs, updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt });
   });
 
   const deleteFuturesPairHelper = (rawSymbol: string) => {

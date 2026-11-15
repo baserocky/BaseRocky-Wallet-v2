@@ -71,21 +71,62 @@ export function addBotDevFeeRevenue(amountUsd: number) {
    1. CUSTOM FUTURES PAIR LISTING SERVICE
    ========================================================================= */
 
+const STORAGE_CUSTOM_PAIRS_TS = 'baserocky_custom_futures_pairs_ts_v1';
+
+export function stripUndefinedDeep<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map(item => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, any> = {};
+    Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    });
+    return out as T;
+  }
+  return input;
+}
+
+export function getLocalFuturesPairsTimestamp(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    return Number(localStorage.getItem(STORAGE_CUSTOM_PAIRS_TS) || 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setLocalFuturesPairsTimestamp(ts: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const prev = getLocalFuturesPairsTimestamp();
+    if (ts > prev) {
+      localStorage.setItem(STORAGE_CUSTOM_PAIRS_TS, String(ts));
+    }
+  } catch {}
+}
+
 export function getCustomFuturesPairs(): FuturesMarketPair[] {
   try {
     const raw1 = localStorage.getItem(STORAGE_CUSTOM_PAIRS);
     const raw2 = localStorage.getItem('baserocky_custom_futures_pairs_v1');
-    let arr1: any[] = [];
-    let arr2: any[] = [];
-    try { if (raw1) arr1 = JSON.parse(raw1); } catch {}
-    try { if (raw2) arr2 = JSON.parse(raw2); } catch {}
-    if (Array.isArray(arr1) && arr1.length > 0) {
-      syncFuturesPairLocks(arr1);
-      return arr1;
-    }
-    if (Array.isArray(arr2) && arr2.length > 0) {
-      syncFuturesPairLocks(arr2);
-      return arr2;
+    let arr1: any[] | null = null;
+    let arr2: any[] | null = null;
+    try { if (raw1 !== null) { const p = JSON.parse(raw1); if (Array.isArray(p)) arr1 = p; } } catch {}
+    try { if (raw2 !== null) { const p = JSON.parse(raw2); if (Array.isArray(p)) arr2 = p; } } catch {}
+
+    const chosen = (arr2 && arr2.length > 0)
+      ? arr2
+      : (arr1 && arr1.length > 0)
+        ? arr1
+        : (arr2 || arr1 || []);
+
+    if (Array.isArray(chosen) && chosen.length > 0) {
+      const cleaned = stripUndefinedDeep(chosen);
+      syncFuturesPairLocks(cleaned);
+      return cleaned;
     }
     return [];
   } catch (e) {
@@ -94,32 +135,45 @@ export function getCustomFuturesPairs(): FuturesMarketPair[] {
   }
 }
 
-export function saveCustomFuturesPairs(pairs: FuturesMarketPair[]) {
+export function saveCustomFuturesPairs(
+  pairs: FuturesMarketPair[],
+  options?: { skipFirestoreBroadcast?: boolean; skipServerPost?: boolean; updatedAt?: number }
+) {
   try {
-    syncFuturesPairLocks(pairs);
-    localStorage.setItem(STORAGE_CUSTOM_PAIRS, JSON.stringify(pairs));
-    localStorage.setItem('baserocky_custom_futures_pairs_v1', JSON.stringify(pairs));
-    localStorage.setItem('baserocky_custom_futures_pairs_ts_v1', String(Date.now()));
-    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: pairs }));
-    
-    // Broadcast directly to Express server API
-    fetch('/api/admin/futures-pairs/bulk', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pairs })
-    }).catch(() => {});
+    const cleanPairs = stripUndefinedDeep(pairs);
+    const ts = options?.updatedAt || Date.now();
+    syncFuturesPairLocks(cleanPairs);
+    const json = JSON.stringify(cleanPairs);
+    localStorage.setItem(STORAGE_CUSTOM_PAIRS, json);
+    localStorage.setItem('baserocky_custom_futures_pairs_v1', json);
+    localStorage.setItem(STORAGE_CUSTOM_PAIRS_TS, String(ts));
+    localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(ts));
+    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: cleanPairs }));
 
-    // Broadcast also to /api/admin/config
-    fetch('/api/admin/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ customFuturesPairs: pairs })
-    }).catch(() => {});
+    if (!options?.skipServerPost) {
+      // Broadcast directly to Express server API
+      fetch('/api/admin/futures-pairs/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairs: cleanPairs }),
+        keepalive: true
+      }).catch(() => {});
 
-    // Broadcast globally to Firestore and other channels
-    broadcastDeveloperControlGlobally({ customFuturesPairs: pairs }).catch((err) => {
-      console.warn('[Trading Bot Service] Broadcast futures pairs error:', err);
-    });
+      // Broadcast also to /api/admin/config
+      fetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customFuturesPairs: cleanPairs }),
+        keepalive: true
+      }).catch(() => {});
+    }
+
+    if (!options?.skipFirestoreBroadcast) {
+      // Broadcast globally to Firestore and other channels
+      broadcastDeveloperControlGlobally({ customFuturesPairs: cleanPairs }).catch((err) => {
+        console.warn('[Trading Bot Service] Broadcast futures pairs error:', err);
+      });
+    }
   } catch (e) {
     console.error('Failed to save custom futures pairs:', e);
   }
@@ -133,7 +187,8 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
     // 1. Try dedicated endpoint
     try {
       const res = await fetch('/api/futures-pairs', { cache: 'no-store' });
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
         if (data && Array.isArray(data.pairs)) {
           serverPairs = data.pairs;
@@ -146,11 +201,12 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
     if (!serverPairs) {
       try {
         const resConfig = await fetch('/api/config', { cache: 'no-store' });
-        if (resConfig.ok) {
+        const contentType = resConfig.headers.get('content-type') || '';
+        if (resConfig.ok && contentType.includes('application/json')) {
           const cfg = await resConfig.json();
           if (cfg && Array.isArray(cfg.customFuturesPairs)) {
             serverPairs = cfg.customFuturesPairs;
-            serverUpdatedAt = Number(cfg.updatedAt || 0);
+            serverUpdatedAt = Number(cfg.sectionTimestamps?.customFuturesPairs || cfg.updatedAt || 0);
           }
         }
       } catch {}
@@ -165,47 +221,60 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         return deleted.has(sym) || deleted.has(base) || deleted.has(withoutUsdt) || deleted.has(`${base}/USDT`);
       };
 
-      const localUpdatedAt = Number(localStorage.getItem('baserocky_custom_futures_pairs_ts_v1') || 0);
+      const localUpdatedAt = getLocalFuturesPairsTimestamp();
       const local = getCustomFuturesPairs().filter(p => !isDeleted(p));
       const pairMap = new Map<string, FuturesMarketPair>();
       serverPairs.forEach(p => {
-        if (!isDeleted(p)) {
-          pairMap.set(p.symbol, p);
+        const clean = stripUndefinedDeep(p);
+        if (clean?.symbol && !isDeleted(clean)) {
+          pairMap.set(clean.symbol.toUpperCase().trim(), clean);
         }
       });
 
       let needsPush = false;
+      const now = Date.now();
       local.forEach(p => {
-        if (!pairMap.has(p.symbol)) {
+        const symKey = (p.symbol || '').toUpperCase().trim();
+        if (!symKey) return;
+        const serverExisting = pairMap.get(symKey);
+        if (!serverExisting) {
           const createdTs = Number(p.createdAt || 0);
-          const isNewerThanServer = (createdTs > serverUpdatedAt) || (localUpdatedAt > serverUpdatedAt && serverUpdatedAt > 0);
-          if (isNewerThanServer || serverPairs!.length === 0) {
-            pairMap.set(p.symbol, p);
+          const isRecentLocalListing = createdTs > 0 && (now - createdTs < 10 * 60 * 1000);
+          const isNewerThanServer = (createdTs > serverUpdatedAt) || (localUpdatedAt > serverUpdatedAt);
+          if (isNewerThanServer || isRecentLocalListing || serverPairs!.length === 0) {
+            pairMap.set(symKey, stripUndefinedDeep(p));
             needsPush = true;
           }
         }
       });
 
-      const merged = Array.from(pairMap.values());
+      const merged = Array.from(pairMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       syncFuturesPairLocks(merged);
       const nextJson = JSON.stringify(merged);
-      const prevJson = localStorage.getItem(STORAGE_CUSTOM_PAIRS) || localStorage.getItem('baserocky_custom_futures_pairs_v1');
+      const prevJson = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem(STORAGE_CUSTOM_PAIRS);
       if (nextJson !== prevJson) {
         localStorage.setItem(STORAGE_CUSTOM_PAIRS, nextJson);
         localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
+        if (!needsPush && serverUpdatedAt > 0) {
+          setLocalFuturesPairsTimestamp(serverUpdatedAt);
+        }
         window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
       }
 
       if (needsPush) {
+        const pushTs = Math.max(Date.now(), localUpdatedAt);
+        localStorage.setItem(STORAGE_CUSTOM_PAIRS_TS, String(pushTs));
         fetch('/api/admin/futures-pairs/bulk', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pairs: merged })
+          body: JSON.stringify({ pairs: merged }),
+          keepalive: true
         }).catch(() => {});
         fetch('/api/admin/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ customFuturesPairs: merged })
+          body: JSON.stringify({ customFuturesPairs: merged }),
+          keepalive: true
         }).catch(() => {});
         broadcastDeveloperControlGlobally({ customFuturesPairs: merged }).catch(() => {});
       }
@@ -224,11 +293,25 @@ if (typeof window !== 'undefined') {
   }, 300);
 }
 
-export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMarketPair {
-  const cleanBase = input.baseSymbol.toUpperCase().trim();
+export function addCustomFuturesPair(
+  input: CustomFuturesPairInput,
+  options?: { skipFirestoreBroadcast?: boolean }
+): FuturesMarketPair {
+  const cleanBase = input.baseSymbol.toUpperCase().trim().replace('/USDT', '');
   const cleanSymbol = input.symbol.includes('/') ? input.symbol.toUpperCase().trim() : `${cleanBase}/USDT`;
+  const nowTs = Date.now();
 
-  const newPair: FuturesMarketPair = {
+  // Remove symbol from deleted list if the developer is re-listing this coin
+  const deleted = getDeletedFuturesPairSymbols();
+  let removedFromDeleted = false;
+  [cleanSymbol, cleanBase, cleanSymbol.replace('/USDT', ''), `${cleanBase}/USDT`].forEach(k => {
+    if (deleted.delete(k)) removedFromDeleted = true;
+  });
+  if (removedFromDeleted) {
+    saveDeletedFuturesPairSymbols(deleted);
+  }
+
+  const rawPair: FuturesMarketPair = {
     symbol: cleanSymbol,
     baseSymbol: cleanBase,
     name: input.name.trim() || `${cleanBase} Perpetual`,
@@ -239,23 +322,30 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
     pricePrecision: input.pricePrecision ?? (input.initialPriceUsd < 0.01 ? 7 : 4),
     isPopular: true,
     networkId: input.networkId,
-    contractAddress: input.contractAddress,
     isCustom: true,
-    createdAt: Date.now(),
-    initialPriceUsd: input.initialPriceUsd > 0 ? input.initialPriceUsd : undefined,
-    logoUrl: input.logoUrl?.trim() || undefined,
+    createdAt: nowTs,
     isPriceLocked: input.isPriceLocked !== undefined ? input.isPriceLocked : true,
     priceMovementMode: input.priceMovementMode || 'locked',
-    creatorWalletAddress: input.creatorWalletAddress?.trim() || undefined,
-    creatorFeeSharePercent: typeof input.creatorFeeSharePercent === 'number' 
-      ? Math.max(0, Math.min(100, input.creatorFeeSharePercent)) 
+    creatorFeeSharePercent: typeof input.creatorFeeSharePercent === 'number'
+      ? Math.max(0, Math.min(100, input.creatorFeeSharePercent))
       : (input.creatorWalletAddress?.trim() ? 50 : 0),
-    creatorEarningsUsd: input.creatorEarningsUsd || 0
+    creatorEarningsUsd: input.creatorEarningsUsd || 0,
+    ...(input.contractAddress?.trim() ? { contractAddress: input.contractAddress.trim() } : {}),
+    ...(input.initialPriceUsd > 0 ? { initialPriceUsd: input.initialPriceUsd } : {}),
+    ...(input.logoUrl?.trim() ? { logoUrl: input.logoUrl.trim() } : {}),
+    ...(input.creatorWalletAddress?.trim() ? { creatorWalletAddress: input.creatorWalletAddress.trim() } : {})
   };
 
-  const current = getCustomFuturesPairs().filter(p => p.symbol !== cleanSymbol);
+  const newPair = stripUndefinedDeep(rawPair);
+
+  const current = getCustomFuturesPairs().filter(
+    p => (p.symbol || '').toUpperCase().trim() !== cleanSymbol
+  );
   current.unshift(newPair);
-  saveCustomFuturesPairs(current);
+  saveCustomFuturesPairs(current, {
+    skipFirestoreBroadcast: options?.skipFirestoreBroadcast,
+    updatedAt: nowTs
+  });
 
   // Set initial price in live market if provided and lock it by default
   if (input.initialPriceUsd > 0) {
@@ -273,7 +363,8 @@ export function addCustomFuturesPair(input: CustomFuturesPairInput): FuturesMark
 export function updateCustomFuturesPairCreator(
   symbol: string,
   creatorWalletAddress?: string,
-  creatorFeeSharePercent?: number
+  creatorFeeSharePercent?: number,
+  options?: { skipFirestoreBroadcast?: boolean }
 ): FuturesMarketPair | null {
   const cleanSym = (symbol || '').toUpperCase().trim();
   const cleanBase = cleanSym.replace('/USDT', '');
@@ -289,18 +380,23 @@ export function updateCustomFuturesPairCreator(
       const nextWallet = creatorWalletAddress !== undefined
         ? (creatorWalletAddress.trim() || undefined)
         : p.creatorWalletAddress;
-      updatedPair = {
+      const nextObj: FuturesMarketPair = {
         ...p,
-        creatorWalletAddress: nextWallet,
         creatorFeeSharePercent: nextPercent
       };
+      if (nextWallet) {
+        nextObj.creatorWalletAddress = nextWallet;
+      } else {
+        delete nextObj.creatorWalletAddress;
+      }
+      updatedPair = stripUndefinedDeep(nextObj);
       return updatedPair;
     }
     return p;
   });
 
   if (updatedPair) {
-    saveCustomFuturesPairs(next);
+    saveCustomFuturesPairs(next, { skipFirestoreBroadcast: options?.skipFirestoreBroadcast });
   }
   return updatedPair;
 }
@@ -318,10 +414,10 @@ export function recordCreatorTradeEarning(symbol: string, feeUsd: number): numbe
     if (pSym === cleanSym || pBase === cleanBase || pSym === `${cleanBase}/USDT`) {
       newTotal = Number(((p.creatorEarningsUsd || 0) + feeUsd).toFixed(4));
       didUpdate = true;
-      return {
+      return stripUndefinedDeep({
         ...p,
         creatorEarningsUsd: newTotal
-      };
+      });
     }
     return p;
   });
@@ -355,7 +451,10 @@ export function saveDeletedFuturesPairSymbols(deleted: Set<string>): void {
   } catch {}
 }
 
-export function removeCustomFuturesPair(pairSymbol: string) {
+export function removeCustomFuturesPair(
+  pairSymbol: string,
+  options?: { skipFirestoreBroadcast?: boolean }
+) {
   const cleanSymbol = (pairSymbol || '').toUpperCase().trim();
   const withoutUsdt = cleanSymbol.replace('/USDT', '');
   const withUsdt = `${withoutUsdt}/USDT`;
@@ -374,16 +473,17 @@ export function removeCustomFuturesPair(pairSymbol: string) {
     return pSym !== cleanSymbol && pSym !== withoutUsdt && pSym !== withUsdt &&
            pBase !== cleanSymbol && pBase !== withoutUsdt;
   });
-  saveCustomFuturesPairs(current);
+  saveCustomFuturesPairs(current, { skipFirestoreBroadcast: options?.skipFirestoreBroadcast });
 
   // 3. Sync deletion to server via POST and DELETE
   if (typeof fetch !== 'undefined') {
     fetch('/api/futures/delete-pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbol: cleanSymbol })
+      body: JSON.stringify({ symbol: cleanSymbol }),
+      keepalive: true
     }).catch(() => {});
-    fetch(`/api/futures/pairs/${encodeURIComponent(cleanSymbol)}`, { method: 'DELETE' }).catch(() => {});
+    fetch(`/api/futures/pairs/${encodeURIComponent(cleanSymbol)}`, { method: 'DELETE', keepalive: true }).catch(() => {});
   }
 }
 

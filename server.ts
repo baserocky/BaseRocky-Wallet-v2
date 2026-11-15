@@ -2992,27 +2992,35 @@ async function startServer() {
   });
 
   app.post('/api/futures/close', (req, res) => {
-    const { positionId, closePrice, realizedPnlUsd, status } = req.body;
-    const pos = serverFuturesPositions.find(p => p.id === positionId);
+    const { positionId, closePrice, realizedPnlUsd, status, position: fallbackPos } = req.body || {};
+    let pos = serverFuturesPositions.find(p => p.id === positionId);
+    if (!pos && fallbackPos && typeof fallbackPos === 'object' && positionId) {
+      pos = {
+        ...fallbackPos,
+        id: positionId
+      };
+      serverFuturesPositions.unshift(pos);
+    }
     if (!pos) {
-      return res.status(404).json({ success: false, message: 'Position not found on server' });
+      return res.json({ success: true, position: null, feeCollectedUsd: 0, note: 'Position already closed or offline-only' });
     }
 
+    const notional = Number(pos.notionalSizeUsd) || (Number(pos.marginUsd || 0) * Number(pos.leverage || 1));
     const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
-    const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
+    const closeFeeUsd = Number((notional * feeRate).toFixed(4));
 
     pos.status = status === 'liquidated' ? 'liquidated' : 'closed';
     pos.closedAt = Date.now();
-    pos.closePrice = Number(closePrice) || pos.markPrice;
+    pos.closePrice = Number(closePrice) > 0 ? Number(closePrice) : (Number(pos.markPrice) || Number(pos.entryPrice) || 0);
     pos.markPrice = pos.closePrice;
-    pos.realizedPnlUsd = realizedPnlUsd !== undefined ? Number(realizedPnlUsd) : pos.pnlUsd;
+    pos.realizedPnlUsd = realizedPnlUsd !== undefined && Number.isFinite(Number(realizedPnlUsd)) ? Number(realizedPnlUsd) : (Number(pos.pnlUsd) || 0);
     pos.closeFeeUsd = closeFeeUsd;
 
     // Update server developer stats
-    serverFuturesStats.totalVolumeUsd += pos.notionalSizeUsd;
+    serverFuturesStats.totalVolumeUsd += notional;
     serverFuturesStats.totalDevFeesUsd += closeFeeUsd;
     serverFuturesStats.totalTradesCount += 1;
-    serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - pos.notionalSizeUsd);
+    serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - notional);
 
     saveDatabase(true, true);
     res.json({

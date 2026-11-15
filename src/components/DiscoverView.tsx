@@ -24,13 +24,16 @@ import {
   Globe,
   Bot,
   PlusCircle,
-  Radio
+  Radio,
+  BellRing
 } from 'lucide-react';
 import { SmartDexMarketRadar } from './SmartDexMarketRadar';
 import { SmartMemecoinTradeModal } from './SmartMemecoinTradeModal';
 import { DexListedMemecoin } from '../services/smartDexListingService';
 import { StockMarketView } from './StockMarketView';
 import { StockLogo } from './StockLogo';
+import { PriceAlertModal } from './PriceAlertModal';
+import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -158,6 +161,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [selectedTradeToken, setSelectedTradeToken] = useState<DexListedMemecoin | null>(null);
   const [tradeModalInitialTab, setTradeModalInitialTab] = useState<'swap' | 'chart_order' | 'auto_buy' | 'auto_sell' | 'futures'>('swap');
   const [showTradeModal, setShowTradeModal] = useState<boolean>(false);
+  const [isPriceAlertOpen, setIsPriceAlertOpen] = useState<boolean>(false);
+  const [alertsCount, setAlertsCount] = useState<number>(() => getActiveAlertsCount());
+
+  useEffect(() => {
+    const sync = () => setAlertsCount(getActiveAlertsCount());
+    sync();
+    window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, sync);
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [showBanner, setShowBanner] = useState(true);
   const [futuresMarketsList, setFuturesMarketsList] = useState(() => getAllFuturesPairs());
@@ -629,6 +641,17 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setIsPriceAlertOpen(true);
+                }}
+                className="relative px-2.5 py-1 bg-[#1a2332] hover:bg-[#223044] text-amber-300 border border-amber-500/30 rounded-xl text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <BellRing className="w-3 h-3 shrink-0" />
+                <span>{isId ? 'Alert' : 'Alert'}{alertsCount > 0 ? ` (${alertsCount})` : ''}</span>
+              </button>
               {onOpenTradingBot && (
                 <button
                   type="button"
@@ -698,6 +721,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           onOpenTradingBot={onOpenTradingBot}
         />
       )}
+
+      {/* Market Price Alerts Modal */}
+      <PriceAlertModal
+        isOpen={isPriceAlertOpen}
+        onClose={() => setIsPriceAlertOpen(false)}
+        initialMarketType="futures"
+      />
     </div>
   );
 };

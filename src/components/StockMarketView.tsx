@@ -8,7 +8,8 @@ import {
   TrendingUp,
   TrendingDown,
   X,
-  Filter
+  Filter,
+  BellRing
 } from 'lucide-react';
 import { StockAsset } from '../types';
 import { StockLogo } from './StockLogo';
@@ -20,6 +21,8 @@ import {
 } from '../services/stockMarketService';
 import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
+import { PriceAlertModal } from './PriceAlertModal';
+import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 
 interface StockMarketViewProps {
   onBack?: () => void;
@@ -44,6 +47,8 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
   // Sorting
   const [sortBy, setSortBy] = useState<'volume' | 'price' | 'change'>('volume');
   const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc');
+  const [isPriceAlertOpen, setIsPriceAlertOpen] = useState(false);
+  const [stockAlertsCount, setStockAlertsCount] = useState<number>(() => getActiveAlertsCount(undefined, 'stock'));
 
   // Background live update listener
   useEffect(() => {
@@ -54,11 +59,15 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
         setStocksList(getAllStocks());
       }
     };
+    const syncAlerts = () => setStockAlertsCount(getActiveAlertsCount(undefined, 'stock'));
+    syncAlerts();
     window.addEventListener('stocks-updated', handleUpdate);
     window.addEventListener('stocks-favorites-updated', handleUpdate);
+    window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
     return () => {
       window.removeEventListener('stocks-updated', handleUpdate);
       window.removeEventListener('stocks-favorites-updated', handleUpdate);
+      window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
     };
   }, []);
 
@@ -143,17 +152,35 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
           {isId ? 'Saham' : 'Stocks'}
         </h2>
 
-        <button
-          type="button"
-          onClick={() => {
-            NativeBridge.hapticFeedback('light');
-            setIsSearchOpen(!isSearchOpen);
-          }}
-          className="p-1.5 text-slate-300 hover:text-white rounded-full hover:bg-neutral-800 transition-colors"
-          title="Cari Saham"
-        >
-          <Search className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setIsPriceAlertOpen(true);
+            }}
+            className="relative p-1.5 text-slate-300 hover:text-[#00f0ff] rounded-full hover:bg-neutral-800 transition-colors"
+            title={isId ? 'Peringatan Harga Saham & Futures' : 'Price Alerts'}
+          >
+            <BellRing className={`w-5 h-5 ${stockAlertsCount > 0 ? 'text-[#00f0ff]' : ''}`} />
+            {stockAlertsCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 bg-[#00f0ff] text-black text-[9px] font-black rounded-full flex items-center justify-center">
+                {stockAlertsCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setIsSearchOpen(!isSearchOpen);
+            }}
+            className="p-1.5 text-slate-300 hover:text-white rounded-full hover:bg-neutral-800 transition-colors"
+            title="Cari Saham"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {/* Inline Search Bar (if toggled) */}
@@ -416,6 +443,14 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
           allStocks={stocksList}
         />
       )}
+
+      {/* 7. PRICE ALERTS MODAL */}
+      <PriceAlertModal
+        isOpen={isPriceAlertOpen}
+        onClose={() => setIsPriceAlertOpen(false)}
+        initialMarketType="stock"
+        initialSymbol={stocksList[0]?.symbol || 'NVDA'}
+      />
     </div>
   );
 };

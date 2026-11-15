@@ -102,10 +102,17 @@ import {
   applyLivePriceMicroTick,
   syncServerPriceOverrides,
   applyServerPriceOverrides,
+  isTokenPriceLocked,
   LivePriceData,
   DEFAULT_PRICES,
   getLivePricesSnapshot
 } from '../services/liveMarket';
+import {
+  initStockMarketService,
+  getAllStocks,
+  getStockBySymbol
+} from '../services/stockMarketService';
+import { evaluatePriceAlerts, formatAlertPrice } from '../services/priceAlertService';
 import {
   getTranslation,
   TRANSLATIONS,
@@ -817,7 +824,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     return 10000;
   });
+  const futuresPositionsRef = useRef<FuturesPosition[]>(futuresPositions);
+  futuresPositionsRef.current = futuresPositions;
+  const tokensRef = useRef<Token[]>(tokens);
+  tokensRef.current = tokens;
+  const livePricesRef = useRef<Record<string, LivePriceData>>(livePrices);
+  livePricesRef.current = livePrices;
   const autoClosingIdsRef = useRef<Set<string>>(new Set());
+  const closingInFlightRef = useRef<Set<string>>(new Set());
+  const liqWarningSentRef = useRef<Map<string, { tier: 1 | 2; ts: number }>>(new Map());
   const autoFillingOrderIdsRef = useRef<Set<string>>(new Set());
   const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number, forceLiquidation?: boolean) => Promise<any>) | null>(null);
   const [contractMonitorState, setContractMonitorState] = useState<ContractMonitorState>(contractMonitorService.getState());
@@ -1337,7 +1352,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [settings.language]
   );
 
-  // 1b. Real-time Futures Mark Price, Unrealized PnL Updater & Auto-Execution Engine (TP/SL/Liq + Limit Orders)
+  const resolveLiveAssetPrice = useCallback((baseSymbol: string, pricesMap: Record<string, LivePriceData>): number => {
+    const clean = (baseSymbol || '').toUpperCase().trim();
+    const lp = pricesMap[clean] || pricesMap[baseSymbol];
+    const stock = getStockBySymbol(clean);
+    if (stock && Number.isFinite(stock.priceUsd) && stock.priceUsd > 0 && !isTokenPriceLocked(clean)) {
+      return stock.priceUsd;
+    }
+    if (lp && Number.isFinite(lp.priceUsd) && lp.priceUsd > 0) {
+      return lp.priceUsd;
+    }
+    if (stock && Number.isFinite(stock.priceUsd) && stock.priceUsd > 0) {
+      return stock.priceUsd;
+    }
+    return 0;
+  }, []);
+
+  // 1b. Real-time Futures Mark Price, Unrealized PnL Updater, Near-Liquidation Warnings & Auto-Execution Engine (TP/SL/Liq + Limit Orders)
   useEffect(() => {
     const hasOpenPosition = futuresPositions.some(p => p.status === 'open');
     const hasPendingOrder = futuresOrders.some(o => o.status === 'pending');
@@ -1350,8 +1381,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let hasChanges = false;
       const updated = prev.map(pos => {
         if (pos.status !== 'open') return pos;
-        const currentPriceObj = livePrices[pos.baseSymbol];
-        const currentMarkPrice = (currentPriceObj && currentPriceObj.priceUsd > 0) ? currentPriceObj.priceUsd : pos.markPrice;
+        const resolvedMark = resolveLiveAssetPrice(pos.baseSymbol, livePrices);
+        const currentMarkPrice = resolvedMark > 0 ? resolvedMark : pos.markPrice;
 
         const isLiqInvalid =
           !Number.isFinite(pos.liquidationPrice) ||
@@ -1369,8 +1400,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const priceDiff = pos.side === 'long'
           ? (currentMarkPrice - pos.entryPrice)
           : (pos.entryPrice - currentMarkPrice);
-        const pnlUsd = Number((priceDiff * pos.contractQuantity).toFixed(2));
-        const pnlPercent = Number(((pnlUsd / pos.marginUsd) * 100).toFixed(2));
+        const contractQty = pos.contractQuantity > 0
+          ? pos.contractQuantity
+          : (pos.entryPrice > 0 ? (pos.marginUsd * pos.leverage) / pos.entryPrice : 0);
+        const pnlUsd = Number((priceDiff * contractQty).toFixed(2));
+        const pnlPercent = pos.marginUsd > 0 ? Number(((pnlUsd / pos.marginUsd) * 100).toFixed(2)) : 0;
 
         return {
           ...pos,
@@ -1389,13 +1423,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return prev;
     });
 
-    // 2. Automated TP / SL / Liquidation triggers for open positions
+    // 2. Automated TP / SL / Liquidation & Near-Liquidation Warning triggers for open positions
+    const nowTs = Date.now();
     futuresPositions.forEach(pos => {
       if (pos.status !== 'open') return;
-      if (autoClosingIdsRef.current.has(pos.id)) return;
-      const currentPriceObj = livePrices[pos.baseSymbol];
-      if (!currentPriceObj) return;
-      const price = currentPriceObj.priceUsd;
+      if (autoClosingIdsRef.current.has(pos.id) || closingInFlightRef.current.has(pos.id)) return;
+      const price = resolveLiveAssetPrice(pos.baseSymbol, livePrices);
       if (!price || price <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
 
       // Always validate safe directional liquidation boundary
@@ -1407,10 +1440,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ? pos.liquidationPrice
         : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, safeMmPercent);
 
+      const contractQty = pos.contractQuantity > 0
+        ? pos.contractQuantity
+        : (pos.marginUsd * pos.leverage) / pos.entryPrice;
       const livePriceDiff = pos.side === 'long'
         ? (price - pos.entryPrice)
         : (pos.entryPrice - price);
-      const livePnlUsd = livePriceDiff * pos.contractQuantity;
+      const livePnlUsd = livePriceDiff * contractQty;
       const isEquityDepleted = (pos.marginUsd + livePnlUsd) <= (pos.marginUsd * 0.05);
 
       const hitLiqBoundary = pos.side === 'long'
@@ -1419,7 +1455,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (hitLiqBoundary || isEquityDepleted) {
         autoClosingIdsRef.current.add(pos.id);
-        closeFuturesPositionRef.current?.(pos.id, price, true);
+        liqWarningSentRef.current.delete(pos.id);
+        closeFuturesPositionRef.current?.(pos.id, price, true)?.catch(() => {
+          autoClosingIdsRef.current.delete(pos.id);
+        });
         return;
       }
 
@@ -1431,7 +1470,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isTp) {
           autoClosingIdsRef.current.add(pos.id);
-          closeFuturesPositionRef.current?.(pos.id, price, false);
+          liqWarningSentRef.current.delete(pos.id);
+          closeFuturesPositionRef.current?.(pos.id, price, false)?.catch(() => {
+            autoClosingIdsRef.current.delete(pos.id);
+          });
           return;
         }
       }
@@ -1444,8 +1486,66 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (isSl) {
           autoClosingIdsRef.current.add(pos.id);
-          closeFuturesPositionRef.current?.(pos.id, price, false);
+          liqWarningSentRef.current.delete(pos.id);
+          closeFuturesPositionRef.current?.(pos.id, price, false)?.catch(() => {
+            autoClosingIdsRef.current.delete(pos.id);
+          });
           return;
+        }
+      }
+
+      // Near-Liquidation Warning Engine (Tier 1 Warning >= 65% risk / <=35% equity, Tier 2 Critical >= 85% risk / <=15% equity)
+      const progressToLiq = pos.side === 'long'
+        ? (pos.entryPrice > safeLiqPrice ? Math.max(0, (pos.entryPrice - price) / (pos.entryPrice - safeLiqPrice)) : 0)
+        : (safeLiqPrice > pos.entryPrice ? Math.max(0, (price - pos.entryPrice) / (safeLiqPrice - pos.entryPrice)) : 0);
+      const equityPct = pos.marginUsd > 0 ? ((pos.marginUsd + livePnlUsd) / pos.marginUsd) * 100 : 100;
+
+      if (progressToLiq < 0.45 && equityPct > 50) {
+        liqWarningSentRef.current.delete(pos.id);
+      } else {
+        const tier: 1 | 2 | null = (progressToLiq >= 0.85 || equityPct <= 15)
+          ? 2
+          : (progressToLiq >= 0.65 || equityPct <= 35)
+            ? 1
+            : null;
+
+        if (tier !== null) {
+          const prevWarn = liqWarningSentRef.current.get(pos.id);
+          const cooldownMs = tier === 2 ? 60_000 : 90_000;
+          const shouldEmit = !prevWarn || (tier > prevWarn.tier) || (nowTs - prevWarn.ts >= cooldownMs);
+
+          if (shouldEmit) {
+            liqWarningSentRef.current.set(pos.id, { tier, ts: nowTs });
+            const remainingEqPct = Math.max(0, Math.round(equityPct));
+            const riskPct = Math.min(99, Math.round(progressToLiq * 100));
+            const isCritical = tier === 2;
+            const warnTitle = isCritical
+              ? `🚨 BAHAYA LIKUIDASI: ${pos.symbol} (${pos.leverage}x)`
+              : `⚠️ Peringatan Likuidasi: ${pos.symbol} (${pos.leverage}x)`;
+            const warnMsg = isCritical
+              ? `Sisa ekuitas margin hanya ${remainingEqPct}% (Risiko ${riskPct}%). Harga $${formatAlertPrice(price)} sangat dekat ke batas likuidasi $${formatAlertPrice(safeLiqPrice)}!`
+              : `Posisi ${pos.side.toUpperCase()} mendekati batas likuidasi $${formatAlertPrice(safeLiqPrice)} (Risiko ${riskPct}%, sisa margin ${remainingEqPct}%). Pertimbangkan SL atau tutup posisi.`;
+
+            if (settings.notifications?.enabled !== false) {
+              NativeBridge.hapticFeedback(isCritical ? 'error' : 'warning');
+              NativeBridge.playNotificationSound('warning');
+              showToast({
+                type: isCritical ? 'error' : 'warning',
+                badgeLabel: isCritical ? 'Bahaya Likuidasi' : 'Risiko Margin',
+                title: warnTitle,
+                message: warnMsg,
+                duration: 7500
+              });
+              NotificationService.addNotification({
+                type: 'security',
+                category: 'security',
+                title: warnTitle,
+                body: warnMsg,
+                tokenSymbol: pos.baseSymbol,
+                amount: `$${formatAlertPrice(safeLiqPrice)}`
+              });
+            }
+          }
         }
       }
     });
@@ -1454,9 +1554,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     futuresOrders.forEach(order => {
       if (order.status !== 'pending') return;
       if (autoFillingOrderIdsRef.current.has(order.id)) return;
-      const currentPriceObj = livePrices[order.baseSymbol];
-      if (!currentPriceObj) return;
-      const price = currentPriceObj.priceUsd;
+      const price = resolveLiveAssetPrice(order.baseSymbol, livePrices);
+      if (!price || price <= 0) return;
 
       const isLongFill = order.side === 'long' && price <= order.limitPrice;
       const isShortFill = order.side === 'short' && price >= order.limitPrice;
@@ -1532,11 +1631,33 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
       }
     });
-  }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent]);
+  }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent, resolveLiveAssetPrice, settings.notifications, showToast]);
+
   useEffect(() => {
+    // Initialize Stock 24x7 tick engine globally so both stock price alerts & stock futures work everywhere
+    initStockMarketService();
+
+    const triggerPriceAlertsEvaluation = (pricesMap: Record<string, LivePriceData>, stocksList: ReturnType<typeof getAllStocks>) => {
+      evaluatePriceAlerts(pricesMap, stocksList, settings.notifications, (rule, curPrice) => {
+        NativeBridge.hapticFeedback('medium');
+        NativeBridge.playNotificationSound('receive');
+        const dirText = rule.condition === 'above' ? 'naik menembus' : 'turun menyentuh';
+        showToast({
+          type: 'info',
+          badgeLabel: rule.marketType === 'stock' ? 'Saham Alert' : 'Futures Alert',
+          title: `${rule.condition === 'above' ? '📈' : '📉'} Target Harga ${rule.pairSymbol} Tercapai!`,
+          message: `${rule.pairSymbol} ${dirText} $${formatAlertPrice(rule.targetPrice)} (Saat ini: $${formatAlertPrice(curPrice)})${rule.note ? ` • ${rule.note}` : ''}`,
+          duration: 7000
+        });
+      });
+    };
+
     // Initial fetch from Binance/CoinGecko
     fetchLiveCryptoPrices().then(prices => {
-      if (prices) setLivePrices({ ...prices });
+      if (prices) {
+        setLivePrices({ ...prices });
+        triggerPriceAlertsEvaluation(prices, getAllStocks());
+      }
     });
 
     // Auto-fetch custom tokens from server on startup
@@ -1574,8 +1695,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       .catch(() => {});
 
     const unsubscribe = subscribeToLivePrices(prices => {
-      setLivePrices({ ...prices });
+      const nextPrices = { ...prices };
+      setLivePrices(nextPrices);
+      triggerPriceAlertsEvaluation(nextPrices, getAllStocks());
     });
+
+    const handleStocksUpdated = (e: Event) => {
+      const customEv = e as CustomEvent;
+      const stocksList = Array.isArray(customEv?.detail) ? customEv.detail : getAllStocks();
+      triggerPriceAlertsEvaluation(livePricesRef.current, stocksList);
+    };
+    window.addEventListener('stocks-updated', handleStocksUpdated);
 
     // Real-time micro-tick every 1.5 seconds for responsive, aggressive live market updates
     const tickInterval = setInterval(() => {
@@ -1589,6 +1719,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return () => {
       unsubscribe();
+      window.removeEventListener('stocks-updated', handleStocksUpdated);
       clearInterval(tickInterval);
       clearInterval(apiInterval);
     };
@@ -7899,11 +8030,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const creatorFeeUsd = hasCreator ? Number((totalFeeUsd * (creatorPercent / 100)).toFixed(4)) : 0;
     const devFeeUsd = Number((totalFeeUsd - creatorFeeUsd).toFixed(4));
 
-    const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === collateralTokenSymbol.toUpperCase()) ||
-      tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
-      tokens[0];
+    const availableTokens = tokensRef.current.length > 0 ? tokensRef.current : tokens;
+    const requestedSym = (collateralTokenSymbol || 'USDT').toUpperCase();
+    const targetCollateral = availableTokens.find(t => t.symbol.toUpperCase() === requestedSym) ||
+      availableTokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+      availableTokens[0];
 
-    const collateralPriceUsd = targetCollateral?.priceUsd || 1.0;
+    const resolvedCollateralSymbol = targetCollateral?.symbol || requestedSym || 'USDT';
+    const collateralPriceUsd = (targetCollateral?.priceUsd && targetCollateral.priceUsd > 0) ? targetCollateral.priceUsd : 1.0;
     const decimals = targetCollateral?.decimals && targetCollateral.decimals <= 6 ? 2 : 4;
 
     const newRecords: TradeRevenueRecord[] = [];
@@ -7912,9 +8046,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (devFeeUsd > 0) {
       const devInToken = devFeeUsd / collateralPriceUsd;
       const adminBals = getAccountBalances(devTreasury, activeNetworkId);
-      const prevBal = parseFloat(adminBals[targetCollateral.symbol.toUpperCase()] || adminBals[targetCollateral.symbol] || '0');
+      const prevBal = parseFloat(adminBals[resolvedCollateralSymbol.toUpperCase()] || adminBals[resolvedCollateralSymbol] || '0') || 0;
       const newBal = (prevBal + devInToken).toFixed(decimals);
-      saveAccountTokenBalance(devTreasury, activeNetworkId, targetCollateral.symbol, newBal);
+      saveAccountTokenBalance(devTreasury, activeNetworkId, resolvedCollateralSymbol, newBal);
 
       newRecords.push({
         id: `rev_dev_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -7934,7 +8068,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normDev = String(ethers.isAddress(devTreasury) ? ethers.getAddress(devTreasury) : (devTreasury || '')).toLowerCase();
       if (normUser === normDev) {
         setTokens(prev => prev.map(tok => {
-          if (tok.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+          if (tok.symbol.toUpperCase() === resolvedCollateralSymbol.toUpperCase()) {
             return { ...tok, balance: newBal };
           }
           return tok;
@@ -7946,9 +8080,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (creatorFeeUsd > 0 && creatorWallet) {
       const creatorInToken = creatorFeeUsd / collateralPriceUsd;
       const creatorBals = getAccountBalances(creatorWallet, activeNetworkId);
-      const prevBal = parseFloat(creatorBals[targetCollateral.symbol.toUpperCase()] || creatorBals[targetCollateral.symbol] || '0');
+      const prevBal = parseFloat(creatorBals[resolvedCollateralSymbol.toUpperCase()] || creatorBals[resolvedCollateralSymbol] || '0') || 0;
       const newBal = (prevBal + creatorInToken).toFixed(decimals);
-      saveAccountTokenBalance(creatorWallet, activeNetworkId, targetCollateral.symbol, newBal);
+      saveAccountTokenBalance(creatorWallet, activeNetworkId, resolvedCollateralSymbol, newBal);
 
       newRecords.push({
         id: `rev_creator_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -7970,7 +8104,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const normCreator = String(ethers.isAddress(creatorWallet) ? ethers.getAddress(creatorWallet) : (creatorWallet || '')).toLowerCase();
       if (normUser === normCreator) {
         setTokens(prev => prev.map(tok => {
-          if (tok.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+          if (tok.symbol.toUpperCase() === resolvedCollateralSymbol.toUpperCase()) {
             return { ...tok, balance: newBal };
           }
           return tok;
@@ -7981,7 +8115,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (newRecords.length > 0) {
       setTradeRevenues(prev => {
         const updated = [...newRecords, ...prev];
-        localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updated));
+        try {
+          localStorage.setItem(STORAGE_REVENUES_KEY, JSON.stringify(updated));
+        } catch {}
         return updated;
       });
     }
@@ -8228,172 +8364,236 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     customClosePrice?: number,
     forceLiquidation?: boolean
   ): Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }> => {
-    const pos = futuresPositions.find(p => p.id === positionId);
+    const latestList = futuresPositionsRef.current;
+    const pos = latestList.find(p => p.id === positionId) || futuresPositions.find(p => p.id === positionId);
     if (!pos) throw new Error('Posisi futures tidak ditemukan');
-    if (pos.status !== 'open') throw new Error('Posisi sudah ditutup atau terlikuidasi');
 
-    const currentPriceObj = livePrices[pos.baseSymbol];
-    const closePrice = customClosePrice !== undefined ? customClosePrice : (currentPriceObj?.priceUsd || pos.markPrice);
-
-    // Calculate realized PnL
-    const priceDiff = pos.side === 'long'
-      ? (closePrice - pos.entryPrice)
-      : (pos.entryPrice - closePrice);
-    const rawRealizedPnlUsd = Number((priceDiff * pos.contractQuantity).toFixed(2));
-
-    // Developer Closing Fee
-    const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
-    const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
-
-    // Net returned margin to user wallet: margin + PnL - closeFee
-    const computedReturned = Math.max(0, pos.marginUsd + rawRealizedPnlUsd - closeFeeUsd);
-
-    // Check if position was liquidated (hit liquidation boundary OR total loss of margin)
-    const isLiquidated = Boolean(forceLiquidation) || computedReturned <= 0;
-    const returnedMarginUsd = isLiquidated ? 0 : computedReturned;
-    const realizedPnlUsd = isLiquidated ? Math.min(rawRealizedPnlUsd, -pos.marginUsd) : rawRealizedPnlUsd;
-
-    const accounts = encryptedVault?.accounts || [];
-    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
-    const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
-    const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
-
-    // Accrue developer & coin creator revenue from closing fee (real trades only)
-    if (!pos.isDemo && closeFeeUsd > 0) {
-      distributeTradeRevenue({
-        symbol: pos.symbol,
-        baseSymbol: pos.baseSymbol,
-        totalFeeUsd: closeFeeUsd,
-        feeType: 'futures_close',
-        collateralTokenSymbol: pos.collateralTokenSymbol,
-        tradeVolumeUsd: pos.notionalSizeUsd,
-        txHash: ethers.hexlify(ethers.randomBytes(32)),
-        userAddress
-      });
+    if (pos.status !== 'open') {
+      return {
+        position: pos,
+        pnlUsd: Number(pos.realizedPnlUsd ?? pos.pnlUsd ?? 0),
+        returnedMarginUsd: 0
+      };
     }
 
-    if (isLiquidated && !pos.isDemo && pos.marginUsd > 0) {
-      // Liquidated margin is captured as liquidation fee/profit and distributed to Dev & Coin Creator
-      distributeTradeRevenue({
-        symbol: pos.symbol,
-        baseSymbol: pos.baseSymbol,
-        totalFeeUsd: pos.marginUsd,
-        feeType: 'futures_liquidation',
-        collateralTokenSymbol: pos.collateralTokenSymbol,
-        tradeVolumeUsd: pos.notionalSizeUsd,
-        txHash: ethers.hexlify(ethers.randomBytes(32)),
-        userAddress,
-        note: `Likuidasi Margin Penuh ${pos.symbol}`
-      });
+    if (closingInFlightRef.current.has(positionId)) {
+      return {
+        position: pos,
+        pnlUsd: Number(pos.pnlUsd ?? 0),
+        returnedMarginUsd: 0
+      };
     }
 
-    // Credit returned margin back to user wallet (Demo vs On-Chain)
-    if (pos.isDemo) {
-      if (returnedMarginUsd > 0) {
-        setDemoFuturesBalance(prev => {
-          const next = Number((prev + returnedMarginUsd).toFixed(2));
-          try {
-            localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(next));
-          } catch {}
-          return next;
+    closingInFlightRef.current.add(positionId);
+    try {
+      const resolvedMark = resolveLiveAssetPrice(pos.baseSymbol, livePricesRef.current);
+      const rawClosePrice = (customClosePrice !== undefined && Number.isFinite(customClosePrice) && customClosePrice > 0)
+        ? customClosePrice
+        : (resolvedMark > 0 ? resolvedMark : (pos.markPrice > 0 ? pos.markPrice : pos.entryPrice));
+      const closePrice = Number.isFinite(rawClosePrice) && rawClosePrice > 0 ? rawClosePrice : 1.0;
+
+      const safeEntryPrice = Number.isFinite(pos.entryPrice) && pos.entryPrice > 0 ? pos.entryPrice : closePrice;
+      const safeMarginUsd = Number.isFinite(pos.marginUsd) && pos.marginUsd > 0 ? pos.marginUsd : 0;
+      const safeLeverage = Number.isFinite(pos.leverage) && pos.leverage > 0 ? pos.leverage : 1;
+      const safeNotionalUsd = Number.isFinite(pos.notionalSizeUsd) && pos.notionalSizeUsd > 0
+        ? pos.notionalSizeUsd
+        : (safeMarginUsd * safeLeverage);
+      const safeContractQty = Number.isFinite(pos.contractQuantity) && pos.contractQuantity > 0
+        ? pos.contractQuantity
+        : (safeEntryPrice > 0 ? safeNotionalUsd / safeEntryPrice : 0);
+
+      // Calculate realized PnL
+      const priceDiff = pos.side === 'long'
+        ? (closePrice - safeEntryPrice)
+        : (safeEntryPrice - closePrice);
+      const rawRealizedPnlUsd = Number((priceDiff * safeContractQty).toFixed(2));
+
+      // Developer Closing Fee
+      const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
+      const closeFeeUsd = Number((safeNotionalUsd * feeRate).toFixed(4));
+
+      // Net returned margin to user wallet: margin + PnL - closeFee
+      const computedReturned = Math.max(0, Number((safeMarginUsd + rawRealizedPnlUsd - closeFeeUsd).toFixed(4)));
+
+      // Check if position was liquidated (hit liquidation boundary OR total loss of margin)
+      const isLiquidated = Boolean(forceLiquidation) || computedReturned <= 0;
+      const returnedMarginUsd = isLiquidated ? 0 : computedReturned;
+      const realizedPnlUsd = isLiquidated ? Math.min(rawRealizedPnlUsd, -safeMarginUsd) : rawRealizedPnlUsd;
+
+      const accounts = encryptedVault?.accounts || [];
+      const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+      const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
+      const devTreasury = futuresConfig.feeRecipientAddress || settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+      const collateralSym = pos.collateralTokenSymbol || 'USDT';
+
+      // Accrue developer & coin creator revenue from closing fee (real trades only, non-blocking)
+      if (!pos.isDemo && closeFeeUsd > 0) {
+        try {
+          distributeTradeRevenue({
+            symbol: pos.symbol,
+            baseSymbol: pos.baseSymbol,
+            totalFeeUsd: closeFeeUsd,
+            feeType: 'futures_close',
+            collateralTokenSymbol: collateralSym,
+            tradeVolumeUsd: safeNotionalUsd,
+            txHash: ethers.hexlify(ethers.randomBytes(32)),
+            userAddress
+          });
+        } catch (feeErr) {
+          console.warn('Non-fatal close fee distribution error:', feeErr);
+        }
+      }
+
+      if (isLiquidated && !pos.isDemo && safeMarginUsd > 0) {
+        try {
+          distributeTradeRevenue({
+            symbol: pos.symbol,
+            baseSymbol: pos.baseSymbol,
+            totalFeeUsd: safeMarginUsd,
+            feeType: 'futures_liquidation',
+            collateralTokenSymbol: collateralSym,
+            tradeVolumeUsd: safeNotionalUsd,
+            txHash: ethers.hexlify(ethers.randomBytes(32)),
+            userAddress,
+            note: `Likuidasi Margin Penuh ${pos.symbol}`
+          });
+        } catch (liqFeeErr) {
+          console.warn('Non-fatal liquidation fee distribution error:', liqFeeErr);
+        }
+      }
+
+      // Credit returned margin back to user wallet (Demo vs On-Chain)
+      if (pos.isDemo) {
+        if (returnedMarginUsd > 0) {
+          setDemoFuturesBalance(prev => {
+            const next = Number((prev + returnedMarginUsd).toFixed(2));
+            try {
+              localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(next));
+            } catch {}
+            return next;
+          });
+        }
+      } else if (returnedMarginUsd > 0) {
+        const currentTokens = tokensRef.current.length > 0 ? tokensRef.current : tokens;
+        const targetCollateral = currentTokens.find(t => t.symbol.toUpperCase() === collateralSym.toUpperCase()) ||
+                                 currentTokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
+                                 currentTokens.find(t => t.isNative);
+
+        if (targetCollateral) {
+          const collateralPriceUsd = (targetCollateral.priceUsd && targetCollateral.priceUsd > 0) ? targetCollateral.priceUsd : 1.0;
+          const currentBal = parseFloat(targetCollateral.balance || '0') || 0;
+          const returnedInTokens = returnedMarginUsd / collateralPriceUsd;
+          const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
+
+          setTokens(prev =>
+            prev.map(t => {
+              if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
+                return { ...t, balance: newBal };
+              }
+              return t;
+            })
+          );
+
+          saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+        } else {
+          const accBals = getAccountBalances(userAddress, activeNetworkId);
+          const prevBal = parseFloat(accBals[collateralSym.toUpperCase()] || accBals[collateralSym] || '0') || 0;
+          const newBal = (prevBal + returnedMarginUsd).toFixed(2);
+          saveAccountTokenBalance(userAddress, activeNetworkId, collateralSym, newBal);
+        }
+      }
+
+      // Update position status
+      const finalStatus: 'closed' | 'liquidated' = isLiquidated ? 'liquidated' : 'closed';
+      const pnlPct = safeMarginUsd > 0 ? Number(((realizedPnlUsd / safeMarginUsd) * 100).toFixed(2)) : 0;
+      const updatedPos: FuturesPosition = {
+        ...pos,
+        status: finalStatus,
+        closedAt: Date.now(),
+        closePrice,
+        markPrice: closePrice,
+        realizedPnlUsd,
+        closeFeeUsd,
+        pnlUsd: realizedPnlUsd,
+        pnlPercent: pnlPct
+      };
+
+      setFuturesPositions(prev => {
+        const updated = prev.map(p => p.id === positionId ? updatedPos : p);
+        try {
+          localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+      liqWarningSentRef.current.delete(positionId);
+
+      // Record wallet transaction
+      const newTx: TransactionRecord = {
+        id: `tx_close_${Date.now()}`,
+        hash: ethers.hexlify(ethers.randomBytes(32)),
+        from: devTreasury,
+        to: userAddress,
+        amount: `+$${returnedMarginUsd.toFixed(2)} ${collateralSym}`,
+        symbol: collateralSym,
+        type: 'contract',
+        status: 'confirmed',
+        timestamp: Date.now(),
+        networkId: activeNetworkId,
+        feeEarnedUsd: closeFeeUsd,
+        settlementNote: isLiquidated
+          ? `${pos.isDemo ? '[DEMO] ' : ''}Likuidasi Posisi Futures ${pos.symbol} di $${closePrice}`
+          : `${pos.isDemo ? '[DEMO] ' : ''}Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
+      };
+
+      setTransactions(prev => {
+        const updated = [newTx, ...prev];
+        try {
+          localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+
+      // Notify backend with full position fallback so offline-opened positions upsert cleanly
+      fetch('/api/futures/close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          positionId,
+          closePrice,
+          realizedPnlUsd,
+          status: finalStatus,
+          position: updatedPos
+        })
+      }).catch(() => {});
+
+      if (isLiquidated) {
+        showToast({
+          type: 'error',
+          badgeLabel: 'Liquidated',
+          title: `💥 Posisi ${pos.symbol} Terlikuidasi!`,
+          message: `Harga menyentuh batas likuidasi ($${formatAlertPrice(closePrice)}). Margin $${safeMarginUsd.toFixed(2)} habis.`,
+          duration: 7000
+        });
+      } else {
+        showToast({
+          type: realizedPnlUsd >= 0 ? 'success' : 'warning',
+          badgeLabel: realizedPnlUsd >= 0 ? 'Profit Closed' : 'Closed',
+          title: `Posisi ${pos.symbol} Berhasil Ditutup`,
+          message: `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`,
+          duration: 6000
         });
       }
-    } else {
-      const targetCollateral = tokens.find(t => t.symbol.toUpperCase() === pos.collateralTokenSymbol.toUpperCase()) ||
-                               tokens.find(t => t.symbol.toUpperCase() === 'USDT') ||
-                               tokens.find(t => t.isNative);
 
-      if (targetCollateral && returnedMarginUsd > 0) {
-        const collateralPriceUsd = targetCollateral.priceUsd || 1.0;
-        const currentBal = parseFloat(targetCollateral.balance || '0');
-        const returnedInTokens = returnedMarginUsd / collateralPriceUsd;
-        const newBal = (currentBal + returnedInTokens).toFixed(targetCollateral.decimals && targetCollateral.decimals <= 6 ? 2 : 4);
-
-        setTokens(prev =>
-          prev.map(t => {
-            if (t.symbol.toUpperCase() === targetCollateral.symbol.toUpperCase()) {
-              return { ...t, balance: newBal };
-            }
-            return t;
-          })
-        );
-
-        saveAccountTokenBalance(userAddress, activeNetworkId, targetCollateral.symbol, newBal);
+      if (!isLiquidated && realizedPnlUsd > 0) {
+        confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
       }
+
+      return { position: updatedPos, pnlUsd: realizedPnlUsd, returnedMarginUsd };
+    } finally {
+      closingInFlightRef.current.delete(positionId);
+      autoClosingIdsRef.current.delete(positionId);
     }
-
-    // Update position status
-    const finalStatus: 'closed' | 'liquidated' = isLiquidated ? 'liquidated' : 'closed';
-    const updatedPos: FuturesPosition = {
-      ...pos,
-      status: finalStatus,
-      closedAt: Date.now(),
-      closePrice,
-      markPrice: closePrice,
-      realizedPnlUsd,
-      closeFeeUsd,
-      pnlUsd: realizedPnlUsd,
-      pnlPercent: Number(((realizedPnlUsd / pos.marginUsd) * 100).toFixed(2))
-    };
-
-    setFuturesPositions(prev => {
-      const updated = prev.map(p => p.id === positionId ? updatedPos : p);
-      localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
-      return updated;
-    });
-
-    // Record wallet transaction
-    const newTx: TransactionRecord = {
-      id: `tx_close_${Date.now()}`,
-      hash: ethers.hexlify(ethers.randomBytes(32)),
-      from: devTreasury,
-      to: userAddress,
-      amount: `+$${returnedMarginUsd.toFixed(2)} ${pos.collateralTokenSymbol}`,
-      symbol: pos.collateralTokenSymbol,
-      type: 'contract',
-      status: 'confirmed',
-      timestamp: Date.now(),
-      networkId: activeNetworkId,
-      feeEarnedUsd: closeFeeUsd,
-      settlementNote: isLiquidated
-        ? `${pos.isDemo ? '[DEMO] ' : ''}Likuidasi Posisi Futures ${pos.symbol} di $${closePrice}`
-        : `${pos.isDemo ? '[DEMO] ' : ''}Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
-    };
-
-    setTransactions(prev => {
-      const updated = [newTx, ...prev];
-      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
-      return updated;
-    });
-
-    // Notify backend
-    fetch('/api/futures/close', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ positionId, closePrice, realizedPnlUsd, status: finalStatus })
-    }).catch(() => {});
-
-    if (isLiquidated) {
-      showToast({
-        type: 'error',
-        title: `💥 Posisi ${pos.symbol} Terlikuidasi!`,
-        message: `Harga menyentuh batas likuidasi ($${closePrice >= 1 ? closePrice.toFixed(4) : closePrice.toPrecision(6)}). Margin $${pos.marginUsd.toFixed(2)} habis.`,
-        duration: 7000
-      });
-    } else {
-      showToast({
-        type: realizedPnlUsd >= 0 ? 'success' : 'warning',
-        title: `Posisi ${pos.symbol} Berhasil Ditutup`,
-        message: `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${updatedPos.pnlPercent}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`,
-        duration: 6000
-      });
-    }
-
-    if (!isLiquidated && realizedPnlUsd > 0) {
-      confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
-    }
-
-    return { position: updatedPos, pnlUsd: realizedPnlUsd, returnedMarginUsd };
   };
   closeFuturesPositionRef.current = closeFuturesPosition;
 

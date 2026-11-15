@@ -888,6 +888,7 @@ export interface ToastNotification {
   type: ToastType;
   title: string;
   message?: string;
+  badgeLabel?: string;
   txHash?: string;
   explorerUrl?: string;
   timestamp: number;
@@ -1279,6 +1280,22 @@ export interface StockTradeParams {
   leverage?: number;
   takeProfitPrice?: number;
   stopLossPrice?: number;
+}
+
+export interface PriceAlertRule {
+  id: string;
+  symbol: string; // base symbol, e.g. 'BTC', 'WOJ', 'NVDA'
+  pairSymbol: string; // e.g. 'BTC/USDT' or 'NVDA'
+  marketType: 'futures' | 'stock';
+  condition: 'above' | 'below';
+  targetPrice: number;
+  createdAtPrice: number;
+  isActive: boolean;
+  repeat?: boolean;
+  note?: string;
+  createdAt: number;
+  triggeredAt?: number;
+  lastTriggeredPrice?: number;
 }
 
 

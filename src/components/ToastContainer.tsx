@@ -42,6 +42,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
         const isPending = toast.type === 'pending';
         const isSuccess = toast.type === 'success';
         const isError = toast.type === 'error';
+        const isWarning = toast.type === 'warning';
         const isInfo = toast.type === 'info';
 
         // Border and glow color styles
@@ -65,6 +66,11 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
           bgClass = 'bg-[#1c1014]';
           iconBgClass = 'bg-rose-500/20 text-rose-400 border-rose-500/40';
           glowClass = 'shadow-xl shadow-rose-950/40';
+        } else if (isWarning) {
+          borderClass = 'border-amber-500/50 shadow-amber-500/15';
+          bgClass = 'bg-[#1d160b]';
+          iconBgClass = 'bg-amber-500/20 text-amber-400 border-amber-500/40';
+          glowClass = 'shadow-xl shadow-amber-950/40';
         } else if (isInfo) {
           borderClass = 'border-blue-500/40 shadow-blue-500/10';
           bgClass = 'bg-[#101726]';
@@ -87,6 +93,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
                 {isPending && <Loader2 className="w-4 h-4 animate-spin" />}
                 {isSuccess && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
                 {isError && <AlertTriangle className="w-4 h-4 text-rose-400" />}
+                {isWarning && <AlertTriangle className="w-4 h-4 text-amber-400" />}
                 {isInfo && <Info className="w-4 h-4 text-blue-400" />}
               </div>
 
@@ -98,17 +105,27 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
                   </h4>
                   {isPending && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 animate-pulse">
-                      Pending
+                      {toast.badgeLabel || 'Pending'}
                     </span>
                   )}
                   {isSuccess && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      Confirmed
+                      {toast.badgeLabel || 'Confirmed'}
+                    </span>
+                  )}
+                  {isWarning && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      {toast.badgeLabel || 'Warning'}
                     </span>
                   )}
                   {isError && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">
-                      Failed
+                      {toast.badgeLabel || 'Failed'}
+                    </span>
+                  )}
+                  {isInfo && toast.badgeLabel && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                      {toast.badgeLabel}
                     </span>
                   )}
                 </div>
@@ -184,7 +201,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
               <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/5 overflow-hidden">
                 <div
                   className={`h-full ${
-                    isSuccess ? 'bg-emerald-400' : isError ? 'bg-rose-400' : 'bg-cyan-400'
+                    isSuccess ? 'bg-emerald-400' : isError ? 'bg-rose-400' : isWarning ? 'bg-amber-400' : 'bg-cyan-400'
                   } opacity-60 animate-toast-progress`}
                   style={{ animationDuration: `${toast.duration}ms` }}
                 />

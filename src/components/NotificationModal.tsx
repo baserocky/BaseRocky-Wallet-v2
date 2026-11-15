@@ -33,6 +33,8 @@ import {
   Loader2,
   RefreshCw
 } from 'lucide-react';
+import { PriceAlertModal } from './PriceAlertModal';
+import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 
 interface NotificationModalProps {
   isOpen: boolean;
@@ -54,6 +56,15 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
   const [isInsideIframe, setIsInsideIframe] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [pushDeviceCount, setPushDeviceCount] = useState<number | null>(null);
+  const [isPriceAlertModalOpen, setIsPriceAlertModalOpen] = useState(false);
+  const [activePriceAlertsCount, setActivePriceAlertsCount] = useState<number>(() => getActiveAlertsCount());
+
+  useEffect(() => {
+    const sync = () => setActivePriceAlertsCount(getActiveAlertsCount());
+    sync();
+    window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, sync);
+  }, []);
 
   const notifSettings: NotificationSettings = settings.notifications || {
     enabled: true,
@@ -888,10 +899,25 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                 </div>
 
                 {/* 3. Price Movement Alerts */}
-                <div className="flex items-center justify-between py-3">
+                <div className="flex items-center justify-between py-3 gap-2">
                   <div>
                     <div className="font-bold text-white">{t('priceAlerts')}</div>
                     <div className="text-[10px] text-slate-400">{t('priceAlertsDesc')}</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setIsPriceAlertModalOpen(true);
+                      }}
+                      className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#162131] hover:bg-[#1f2e44] border border-[#00f0ff]/30 rounded-lg text-[10px] font-bold text-[#00f0ff] transition-colors"
+                    >
+                      <BellRing className="w-3 h-3" />
+                      <span>
+                        {isId
+                          ? `Atur Target Futures & Saham (${activePriceAlertsCount})`
+                          : `Manage Futures & Stock Alerts (${activePriceAlertsCount})`}
+                      </span>
+                    </button>
                   </div>
                   <button
                     onClick={() =>
@@ -899,7 +925,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                         priceAlerts: !notifSettings.priceAlerts
                       })
                     }
-                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 ${
+                    className={`w-11 h-6 rounded-full transition-colors flex items-center p-1 shrink-0 ${
                       notifSettings.priceAlerts ? 'bg-[#00f0ff]' : 'bg-slate-700'
                     }`}
                   >
@@ -1039,6 +1065,12 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
           </button>
         </div>
       </div>
+
+      <PriceAlertModal
+        isOpen={isPriceAlertModalOpen}
+        onClose={() => setIsPriceAlertModalOpen(false)}
+        initialMarketType="futures"
+      />
     </div>
   );
 };

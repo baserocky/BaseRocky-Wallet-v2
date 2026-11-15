@@ -36,10 +36,12 @@ import {
   SlidersVertical,
   Briefcase,
   Bot,
-  Check
+  Check,
+  BellRing,
+  AlertTriangle
 } from 'lucide-react';
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
-import { FUTURES_PAIRS_CATALOG, LivePriceData } from '../services/liveMarket';
+import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked } from '../services/liveMarket';
 import {
   ChartTimeframe,
   ALL_CHART_TIMEFRAMES,
@@ -55,6 +57,9 @@ import { FuturesMarketPair, FuturesPosition, Language } from '../types';
 import { getStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
 import { SmartAiTpSlModal } from './SmartAiTpSlModal';
 import { TOKEN_METADATA_CATALOG } from '../services/tokenMetadata';
+import { PriceAlertModal } from './PriceAlertModal';
+import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
+import { getStockBySymbol } from '../services/stockMarketService';
 
 const parseNumericSupply = (supplyStr?: string): number => {
   if (!supplyStr) return 0;
@@ -282,6 +287,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [isAddPairModalOpen, setIsAddPairModalOpen] = useState<boolean>(false);
   const [isBotModalOpen, setIsBotModalOpen] = useState<boolean>(false);
   const [botModalTab, setBotModalTab] = useState<'signals' | 'onchain_sniper' | 'memecoin'>('signals');
+  const [isPriceAlertOpen, setIsPriceAlertOpen] = useState<boolean>(false);
+  const [activeAlertsCount, setActiveAlertsCount] = useState<number>(() => getActiveAlertsCount());
+
+  useEffect(() => {
+    const syncAlerts = () => setActiveAlertsCount(getActiveAlertsCount());
+    syncAlerts();
+    window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
+    return () => window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
+  }, []);
 
   // Listen to custom pairs additions/removals and sync with server
   useEffect(() => {
@@ -1113,8 +1127,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
               </div>
 
-              {/* Right action icons: Bot Trading, Wallet/portfolio, Candlestick Chart, More */}
-              <div className="flex items-center gap-1.5 sm:gap-2 text-neutral-300">
+              {/* Right action icons: Price Alert, Bot Trading, Wallet/portfolio, Candlestick Chart, More */}
+              <div className="flex items-center gap-1 sm:gap-1.5 text-neutral-300">
+                <button
+                  type="button"
+                  onClick={() => setIsPriceAlertOpen(true)}
+                  title={isId ? 'Peringatan Harga Futures & Saham' : 'Price Alerts (Futures & Stocks)'}
+                  className="relative p-1.5 hover:text-[#00e5ff] transition-colors"
+                >
+                  <BellRing className={`w-4 h-4 ${activeAlertsCount > 0 ? 'text-[#00e5ff]' : 'text-neutral-300'}`} />
+                  {activeAlertsCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 bg-[#00e5ff] text-black text-[9px] font-black rounded-full flex items-center justify-center">
+                      {activeAlertsCount}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1805,12 +1832,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     ) : (
                       <div className="space-y-2">
                         {openPositions.map(pos => {
-                          const liveMarkPrice = (livePrices[pos.baseSymbol]?.priceUsd && livePrices[pos.baseSymbol].priceUsd > 0)
-                            ? livePrices[pos.baseSymbol].priceUsd
-                            : pos.markPrice;
+                          const stockObj = getStockBySymbol(pos.baseSymbol);
+                          const liveMarkPrice = (stockObj && stockObj.priceUsd > 0 && !isTokenPriceLocked(pos.baseSymbol))
+                            ? stockObj.priceUsd
+                            : (livePrices[pos.baseSymbol]?.priceUsd && livePrices[pos.baseSymbol].priceUsd > 0)
+                              ? livePrices[pos.baseSymbol].priceUsd
+                              : pos.markPrice;
+                          const contractQty = pos.contractQuantity > 0 ? pos.contractQuantity : (pos.entryPrice > 0 ? (pos.marginUsd * pos.leverage) / pos.entryPrice : 0);
                           const liveDiff = pos.side === 'long' ? (liveMarkPrice - pos.entryPrice) : (pos.entryPrice - liveMarkPrice);
-                          const livePnlUsd = Number((liveDiff * pos.contractQuantity).toFixed(2));
-                          const livePnlPercent = Number(((livePnlUsd / pos.marginUsd) * 100).toFixed(2));
+                          const livePnlUsd = Number((liveDiff * contractQty).toFixed(2));
+                          const livePnlPercent = pos.marginUsd > 0 ? Number(((livePnlUsd / pos.marginUsd) * 100).toFixed(2)) : 0;
                           const safeLiqPrice = (
                             pos.liquidationPrice > 0 &&
                             ((pos.side === 'long' && pos.liquidationPrice < pos.entryPrice) ||
@@ -1818,11 +1849,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           )
                             ? pos.liquidationPrice
                             : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, futuresConfig?.maintenanceMarginPercent);
+                          const progressToLiq = pos.side === 'long'
+                            ? (pos.entryPrice > safeLiqPrice ? Math.max(0, Math.min(1, (pos.entryPrice - liveMarkPrice) / (pos.entryPrice - safeLiqPrice))) : 0)
+                            : (safeLiqPrice > pos.entryPrice ? Math.max(0, Math.min(1, (liveMarkPrice - pos.entryPrice) / (safeLiqPrice - pos.entryPrice))) : 0);
+                          const equityPct = pos.marginUsd > 0 ? Math.max(0, ((pos.marginUsd + livePnlUsd) / pos.marginUsd) * 100) : 100;
+                          const liqRiskPct = Math.min(99, Math.round(Math.max(progressToLiq * 100, 100 - equityPct)));
+                          const isCriticalLiq = progressToLiq >= 0.85 || equityPct <= 15;
+                          const isWarningLiq = !isCriticalLiq && (progressToLiq >= 0.55 || equityPct <= 45);
                           const isProfit = livePnlUsd >= 0;
                           return (
                             <div
                               key={pos.id}
-                              className="bg-[#141820] border border-neutral-800 rounded-2xl p-3 space-y-2 text-xs"
+                              className={`bg-[#141820] border rounded-2xl p-3 space-y-2 text-xs ${
+                                isCriticalLiq ? 'border-rose-500/70' : isWarningLiq ? 'border-amber-500/60' : 'border-neutral-800'
+                              }`}
                             >
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2">
@@ -1850,6 +1890,34 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                   {isProfit ? '+' : ''}${livePnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{livePnlPercent}%)
                                 </div>
                               </div>
+
+                              {(isCriticalLiq || isWarningLiq) && (
+                                <div className={`p-2 rounded-xl border space-y-1.5 ${
+                                  isCriticalLiq
+                                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                                    : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                }`}>
+                                  <div className="flex items-center justify-between text-[10px] font-bold">
+                                    <span className="flex items-center gap-1">
+                                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        {isCriticalLiq
+                                          ? (isId ? 'BAHAYA LIKUIDASI!' : 'LIQUIDATION IMMINENT!')
+                                          : (isId ? 'Peringatan: Mendekati Likuidasi' : 'Warning: Near Liquidation')}
+                                      </span>
+                                    </span>
+                                    <span className="font-mono tabular-nums">
+                                      {isId ? 'Risiko' : 'Risk'} {liqRiskPct}% · {isId ? 'Margin' : 'Eq'} {Math.round(equityPct)}%
+                                    </span>
+                                  </div>
+                                  <div className="h-1.5 w-full bg-black/40 rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full transition-all ${isCriticalLiq ? 'bg-rose-500' : 'bg-amber-400'}`}
+                                      style={{ width: `${Math.min(100, Math.max(8, liqRiskPct))}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
 
                               <div className="grid grid-cols-3 gap-2 font-mono text-[10px] text-neutral-400 bg-[#0c0e12] p-2 rounded-xl">
                                 <div>
@@ -2081,8 +2149,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
               </div>
 
-              {/* Right Action: Bot Trading, Favorite Star */}
+              {/* Right Action: Price Alert, Bot Trading, Favorite Star */}
               <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPriceAlertOpen(true)}
+                  title={isId ? 'Peringatan Harga Futures & Saham' : 'Price Alerts'}
+                  className="relative p-1.5 text-neutral-300 hover:text-[#00e5ff] transition-colors"
+                >
+                  <BellRing className={`w-4.5 h-4.5 ${activeAlertsCount > 0 ? 'text-[#00e5ff]' : 'text-neutral-300'}`} />
+                  {activeAlertsCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 bg-[#00e5ff] text-black text-[9px] font-black rounded-full flex items-center justify-center">
+                      {activeAlertsCount}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2394,12 +2475,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   ) : (
                     <div className="space-y-3">
                       {openPositions.map(pos => {
-                        const liveMarkPrice = (livePrices[pos.baseSymbol]?.priceUsd && livePrices[pos.baseSymbol].priceUsd > 0)
-                          ? livePrices[pos.baseSymbol].priceUsd
-                          : pos.markPrice;
+                        const stockObj = getStockBySymbol(pos.baseSymbol);
+                        const liveMarkPrice = (stockObj && stockObj.priceUsd > 0 && !isTokenPriceLocked(pos.baseSymbol))
+                          ? stockObj.priceUsd
+                          : (livePrices[pos.baseSymbol]?.priceUsd && livePrices[pos.baseSymbol].priceUsd > 0)
+                            ? livePrices[pos.baseSymbol].priceUsd
+                            : pos.markPrice;
+                        const contractQty = pos.contractQuantity > 0 ? pos.contractQuantity : (pos.entryPrice > 0 ? (pos.marginUsd * pos.leverage) / pos.entryPrice : 0);
                         const liveDiff = pos.side === 'long' ? (liveMarkPrice - pos.entryPrice) : (pos.entryPrice - liveMarkPrice);
-                        const livePnlUsd = Number((liveDiff * pos.contractQuantity).toFixed(2));
-                        const livePnlPercent = Number(((livePnlUsd / pos.marginUsd) * 100).toFixed(2));
+                        const livePnlUsd = Number((liveDiff * contractQty).toFixed(2));
+                        const livePnlPercent = pos.marginUsd > 0 ? Number(((livePnlUsd / pos.marginUsd) * 100).toFixed(2)) : 0;
                         const safeLiqPrice = (
                           pos.liquidationPrice > 0 &&
                           ((pos.side === 'long' && pos.liquidationPrice < pos.entryPrice) ||
@@ -2407,9 +2492,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         )
                           ? pos.liquidationPrice
                           : calculateSafeLiquidationPrice(pos.entryPrice, pos.side, pos.leverage, futuresConfig?.maintenanceMarginPercent);
+                        const progressToLiq = pos.side === 'long'
+                          ? (pos.entryPrice > safeLiqPrice ? Math.max(0, Math.min(1, (pos.entryPrice - liveMarkPrice) / (pos.entryPrice - safeLiqPrice))) : 0)
+                          : (safeLiqPrice > pos.entryPrice ? Math.max(0, Math.min(1, (liveMarkPrice - pos.entryPrice) / (safeLiqPrice - pos.entryPrice))) : 0);
+                        const equityPct = pos.marginUsd > 0 ? Math.max(0, ((pos.marginUsd + livePnlUsd) / pos.marginUsd) * 100) : 100;
+                        const liqRiskPct = Math.min(99, Math.round(Math.max(progressToLiq * 100, 100 - equityPct)));
+                        const isCriticalLiq = progressToLiq >= 0.85 || equityPct <= 15;
+                        const isWarningLiq = !isCriticalLiq && (progressToLiq >= 0.55 || equityPct <= 45);
                         const isProfit = livePnlUsd >= 0;
                         return (
-                          <div key={pos.id} className="bg-[#141820] border border-neutral-800 rounded-2xl p-3.5 space-y-2.5">
+                          <div
+                            key={pos.id}
+                            className={`bg-[#141820] border rounded-2xl p-3.5 space-y-2.5 ${
+                              isCriticalLiq ? 'border-rose-500/70' : isWarningLiq ? 'border-amber-500/60' : 'border-neutral-800'
+                            }`}
+                          >
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
                                 <span className={`px-2 py-0.5 text-[10px] font-black rounded-lg ${pos.side === 'long' ? 'bg-[#00e5ff]/20 text-[#00e5ff]' : 'bg-[#fa3481]/20 text-[#fa3481]'}`}>
@@ -2430,6 +2527,34 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 {isProfit ? '+' : ''}${livePnlUsd.toFixed(2)} ({isProfit ? '+' : ''}{livePnlPercent}%)
                               </span>
                             </div>
+
+                            {(isCriticalLiq || isWarningLiq) && (
+                              <div className={`p-2 rounded-xl border space-y-1.5 ${
+                                isCriticalLiq
+                                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                                  : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                              }`}>
+                                <div className="flex items-center justify-between text-[10px] font-bold">
+                                  <span className="flex items-center gap-1">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {isCriticalLiq
+                                        ? (isId ? 'BAHAYA LIKUIDASI!' : 'LIQUIDATION IMMINENT!')
+                                        : (isId ? 'Peringatan: Mendekati Likuidasi' : 'Warning: Near Liquidation')}
+                                    </span>
+                                  </span>
+                                  <span className="font-mono tabular-nums">
+                                    {isId ? 'Risiko' : 'Risk'} {liqRiskPct}% · {isId ? 'Margin' : 'Eq'} {Math.round(equityPct)}%
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full bg-black/40 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all ${isCriticalLiq ? 'bg-rose-500' : 'bg-amber-400'}`}
+                                    style={{ width: `${Math.min(100, Math.max(8, liqRiskPct))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
 
                             <div className="grid grid-cols-3 gap-2 font-mono text-[10px] text-neutral-400 bg-[#0c0e12] p-2.5 rounded-xl border border-neutral-800/60">
                               <div>
@@ -2846,6 +2971,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           onSave={handleSaveAiTpSl}
           onRemove={handleRemoveAiTpSl}
           isId={isId}
+        />
+
+        {/* Market Price Alerts Modal */}
+        <PriceAlertModal
+          isOpen={isPriceAlertOpen}
+          onClose={() => setIsPriceAlertOpen(false)}
+          initialMarketType="futures"
+          initialSymbol={currentPairMeta.baseSymbol}
+          initialPairSymbol={currentPairMeta.symbol}
         />
 
       </div>

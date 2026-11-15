@@ -17,7 +17,8 @@ import {
   X,
   ShieldCheck,
   DollarSign,
-  AlertCircle
+  AlertCircle,
+  BellRing
 } from 'lucide-react';
 import { StockAsset } from '../types';
 import { StockLogo } from './StockLogo';
@@ -27,6 +28,8 @@ import { ChartTimeframe } from '../services/chartData';
 import { isStockFavorite, toggleStockFavorite, updateStockPrice } from '../services/stockMarketService';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
+import { PriceAlertModal } from './PriceAlertModal';
+import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 
 interface StockDetailModalProps {
   stock: StockAsset;
@@ -68,6 +71,15 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const [tradeAmountUsd, setTradeAmountUsd] = useState<string>('100');
   const [leverage, setLeverage] = useState<number>(10);
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
+  const [isPriceAlertOpen, setIsPriceAlertOpen] = useState(false);
+  const [stockAlertCount, setStockAlertCount] = useState<number>(() => getActiveAlertsCount(initialStock.symbol, 'stock'));
+
+  useEffect(() => {
+    const syncCount = () => setStockAlertCount(getActiveAlertsCount(currentStock.symbol, 'stock'));
+    syncCount();
+    window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, syncCount);
+    return () => window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, syncCount);
+  }, [currentStock.symbol]);
 
   // Sync when initialStock changes
   useEffect(() => {
@@ -234,6 +246,22 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 text-slate-300">
+            <button
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('light');
+                setIsPriceAlertOpen(true);
+              }}
+              className="relative p-2 rounded-full hover:bg-neutral-800 text-slate-300 hover:text-[#00f0ff] transition-colors"
+              title={isId ? 'Pasang Peringatan Harga Saham' : 'Set Stock Price Alert'}
+            >
+              <BellRing className={`w-5 h-5 ${stockAlertCount > 0 ? 'text-[#00f0ff]' : ''}`} />
+              {stockAlertCount > 0 && (
+                <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 bg-[#00f0ff] text-black text-[9px] font-black rounded-full flex items-center justify-center">
+                  {stockAlertCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={handleToggleFav}
@@ -645,6 +673,15 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         onClose={() => setIsTimeframeModalOpen(false)}
         activeTimeframe={chartTimeframe}
         onSelectTimeframe={setChartTimeframe}
+      />
+
+      {/* 9. PRICE ALERT MODAL */}
+      <PriceAlertModal
+        isOpen={isPriceAlertOpen}
+        onClose={() => setIsPriceAlertOpen(false)}
+        initialMarketType="stock"
+        initialSymbol={currentStock.symbol}
+        initialPairSymbol={currentStock.symbol}
       />
     </div>
   );

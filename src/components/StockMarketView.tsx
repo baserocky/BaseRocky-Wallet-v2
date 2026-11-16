@@ -28,9 +28,18 @@ interface StockMarketViewProps {
   onBack?: () => void;
 }
 
+const formatStockUsd = (price: number): string => {
+  if (!Number.isFinite(price)) return '0.00';
+  if (price < 1) {
+    return price.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  }
+  return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
 export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
-  const { settings } = useWallet();
+  const { settings, qrisConfig } = useWallet();
   const isId = settings?.language === 'id';
+  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16350;
 
   // State
   const [stocksList, setStocksList] = useState<StockAsset[]>(() => {
@@ -38,7 +47,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
     return getAllStocks();
   });
 
-  const [activeTab, setActiveTab] = useState<'favorites' | 'stocks' | 'etfs' | 'commodities'>('stocks');
+  const [activeTab, setActiveTab] = useState<'favorites' | 'stocks' | 'indonesia' | 'etfs' | 'commodities'>('stocks');
   const [activeFilterChip, setActiveFilterChip] = useState<'turnover' | 'popular' | 'earnings'>('turnover');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -90,6 +99,8 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
       list = list.filter(s => isStockFavorite(s.symbol));
     } else if (activeTab === 'stocks') {
       list = list.filter(s => s.category === 'stock' || s.category === 'etf');
+    } else if (activeTab === 'indonesia') {
+      list = list.filter(s => s.region === 'indonesia');
     } else if (activeTab === 'etfs') {
       list = list.filter(s => s.category === 'etf');
     } else if (activeTab === 'commodities') {
@@ -206,15 +217,15 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
         </div>
       )}
 
-      {/* 2. TOP CATEGORIES (Favorit, Saham, ETFs, Komoditas) - Screenshot 1 */}
-      <div className="flex items-center gap-6 px-2 border-b border-[#141b24] text-sm font-bold">
+      {/* 2. TOP CATEGORIES (Favorit, Saham, Indonesia, ETFs, Komoditas) */}
+      <div className="flex items-center gap-5 px-2 border-b border-[#141b24] text-sm font-bold overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('favorites');
           }}
-          className={`pb-2.5 transition-colors relative ${
+          className={`pb-2.5 transition-colors relative whitespace-nowrap shrink-0 ${
             activeTab === 'favorites'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -232,7 +243,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('stocks');
           }}
-          className={`pb-2.5 transition-colors relative ${
+          className={`pb-2.5 transition-colors relative whitespace-nowrap shrink-0 ${
             activeTab === 'stocks'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -248,9 +259,27 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
           type="button"
           onClick={() => {
             NativeBridge.hapticFeedback('light');
+            setActiveTab('indonesia');
+          }}
+          className={`pb-2.5 transition-colors relative whitespace-nowrap shrink-0 ${
+            activeTab === 'indonesia'
+              ? 'text-white font-black'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <span>Indonesia (IDX)</span>
+          {activeTab === 'indonesia' && (
+            <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            NativeBridge.hapticFeedback('light');
             setActiveTab('etfs');
           }}
-          className={`pb-2.5 transition-colors relative ${
+          className={`pb-2.5 transition-colors relative whitespace-nowrap shrink-0 ${
             activeTab === 'etfs'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -268,7 +297,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
             NativeBridge.hapticFeedback('light');
             setActiveTab('commodities');
           }}
-          className={`pb-2.5 transition-colors relative ${
+          className={`pb-2.5 transition-colors relative whitespace-nowrap shrink-0 ${
             activeTab === 'commodities'
               ? 'text-white font-black'
               : 'text-slate-400 hover:text-slate-200'
@@ -368,6 +397,8 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
         {displayedStocks.length > 0 ? (
           displayedStocks.map(stock => {
             const isPositive = stock.change24h >= 0;
+            const isIndo = stock.region === 'indonesia';
+            const computedIdr = stock.priceIdr || Math.round(stock.priceUsd * rateIdr);
 
             return (
               <div
@@ -388,7 +419,13 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                         {stock.symbol}
                       </span>
 
-                      {/* 24x7 Badge - Screenshot 1 */}
+                      {isIndo && (
+                        <span className="text-[10px] font-bold text-slate-400 font-mono shrink-0">
+                          · IDX
+                        </span>
+                      )}
+
+                      {/* 24x7 Badge */}
                       {stock.is24x7 && (
                         <span className="flex items-center gap-0.5 text-[9px] font-bold text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded font-mono shrink-0">
                           <Clock className="w-2.5 h-2.5" />
@@ -398,17 +435,25 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                     </div>
 
                     <div className="text-[11px] text-slate-400 font-sans flex items-center gap-1 mt-0.5">
-                      <span className="truncate max-w-[120px]">{stock.name}</span>
+                      <span className="truncate max-w-[130px]">{stock.name}</span>
                       <span className="text-slate-600">|</span>
-                      <span className="font-mono text-slate-400 tabular-nums">{stock.volume24h}</span>
+                      {isIndo && activeTab !== 'indonesia' ? (
+                        <span className="font-mono text-slate-300 tabular-nums shrink-0">
+                          Rp{computedIdr.toLocaleString('id-ID')}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-slate-400 tabular-nums">{stock.volume24h}</span>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 {/* Right: Last Price + 24h Change */}
-                <div className="text-right shrink-0 min-w-[84px] tabular-nums">
+                <div className="text-right shrink-0 min-w-[92px] tabular-nums">
                   <div className="text-sm font-bold font-mono text-white tabular-nums">
-                    ${stock.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {activeTab === 'indonesia' && isIndo
+                      ? `Rp${computedIdr.toLocaleString('id-ID')}`
+                      : `$${formatStockUsd(stock.priceUsd)}`}
                   </div>
                   <div
                     className={`text-xs font-bold font-mono mt-0.5 tabular-nums ${

@@ -27,6 +27,7 @@ import { getAllFuturesPairs } from '../services/tradingBotService';
 import { getAllStocks, initStockMarketService } from '../services/stockMarketService';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
+import { StockLogo } from './StockLogo';
 
 interface PriceAlertModalProps {
   isOpen: boolean;
@@ -135,7 +136,11 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
     const q = assetSearch.toLowerCase().trim();
     if (marketType === 'stock') {
       return stocksList.filter(
-        s => !q || s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
+        s =>
+          !q ||
+          s.symbol.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.fullName.toLowerCase().includes(q)
       );
     }
     return futuresPairs.filter(
@@ -300,12 +305,17 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                   onClick={() => setIsAssetPickerOpen(!isAssetPickerOpen)}
                   className="flex-1 min-h-[44px] px-3 py-2 bg-[#0c0e12] border border-neutral-800 hover:border-neutral-700 rounded-xl flex items-center justify-between text-left transition-colors"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-white truncate">
-                      {currentAssetInfo.pairSymbol}
-                    </div>
-                    <div className="text-[11px] text-neutral-400 truncate">
-                      {currentAssetInfo.name}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {marketType === 'stock' && (
+                      <StockLogo symbol={currentAssetInfo.symbol} size={28} />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-white truncate">
+                        {currentAssetInfo.pairSymbol}
+                      </div>
+                      <div className="text-[11px] text-neutral-400 truncate">
+                        {currentAssetInfo.name}
+                      </div>
                     </div>
                   </div>
                   <div className="text-right font-mono tabular-nums shrink-0 pl-2">
@@ -327,7 +337,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                       type="text"
                       value={assetSearch}
                       onChange={e => setAssetSearch(e.target.value)}
-                      placeholder={marketType === 'stock' ? 'Cari saham (NVDA, AAPL, QQQ...)' : 'Cari coin futures (BTC, ETH, WOJ...)'}
+                      placeholder={marketType === 'stock' ? 'Cari saham (NVDA, BBCA, BBRI, TLKM...)' : 'Cari coin futures (BTC, ETH, WOJ...)'}
                       className="w-full bg-[#141820] border border-neutral-800 rounded-xl py-2 pl-8 pr-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00e5ff]"
                     />
                   </div>
@@ -356,9 +366,12 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                             isSelected ? 'bg-[#1a2536] text-[#00e5ff]' : 'hover:bg-[#141820] text-neutral-200'
                           }`}
                         >
-                          <div className="text-left min-w-0">
-                            <div className="font-bold truncate">{label}</div>
-                            <div className="text-[10px] text-neutral-500 truncate">{item.name}</div>
+                          <div className="flex items-center gap-2 text-left min-w-0">
+                            {isStockItem && <StockLogo symbol={sym} size={22} />}
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">{label}</div>
+                              <div className="text-[10px] text-neutral-500 truncate">{item.name}</div>
+                            </div>
                           </div>
                           <span className="font-mono font-bold tabular-nums shrink-0">
                             ${formatAlertPrice(itemPrice)}

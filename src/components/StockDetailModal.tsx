@@ -39,6 +39,14 @@ interface StockDetailModalProps {
   allStocks?: StockAsset[];
 }
 
+const formatStockUsd = (price: number): string => {
+  if (!Number.isFinite(price)) return '0.00';
+  if (price < 1) {
+    return price.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  }
+  return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
 export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   stock: initialStock,
   isOpen,
@@ -105,7 +113,8 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   if (!isOpen) return null;
 
   const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16350;
-  const idrPrice = (currentStock.priceUsd * rateIdr).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  const computedIdr = currentStock.priceIdr || (currentStock.priceUsd * rateIdr);
+  const idrPrice = computedIdr.toLocaleString('id-ID', { maximumFractionDigits: computedIdr >= 100 ? 0 : 2 });
   const isPositive = currentStock.change24h >= 0;
 
   // Available USDT or USD collateral in user wallet
@@ -236,7 +245,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                         </div>
                       </div>
                       <div className="text-right font-mono text-xs font-semibold">
-                        ${s.priceUsd.toLocaleString()}
+                        ${formatStockUsd(s.priceUsd)}
                       </div>
                     </button>
                   ))}
@@ -290,12 +299,20 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
           <div className="flex items-baseline justify-between flex-wrap gap-2">
             <div>
               <div className="text-3xl sm:text-4xl font-extrabold font-mono tracking-tight text-white flex items-center gap-2">
-                <span>${currentStock.priceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span>
+                  {currentStock.region === 'indonesia'
+                    ? `Rp${idrPrice}`
+                    : `$${formatStockUsd(currentStock.priceUsd)}`}
+                </span>
               </div>
               <div className="text-xs font-mono text-slate-400 mt-0.5 flex items-center gap-2">
-                <span>Rp{idrPrice}</span>
+                <span>
+                  {currentStock.region === 'indonesia'
+                    ? `$${formatStockUsd(currentStock.priceUsd)} · IDX`
+                    : `Rp${idrPrice}`}
+                </span>
                 <span className={`font-bold ${isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                  {isPositive ? '+' : ''}${currentStock.changeUsd > 0 ? currentStock.changeUsd : (currentStock.priceUsd * (currentStock.change24h / 100)).toFixed(2)} ({isPositive ? '+' : ''}{currentStock.change24h}%)
+                  {isPositive ? '+' : ''}${Math.abs(currentStock.changeUsd) > 0 ? currentStock.changeUsd.toFixed(currentStock.priceUsd < 1 ? 4 : 2) : (currentStock.priceUsd * (currentStock.change24h / 100)).toFixed(currentStock.priceUsd < 1 ? 4 : 2)} ({isPositive ? '+' : ''}{currentStock.change24h}%)
                 </span>
               </div>
             </div>
@@ -311,11 +328,11 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
           <div className="grid grid-cols-3 gap-2 pt-2 text-xs font-mono border-t border-[#141d2a]/80">
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Tertinggi harian' : '24h High'}</div>
-              <div className="font-bold text-slate-200">${currentStock.high24h.toLocaleString()}</div>
+              <div className="font-bold text-slate-200">${formatStockUsd(currentStock.high24h)}</div>
             </div>
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Terendah hari ini' : '24h Low'}</div>
-              <div className="font-bold text-slate-200">${currentStock.low24h.toLocaleString()}</div>
+              <div className="font-bold text-slate-200">${formatStockUsd(currentStock.low24h)}</div>
             </div>
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Perputaran' : 'Turnover'}</div>
@@ -403,12 +420,12 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             <div className="grid grid-cols-2 gap-y-3 gap-x-4 font-mono text-xs pt-1">
               <div>
                 <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Tertinggi harian' : '24h High'}</div>
-                <div className="text-sm font-bold text-white">${currentStock.high24h.toLocaleString()}</div>
+                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.high24h)}</div>
               </div>
 
               <div>
                 <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Terendah hari ini' : '24h Low'}</div>
-                <div className="text-sm font-bold text-white">${currentStock.low24h.toLocaleString()}</div>
+                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.low24h)}</div>
               </div>
 
               <div>
@@ -418,12 +435,12 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
               <div>
                 <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Tertinggi 52 minggu' : '52-week High'}</div>
-                <div className="text-sm font-bold text-white">${currentStock.week52High.toLocaleString()}</div>
+                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.week52High)}</div>
               </div>
 
               <div>
                 <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Terendah 52 minggu' : '52-week Low'}</div>
-                <div className="text-sm font-bold text-white">${currentStock.week52Low.toLocaleString()}</div>
+                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.week52Low)}</div>
               </div>
             </div>
           </div>
@@ -452,7 +469,9 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
               <div>
                 <div className="text-[11px] text-slate-400 font-sans">EPS (TTM)</div>
-                <div className="text-sm font-bold text-white">{currentStock.eps ? `$${currentStock.eps.toFixed(2)}` : '—'}</div>
+                <div className="text-sm font-bold text-white">
+                  {currentStock.eps ? `$${currentStock.eps.toFixed(currentStock.eps < 0.1 ? 3 : 2)}` : '—'}
+                </div>
               </div>
 
               <div>
@@ -519,7 +538,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                     </span>
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">
-                    Harga: ${currentStock.priceUsd.toLocaleString()}
+                    Harga: ${formatStockUsd(currentStock.priceUsd)}{currentStock.region === 'indonesia' ? ` (Rp${idrPrice})` : ''}
                   </div>
                 </div>
               </div>

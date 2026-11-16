@@ -1254,7 +1254,10 @@ export interface StockAsset {
   name: string;
   fullName: string;
   category: 'stock' | 'etf' | 'commodity';
+  region?: 'global' | 'indonesia';
+  exchange?: string;
   priceUsd: number;
+  priceIdr?: number;
   change24h: number;
   changeUsd: number;
   volume24h: string;

@@ -53,6 +53,10 @@
           "type": "object",
           "description": "Global Bunga & Earn staking APY pools and developer receiver wallet configuration"
         },
+        "loanConfig": {
+          "type": "object",
+          "description": "Global Crypto Loan / Pinjaman LTV, APR, collateral, and developer escrow wallet configuration"
+        },
         "updatedAt": {
           "type": "number",
           "description": "Timestamp of the latest update"
@@ -236,6 +240,38 @@
         "positions": {
           "type": "array",
           "description": "Array of EarnStakePosition objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["positions", "updatedAt"]
+    },
+    "loan_config": {
+      "title": "Crypto Loan Global Configuration",
+      "description": "Global Crypto Loan LTV thresholds, APR borrow settings (USDT, USDC, IDR), collateral settings, and developer escrow wallets.",
+      "type": "object",
+      "properties": {
+        "loanConfig": {
+          "type": "object",
+          "description": "LoanGlobalConfig object"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["loanConfig", "updatedAt"]
+    },
+    "loan_positions": {
+      "title": "Global User Crypto Loan Positions",
+      "description": "Active, pending, repaid, and liquidated user loan positions with collateral locked in developer escrow.",
+      "type": "object",
+      "properties": {
+        "positions": {
+          "type": "array",
+          "description": "Array of LoanPositionRecord objects"
         },
         "updatedAt": {
           "type": "number",

@@ -414,7 +414,9 @@ let serverConfig = {
     depositCryptoAddress: '0x395b00F298F2fA982C944c688c2227d8961726aA',
     depositMinIdr: 50000,
     depositMaxIdr: 50000000,
-    withdrawMinUsd: 10
+    withdrawMinUsd: 10,
+    earnEnabled: true,
+    loanEnabled: true
   },
   protocolFee: {
     feePercent: 0.35,
@@ -559,6 +561,58 @@ let serverConfig = {
     },
     updatedAt: 0
   },
+  loanConfig: {
+    enabled: true,
+    autoApproveInstantLoan: true,
+    autoRouteOnChainWhenAvailable: true,
+    devCollateralEvmWallet: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    devCollateralSolanaWallet: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU',
+    devIdrTreasuryLabel: 'Kas Likuiditas Pinjaman Developer (IDR)',
+    initialMaxLtvPercent: 70,
+    marginCallLtvPercent: 78,
+    liquidationLtvPercent: 85,
+    liquidationPenaltyPercent: 5,
+    borrowAssets: {
+      USDT: {
+        symbol: 'USDT',
+        name: 'Tether USD (USDT)',
+        networkId: 'ethereum',
+        enabled: true,
+        aprPercent: 9.5,
+        minBorrow: 5,
+        maxBorrow: 250000,
+        description: 'Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif.'
+      },
+      USDC: {
+        symbol: 'USDC',
+        name: 'USD Coin (USDC)',
+        networkId: 'base-mainnet',
+        enabled: true,
+        aprPercent: 8.8,
+        minBorrow: 5,
+        maxBorrow: 250000,
+        description: 'Pinjaman stabil USDC jaringan Base / Ethereum, bebas biaya tersembunyi.'
+      },
+      IDR: {
+        symbol: 'IDR',
+        name: 'Rupiah Digital (IDR)',
+        networkId: 'base-mainnet',
+        enabled: true,
+        aprPercent: 11.5,
+        minBorrow: 50000,
+        maxBorrow: 2500000000,
+        description: 'Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda.'
+      }
+    },
+    collateralAssets: {
+      BTC: { symbol: 'BTC', name: 'Bitcoin (BTC)', networkId: 'base-mainnet', enabled: true, maxLtvPercent: 72, minCollateral: 0.0002 },
+      ETH: { symbol: 'ETH', name: 'Ethereum (ETH)', networkId: 'ethereum', enabled: true, maxLtvPercent: 70, minCollateral: 0.005 },
+      BNB: { symbol: 'BNB', name: 'BNB Smart Chain (BNB)', networkId: 'bsc', enabled: true, maxLtvPercent: 68, minCollateral: 0.02 },
+      SOL: { symbol: 'SOL', name: 'Solana (SOL)', networkId: 'solana', enabled: true, maxLtvPercent: 65, minCollateral: 0.1 },
+      BROCK: { symbol: 'BROCK', name: 'BaseRocky Token (BROCK)', networkId: 'base-mainnet', enabled: true, maxLtvPercent: 55, minCollateral: 100 }
+    },
+    updatedAt: 0
+  },
   hideDeveloperMode: false,
   updatedAt: 0
 };
@@ -643,6 +697,82 @@ interface ServerEarnStakePosition {
 }
 
 let serverEarnPositions: ServerEarnStakePosition[] = [];
+
+interface ServerLoanPosition {
+  id: string;
+  userAddress: string;
+  collateralSymbol: string;
+  collateralNetworkId: string;
+  collateralAmount: number;
+  collateralPriceAtOpenUsd: number;
+  collateralValueUsd: number;
+  borrowSymbol: string;
+  borrowNetworkId: string;
+  principalAmount: number;
+  remainingPrincipal: number;
+  principalUsd: number;
+  aprPercent: number;
+  termDays: number;
+  initialLtvPercent: number;
+  marginCallLtvPercent: number;
+  liquidationLtvPercent: number;
+  liquidationPriceUsd: number;
+  accruedInterestPaid: number;
+  totalRepaidAmount: number;
+  createdAt: number;
+  dueAt: number;
+  lastInterestCalcAt: number;
+  approvedAt?: number;
+  repaidAt?: number;
+  liquidatedAt?: number;
+  status: 'pending_approval' | 'active' | 'repaid' | 'rejected' | 'liquidated';
+  devCollateralWallet: string;
+  settlementType: 'onchain' | 'internal';
+  collateralTxHash: string;
+  repayTxHash?: string;
+  explorerUrl?: string;
+  note?: string;
+}
+
+let serverLoanPositions: ServerLoanPosition[] = [];
+
+function computeServerLoanStats() {
+  let activeCount = 0;
+  let pendingCount = 0;
+  let repaidCount = 0;
+  let liquidatedCount = 0;
+  let totalCollateralUsd = 0;
+  let totalActiveDebtUsd = 0;
+  let totalInterestEarned = 0;
+
+  serverLoanPositions.forEach((p) => {
+    totalInterestEarned += Number(p.accruedInterestPaid) || 0;
+    if (p.status === 'active') {
+      activeCount += 1;
+      totalCollateralUsd += Number(p.collateralValueUsd) || 0;
+      const ratio = Number(p.principalAmount) > 0 ? (Number(p.remainingPrincipal) / Number(p.principalAmount)) : 1;
+      totalActiveDebtUsd += (Number(p.principalUsd) || 0) * Math.max(0, ratio);
+    } else if (p.status === 'pending_approval') {
+      pendingCount += 1;
+      totalCollateralUsd += Number(p.collateralValueUsd) || 0;
+    } else if (p.status === 'repaid') {
+      repaidCount += 1;
+    } else if (p.status === 'liquidated') {
+      liquidatedCount += 1;
+    }
+  });
+
+  return {
+    totalPositions: serverLoanPositions.length,
+    activeCount,
+    pendingCount,
+    repaidCount,
+    liquidatedCount,
+    totalCollateralUsd,
+    totalActiveDebtUsd,
+    totalInterestEarned
+  };
+}
 
 function computeServerEarnStats() {
   const activePositions = serverEarnPositions.filter(p => p.status === 'active');
@@ -1303,7 +1433,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       dappsSnap,
       botConfigSnap,
       earnConfigSnap,
-      earnPositionsSnap
+      earnPositionsSnap,
+      loanConfigSnap,
+      loanPositionsSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1321,7 +1453,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'dapps')),
       getDoc(doc(db, 'system_config', 'bot_config')),
       getDoc(doc(db, 'system_config', 'earn_config')),
-      getDoc(doc(db, 'system_config', 'earn_positions'))
+      getDoc(doc(db, 'system_config', 'earn_positions')),
+      getDoc(doc(db, 'system_config', 'loan_config')),
+      getDoc(doc(db, 'system_config', 'loan_positions'))
     ]);
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
@@ -1413,6 +1547,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (Array.isArray(devData.earnPositions)) {
         result.earnPositions = devData.earnPositions;
         secTs.earnPositions = getDevSecTs('earnPositions');
+      }
+      if (devData.loanConfig && typeof devData.loanConfig === 'object') {
+        result.config.loanConfig = devData.loanConfig;
+        secTs.loanConfig = getDevSecTs('loanConfig');
+      }
+      if (Array.isArray(devData.loanPositions)) {
+        result.loanPositions = devData.loanPositions;
+        secTs.loanPositions = getDevSecTs('loanPositions');
       }
       if (devData.config && typeof devData.config === 'object') {
         result.config = { ...result.config, ...devData.config };
@@ -1603,6 +1745,27 @@ async function loadStateFromFirestore(): Promise<any | null> {
       }
     }
 
+    if (loanConfigSnap && loanConfigSnap.exists()) {
+      hasCloudData = true;
+      const lcData = loanConfigSnap.data();
+      const subTs = Number(lcData?.updatedAt || lcData?.savedAt || 0);
+      const cfg = lcData?.loanConfig || lcData;
+      if (cfg && cfg.borrowAssets && (!result.config.loanConfig || subTs >= (secTs.loanConfig || 0))) {
+        result.config.loanConfig = cfg;
+        secTs.loanConfig = Math.max(secTs.loanConfig || 0, subTs);
+      }
+    }
+
+    if (loanPositionsSnap && loanPositionsSnap.exists()) {
+      hasCloudData = true;
+      const lpData = loanPositionsSnap.data();
+      const subTs = Number(lpData?.updatedAt || lpData?.savedAt || 0);
+      if (Array.isArray(lpData?.positions) && (!result.loanPositions || subTs >= (secTs.loanPositions || 0))) {
+        result.loanPositions = lpData.positions;
+        secTs.loanPositions = Math.max(secTs.loanPositions || 0, subTs);
+      }
+    }
+
     result.updatedAt = Math.max(0, ...Object.values(secTs).map(Number), result.updatedAt || 0);
 
     if (hasCloudData) {
@@ -1646,6 +1809,8 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.config?.futuresConfig) mainPayload.futuresConfig = data.config.futuresConfig;
     if (data.config?.earnConfig) mainPayload.earnConfig = data.config.earnConfig;
     if (data.earnPositions) mainPayload.earnPositions = data.earnPositions;
+    if (data.config?.loanConfig) mainPayload.loanConfig = data.config.loanConfig;
+    if (data.loanPositions) mainPayload.loanPositions = data.loanPositions;
     if (data.config?.hideDeveloperMode !== undefined) mainPayload.hideDeveloperMode = data.config.hideDeveloperMode;
     if (data.config?.masterDeveloperPin) mainPayload.masterDeveloperPin = data.config.masterDeveloperPin;
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
@@ -1736,6 +1901,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (Array.isArray(data.earnPositions)) {
       const epRef = doc(db, 'system_config', 'earn_positions');
       tasks.push(setDoc(epRef, stripUndefinedDeep({ positions: data.earnPositions, updatedAt: Math.max(secTs.earnPositions || 0, timestamp) }), { merge: true }));
+    }
+
+    if (data.config?.loanConfig) {
+      const lcRef = doc(db, 'system_config', 'loan_config');
+      tasks.push(setDoc(lcRef, stripUndefinedDeep({ loanConfig: data.config.loanConfig, updatedAt: Math.max(secTs.loanConfig || 0, timestamp) }), { merge: true }));
+    }
+
+    if (Array.isArray(data.loanPositions)) {
+      const lpRef = doc(db, 'system_config', 'loan_positions');
+      tasks.push(setDoc(lpRef, stripUndefinedDeep({ positions: data.loanPositions, updatedAt: Math.max(secTs.loanPositions || 0, timestamp) }), { merge: true }));
     }
 
     await Promise.allSettled(tasks);
@@ -1944,6 +2119,31 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         }
       }, () => {})
     );
+
+    const lcRef = doc(db, 'system_config', 'loan_config');
+    unsubs.push(
+      onSnapshot(lcRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const cfg = d?.loanConfig || d;
+          if (cfg && cfg.borrowAssets) {
+            onUpdate('loanConfig', { value: cfg, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const lpRef = doc(db, 'system_config', 'loan_positions');
+    unsubs.push(
+      onSnapshot(lpRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d?.positions)) {
+            onUpdate('loanPositions', { value: d.positions, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -2082,6 +2282,27 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.earnPositions = Number(cloudSecTs.earnPositions || cloudTs || 0);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.loanConfig && shouldTakeSection('loanConfig')) {
+          serverConfig.loanConfig = {
+            ...serverConfig.loanConfig,
+            ...cloudState.config.loanConfig,
+            borrowAssets: {
+              ...serverConfig.loanConfig.borrowAssets,
+              ...(cloudState.config.loanConfig.borrowAssets || {})
+            },
+            collateralAssets: {
+              ...serverConfig.loanConfig.collateralAssets,
+              ...(cloudState.config.loanConfig.collateralAssets || {})
+            }
+          };
+          serverSectionTimestamps.loanConfig = Number(cloudSecTs.loanConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (Array.isArray(cloudState.loanPositions) && shouldTakeSection('loanPositions')) {
+          serverLoanPositions = cloudState.loanPositions;
+          serverSectionTimestamps.loanPositions = Number(cloudSecTs.loanPositions || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
@@ -2113,6 +2334,7 @@ async function syncFromCloudFirestore() {
           dapps: serverDapps,
           botConfig: serverBotConfig,
           earnPositions: serverEarnPositions,
+          loanPositions: serverLoanPositions,
           config: serverConfig,
           tokenCreationFees: serverConfig.tokenCreationFees,
           sectionTimestamps: serverSectionTimestamps
@@ -2131,6 +2353,7 @@ async function syncFromCloudFirestore() {
         dapps: serverDapps,
         botConfig: serverBotConfig,
         earnPositions: serverEarnPositions,
+        loanPositions: serverLoanPositions,
         config: serverConfig,
         tokenCreationFees: serverConfig.tokenCreationFees,
         sectionTimestamps: serverSectionTimestamps
@@ -2165,7 +2388,9 @@ async function syncFromCloudFirestore() {
         dapps: 'dapps',
         botConfig: 'botConfig',
         earnConfig: 'earnConfig',
-        earnPositions: 'earnPositions'
+        earnPositions: 'earnPositions',
+        loanConfig: 'loanConfig',
+        loanPositions: 'loanPositions'
       };
 
       let changed = false;
@@ -2300,6 +2525,27 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.earnPositions = Number(incomingSecTs.earnPositions || incomingTs);
           changed = true;
         }
+        if (val.loanConfig && typeof val.loanConfig === 'object' && allowDevSection('loanConfig')) {
+          serverConfig.loanConfig = {
+            ...serverConfig.loanConfig,
+            ...val.loanConfig,
+            borrowAssets: {
+              ...serverConfig.loanConfig.borrowAssets,
+              ...(val.loanConfig.borrowAssets || {})
+            },
+            collateralAssets: {
+              ...serverConfig.loanConfig.collateralAssets,
+              ...(val.loanConfig.collateralAssets || {})
+            }
+          };
+          serverSectionTimestamps.loanConfig = Number(incomingSecTs.loanConfig || incomingTs);
+          changed = true;
+        }
+        if (Array.isArray(val.loanPositions) && allowDevSection('loanPositions')) {
+          serverLoanPositions = val.loanPositions;
+          serverSectionTimestamps.loanPositions = Number(incomingSecTs.loanPositions || incomingTs);
+          changed = true;
+        }
         if (changed) {
           serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
         }
@@ -2368,6 +2614,23 @@ async function syncFromCloudFirestore() {
           changed = true;
         } else if (field === 'earnPositions' && Array.isArray(val)) {
           serverEarnPositions = val;
+          changed = true;
+        } else if (field === 'loanConfig' && typeof val === 'object') {
+          serverConfig.loanConfig = {
+            ...serverConfig.loanConfig,
+            ...val,
+            borrowAssets: {
+              ...serverConfig.loanConfig.borrowAssets,
+              ...(val.borrowAssets || {})
+            },
+            collateralAssets: {
+              ...serverConfig.loanConfig.collateralAssets,
+              ...(val.collateralAssets || {})
+            }
+          };
+          changed = true;
+        } else if (field === 'loanPositions' && Array.isArray(val)) {
+          serverLoanPositions = val;
           changed = true;
         }
 
@@ -2448,6 +2711,9 @@ function loadDatabase() {
         if (Array.isArray(parsed.earnPositions)) {
           serverEarnPositions = parsed.earnPositions;
         }
+        if (Array.isArray(parsed.loanPositions)) {
+          serverLoanPositions = parsed.loanPositions;
+        }
         if (parsed.config && typeof parsed.config === 'object') {
           const mergedEarnCfg = parsed.config.earnConfig
             ? {
@@ -2459,10 +2725,25 @@ function loadDatabase() {
                 }
               }
             : serverConfig.earnConfig;
+          const mergedLoanCfg = parsed.config.loanConfig
+            ? {
+                ...serverConfig.loanConfig,
+                ...parsed.config.loanConfig,
+                borrowAssets: {
+                  ...serverConfig.loanConfig.borrowAssets,
+                  ...(parsed.config.loanConfig.borrowAssets || {})
+                },
+                collateralAssets: {
+                  ...serverConfig.loanConfig.collateralAssets,
+                  ...(parsed.config.loanConfig.collateralAssets || {})
+                }
+              }
+            : serverConfig.loanConfig;
           serverConfig = {
             ...serverConfig,
             ...parsed.config,
             earnConfig: mergedEarnCfg,
+            loanConfig: mergedLoanCfg,
             updatedAt: diskTs
           };
         } else if (diskTs > 0) {
@@ -2558,6 +2839,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       futuresPositions: serverFuturesPositions,
       futuresStats: serverFuturesStats,
       earnPositions: serverEarnPositions,
+      loanPositions: serverLoanPositions,
       config: serverConfig,
       liquidityPools: serverLiquidityPools,
       userLiquidityPositions: serverUserLiquidityPositions,
@@ -2572,6 +2854,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       presaleReferrals: serverPresaleReferrals,
       tokenCreationFees: serverConfig.tokenCreationFees,
       earnConfig: serverConfig.earnConfig,
+      loanConfig: serverConfig.loanConfig,
       savedAt: serverConfig.updatedAt
     };
     atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2));
@@ -2587,6 +2870,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         systemFeatures: serverConfig.systemFeatures,
         futuresConfig: serverConfig.futuresConfig,
         earnConfig: serverConfig.earnConfig,
+        loanConfig: serverConfig.loanConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
         activeCampaignId: serverActiveCampaignId,
@@ -3546,6 +3830,299 @@ async function startServer() {
     });
   });
 
+  // 4c. Pinjaman / Crypto Loan APIs
+  app.get('/api/loan/config', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      success: true,
+      loanConfig: serverConfig.loanConfig,
+      stats: computeServerLoanStats(),
+      updatedAt: serverConfig.updatedAt || Date.now()
+    });
+  });
+
+  app.post('/api/admin/loan/config', (req, res) => {
+    const incoming = req.body?.loanConfig || req.body;
+    if (incoming && typeof incoming === 'object') {
+      const prevBorrow = (serverConfig.loanConfig?.borrowAssets || {}) as Record<string, any>;
+      const nextBorrow = { ...prevBorrow };
+      if (incoming.borrowAssets && typeof incoming.borrowAssets === 'object') {
+        Object.entries(incoming.borrowAssets).forEach(([sym, val]: [string, any]) => {
+          const cleanSym = sym.toUpperCase();
+          if (val && typeof val === 'object') {
+            nextBorrow[cleanSym] = {
+              ...(prevBorrow[cleanSym] || {}),
+              ...val,
+              symbol: cleanSym
+            };
+          }
+        });
+      }
+      const prevCollateral = (serverConfig.loanConfig?.collateralAssets || {}) as Record<string, any>;
+      const nextCollateral = { ...prevCollateral };
+      if (incoming.collateralAssets && typeof incoming.collateralAssets === 'object') {
+        Object.entries(incoming.collateralAssets).forEach(([sym, val]: [string, any]) => {
+          const cleanSym = sym.toUpperCase();
+          if (val && typeof val === 'object') {
+            nextCollateral[cleanSym] = {
+              ...(prevCollateral[cleanSym] || {}),
+              ...val,
+              symbol: cleanSym
+            };
+          }
+        });
+      }
+      serverConfig.loanConfig = {
+        ...serverConfig.loanConfig,
+        ...incoming,
+        borrowAssets: nextBorrow as any,
+        collateralAssets: nextCollateral as any,
+        updatedAt: Date.now()
+      };
+      markSectionUpdated('loanConfig');
+      saveDatabase(true, true);
+    }
+    res.json({
+      success: true,
+      loanConfig: serverConfig.loanConfig,
+      stats: computeServerLoanStats(),
+      updatedAt: serverConfig.updatedAt
+    });
+  });
+
+  app.get('/api/loan/positions', (req, res) => {
+    const { address } = req.query;
+    let filtered = serverLoanPositions;
+    if (address && typeof address === 'string' && address.trim()) {
+      const target = address.trim().toLowerCase();
+      filtered = serverLoanPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
+    }
+    res.json({
+      success: true,
+      positions: filtered,
+      allCount: serverLoanPositions.length,
+      stats: computeServerLoanStats(),
+      loanConfig: serverConfig.loanConfig
+    });
+  });
+
+  app.post('/api/loan/borrow', (req, res) => {
+    const pos = req.body?.position || req.body;
+    if (
+      !pos ||
+      !pos.userAddress ||
+      !pos.collateralSymbol ||
+      !pos.borrowSymbol ||
+      !Number.isFinite(Number(pos.collateralAmount)) ||
+      Number(pos.collateralAmount) <= 0 ||
+      !Number.isFinite(Number(pos.principalAmount)) ||
+      Number(pos.principalAmount) <= 0
+    ) {
+      return res.status(400).json({ success: false, message: 'Data pengajuan pinjaman tidak valid.' });
+    }
+    const colSym = String(pos.collateralSymbol).toUpperCase();
+    const borSym = String(pos.borrowSymbol).toUpperCase();
+    const colCfg = (serverConfig.loanConfig?.collateralAssets as any)?.[colSym];
+    const borCfg = (serverConfig.loanConfig?.borrowAssets as any)?.[borSym];
+
+    if (serverConfig.loanConfig?.enabled === false) {
+      return res.status(403).json({ success: false, message: 'Fitur Pinjaman sedang dinonaktifkan oleh Admin.' });
+    }
+    if (colCfg && colCfg.enabled === false) {
+      return res.status(403).json({ success: false, message: `Jaminan ${colSym} sedang dinonaktifkan.` });
+    }
+    if (borCfg && borCfg.enabled === false) {
+      return res.status(403).json({ success: false, message: `Aset pinjaman ${borSym} sedang dinonaktifkan.` });
+    }
+
+    const now = Date.now();
+    const termDays = Number(pos.termDays) || 30;
+    const isAutoApprove = serverConfig.loanConfig?.autoApproveInstantLoan !== false;
+    const devWallet = colSym === 'SOL'
+      ? (serverConfig.loanConfig?.devCollateralSolanaWallet || pos.devCollateralWallet)
+      : (serverConfig.loanConfig?.devCollateralEvmWallet || pos.devCollateralWallet);
+
+    const newPos: ServerLoanPosition = {
+      id: pos.id || `loan_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      userAddress: pos.userAddress,
+      collateralSymbol: colSym,
+      collateralNetworkId: pos.collateralNetworkId || colCfg?.networkId || 'base-mainnet',
+      collateralAmount: Number(pos.collateralAmount),
+      collateralPriceAtOpenUsd: Number(pos.collateralPriceAtOpenUsd) || 0,
+      collateralValueUsd: Number(pos.collateralValueUsd) || 0,
+      borrowSymbol: borSym,
+      borrowNetworkId: pos.borrowNetworkId || borCfg?.networkId || 'base-mainnet',
+      principalAmount: Number(pos.principalAmount),
+      remainingPrincipal: Number(pos.principalAmount),
+      principalUsd: Number(pos.principalUsd) || 0,
+      aprPercent: Number(pos.aprPercent) || Number(borCfg?.aprPercent || 9.5),
+      termDays,
+      initialLtvPercent: Number(pos.initialLtvPercent) || 50,
+      marginCallLtvPercent: Number(pos.marginCallLtvPercent || serverConfig.loanConfig?.marginCallLtvPercent || 78),
+      liquidationLtvPercent: Number(pos.liquidationLtvPercent || serverConfig.loanConfig?.liquidationLtvPercent || 85),
+      liquidationPriceUsd: Number(pos.liquidationPriceUsd) || 0,
+      accruedInterestPaid: 0,
+      totalRepaidAmount: 0,
+      createdAt: Number(pos.createdAt) || now,
+      dueAt: Number(pos.dueAt) || (now + termDays * 86400000),
+      lastInterestCalcAt: Number(pos.lastInterestCalcAt) || now,
+      approvedAt: isAutoApprove ? now : undefined,
+      status: pos.status || (isAutoApprove ? 'active' : 'pending_approval'),
+      devCollateralWallet: devWallet,
+      settlementType: pos.settlementType === 'onchain' ? 'onchain' : 'internal',
+      collateralTxHash: pos.collateralTxHash || `LOAN-${now.toString(36).toUpperCase()}`,
+      explorerUrl: pos.explorerUrl,
+      note: pos.note
+    };
+
+    const idx = serverLoanPositions.findIndex(p => p.id === newPos.id);
+    if (idx >= 0) {
+      serverLoanPositions[idx] = newPos;
+    } else {
+      serverLoanPositions.unshift(newPos);
+    }
+    markSectionUpdated('loanPositions', now);
+    saveDatabase(true, true);
+
+    res.json({
+      success: true,
+      position: newPos,
+      stats: computeServerLoanStats()
+    });
+  });
+
+  app.post('/api/loan/repay', (req, res) => {
+    const { positionId, repayAmount, accruedInterest, repayTxHash, nowTs } = req.body || {};
+    const pos = serverLoanPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan.' });
+    }
+    if (pos.status !== 'active') {
+      return res.status(400).json({ success: false, message: 'Hanya pinjaman aktif yang dapat dibayar.' });
+    }
+    const ts = Number(nowTs) || Date.now();
+    const interestDue = Math.max(0, Number(accruedInterest) || 0);
+    const paid = Math.max(0, Number(repayAmount) || 0);
+    if (paid <= 0) {
+      return res.status(400).json({ success: false, message: 'Nominal pembayaran harus lebih dari 0.' });
+    }
+
+    const paidTowardsInterest = Math.min(paid, interestDue);
+    const paidTowardsPrincipal = Math.max(0, paid - paidTowardsInterest);
+    pos.accruedInterestPaid = (Number(pos.accruedInterestPaid) || 0) + paidTowardsInterest;
+    pos.totalRepaidAmount = (Number(pos.totalRepaidAmount) || 0) + paid;
+    pos.remainingPrincipal = Math.max(0, (Number(pos.remainingPrincipal) || 0) - paidTowardsPrincipal);
+    pos.lastInterestCalcAt = ts;
+    if (repayTxHash) pos.repayTxHash = repayTxHash;
+
+    const fullyRepaidThreshold = pos.borrowSymbol === 'IDR' ? 10 : 0.0001;
+    if (pos.remainingPrincipal <= fullyRepaidThreshold) {
+      pos.remainingPrincipal = 0;
+      pos.status = 'repaid';
+      pos.repaidAt = ts;
+    }
+
+    markSectionUpdated('loanPositions', ts);
+    saveDatabase(true, true);
+
+    res.json({
+      success: true,
+      position: pos,
+      paidTowardsInterest,
+      paidTowardsPrincipal,
+      isFullyRepaid: pos.status === 'repaid',
+      stats: computeServerLoanStats()
+    });
+  });
+
+  app.post('/api/loan/add-collateral', (req, res) => {
+    const { positionId, addAmount, currentCollateralPriceUsd, nowTs } = req.body || {};
+    const pos = serverLoanPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan.' });
+    }
+    if (pos.status !== 'active' && pos.status !== 'pending_approval') {
+      return res.status(400).json({ success: false, message: 'Tidak dapat menambah jaminan pada status ini.' });
+    }
+    const added = Number(addAmount) || 0;
+    if (added <= 0) {
+      return res.status(400).json({ success: false, message: 'Jumlah tambahan jaminan harus lebih dari 0.' });
+    }
+    const ts = Number(nowTs) || Date.now();
+    pos.collateralAmount = (Number(pos.collateralAmount) || 0) + added;
+    const refPrice = Number(currentCollateralPriceUsd) > 0 ? Number(currentCollateralPriceUsd) : (Number(pos.collateralPriceAtOpenUsd) || 1);
+    pos.collateralValueUsd = Number((pos.collateralAmount * refPrice).toFixed(2));
+    if (pos.collateralAmount > 0 && pos.liquidationLtvPercent > 0) {
+      const remRatio = pos.principalAmount > 0 ? (pos.remainingPrincipal / pos.principalAmount) : 1;
+      const remDebtUsd = (Number(pos.principalUsd) || 0) * Math.max(0, remRatio);
+      pos.liquidationPriceUsd = remDebtUsd / (pos.collateralAmount * (pos.liquidationLtvPercent / 100));
+    }
+
+    markSectionUpdated('loanPositions', ts);
+    saveDatabase(true, true);
+
+    res.json({
+      success: true,
+      position: pos,
+      stats: computeServerLoanStats()
+    });
+  });
+
+  app.post('/api/admin/loan/:id/action', (req, res) => {
+    const { id } = req.params;
+    const { action, note } = req.body || {};
+    const idx = serverLoanPositions.findIndex(p => p.id === id);
+    if (idx < 0) {
+      return res.status(404).json({ success: false, message: 'Posisi pinjaman tidak ditemukan.' });
+    }
+    const pos = serverLoanPositions[idx];
+    const now = Date.now();
+
+    if (action === 'delete') {
+      serverLoanPositions.splice(idx, 1);
+      markSectionUpdated('loanPositions', now);
+      saveDatabase(true, true);
+      return res.json({ success: true, deleted: true, stats: computeServerLoanStats() });
+    }
+
+    if (action === 'approve') {
+      pos.status = 'active';
+      pos.approvedAt = now;
+      pos.lastInterestCalcAt = now;
+      if (note) pos.note = note;
+    } else if (action === 'reject') {
+      pos.status = 'rejected';
+      pos.repaidAt = now;
+      if (note) pos.note = note;
+    } else if (action === 'liquidate') {
+      pos.status = 'liquidated';
+      pos.liquidatedAt = now;
+      if (note) pos.note = note;
+    } else {
+      return res.status(400).json({ success: false, message: 'Aksi admin loan tidak dikenal.' });
+    }
+
+    markSectionUpdated('loanPositions', now);
+    saveDatabase(true, true);
+    res.json({
+      success: true,
+      position: pos,
+      stats: computeServerLoanStats()
+    });
+  });
+
+  app.delete('/api/admin/loan/position/:id', (req, res) => {
+    const { id } = req.params;
+    serverLoanPositions = serverLoanPositions.filter(p => p.id !== id);
+    markSectionUpdated('loanPositions');
+    saveDatabase(true, true);
+    res.json({
+      success: true,
+      stats: computeServerLoanStats()
+    });
+  });
+
   // 5. Server Configuration & QRIS API (Supports /api/config, /api/config.php, /api/config.json)
   const handleGetConfig = (_req: express.Request, res: express.Response) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
@@ -3557,6 +4134,7 @@ async function startServer() {
       protocolFee: serverConfig.protocolFee,
       futuresConfig: serverConfig.futuresConfig,
       earnConfig: serverConfig.earnConfig,
+      loanConfig: serverConfig.loanConfig,
       qrisConfig: serverConfig.qrisConfig,
       hideDeveloperMode: serverConfig.hideDeveloperMode,
       masterDeveloperPin: serverConfig.masterDeveloperPin,
@@ -3661,7 +4239,9 @@ async function startServer() {
       botConfig,
       botDevFeeConfig,
       earnConfig,
-      earnPositions
+      earnPositions,
+      loanConfig,
+      loanPositions
     } = req.body;
 
     const nowTs = Date.now();
@@ -3698,6 +4278,26 @@ async function startServer() {
     if (Array.isArray(earnPositions)) {
       serverEarnPositions = earnPositions;
       markSectionUpdated('earnPositions', nowTs);
+    }
+    if (loanConfig && typeof loanConfig === 'object') {
+      serverConfig.loanConfig = {
+        ...serverConfig.loanConfig,
+        ...loanConfig,
+        borrowAssets: {
+          ...serverConfig.loanConfig.borrowAssets,
+          ...(loanConfig.borrowAssets || {})
+        },
+        collateralAssets: {
+          ...serverConfig.loanConfig.collateralAssets,
+          ...(loanConfig.collateralAssets || {})
+        },
+        updatedAt: nowTs
+      };
+      markSectionUpdated('loanConfig', nowTs);
+    }
+    if (Array.isArray(loanPositions)) {
+      serverLoanPositions = loanPositions;
+      markSectionUpdated('loanPositions', nowTs);
     }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
@@ -3771,6 +4371,7 @@ async function startServer() {
       success: true,
       config: serverConfig,
       earnConfig: serverConfig.earnConfig,
+      loanConfig: serverConfig.loanConfig,
       campaigns: serverCampaigns,
       activeCampaignId: serverActiveCampaignId,
       verifiedMerchants: serverVerifiedMerchants,

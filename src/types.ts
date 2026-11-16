@@ -703,6 +703,7 @@ export interface SystemFeatureFlags {
   slotEngineEnabled?: boolean;
   slotEngineConfig?: SlotEngineConfig;
   earnEnabled?: boolean;
+  loanEnabled?: boolean;
   [key: string]: any;
 }
 
@@ -753,7 +754,9 @@ export const DEFAULT_SYSTEM_FEATURES: SystemFeatureFlags = {
       joinedAt: 1704067200000
     }
   ],
-  slotEngineEnabled: true
+  slotEngineEnabled: true,
+  earnEnabled: true,
+  loanEnabled: true
 };
 
 export interface WalletSettings {
@@ -773,6 +776,7 @@ export interface WalletSettings {
   systemFeatures?: SystemFeatureFlags;
   slotEngineConfig?: SlotEngineConfig;
   earnConfig?: EarnGlobalConfig;
+  loanConfig?: LoanGlobalConfig;
 }
 
 export interface PresaleCampaign {
@@ -1354,6 +1358,86 @@ export interface EarnStakePosition {
   devWalletAddress: string;
   settlementType: 'onchain' | 'internal';
   txHash: string;
+  explorerUrl?: string;
+  note?: string;
+}
+
+// ==========================================
+// PINJAMAN / CRYPTO LOAN TYPES
+// ==========================================
+
+export type LoanCollateralSymbol = 'BTC' | 'ETH' | 'BNB' | 'SOL' | 'BROCK';
+export type LoanBorrowSymbol = 'USDT' | 'USDC' | 'IDR';
+export type LoanTermDays = 7 | 14 | 30 | 90;
+
+export interface LoanBorrowAssetConfig {
+  symbol: LoanBorrowSymbol;
+  name: string;
+  networkId: NetworkId;
+  enabled: boolean;
+  aprPercent: number;
+  minBorrow: number;
+  maxBorrow: number;
+  description?: string;
+}
+
+export interface LoanCollateralAssetConfig {
+  symbol: LoanCollateralSymbol;
+  name: string;
+  networkId: NetworkId;
+  enabled: boolean;
+  maxLtvPercent: number;
+  minCollateral: number;
+}
+
+export interface LoanGlobalConfig {
+  enabled: boolean;
+  autoApproveInstantLoan: boolean;
+  autoRouteOnChainWhenAvailable: boolean;
+  devCollateralEvmWallet: string;
+  devCollateralSolanaWallet: string;
+  devIdrTreasuryLabel?: string;
+  initialMaxLtvPercent: number;
+  marginCallLtvPercent: number;
+  liquidationLtvPercent: number;
+  liquidationPenaltyPercent: number;
+  borrowAssets: Record<LoanBorrowSymbol, LoanBorrowAssetConfig>;
+  collateralAssets: Record<LoanCollateralSymbol, LoanCollateralAssetConfig>;
+  updatedAt?: number;
+}
+
+export interface LoanPositionRecord {
+  id: string;
+  userAddress: string;
+  collateralSymbol: LoanCollateralSymbol;
+  collateralNetworkId: NetworkId;
+  collateralAmount: number;
+  collateralPriceAtOpenUsd: number;
+  collateralValueUsd: number;
+  borrowSymbol: LoanBorrowSymbol;
+  borrowNetworkId: NetworkId;
+  principalAmount: number;
+  remainingPrincipal: number;
+  principalUsd: number;
+  aprPercent: number;
+  termDays: LoanTermDays;
+  initialLtvPercent: number;
+  marginCallLtvPercent: number;
+  liquidationLtvPercent: number;
+  liquidationPriceUsd: number;
+  accruedInterestPaid: number;
+  totalRepaidAmount: number;
+  createdAt: number;
+  dueAt: number;
+  lastInterestCalcAt: number;
+  approvedAt?: number;
+  repaidAt?: number;
+  liquidatedAt?: number;
+  status: 'pending_approval' | 'active' | 'repaid' | 'rejected' | 'liquidated';
+  devCollateralWallet: string;
+  settlementType: 'onchain' | 'internal';
+  collateralTxHash: string;
+  repayTxHash?: string;
   explorerUrl?: string;
   note?: string;
 }

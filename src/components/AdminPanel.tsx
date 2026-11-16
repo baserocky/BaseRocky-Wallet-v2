@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
 import { EARN_SUPPORTED_ASSETS, normalizeEarnConfig, formatEarnAssetAmount, getEffectivePoolApy } from '../services/earnService';
+import { LOAN_BORROW_ASSETS, LOAN_COLLATERAL_ASSETS, normalizeLoanConfig, formatLoanAmount, calculateLiveLoanMetrics } from '../services/loanService';
 import { CryptoIcon } from './CryptoIcon';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { p2pService } from '../services/p2pService';
@@ -132,7 +133,8 @@ import {
   atomicDeleteCustomToken,
   atomicSaveDApp,
   atomicUpdatePriceOverrides,
-  atomicUpdateEarnConfig
+  atomicUpdateEarnConfig,
+  atomicUpdateLoanConfig
 } from '../services/adminFirestoreAtomicService';
 
 interface AdminPanelProps {
@@ -198,16 +200,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     earnConfig,
     earnPositions,
     fetchServerEarnData,
-    updateEarnConfig
+    updateEarnConfig,
+    loanConfig,
+    loanPositions,
+    fetchServerLoanData,
+    updateLoanConfig,
+    getLoanAssetPriceUsd,
+    adminProcessLoanAction
   } = useWallet();
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
   const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
   const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
   const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
   const [earnPosFilter, setEarnPosFilter] = useState<'all' | 'active' | 'unstaked'>('all');
+  const [loanConfigForm, setLoanConfigForm] = useState<LoanGlobalConfig>(() => normalizeLoanConfig(loanConfig));
+  const [isSavingLoanConfig, setIsSavingLoanConfig] = useState<boolean>(false);
+  const [loanSavedSuccess, setLoanSavedSuccess] = useState<boolean>(false);
+  const [loanPosFilter, setLoanPosFilter] = useState<'all' | 'pending_approval' | 'active' | 'repaid' | 'liquidated'>('all');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -228,7 +240,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isRefreshingFutures, setIsRefreshingFutures] = useState<boolean>(false);
   const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
 
-  // Sync positions when futures or earn_staking tab is opened
+  // Sync positions when futures, earn_staking, or pinjaman_loan tab is opened
   useEffect(() => {
     if (activeTab === 'futures') {
       fetchServerFuturesPositions?.();
@@ -236,11 +248,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     if (activeTab === 'earn_staking') {
       fetchServerEarnData?.();
     }
+    if (activeTab === 'pinjaman_loan') {
+      fetchServerLoanData?.();
+    }
   }, [activeTab]);
 
   useEffect(() => {
     setEarnConfigForm(normalizeEarnConfig(earnConfig));
   }, [earnConfig]);
+
+  useEffect(() => {
+    setLoanConfigForm(normalizeLoanConfig(loanConfig));
+  }, [loanConfig]);
 
   useEffect(() => {
     const handleCSUpdate = () => {
@@ -3052,6 +3071,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           >
             <Coins className="w-3.5 h-3.5 text-emerald-400" />
             <span>Bunga & Earn ({(earnPositions || []).filter(p => p.status === 'active').length} Aktif)</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('pinjaman_loan')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'pinjaman_loan'
+                ? 'bg-gradient-to-r from-amber-400 to-[#00f0ff] text-black font-extrabold shadow-md shadow-amber-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5 text-amber-400" />
+            <span>Pinjaman / Loan ({(loanPositions || []).filter(p => p.status === 'active' || p.status === 'pending_approval').length} Aktif)</span>
           </button>
 
           <button
@@ -11689,6 +11720,553 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   {(earnPositions || []).filter(p => earnPosFilter === 'all' || p.status === earnPosFilter).length === 0 && (
                     <div className="text-center py-6 text-xs text-slate-500">
                       Belum ada transaksi staking pada filter ini.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: Pinjaman / Crypto Loan Configuration & Monitoring */}
+          {activeTab === 'pinjaman_loan' && (
+            <div className="space-y-4">
+              <div className="bg-[#111722] border border-[#1f2938] rounded-3xl p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1d2636] pb-3">
+                  <div>
+                    <h3 className="text-sm font-black text-white flex items-center gap-2">
+                      <Landmark className="w-4 h-4 text-amber-400" />
+                      Kontrol Pinjaman Kripto Global (Crypto Loan Vault)
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Atur APR pinjaman USDT/USDC/IDR, batas LTV & Likuidasi, aset jaminan, dan dompet Dev Escrow penerima jaminan.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLoanConfigForm((prev) => ({ ...prev, enabled: !prev.enabled }))
+                    }
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition-all ${
+                      loanConfigForm.enabled
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                        : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                    }`}
+                  >
+                    {loanConfigForm.enabled ? 'Layanan Loan: AKTIF' : 'Layanan Loan: NONAKTIF'}
+                  </button>
+                </div>
+
+                {/* Global Mode Toggles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[#0b1017] border border-[#1c2635] cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-white">Pencairan Otomatis (Instant Loan)</div>
+                      <div className="text-[10px] text-slate-400">
+                        Jika aktif, pinjaman langsung cair ke saldo user saat jaminan dikunci.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={loanConfigForm.autoApproveInstantLoan}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          autoApproveInstantLoan: e.target.checked
+                        }))
+                      }
+                      className="w-4 h-4 accent-[#00f0ff]"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-3 rounded-2xl bg-[#0b1017] border border-[#1c2635] cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-white">Auto Routing Jaminan On-Chain</div>
+                      <div className="text-[10px] text-slate-400">
+                        Kirim jaminan asli on-chain ke Dompet Dev jika saldo blockchain tersedia.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={loanConfigForm.autoRouteOnChainWhenAvailable}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          autoRouteOnChainWhenAvailable: e.target.checked
+                        }))
+                      }
+                      className="w-4 h-4 accent-[#00f0ff]"
+                    />
+                  </label>
+                </div>
+
+                {/* Dev Escrow Wallets */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300">
+                      Dompet Dev Escrow (EVM)
+                    </label>
+                    <input
+                      type="text"
+                      value={loanConfigForm.devCollateralEvmWallet}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          devCollateralEvmWallet: e.target.value.trim()
+                        }))
+                      }
+                      placeholder="0x..."
+                      className="w-full bg-[#0b1017] border border-[#243044] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-slate-300">
+                        Dompet Dev Escrow (Solana)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const derived = deriveSolanaAddress(loanConfigForm.devCollateralEvmWallet || activeAccount?.address || '');
+                          setLoanConfigForm((prev) => ({ ...prev, devCollateralSolanaWallet: derived }));
+                        }}
+                        className="text-[10px] font-bold text-[#00f0ff] hover:underline"
+                      >
+                        Auto-Derive SOL
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={loanConfigForm.devCollateralSolanaWallet}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          devCollateralSolanaWallet: e.target.value.trim()
+                        }))
+                      }
+                      placeholder="Alamat Solana Dev"
+                      className="w-full bg-[#0b1017] border border-[#243044] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300">
+                      Label Kas Likuiditas IDR
+                    </label>
+                    <input
+                      type="text"
+                      value={loanConfigForm.devIdrTreasuryLabel || ''}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          devIdrTreasuryLabel: e.target.value
+                        }))
+                      }
+                      className="w-full bg-[#0b1017] border border-[#243044] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs text-white outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Risk LTV Thresholds */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-400">Max Initial LTV (%)</label>
+                    <input
+                      type="number"
+                      min={20}
+                      max={85}
+                      value={loanConfigForm.initialMaxLtvPercent}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          initialMaxLtvPercent: Number(e.target.value)
+                        }))
+                      }
+                      className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-[#00f0ff] outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-400">Margin Call LTV (%)</label>
+                    <input
+                      type="number"
+                      min={30}
+                      max={92}
+                      value={loanConfigForm.marginCallLtvPercent}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          marginCallLtvPercent: Number(e.target.value)
+                        }))
+                      }
+                      className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-300 outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-400">Liquidation LTV (%)</label>
+                    <input
+                      type="number"
+                      min={40}
+                      max={98}
+                      value={loanConfigForm.liquidationLtvPercent}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          liquidationLtvPercent: Number(e.target.value)
+                        }))
+                      }
+                      className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-rose-400 outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-400">Penalti Likuidasi (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={30}
+                      value={loanConfigForm.liquidationPenaltyPercent}
+                      onChange={(e) =>
+                        setLoanConfigForm((prev) => ({
+                          ...prev,
+                          liquidationPenaltyPercent: Number(e.target.value)
+                        }))
+                      }
+                      className="w-full bg-[#0b1017] border border-[#243044] rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Borrow Assets APR & Limits */}
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold text-white">Pengaturan Aset Pinjaman (USDT, USDC, IDR)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {LOAN_BORROW_ASSETS.map((sym: LoanBorrowSymbol) => {
+                      const b = loanConfigForm.borrowAssets[sym];
+                      return (
+                        <div key={sym} className="bg-[#0b1017] border border-[#1f2938] rounded-2xl p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-white">{sym}</span>
+                            <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={b.enabled}
+                                onChange={(e) =>
+                                  setLoanConfigForm((prev) => ({
+                                    ...prev,
+                                    borrowAssets: {
+                                      ...prev.borrowAssets,
+                                      [sym]: { ...prev.borrowAssets[sym], enabled: e.target.checked }
+                                    }
+                                  }))
+                                }
+                                className="accent-[#00f0ff]"
+                              />
+                              <span>Aktif</span>
+                            </label>
+                          </div>
+                          <div className="space-y-1.5 text-[10px]">
+                            <div>
+                              <span className="text-slate-400">Bunga APR (% / tahun)</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={b.aprPercent}
+                                onChange={(e) =>
+                                  setLoanConfigForm((prev) => ({
+                                    ...prev,
+                                    borrowAssets: {
+                                      ...prev.borrowAssets,
+                                      [sym]: { ...prev.borrowAssets[sym], aprPercent: Number(e.target.value) }
+                                    }
+                                  }))
+                                }
+                                className="w-full mt-0.5 bg-[#121925] border border-[#243044] rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-emerald-400 outline-none"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <div>
+                                <span className="text-slate-400">Min</span>
+                                <input
+                                  type="number"
+                                  value={b.minBorrow}
+                                  onChange={(e) =>
+                                    setLoanConfigForm((prev) => ({
+                                      ...prev,
+                                      borrowAssets: {
+                                        ...prev.borrowAssets,
+                                        [sym]: { ...prev.borrowAssets[sym], minBorrow: Number(e.target.value) }
+                                      }
+                                    }))
+                                  }
+                                  className="w-full mt-0.5 bg-[#121925] border border-[#243044] rounded-lg px-2 py-1 text-[11px] font-mono text-white outline-none"
+                                />
+                              </div>
+                              <div>
+                                <span className="text-slate-400">Max</span>
+                                <input
+                                  type="number"
+                                  value={b.maxBorrow}
+                                  onChange={(e) =>
+                                    setLoanConfigForm((prev) => ({
+                                      ...prev,
+                                      borrowAssets: {
+                                        ...prev.borrowAssets,
+                                        [sym]: { ...prev.borrowAssets[sym], maxBorrow: Number(e.target.value) }
+                                      }
+                                    }))
+                                  }
+                                  className="w-full mt-0.5 bg-[#121925] border border-[#243044] rounded-lg px-2 py-1 text-[11px] font-mono text-white outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Collateral Assets Toggle & Max LTV */}
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold text-white">Pengaturan Aset Jaminan (BTC, ETH, BNB, SOL, BROCK)</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {LOAN_COLLATERAL_ASSETS.map((sym: LoanCollateralSymbol) => {
+                      const c = loanConfigForm.collateralAssets[sym];
+                      return (
+                        <div key={sym} className="bg-[#0b1017] border border-[#1f2938] rounded-2xl p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-amber-300">{sym}</span>
+                            <input
+                              type="checkbox"
+                              checked={c.enabled}
+                              onChange={(e) =>
+                                setLoanConfigForm((prev) => ({
+                                  ...prev,
+                                  collateralAssets: {
+                                    ...prev.collateralAssets,
+                                    [sym]: { ...prev.collateralAssets[sym], enabled: e.target.checked }
+                                  }
+                                }))
+                              }
+                              className="accent-[#00f0ff]"
+                            />
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400">Max LTV (%)</span>
+                            <input
+                              type="number"
+                              min={10}
+                              max={90}
+                              value={c.maxLtvPercent}
+                              onChange={(e) =>
+                                setLoanConfigForm((prev) => ({
+                                  ...prev,
+                                  collateralAssets: {
+                                    ...prev.collateralAssets,
+                                    [sym]: { ...prev.collateralAssets[sym], maxLtvPercent: Number(e.target.value) }
+                                  }
+                                }))
+                              }
+                              className="w-full mt-0.5 bg-[#121925] border border-[#243044] rounded-lg px-2 py-1 text-xs font-mono font-bold text-white outline-none"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Save Button */}
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-slate-400">
+                    Semua pengaturan LTV, APR & Escrow langsung tersinkron ke Firestore dan seluruh pengguna.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSavingLoanConfig}
+                    onClick={async () => {
+                      if (!ethers.isAddress(loanConfigForm.devCollateralEvmWallet)) {
+                        showToast({ type: 'error', title: 'Alamat EVM Tidak Valid', message: 'Periksa alamat Escrow EVM Dev.' });
+                        return;
+                      }
+                      if (!isValidSolanaAddress(loanConfigForm.devCollateralSolanaWallet)) {
+                        showToast({ type: 'error', title: 'Alamat Solana Tidak Valid', message: 'Periksa alamat Escrow Solana Dev.' });
+                        return;
+                      }
+                      setIsSavingLoanConfig(true);
+                      try {
+                        const normalized = normalizeLoanConfig({ ...loanConfigForm, updatedAt: Date.now() });
+                        await updateLoanConfig(normalized);
+                        if (atomicController?.updateLoanConfigAtomic) {
+                          await atomicController.updateLoanConfigAtomic(normalized).catch(() => {});
+                        } else {
+                          await atomicUpdateLoanConfig(normalized).catch(() => {});
+                        }
+                        setLoanSavedSuccess(true);
+                        setTimeout(() => setLoanSavedSuccess(false), 2500);
+                        showToast({
+                          type: 'success',
+                          title: 'Pengaturan Pinjaman Disimpan!',
+                          message: 'Parameter APR, LTV, dan Escrow Pinjaman telah disiarkan secara global.'
+                        });
+                      } catch (err: any) {
+                        showToast({ type: 'error', title: 'Gagal Menyimpan', message: err?.message || 'Terjadi kesalahan.' });
+                      } finally {
+                        setIsSavingLoanConfig(false);
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-[#00f0ff] hover:opacity-95 text-black font-extrabold text-xs shadow-lg flex items-center gap-2 transition-all disabled:opacity-50"
+                  >
+                    {isSavingLoanConfig ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan & Menyiarkan...</span>
+                      </>
+                    ) : loanSavedSuccess ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Tersimpan Secara Global!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Simpan & Siarkan Pengaturan Loan</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Global Loans Monitoring & Approval/Liquidation Controls */}
+              <div className="bg-[#111722] border border-[#1f2938] rounded-3xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2636] pb-2.5">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-white">
+                      Monitoring Pinjaman Kripto Global
+                    </h4>
+                    <p className="text-[11px] text-slate-400">
+                      Menunggu Persetujuan: {(loanPositions || []).filter(p => p.status === 'pending_approval').length} · Aktif: {(loanPositions || []).filter(p => p.status === 'active').length} · Total: {(loanPositions || []).length}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 bg-[#0b1017] p-1 rounded-xl border border-[#1f2938] text-[10px] font-bold">
+                    {(['all', 'pending_approval', 'active', 'repaid', 'liquidated'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setLoanPosFilter(f)}
+                        className={`px-2 py-1 rounded-lg transition-colors ${
+                          loanPosFilter === f ? 'bg-[#00f0ff] text-black' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {f === 'all'
+                          ? 'Semua'
+                          : f === 'pending_approval'
+                          ? 'Pending'
+                          : f === 'active'
+                          ? 'Aktif'
+                          : f === 'repaid'
+                          ? 'Lunas'
+                          : 'Likuidasi'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                  {(loanPositions || [])
+                    .filter((p) => loanPosFilter === 'all' || p.status === loanPosFilter)
+                    .map((pos) => {
+                      const curColPrice = getLoanAssetPriceUsd(pos.collateralSymbol);
+                      const metrics = calculateLiveLoanMetrics(
+                        pos,
+                        curColPrice,
+                        Number(qrisConfig?.exchangeRateIdrPerUsd) || 16350
+                      );
+                      return (
+                        <div
+                          key={pos.id}
+                          className="bg-[#0b1017] border border-[#1c2635] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="font-extrabold text-white flex items-center gap-2 flex-wrap">
+                              <span className="text-amber-300">
+                                {formatLoanAmount(pos.collateralAmount, pos.collateralSymbol)}
+                              </span>
+                              <span className="text-slate-500">→</span>
+                              <span className="text-[#00f0ff]">
+                                {formatLoanAmount(pos.principalAmount, pos.borrowSymbol)}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400">
+                                LTV {metrics.currentLtvPercent.toFixed(1)}% · APR {pos.aprPercent}%
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 truncate">
+                              User: {pos.userAddress} · Escrow: {pos.devCollateralWallet}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                            {pos.status === 'pending_approval' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => adminProcessLoanAction(pos.id, 'approve')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 text-[10px] font-extrabold"
+                                >
+                                  Setujui & Cairkan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => adminProcessLoanAction(pos.id, 'reject')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-400/30 text-[10px] font-extrabold"
+                                >
+                                  Tolak
+                                </button>
+                              </>
+                            )}
+                            {pos.status === 'active' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!confirm(`Likuidasi jaminan ${pos.collateralAmount} ${pos.collateralSymbol} pada pinjaman ${pos.id}?`)) return;
+                                  adminProcessLoanAction(pos.id, 'liquidate', 'Dilikuidasi oleh Admin');
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/30 text-[10px] font-extrabold"
+                              >
+                                Likuidasi
+                              </button>
+                            )}
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                pos.status === 'active'
+                                  ? 'text-emerald-400 bg-emerald-500/10'
+                                  : pos.status === 'pending_approval'
+                                  ? 'text-amber-300 bg-amber-500/10'
+                                  : pos.status === 'repaid'
+                                  ? 'text-cyan-300 bg-cyan-500/10'
+                                  : 'text-rose-400 bg-rose-500/10'
+                              }`}
+                            >
+                              {pos.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!confirm(`Hapus catatan pinjaman ${pos.id}?`)) return;
+                                adminProcessLoanAction(pos.id, 'delete');
+                              }}
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20"
+                              title="Hapus Pinjaman"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  {(loanPositions || []).filter((p) => loanPosFilter === 'all' || p.status === loanPosFilter).length === 0 && (
+                    <div className="text-center py-6 text-xs text-slate-500">
+                      Belum ada riwayat pinjaman pada filter ini.
                     </div>
                   )}
                 </div>

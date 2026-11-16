@@ -38,6 +38,7 @@ import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
 import { ExitAppModal } from './components/ExitAppModal';
 import { EarnStakingModal } from './components/EarnStakingModal';
+import { LoanModal } from './components/LoanModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -90,6 +91,7 @@ const WalletAppContent: React.FC = () => {
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
   const [showEarnModal, setShowEarnModal] = useState<boolean>(false);
+  const [showLoanModal, setShowLoanModal] = useState<boolean>(false);
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
   const [supportInitialData, setSupportInitialData] = useState<{ category?: any; subject?: string }>({});
   const [showExitAppModal, setShowExitAppModal] = useState<boolean>(false);
@@ -245,6 +247,10 @@ const WalletAppContent: React.FC = () => {
             onOpenEarn={() => {
               NativeBridge.hapticFeedback('medium');
               setShowEarnModal(true);
+            }}
+            onOpenLoan={() => {
+              NativeBridge.hapticFeedback('medium');
+              setShowLoanModal(true);
             }}
           />
         )}
@@ -635,6 +641,15 @@ const WalletAppContent: React.FC = () => {
         <EarnStakingModal
           isOpen={showEarnModal}
           onClose={() => setShowEarnModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
+        />
+      )}
+
+      {/* Pinjaman / Crypto Loan Modal */}
+      {showLoanModal && (
+        <LoanModal
+          isOpen={showLoanModal}
+          onClose={() => setShowLoanModal(false)}
           onOpenDeposit={() => setShowDepositModal(true)}
         />
       )}

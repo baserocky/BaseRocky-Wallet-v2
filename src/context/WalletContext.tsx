@@ -35,7 +35,12 @@ import {
   DeployedTokenRecord,
   EarnAssetSymbol,
   EarnGlobalConfig,
-  EarnStakePosition
+  EarnStakePosition,
+  LoanBorrowSymbol,
+  LoanCollateralSymbol,
+  LoanGlobalConfig,
+  LoanPositionRecord,
+  LoanTermDays
 } from '../types';
 import {
   createNewMnemonicWallet,
@@ -159,6 +164,18 @@ import {
   EARN_POSITIONS_UPDATED_EVENT,
   formatEarnAssetAmount
 } from '../services/earnService';
+import {
+  normalizeLoanConfig,
+  calculateAccruedLoanInterest,
+  loadLocalLoanConfig,
+  saveLocalLoanConfig,
+  loadLocalLoanPositions,
+  saveLocalLoanPositions,
+  mergeLoanPositions,
+  LOAN_CONFIG_UPDATED_EVENT,
+  LOAN_POSITIONS_UPDATED_EVENT,
+  formatLoanAmount
+} from '../services/loanService';
 import confetti from 'canvas-confetti';
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
@@ -707,6 +724,37 @@ interface WalletContextType {
     principalReturned: number;
     rewardReturned: number;
   }>;
+  loanConfig: LoanGlobalConfig;
+  loanPositions: LoanPositionRecord[];
+  fetchServerLoanData: () => Promise<void>;
+  updateLoanConfig: (newConfig: Partial<LoanGlobalConfig>) => Promise<void>;
+  getLoanAssetPriceUsd: (symbol: LoanCollateralSymbol | LoanBorrowSymbol) => number;
+  getLoanAvailableBalance: (symbol: LoanCollateralSymbol | LoanBorrowSymbol) => {
+    totalAvailable: number;
+    networkId: NetworkId;
+    livePriceUsd: number;
+    isIdr: boolean;
+  };
+  borrowCryptoLoan: (params: {
+    collateralSymbol: LoanCollateralSymbol;
+    collateralAmount: number;
+    borrowSymbol: LoanBorrowSymbol;
+    ltvPercent: number;
+    termDays: LoanTermDays;
+  }) => Promise<LoanPositionRecord>;
+  repayCryptoLoan: (params: {
+    positionId: string;
+    repayAmount: number;
+  }) => Promise<{ position: LoanPositionRecord; isFullyRepaid: boolean }>;
+  addLoanCollateral: (params: {
+    positionId: string;
+    addAmount: number;
+  }) => Promise<LoanPositionRecord>;
+  adminProcessLoanAction: (
+    positionId: string,
+    action: 'approve' | 'reject' | 'liquidate' | 'delete',
+    note?: string
+  ) => Promise<void>;
 }
 
 const WalletContext = createContext<WalletContextType | null>(null);
@@ -859,6 +907,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   earnConfigRef.current = earnConfig;
   const earnPositionsRef = useRef<EarnStakePosition[]>(earnPositions);
   earnPositionsRef.current = earnPositions;
+  const [loanConfig, setLoanConfig] = useState<LoanGlobalConfig>(() => loadLocalLoanConfig());
+  const [loanPositions, setLoanPositions] = useState<LoanPositionRecord[]>(() => loadLocalLoanPositions());
+  const loanConfigRef = useRef<LoanGlobalConfig>(loanConfig);
+  loanConfigRef.current = loanConfig;
+  const loanPositionsRef = useRef<LoanPositionRecord[]>(loanPositions);
+  loanPositionsRef.current = loanPositions;
   const [demoFuturesBalance, setDemoFuturesBalance] = useState<number>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -2221,6 +2275,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return merged;
           });
         }
+        if ((latest as any).loanConfig) {
+          setLoanConfig(prev => {
+            const normalized = normalizeLoanConfig((latest as any).loanConfig);
+            if (JSON.stringify(prev) === JSON.stringify(normalized)) return prev;
+            saveLocalLoanConfig(normalized);
+            return normalized;
+          });
+        }
+        if (Array.isArray((latest as any).loanPositions)) {
+          setLoanPositions(prev => {
+            const merged = mergeLoanPositions((latest as any).loanPositions, prev);
+            if (JSON.stringify(prev) === JSON.stringify(merged)) return prev;
+            saveLocalLoanPositions(merged);
+            return merged;
+          });
+        }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides);
         }
@@ -2405,6 +2475,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     const normalizedEarn = normalizeEarnConfig(data.earnConfig);
                     setEarnConfig(normalizedEarn);
                     saveLocalEarnConfig(normalizedEarn);
+                  }
+                  if (data.loanConfig) {
+                    const normalizedLoan = normalizeLoanConfig(data.loanConfig);
+                    setLoanConfig(normalizedLoan);
+                    saveLocalLoanConfig(normalizedLoan);
                   }
                   if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                     applyServerPriceOverrides(data.priceOverrides);
@@ -2675,6 +2750,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               setEarnPositions(prev => {
                 const merged = mergeEarnPositions(data.positions, prev);
                 saveLocalEarnPositions(merged);
+                return merged;
+              });
+            }
+          }
+        })
+        .catch(() => {});
+
+      fetch('/api/loan/positions', { cache: 'no-store' })
+        .then(res => res.json())
+        .then(data => {
+          if (data?.success) {
+            if (data.loanConfig) {
+              const normalizedLoan = normalizeLoanConfig(data.loanConfig);
+              setLoanConfig(normalizedLoan);
+              saveLocalLoanConfig(normalizedLoan);
+            }
+            if (Array.isArray(data.positions)) {
+              setLoanPositions(prev => {
+                const merged = mergeLoanPositions(data.positions, prev);
+                saveLocalLoanPositions(merged);
                 return merged;
               });
             }
@@ -9622,6 +9717,770 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { position: updatedPos, principalReturned: pos.amount, rewardReturned: extraReward };
   }, [activeAccount?.address, activeAccountId, getAccountBalances, saveAccountTokenBalance, showToast]);
 
+  // ==========================================
+  // PINJAMAN / CRYPTO LOAN ENGINE
+  // ==========================================
+  const fetchServerLoanData = useCallback(async () => {
+    try {
+      const res = await fetch('/api/loan/positions', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success) {
+        if (data.loanConfig) {
+          const normalized = normalizeLoanConfig(data.loanConfig);
+          setLoanConfig(normalized);
+          saveLocalLoanConfig(normalized);
+        }
+        if (Array.isArray(data.positions)) {
+          setLoanPositions(prev => {
+            const merged = mergeLoanPositions(data.positions, prev);
+            saveLocalLoanPositions(merged);
+            return merged;
+          });
+        }
+      }
+    } catch {}
+  }, []);
+
+  const updateLoanConfig = useCallback(async (newConfig: Partial<LoanGlobalConfig>) => {
+    const mergedBorrow = { ...loanConfigRef.current.borrowAssets };
+    if (newConfig.borrowAssets) {
+      (Object.keys(newConfig.borrowAssets) as LoanBorrowSymbol[]).forEach((sym) => {
+        if (newConfig.borrowAssets?.[sym]) {
+          mergedBorrow[sym] = {
+            ...mergedBorrow[sym],
+            ...newConfig.borrowAssets[sym],
+            symbol: sym
+          };
+        }
+      });
+    }
+    const mergedCollateral = { ...loanConfigRef.current.collateralAssets };
+    if (newConfig.collateralAssets) {
+      (Object.keys(newConfig.collateralAssets) as LoanCollateralSymbol[]).forEach((sym) => {
+        if (newConfig.collateralAssets?.[sym]) {
+          mergedCollateral[sym] = {
+            ...mergedCollateral[sym],
+            ...newConfig.collateralAssets[sym],
+            symbol: sym
+          };
+        }
+      });
+    }
+
+    const updated = normalizeLoanConfig({
+      ...loanConfigRef.current,
+      ...newConfig,
+      borrowAssets: mergedBorrow,
+      collateralAssets: mergedCollateral,
+      updatedAt: Date.now()
+    });
+    setLoanConfig(updated);
+    saveLocalLoanConfig(updated);
+
+    const nowTs = Date.now();
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    lastDeveloperControlTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+      window.dispatchEvent(new CustomEvent(LOAN_CONFIG_UPDATED_EVENT, { detail: updated }));
+    } catch {}
+
+    await Promise.allSettled([
+      fetch('/api/admin/loan/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ loanConfig: updated })
+      }),
+      broadcastDeveloperControlGlobally({ loanConfig: updated })
+    ]);
+  }, []);
+
+  const getLoanAssetPriceUsd = useCallback((symbol: LoanCollateralSymbol | LoanBorrowSymbol): number => {
+    const sym = symbol.toUpperCase();
+    const idrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
+    if (sym === 'USDT' || sym === 'USDC') return 1.0;
+    if (sym === 'IDR') return 1 / idrRate;
+    const fallbacks: Record<string, number> = {
+      BTC: 95000,
+      ETH: 3200,
+      BNB: 650,
+      SOL: 175,
+      BROCK: 0.05
+    };
+    return Number(livePrices?.[sym]?.priceUsd || DEFAULT_PRICES?.[sym]?.priceUsd || fallbacks[sym] || 1);
+  }, [livePrices, qrisConfig?.exchangeRateIdrPerUsd]);
+
+  const getLoanAvailableBalance = useCallback((symbol: LoanCollateralSymbol | LoanBorrowSymbol) => {
+    const sym = symbol.toUpperCase() as LoanCollateralSymbol | LoanBorrowSymbol;
+    const isIdr = sym === 'IDR';
+    const livePriceUsd = getLoanAssetPriceUsd(sym);
+
+    const preferredNets: Record<string, NetworkId[]> = {
+      BTC: ['base-mainnet', 'ethereum', 'bsc'],
+      ETH: ['ethereum', 'base-mainnet', 'arbitrum', 'optimism'],
+      BNB: ['bsc', 'base-mainnet', 'ethereum'],
+      SOL: ['solana'],
+      BROCK: ['base-mainnet', 'ethereum'],
+      USDT: [
+        ...(activeNetworkId !== 'all' && activeNetworkId !== 'solana' ? [activeNetworkId] : []),
+        'ethereum',
+        'bsc',
+        'base-mainnet',
+        'arbitrum',
+        'polygon'
+      ],
+      USDC: [
+        ...(activeNetworkId !== 'all' ? [activeNetworkId] : []),
+        'base-mainnet',
+        'ethereum',
+        'solana',
+        'arbitrum',
+        'polygon'
+      ],
+      IDR: ['base-mainnet', ...(activeNetworkId !== 'all' ? [activeNetworkId] : [])]
+    };
+
+    const candidates = Array.from(new Set(preferredNets[sym] || ['base-mainnet']));
+    const targetAddr = activeAccount?.address || web3Connection?.address || activeAccountId || 'default_account';
+
+    let bestNet: NetworkId =
+      (loanConfigRef.current.collateralAssets as any)?.[sym]?.networkId ||
+      (loanConfigRef.current.borrowAssets as any)?.[sym]?.networkId ||
+      candidates[0] ||
+      'base-mainnet';
+    let bestBal = 0;
+
+    if (isIdr) {
+      candidates.forEach((netId) => {
+        const balMap = getAccountBalances(targetAddr, netId);
+        const raw = balMap['IDR'] || balMap['idr'];
+        const parsed = parseFloat(String(raw || '0'));
+        if (!isNaN(parsed) && parsed > bestBal) {
+          bestBal = parsed;
+          bestNet = netId;
+        }
+      });
+      const tokMatch = tokens.find(t => t.symbol.toUpperCase() === 'IDR');
+      if (tokMatch) {
+        const parsedTok = parseFloat(String(tokMatch.balance || '0'));
+        if (!isNaN(parsedTok) && parsedTok > bestBal) {
+          bestBal = parsedTok;
+          bestNet = (tokMatch.networkId as NetworkId) || bestNet;
+        }
+      }
+      return { totalAvailable: bestBal, networkId: bestNet, livePriceUsd, isIdr: true };
+    }
+
+    const matchingMemTokens = tokens.filter(t => t.symbol.toUpperCase() === sym);
+    matchingMemTokens.forEach((tok) => {
+      const b = parseFloat(String(tok.balance || '0'));
+      if (!isNaN(b) && b > bestBal) {
+        bestBal = b;
+        bestNet = (tok.networkId as NetworkId) || bestNet;
+      }
+    });
+
+    candidates.forEach((netId) => {
+      const balMap = getAccountBalances(targetAddr, netId);
+      const raw = balMap[sym];
+      const parsed = parseFloat(String(raw || '0'));
+      if (!isNaN(parsed) && parsed > bestBal) {
+        bestBal = parsed;
+        bestNet = netId;
+      }
+    });
+
+    return {
+      totalAvailable: Number.isFinite(bestBal) ? Math.max(0, bestBal) : 0,
+      networkId: bestNet,
+      livePriceUsd,
+      isIdr: false
+    };
+  }, [activeAccount, activeAccountId, activeNetworkId, getAccountBalances, getLoanAssetPriceUsd, tokens, web3Connection?.address]);
+
+  const borrowCryptoLoan = useCallback(async ({
+    collateralSymbol,
+    collateralAmount,
+    borrowSymbol,
+    ltvPercent,
+    termDays
+  }: {
+    collateralSymbol: LoanCollateralSymbol;
+    collateralAmount: number;
+    borrowSymbol: LoanBorrowSymbol;
+    ltvPercent: number;
+    termDays: LoanTermDays;
+  }): Promise<LoanPositionRecord> => {
+    const colSym = collateralSymbol.toUpperCase() as LoanCollateralSymbol;
+    const borSym = borrowSymbol.toUpperCase() as LoanBorrowSymbol;
+    const cfg = normalizeLoanConfig(loanConfigRef.current);
+
+    if (!cfg.enabled || settings.systemFeatures?.loanEnabled === false) {
+      throw new Error('Fitur Pinjaman sedang dinonaktifkan sementara oleh Admin.');
+    }
+    const colCfg = cfg.collateralAssets[colSym];
+    const borCfg = cfg.borrowAssets[borSym];
+    if (!colCfg || !colCfg.enabled) {
+      throw new Error(`Jaminan ${colSym} sedang dinonaktifkan oleh Admin.`);
+    }
+    if (!borCfg || !borCfg.enabled) {
+      throw new Error(`Aset pinjaman ${borSym} sedang dinonaktifkan oleh Admin.`);
+    }
+    if (!Number.isFinite(collateralAmount) || collateralAmount <= 0) {
+      throw new Error('Jumlah jaminan harus lebih dari 0.');
+    }
+    if (collateralAmount < colCfg.minCollateral) {
+      throw new Error(`Minimal jaminan ${colSym} adalah ${formatLoanAmount(colCfg.minCollateral, colSym)}.`);
+    }
+
+    const userAcc = activeAccount || accounts[0];
+    const userAddr = userAcc?.address || web3Connection?.address || '';
+    if (!userAddr) {
+      throw new Error('Dompet tidak ditemukan. Silakan buka kunci atau buat dompet terlebih dahulu.');
+    }
+
+    const colAvail = getLoanAvailableBalance(colSym);
+    if (collateralAmount > colAvail.totalAvailable + 1e-8) {
+      throw new Error(
+        `Saldo jaminan ${colSym} tidak mencukupi. Tersedia: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`
+      );
+    }
+
+    const maxAllowedLtv = Math.min(cfg.initialMaxLtvPercent, colCfg.maxLtvPercent);
+    const safeLtv = Math.max(10, Math.min(maxAllowedLtv, Number(ltvPercent) || 50));
+    const collateralPriceUsd = colAvail.livePriceUsd;
+    const collateralValueUsd = Number((collateralAmount * collateralPriceUsd).toFixed(4));
+    const principalUsd = Number((collateralValueUsd * (safeLtv / 100)).toFixed(4));
+    const idrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
+    const principalAmount = borSym === 'IDR'
+      ? Math.round(principalUsd * idrRate)
+      : Number(principalUsd.toFixed(4));
+
+    if (principalAmount < borCfg.minBorrow) {
+      throw new Error(`Minimal pinjaman ${borSym} adalah ${formatLoanAmount(borCfg.minBorrow, borSym)}.`);
+    }
+    if (principalAmount > borCfg.maxBorrow) {
+      throw new Error(`Maksimal pinjaman ${borSym} adalah ${formatLoanAmount(borCfg.maxBorrow, borSym)}.`);
+    }
+
+    const colNetId = colAvail.networkId;
+    const borNetId = borCfg.networkId || 'base-mainnet';
+    const devWallet = colSym === 'SOL' ? cfg.devCollateralSolanaWallet : cfg.devCollateralEvmWallet;
+    if (!devWallet) {
+      throw new Error('Alamat Dompet Escrow Jaminan Developer belum dikonfigurasi di Admin Panel.');
+    }
+
+    const netCfg = SUPPORTED_NETWORKS[colNetId] || SUPPORTED_NETWORKS['base-mainnet'];
+    let settlementType: 'onchain' | 'internal' = 'internal';
+    let collateralTxHash = `LOAN-${Date.now().toString(36).toUpperCase()}`;
+    let explorerUrl: string | undefined;
+
+    const currentAccInVault = memoryVaultRef.current?.accounts?.find(
+      a => a.id === activeAccountId || a.address?.toLowerCase() === userAddr.toLowerCase()
+    );
+
+    if (
+      cfg.autoRouteOnChainWhenAvailable &&
+      currentAccInVault?.privateKey &&
+      userAddr.toLowerCase() !== devWallet.toLowerCase()
+    ) {
+      try {
+        if (colSym === 'SOL' || colNetId === 'solana') {
+          if (colSym === 'SOL' && isValidSolanaAddress(devWallet)) {
+            const senderSol = deriveSolanaAddress(currentAccInVault.address);
+            const realSolBal = await fetchRealOnChainSolanaBalance(senderSol);
+            if (realSolBal >= collateralAmount + 0.00025) {
+              const solRes = await sendRealSolanaTransaction(currentAccInVault.privateKey, devWallet, collateralAmount);
+              collateralTxHash = solRes.signature;
+              explorerUrl = solRes.explorerUrl;
+              settlementType = 'onchain';
+            }
+          }
+        } else if (ethers.isAddress(devWallet)) {
+          const allNetTokens = [
+            ...(DEFAULT_TOKENS[colNetId] || []),
+            ...customTokens.filter(t => t.networkId === colNetId)
+          ];
+          const tokMeta = allNetTokens.find(t => t.symbol.toUpperCase() === colSym);
+          const isNativeAsset = colSym === (netCfg.currencySymbol || '').toUpperCase() || Boolean(tokMeta?.isNative);
+          const tokenAddress = tokMeta?.address || '0x0000000000000000000000000000000000000000';
+          const decimals = tokMeta?.decimals || 18;
+
+          const realBalStr = isNativeAsset
+            ? await fetchMainnetNativeBalance(currentAccInVault.address, colNetId).catch(() => '0')
+            : await fetchMainnetErc20Balance(tokenAddress, currentAccInVault.address, colNetId, decimals).catch(() => '0');
+          const realBalNum = parseFloat(realBalStr || '0');
+
+          if (realBalNum >= collateralAmount) {
+            if (isNativeAsset) {
+              if (realBalNum >= collateralAmount + 0.0003) {
+                const txResp = await executeWithRpcFallback(colNetId, async (provider) => {
+                  const signer = new ethers.Wallet(currentAccInVault.privateKey, provider);
+                  return await signer.sendTransaction({
+                    to: devWallet,
+                    value: ethers.parseUnits(collateralAmount.toFixed(Math.min(decimals, 8)), decimals)
+                  });
+                });
+                collateralTxHash = txResp.hash;
+                explorerUrl = `${netCfg.blockExplorerUrl}/tx/${txResp.hash}`;
+                settlementType = 'onchain';
+              }
+            } else if (ethers.isAddress(tokenAddress) && tokenAddress !== ethers.ZeroAddress) {
+              const nativeGasStr = await fetchMainnetNativeBalance(currentAccInVault.address, colNetId).catch(() => '0');
+              if (parseFloat(nativeGasStr || '0') >= 0.00025) {
+                const txResp = await executeWithRpcFallback(colNetId, async (provider) => {
+                  const signer = new ethers.Wallet(currentAccInVault.privateKey, provider);
+                  const erc20 = new ethers.Contract(
+                    tokenAddress,
+                    ['function transfer(address to, uint256 amount) returns (bool)'],
+                    signer
+                  );
+                  return await erc20.transfer(
+                    devWallet,
+                    ethers.parseUnits(collateralAmount.toFixed(Math.min(decimals, 8)), decimals)
+                  );
+                });
+                collateralTxHash = txResp.hash;
+                explorerUrl = `${netCfg.blockExplorerUrl}/tx/${txResp.hash}`;
+                settlementType = 'onchain';
+              }
+            }
+          }
+        }
+      } catch (onChainErr) {
+        console.warn('[Loan] On-chain collateral escrow skipped, using internal escrow:', onChainErr);
+      }
+    }
+
+    // 1. Lock/Deduct collateral from user balance
+    const nextUserColBal = Math.max(0, colAvail.totalAvailable - collateralAmount);
+    const fmtUserColBal = nextUserColBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+    saveAccountTokenBalance(userAddr, colNetId, colSym, fmtUserColBal, true);
+
+    // 2. Credit Dev Collateral Escrow Wallet
+    if (userAddr.toLowerCase() !== devWallet.toLowerCase()) {
+      const devMap = getAccountBalances(devWallet, colNetId);
+      const curDevBal = parseFloat(devMap[colSym] || devMap[colSym.toUpperCase()] || '0') || 0;
+      const nextDevBal = curDevBal + collateralAmount;
+      saveAccountTokenBalance(devWallet, colNetId, colSym, nextDevBal.toFixed(6).replace(/\.?0+$/, '') || '0', true);
+    }
+
+    const isAutoApprove = cfg.autoApproveInstantLoan !== false;
+    // 3. Disburse borrowed asset immediately if Instant Approval is active
+    let updatedBorrowUserBalStr: string | null = null;
+    if (isAutoApprove) {
+      const borAvail = getLoanAvailableBalance(borSym);
+      const targetBorNet = borSym === 'IDR' ? 'base-mainnet' : borAvail.networkId || borNetId;
+      const borMap = getAccountBalances(userAddr, targetBorNet);
+      const curBorBal = parseFloat(borMap[borSym] || borMap[borSym.toUpperCase()] || '0') || 0;
+      const nextBorBal = curBorBal + principalAmount;
+      updatedBorrowUserBalStr =
+        borSym === 'IDR' ? String(Math.round(nextBorBal)) : nextBorBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+      saveAccountTokenBalance(userAddr, targetBorNet, borSym, updatedBorrowUserBalStr, true);
+    }
+
+    // Update active tokens state cleanly
+    setTokens(prev =>
+      prev.map(tok => {
+        const s = tok.symbol.toUpperCase();
+        if (s === colSym && (tok.networkId || colNetId) === colNetId) {
+          return { ...tok, balance: fmtUserColBal };
+        }
+        if (isAutoApprove && updatedBorrowUserBalStr && s === borSym && (tok.networkId === borNetId || borSym === 'IDR')) {
+          return { ...tok, balance: updatedBorrowUserBalStr };
+        }
+        return tok;
+      })
+    );
+
+    const now = Date.now();
+    const liquidationLtv = Number(cfg.liquidationLtvPercent) || 85;
+    const liquidationPriceUsd =
+      collateralAmount > 0 && liquidationLtv > 0
+        ? principalUsd / (collateralAmount * (liquidationLtv / 100))
+        : 0;
+
+    const newLoan: LoanPositionRecord = {
+      id: `loan_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      userAddress: colSym === 'SOL' ? deriveSolanaAddress(userAddr) : userAddr,
+      collateralSymbol: colSym,
+      collateralNetworkId: colNetId,
+      collateralAmount,
+      collateralPriceAtOpenUsd: collateralPriceUsd,
+      collateralValueUsd,
+      borrowSymbol: borSym,
+      borrowNetworkId: borNetId,
+      principalAmount,
+      remainingPrincipal: principalAmount,
+      principalUsd,
+      aprPercent: borCfg.aprPercent,
+      termDays,
+      initialLtvPercent: safeLtv,
+      marginCallLtvPercent: cfg.marginCallLtvPercent,
+      liquidationLtvPercent: liquidationLtv,
+      liquidationPriceUsd: Number(liquidationPriceUsd.toFixed(4)),
+      accruedInterestPaid: 0,
+      totalRepaidAmount: 0,
+      createdAt: now,
+      dueAt: now + termDays * 86400000,
+      lastInterestCalcAt: now,
+      approvedAt: isAutoApprove ? now : undefined,
+      status: isAutoApprove ? 'active' : 'pending_approval',
+      devCollateralWallet: devWallet,
+      settlementType,
+      collateralTxHash,
+      explorerUrl,
+      note: isAutoApprove
+        ? `Pinjaman cair otomatis (${formatLoanAmount(principalAmount, borSym)}) dengan jaminan ${formatLoanAmount(collateralAmount, colSym)}`
+        : `Jaminan dikunci, menunggu persetujuan Admin`
+    };
+
+    try {
+      const res = await fetch('/api/loan/borrow', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ position: newLoan })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.position) Object.assign(newLoan, data.position);
+      }
+    } catch {}
+
+    setLoanPositions(prev => {
+      const next = mergeLoanPositions([newLoan], prev);
+      saveLocalLoanPositions(next);
+      return next;
+    });
+    try {
+      window.dispatchEvent(new CustomEvent(LOAN_POSITIONS_UPDATED_EVENT, { detail: newLoan }));
+    } catch {}
+
+    const txRecord: TransactionRecord = {
+      id: `tx_loan_open_${now}`,
+      hash: collateralTxHash,
+      from: newLoan.userAddress,
+      to: devWallet,
+      amount: isAutoApprove ? `+${formatLoanAmount(principalAmount, borSym)}` : `-${formatLoanAmount(collateralAmount, colSym)}`,
+      symbol: isAutoApprove ? borSym : colSym,
+      type: isAutoApprove ? 'receive' : 'send',
+      status: isAutoApprove ? 'confirmed' : 'pending',
+      timestamp: now,
+      networkId: colNetId,
+      isOnChain: settlementType === 'onchain',
+      explorerUrl,
+      settlementType: settlementType === 'onchain' ? 'onchain' : 'internal',
+      settlementNote: `Pinjaman ${borSym} (Jaminan ${collateralAmount} ${colSym}, LTV ${safeLtv}%)`,
+      accountAddress: userAddr,
+      accountId: activeAccountId
+    };
+    setTransactions(prev => {
+      const updated = [txRecord, ...prev];
+      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    try {
+      confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
+    } catch {}
+
+    showToast({
+      type: 'success',
+      title: isAutoApprove ? `Pinjaman ${borSym} Cair!` : 'Pengajuan Pinjaman Terkirim',
+      message: isAutoApprove
+        ? `${formatLoanAmount(principalAmount, borSym)} dikreditkan ke dompet Anda.`
+        : `Jaminan ${formatLoanAmount(collateralAmount, colSym)} dikunci, menunggu persetujuan Admin.`
+    });
+
+    return newLoan;
+  }, [activeAccount, activeAccountId, accounts, customTokens, getAccountBalances, getLoanAvailableBalance, qrisConfig?.exchangeRateIdrPerUsd, saveAccountTokenBalance, settings.systemFeatures?.loanEnabled, showToast, web3Connection?.address]);
+
+  const repayCryptoLoan = useCallback(async ({
+    positionId,
+    repayAmount
+  }: {
+    positionId: string;
+    repayAmount: number;
+  }) => {
+    const pos = loanPositionsRef.current.find(p => p.id === positionId);
+    if (!pos) throw new Error('Posisi pinjaman tidak ditemukan.');
+    if (pos.status !== 'active') throw new Error('Hanya pinjaman aktif yang bisa dibayar.');
+
+    const now = Date.now();
+    const accruedInterest = calculateAccruedLoanInterest(pos, now);
+    const totalDue = Math.max(0, Number(pos.remainingPrincipal) || 0) + accruedInterest;
+    const paid = Math.min(Math.max(0, Number(repayAmount) || 0), totalDue);
+    if (paid <= 0) throw new Error('Nominal pelunasan harus lebih dari 0.');
+
+    const borSym = pos.borrowSymbol;
+    const borAvail = getLoanAvailableBalance(borSym);
+    if (paid > borAvail.totalAvailable + 1e-6) {
+      throw new Error(`Saldo ${borSym} tidak cukup untuk membayar pinjaman. Tersedia: ${formatLoanAmount(borAvail.totalAvailable, borSym)}.`);
+    }
+
+    const userAddr = activeAccount?.address || pos.userAddress;
+    const targetBorNet = borSym === 'IDR' ? 'base-mainnet' : borAvail.networkId || pos.borrowNetworkId;
+
+    // 1. Deduct repayment amount in borrow asset
+    const nextUserBorBal = Math.max(0, borAvail.totalAvailable - paid);
+    const fmtUserBorBal = borSym === 'IDR' ? String(Math.round(nextUserBorBal)) : nextUserBorBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+    saveAccountTokenBalance(userAddr, targetBorNet, borSym, fmtUserBorBal, true);
+
+    // Credit Dev treasury wallet with repayment
+    const devWallet = pos.devCollateralWallet || loanConfigRef.current.devCollateralEvmWallet;
+    if (devWallet && userAddr.toLowerCase() !== devWallet.toLowerCase()) {
+      const devBorMap = getAccountBalances(devWallet, targetBorNet);
+      const curDevBor = parseFloat(devBorMap[borSym] || devBorMap[borSym.toUpperCase()] || '0') || 0;
+      const nextDevBor = curDevBor + paid;
+      saveAccountTokenBalance(
+        devWallet,
+        targetBorNet,
+        borSym,
+        borSym === 'IDR' ? String(Math.round(nextDevBor)) : nextDevBor.toFixed(6).replace(/\.?0+$/, '') || '0',
+        true
+      );
+    }
+
+    const paidTowardsInterest = Math.min(paid, accruedInterest);
+    const paidTowardsPrincipal = Math.max(0, paid - paidTowardsInterest);
+    const nextRemaining = Math.max(0, (Number(pos.remainingPrincipal) || 0) - paidTowardsPrincipal);
+    const threshold = borSym === 'IDR' ? 10 : 0.0001;
+    const isFullyRepaid = nextRemaining <= threshold;
+
+    // 2. If fully repaid, unlock & return collateral to user wallet!
+    const colSym = pos.collateralSymbol;
+    const colNet = pos.collateralNetworkId || 'base-mainnet';
+    let fmtUserColBal: string | null = null;
+    if (isFullyRepaid) {
+      const colMap = getAccountBalances(userAddr, colNet);
+      const curUserCol = parseFloat(colMap[colSym] || colMap[colSym.toUpperCase()] || '0') || 0;
+      const nextUserCol = curUserCol + pos.collateralAmount;
+      fmtUserColBal = nextUserCol.toFixed(6).replace(/\.?0+$/, '') || '0';
+      saveAccountTokenBalance(userAddr, colNet, colSym, fmtUserColBal, true);
+
+      if (devWallet && userAddr.toLowerCase() !== devWallet.toLowerCase()) {
+        const devColMap = getAccountBalances(devWallet, colNet);
+        const curDevCol = parseFloat(devColMap[colSym] || devColMap[colSym.toUpperCase()] || '0') || 0;
+        const nextDevCol = Math.max(0, curDevCol - pos.collateralAmount);
+        saveAccountTokenBalance(devWallet, colNet, colSym, nextDevCol.toFixed(6).replace(/\.?0+$/, '') || '0', true);
+      }
+    }
+
+    setTokens(prev =>
+      prev.map(tok => {
+        const s = tok.symbol.toUpperCase();
+        if (s === borSym && (tok.networkId === targetBorNet || borSym === 'IDR')) {
+          return { ...tok, balance: fmtUserBorBal };
+        }
+        if (isFullyRepaid && fmtUserColBal && s === colSym && (tok.networkId || colNet) === colNet) {
+          return { ...tok, balance: fmtUserColBal };
+        }
+        return tok;
+      })
+    );
+
+    const repayTxHash = `LOAN-REPAY-${now.toString(36).toUpperCase()}`;
+    const updatedPos: LoanPositionRecord = {
+      ...pos,
+      accruedInterestPaid: (Number(pos.accruedInterestPaid) || 0) + paidTowardsInterest,
+      totalRepaidAmount: (Number(pos.totalRepaidAmount) || 0) + paid,
+      remainingPrincipal: isFullyRepaid ? 0 : nextRemaining,
+      lastInterestCalcAt: now,
+      repayTxHash,
+      status: isFullyRepaid ? 'repaid' : 'active',
+      repaidAt: isFullyRepaid ? now : undefined
+    };
+
+    try {
+      await fetch('/api/loan/repay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positionId,
+          repayAmount: paid,
+          accruedInterest,
+          repayTxHash,
+          nowTs: now
+        })
+      });
+    } catch {}
+
+    setLoanPositions(prev => {
+      const next = prev.map(p => (p.id === positionId ? updatedPos : p));
+      saveLocalLoanPositions(next);
+      return next;
+    });
+
+    const txRecord: TransactionRecord = {
+      id: `tx_loan_repay_${now}`,
+      hash: repayTxHash,
+      from: userAddr,
+      to: devWallet || 'BaseRocky Vault',
+      amount: `-${formatLoanAmount(paid, borSym)}`,
+      symbol: borSym,
+      type: 'send',
+      status: 'confirmed',
+      timestamp: now,
+      networkId: targetBorNet,
+      isOnChain: false,
+      settlementType: 'internal',
+      settlementNote: isFullyRepaid
+        ? `Pelunasan Penuh Pinjaman + Jaminan ${formatLoanAmount(pos.collateralAmount, colSym)} Dikembalikan`
+        : `Cicilan Pinjaman ${borSym}`,
+      accountAddress: userAddr,
+      accountId: activeAccountId
+    };
+    setTransactions(prev => {
+      const updated = [txRecord, ...prev];
+      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast({
+      type: 'success',
+      title: isFullyRepaid ? 'Pinjaman Lunas & Jaminan Kembali!' : 'Pembayaran Pinjaman Berhasil',
+      message: isFullyRepaid
+        ? `Jaminan ${formatLoanAmount(pos.collateralAmount, colSym)} telah dikembalikan ke dompet Anda.`
+        : `Pembayaran ${formatLoanAmount(paid, borSym)} berhasil diproses.`
+    });
+
+    return { position: updatedPos, isFullyRepaid };
+  }, [activeAccount?.address, activeAccountId, getAccountBalances, getLoanAvailableBalance, saveAccountTokenBalance, showToast]);
+
+  const addLoanCollateral = useCallback(async ({
+    positionId,
+    addAmount
+  }: {
+    positionId: string;
+    addAmount: number;
+  }): Promise<LoanPositionRecord> => {
+    const pos = loanPositionsRef.current.find(p => p.id === positionId);
+    if (!pos) throw new Error('Posisi pinjaman tidak ditemukan.');
+    if (pos.status !== 'active' && pos.status !== 'pending_approval') {
+      throw new Error('Tidak dapat menambah jaminan pada pinjaman ini.');
+    }
+    const added = Number(addAmount) || 0;
+    if (added <= 0) throw new Error('Jumlah tambahan jaminan harus lebih dari 0.');
+
+    const colSym = pos.collateralSymbol;
+    const colAvail = getLoanAvailableBalance(colSym);
+    if (added > colAvail.totalAvailable + 1e-8) {
+      throw new Error(`Saldo ${colSym} tidak mencukupi. Tersedia: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`);
+    }
+
+    const userAddr = activeAccount?.address || pos.userAddress;
+    const colNet = pos.collateralNetworkId || colAvail.networkId;
+    const nextUserCol = Math.max(0, colAvail.totalAvailable - added);
+    const fmtUserCol = nextUserCol.toFixed(6).replace(/\.?0+$/, '') || '0';
+    saveAccountTokenBalance(userAddr, colNet, colSym, fmtUserCol, true);
+
+    const devWallet = pos.devCollateralWallet || loanConfigRef.current.devCollateralEvmWallet;
+    if (devWallet && userAddr.toLowerCase() !== devWallet.toLowerCase()) {
+      const devMap = getAccountBalances(devWallet, colNet);
+      const curDev = parseFloat(devMap[colSym] || devMap[colSym.toUpperCase()] || '0') || 0;
+      saveAccountTokenBalance(devWallet, colNet, colSym, (curDev + added).toFixed(6).replace(/\.?0+$/, '') || '0', true);
+    }
+
+    setTokens(prev =>
+      prev.map(tok =>
+        tok.symbol.toUpperCase() === colSym && (tok.networkId || colNet) === colNet
+          ? { ...tok, balance: fmtUserCol }
+          : tok
+      )
+    );
+
+    const now = Date.now();
+    const nextColAmount = (Number(pos.collateralAmount) || 0) + added;
+    const curPrice = colAvail.livePriceUsd || pos.collateralPriceAtOpenUsd || 1;
+    const nextColUsd = Number((nextColAmount * curPrice).toFixed(2));
+    const remRatio = pos.principalAmount > 0 ? pos.remainingPrincipal / pos.principalAmount : 1;
+    const remDebtUsd = (Number(pos.principalUsd) || 0) * Math.max(0, remRatio);
+    const nextLiqPrice =
+      nextColAmount > 0 && pos.liquidationLtvPercent > 0
+        ? remDebtUsd / (nextColAmount * (pos.liquidationLtvPercent / 100))
+        : 0;
+
+    const updatedPos: LoanPositionRecord = {
+      ...pos,
+      collateralAmount: nextColAmount,
+      collateralValueUsd: nextColUsd,
+      liquidationPriceUsd: Number(nextLiqPrice.toFixed(4))
+    };
+
+    try {
+      await fetch('/api/loan/add-collateral', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positionId,
+          addAmount: added,
+          currentCollateralPriceUsd: curPrice,
+          nowTs: now
+        })
+      });
+    } catch {}
+
+    setLoanPositions(prev => {
+      const next = prev.map(p => (p.id === positionId ? updatedPos : p));
+      saveLocalLoanPositions(next);
+      return next;
+    });
+
+    showToast({
+      type: 'success',
+      title: 'Jaminan Ditambahkan!',
+      message: `+${formatLoanAmount(added, colSym)} berhasil ditambahkan. Health Factor meningkat.`
+    });
+
+    return updatedPos;
+  }, [activeAccount?.address, getAccountBalances, getLoanAvailableBalance, saveAccountTokenBalance, showToast]);
+
+  const adminProcessLoanAction = useCallback(async (
+    positionId: string,
+    action: 'approve' | 'reject' | 'liquidate' | 'delete',
+    note?: string
+  ) => {
+    const pos = loanPositionsRef.current.find(p => p.id === positionId);
+    const now = Date.now();
+
+    if (action === 'approve' && pos && pos.status === 'pending_approval') {
+      const targetNet = pos.borrowSymbol === 'IDR' ? 'base-mainnet' : pos.borrowNetworkId;
+      const borMap = getAccountBalances(pos.userAddress, targetNet);
+      const curBor = parseFloat(borMap[pos.borrowSymbol] || borMap[pos.borrowSymbol.toUpperCase()] || '0') || 0;
+      const nextBor = curBor + pos.principalAmount;
+      const fmtBor = pos.borrowSymbol === 'IDR' ? String(Math.round(nextBor)) : nextBor.toFixed(6).replace(/\.?0+$/, '') || '0';
+      saveAccountTokenBalance(pos.userAddress, targetNet, pos.borrowSymbol, fmtBor, true);
+    } else if (action === 'reject' && pos && pos.status === 'pending_approval') {
+      const colMap = getAccountBalances(pos.userAddress, pos.collateralNetworkId);
+      const curCol = parseFloat(colMap[pos.collateralSymbol] || colMap[pos.collateralSymbol.toUpperCase()] || '0') || 0;
+      const nextCol = curCol + pos.collateralAmount;
+      saveAccountTokenBalance(pos.userAddress, pos.collateralNetworkId, pos.collateralSymbol, nextCol.toFixed(6).replace(/\.?0+$/, '') || '0', true);
+    }
+
+    await fetch(`/api/admin/loan/${positionId}/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, note })
+    }).catch(() => {});
+
+    setLoanPositions(prev => {
+      const next = action === 'delete'
+        ? prev.filter(p => p.id !== positionId)
+        : prev.map(p => {
+            if (p.id !== positionId) return p;
+            if (action === 'approve') return { ...p, status: 'active' as const, approvedAt: now, lastInterestCalcAt: now, note: note || p.note };
+            if (action === 'reject') return { ...p, status: 'rejected' as const, repaidAt: now, note: note || p.note };
+            if (action === 'liquidate') return { ...p, status: 'liquidated' as const, liquidatedAt: now, note: note || p.note };
+            return p;
+          });
+      saveLocalLoanPositions(next);
+      return next;
+    });
+
+    await fetchServerLoanData();
+  }, [fetchServerLoanData, getAccountBalances, saveAccountTokenBalance]);
+
   const updateSettings = (newSettings: Partial<WalletSettings>) => {
     const updated = { ...settings, ...newSettings };
     setSettings(updated);
@@ -10268,7 +11127,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         getEarnAvailableBalance,
         stakeAssetInEarn,
         claimEarnReward,
-        unstakeEarnPosition
+        unstakeEarnPosition,
+        loanConfig,
+        loanPositions,
+        fetchServerLoanData,
+        updateLoanConfig,
+        getLoanAssetPriceUsd,
+        getLoanAvailableBalance,
+        borrowCryptoLoan,
+        repayCryptoLoan,
+        addLoanCollateral,
+        adminProcessLoanAction
       }}
     >
       {children}

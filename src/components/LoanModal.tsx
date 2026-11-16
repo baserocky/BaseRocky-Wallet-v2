@@ -1,0 +1,921 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useWallet } from '../context/WalletContext';
+import {
+  LoanBorrowSymbol,
+  LoanCollateralSymbol,
+  LoanPositionRecord,
+  LoanTermDays
+} from '../types';
+import {
+  LOAN_BORROW_ASSETS,
+  LOAN_COLLATERAL_ASSETS,
+  LOAN_TERM_OPTIONS,
+  calculateLiveLoanMetrics,
+  formatLoanAmount
+} from '../services/loanService';
+import { deriveSolanaAddress } from '../services/crypto';
+import { NativeBridge } from '../services/nativeBridge';
+import { CryptoIcon } from './CryptoIcon';
+import {
+  X,
+  Landmark,
+  ShieldCheck,
+  AlertTriangle,
+  Plus,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Check,
+  ExternalLink,
+  RefreshCw,
+  Wallet,
+  ArrowRight,
+  Lock
+} from 'lucide-react';
+
+interface LoanModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onOpenDeposit?: () => void;
+}
+
+const renderAssetIcon = (sym: string) => {
+  if (sym === 'IDR') {
+    return (
+      <div className="w-6 h-6 rounded-full bg-rose-500/20 border border-rose-400/40 flex items-center justify-center text-[10px] font-black text-rose-300 shrink-0">
+        Rp
+      </div>
+    );
+  }
+  return <CryptoIcon symbol={sym} size="sm" />;
+};
+
+export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDeposit }) => {
+  const {
+    activeAccount,
+    activeAddress,
+    loanConfig,
+    loanPositions,
+    fetchServerLoanData,
+    getLoanAssetPriceUsd,
+    getLoanAvailableBalance,
+    borrowCryptoLoan,
+    repayCryptoLoan,
+    addLoanCollateral,
+    qrisConfig,
+    formatCurrency
+  } = useWallet();
+
+  const [viewTab, setViewTab] = useState<'borrow' | 'positions'>('borrow');
+  const [collateralSymbol, setCollateralSymbol] = useState<LoanCollateralSymbol>('BTC');
+  const [borrowSymbol, setBorrowSymbol] = useState<LoanBorrowSymbol>('USDT');
+  const [collateralAmountInput, setCollateralAmountInput] = useState<string>('');
+  const [ltvPercent, setLtvPercent] = useState<number>(50);
+  const [termDays, setTermDays] = useState<LoanTermDays>(30);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [copiedWallet, setCopiedWallet] = useState<string | null>(null);
+
+  // Per-card drawer state for Repay or Add Collateral
+  const [activeActionCard, setActiveActionCard] = useState<{
+    id: string;
+    mode: 'repay' | 'collateral';
+    amountInput: string;
+  } | null>(null);
+  const [isProcessingCard, setIsProcessingCard] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetchServerLoanData().catch(() => {});
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, fetchServerLoanData]);
+
+  const userPositions = useMemo(() => {
+    const addrLower = (activeAddress || activeAccount?.address || '').toLowerCase();
+    const solAddrLower = activeAddress ? deriveSolanaAddress(activeAddress).toLowerCase() : '';
+    return (loanPositions || []).filter((p) => {
+      const pAddr = (p.userAddress || '').toLowerCase();
+      return (addrLower && pAddr === addrLower) || (solAddrLower && pAddr === solAddrLower);
+    });
+  }, [loanPositions, activeAddress, activeAccount?.address]);
+
+  const activeOrPendingPositions = useMemo(
+    () => userPositions.filter((p) => p.status === 'active' || p.status === 'pending_approval'),
+    [userPositions]
+  );
+
+  const idrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
+
+  const colConfig = loanConfig.collateralAssets[collateralSymbol];
+  const borConfig = loanConfig.borrowAssets[borrowSymbol];
+  const maxAllowedLtv = Math.min(loanConfig.initialMaxLtvPercent || 70, colConfig?.maxLtvPercent || 70);
+
+  useEffect(() => {
+    if (ltvPercent > maxAllowedLtv) {
+      setLtvPercent(maxAllowedLtv);
+    }
+  }, [maxAllowedLtv, ltvPercent]);
+
+  const colBalanceInfo = useMemo(
+    () => getLoanAvailableBalance(collateralSymbol),
+    [collateralSymbol, getLoanAvailableBalance]
+  );
+
+  const previewCalculations = useMemo(() => {
+    const colAmt = parseFloat(collateralAmountInput) || 0;
+    const colPriceUsd = colBalanceInfo.livePriceUsd || 0;
+    const colValueUsd = colAmt * colPriceUsd;
+    const borrowUsd = colValueUsd * (ltvPercent / 100);
+    const borrowAmount = borrowSymbol === 'IDR' ? Math.round(borrowUsd * idrRate) : borrowUsd;
+    const liqLtv = loanConfig.liquidationLtvPercent || 85;
+    const healthFactor = ltvPercent > 0 ? liqLtv / ltvPercent : 99;
+    const liquidationPriceUsd =
+      colAmt > 0 && liqLtv > 0 ? borrowUsd / (colAmt * (liqLtv / 100)) : 0;
+    const estimatedInterest = borrowAmount * ((borConfig?.aprPercent || 0) / 100) * (termDays / 365);
+
+    return {
+      colAmt,
+      colPriceUsd,
+      colValueUsd,
+      borrowUsd,
+      borrowAmount,
+      healthFactor,
+      liquidationPriceUsd,
+      estimatedInterest
+    };
+  }, [
+    borConfig?.aprPercent,
+    borrowSymbol,
+    colBalanceInfo.livePriceUsd,
+    collateralAmountInput,
+    idrRate,
+    loanConfig.liquidationLtvPercent,
+    ltvPercent,
+    termDays
+  ]);
+
+  const summaryStats = useMemo(() => {
+    let totalLockedCollateralUsd = 0;
+    let totalDebtUsd = 0;
+    userPositions.forEach((p) => {
+      if (p.status === 'active' || p.status === 'pending_approval') {
+        const curPrice = getLoanAssetPriceUsd(p.collateralSymbol);
+        const metrics = calculateLiveLoanMetrics(p, curPrice, idrRate, nowTick);
+        totalLockedCollateralUsd += metrics.collateralValueUsd;
+        totalDebtUsd += metrics.totalDebtUsd;
+      }
+    });
+    return {
+      totalLockedCollateralUsd,
+      totalDebtUsd,
+      avgLtv: totalLockedCollateralUsd > 0 ? (totalDebtUsd / totalLockedCollateralUsd) * 100 : 0
+    };
+  }, [getLoanAssetPriceUsd, idrRate, nowTick, userPositions]);
+
+  if (!isOpen) return null;
+
+  const targetDevWallet =
+    collateralSymbol === 'SOL' ? loanConfig.devCollateralSolanaWallet : loanConfig.devCollateralEvmWallet;
+
+  const handleSetPercentCollateral = (pct: number) => {
+    NativeBridge.hapticFeedback('light');
+    const raw = colBalanceInfo.totalAvailable * pct;
+    const formatted =
+      raw <= 0
+        ? ''
+        : collateralSymbol === 'BROCK'
+        ? raw.toFixed(2)
+        : raw.toFixed(6).replace(/\.?0+$/, '');
+    setCollateralAmountInput(formatted);
+    setErrorMsg(null);
+  };
+
+  const handleSubmitBorrow = async () => {
+    setErrorMsg(null);
+    const colAmt = parseFloat(collateralAmountInput);
+    if (!Number.isFinite(colAmt) || colAmt <= 0) {
+      setErrorMsg(`Masukkan jumlah jaminan ${collateralSymbol} terlebih dahulu.`);
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await borrowCryptoLoan({
+        collateralSymbol,
+        collateralAmount: colAmt,
+        borrowSymbol,
+        ltvPercent,
+        termDays
+      });
+      setCollateralAmountInput('');
+      setViewTab('positions');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Gagal mengajukan pinjaman.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCopy = (txt: string) => {
+    navigator.clipboard.writeText(txt);
+    setCopiedWallet(txt);
+    setTimeout(() => setCopiedWallet(null), 1800);
+  };
+
+  const handleCardActionSubmit = async (pos: LoanPositionRecord) => {
+    if (!activeActionCard) return;
+    setErrorMsg(null);
+    const amt = parseFloat(activeActionCard.amountInput);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setErrorMsg('Masukkan nominal yang valid.');
+      return;
+    }
+    setIsProcessingCard(true);
+    try {
+      if (activeActionCard.mode === 'repay') {
+        await repayCryptoLoan({ positionId: pos.id, repayAmount: amt });
+      } else {
+        await addLoanCollateral({ positionId: pos.id, addAmount: amt });
+      }
+      setActiveActionCard(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Gagal memproses transaksi.');
+    } finally {
+      setIsProcessingCard(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 animate-fade-in">
+      <div className="w-full max-w-lg max-h-[92vh] bg-[#0b0e14] border border-[#1f2937] rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-scale-in">
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-[#1c2330] bg-[#10151f] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500/20 to-cyan-500/20 border border-amber-400/30 flex items-center justify-center shrink-0">
+              <Landmark className="w-5 h-5 text-amber-300" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-white tracking-tight truncate">
+                Pinjaman Kripto (Crypto Loan)
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                Jaminkan BTC / ETH / BNB / SOL / BROCK · Cairkan USDT, USDC & IDR
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={async () => {
+                setIsRefreshing(true);
+                await fetchServerLoanData().catch(() => {});
+                setIsRefreshing(false);
+              }}
+              className="p-2 rounded-xl bg-[#18202c] hover:bg-[#222d3d] text-slate-400 hover:text-white transition-colors"
+              title="Refresh Data Pinjaman"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl bg-[#18202c] hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Summary Strip + View Tabs */}
+        <div className="px-4 sm:px-5 pt-3 pb-2 bg-[#0d1118] border-b border-[#1b2230] space-y-3 shrink-0">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="bg-[#131924] border border-[#1f2937] rounded-2xl p-2.5">
+              <p className="text-[10px] text-slate-400 font-medium">Jaminan Terkunci</p>
+              <p className="text-xs sm:text-sm font-black text-white font-mono mt-0.5 truncate">
+                {formatCurrency(summaryStats.totalLockedCollateralUsd)}
+              </p>
+            </div>
+            <div className="bg-[#131924] border border-[#1f2937] rounded-2xl p-2.5">
+              <p className="text-[10px] text-slate-400 font-medium">Total Hutang Aktif</p>
+              <p className="text-xs sm:text-sm font-black text-amber-300 font-mono mt-0.5 truncate">
+                {formatCurrency(summaryStats.totalDebtUsd)}
+              </p>
+            </div>
+            <div className="bg-[#131924] border border-[#1f2937] rounded-2xl p-2.5">
+              <p className="text-[10px] text-slate-400 font-medium">Batas Likuidasi</p>
+              <p className="text-xs sm:text-sm font-black text-cyan-300 font-mono mt-0.5">
+                {loanConfig.liquidationLtvPercent}% LTV
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#131924] rounded-2xl border border-[#1e2634]">
+            <button
+              onClick={() => {
+                setViewTab('borrow');
+                setErrorMsg(null);
+              }}
+              className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                viewTab === 'borrow'
+                  ? 'bg-gradient-to-r from-amber-400 to-[#00f0ff] text-black shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Ajukan Pinjaman
+            </button>
+            <button
+              onClick={() => {
+                setViewTab('positions');
+                setErrorMsg(null);
+              }}
+              className={`py-2 rounded-xl text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 ${
+                viewTab === 'positions'
+                  ? 'bg-gradient-to-r from-amber-400 to-[#00f0ff] text-black shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>Pinjaman Saya</span>
+              {activeOrPendingPositions.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-black/30">
+                  {activeOrPendingPositions.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          {!loanConfig.enabled && (
+            <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>Layanan Pinjaman / Loan sedang dinonaktifkan sementara oleh Admin.</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {viewTab === 'borrow' ? (
+            <div className="space-y-4">
+              {/* Step 1: Collateral Selection */}
+              <div className="bg-[#121721] border border-[#1f2937] rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-white">1. Aset Jaminan (Collateral)</span>
+                  <button
+                    onClick={() => {
+                      if (onOpenDeposit) {
+                        onClose();
+                        onOpenDeposit();
+                      }
+                    }}
+                    className="text-[11px] font-bold text-[#00f0ff] hover:underline flex items-center gap-1"
+                  >
+                    <Wallet className="w-3 h-3" />
+                    Saldo: {formatLoanAmount(colBalanceInfo.totalAvailable, collateralSymbol)}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-5 gap-1.5">
+                  {LOAN_COLLATERAL_ASSETS.map((sym) => {
+                    const cfg = loanConfig.collateralAssets[sym];
+                    const selected = collateralSymbol === sym;
+                    const disabled = cfg && !cfg.enabled;
+                    return (
+                      <button
+                        key={sym}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setCollateralSymbol(sym);
+                          setErrorMsg(null);
+                        }}
+                        className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition-all ${
+                          disabled
+                            ? 'opacity-40 cursor-not-allowed bg-[#0e131c] border-[#1b2230]'
+                            : selected
+                            ? 'bg-amber-500/15 border-amber-400 text-white shadow-md shadow-amber-500/10'
+                            : 'bg-[#0d1118] border-[#1f2937] text-slate-400 hover:border-slate-600'
+                        }`}
+                      >
+                        {renderAssetIcon(sym)}
+                        <span className="text-[10px] font-black">{sym}</span>
+                        <span className="text-[9px] text-amber-300/90 font-mono">
+                          Max {cfg?.maxLtvPercent || 70}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={collateralAmountInput}
+                      onChange={(e) => {
+                        setCollateralAmountInput(e.target.value);
+                        setErrorMsg(null);
+                      }}
+                      placeholder={`Masukkan jumlah ${collateralSymbol} (Min: ${colConfig?.minCollateral || 0.001})`}
+                      className="w-full bg-[#090c11] border border-[#232d3f] focus:border-amber-400 rounded-xl pl-3.5 pr-20 py-3 text-sm font-mono font-bold text-white outline-none"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-extrabold text-amber-300">
+                      {collateralSymbol}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      Nilai Jaminan: ≈ ${previewCalculations.colValueUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[0.25, 0.5, 1].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => handleSetPercentCollateral(pct)}
+                          className="px-2 py-1 rounded-lg bg-[#1a2230] hover:bg-[#243044] text-[10px] font-extrabold text-cyan-300 transition-colors"
+                        >
+                          {pct === 1 ? 'MAX' : `${pct * 100}%`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 2: Borrow Asset & LTV Slider */}
+              <div className="bg-[#121721] border border-[#1f2937] rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-white">2. Aset Pinjaman & Rasio LTV</span>
+                  <span className="text-[11px] font-mono text-emerald-400 font-bold">
+                    APR {borConfig?.aprPercent || 0}% / thn
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {LOAN_BORROW_ASSETS.map((sym) => {
+                    const cfg = loanConfig.borrowAssets[sym];
+                    const selected = borrowSymbol === sym;
+                    const disabled = cfg && !cfg.enabled;
+                    return (
+                      <button
+                        key={sym}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          NativeBridge.hapticFeedback('light');
+                          setBorrowSymbol(sym);
+                          setErrorMsg(null);
+                        }}
+                        className={`p-2.5 rounded-xl border flex items-center gap-2 transition-all ${
+                          disabled
+                            ? 'opacity-40 cursor-not-allowed bg-[#0e131c] border-[#1b2230]'
+                            : selected
+                            ? 'bg-cyan-500/15 border-[#00f0ff] text-white shadow-md shadow-cyan-500/10'
+                            : 'bg-[#0d1118] border-[#1f2937] text-slate-400 hover:border-slate-600'
+                        }`}
+                      >
+                        {renderAssetIcon(sym)}
+                        <div className="text-left min-w-0">
+                          <div className="text-xs font-black">{sym}</div>
+                          <div className="text-[10px] text-emerald-400 font-mono">
+                            {cfg?.aprPercent || 0}% APR
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* LTV Slider */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Rasio Pinjaman (LTV)</span>
+                    <span
+                      className={`font-mono font-black ${
+                        ltvPercent >= maxAllowedLtv - 5
+                          ? 'text-amber-300'
+                          : 'text-[#00f0ff]'
+                      }`}
+                    >
+                      {ltvPercent}% / Max {maxAllowedLtv}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={maxAllowedLtv}
+                    step={1}
+                    value={ltvPercent}
+                    onChange={(e) => setLtvPercent(Number(e.target.value))}
+                    className="w-full accent-[#00f0ff] cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                    <span>15% (Sangat Aman)</span>
+                    <span>50% (Standar)</span>
+                    <span>{maxAllowedLtv}% (Maksimal)</span>
+                  </div>
+                </div>
+
+                {/* Tenor Selection */}
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-xs text-slate-400">Tenor Pinjaman (Bebas dilunasi kapan saja)</span>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {LOAN_TERM_OPTIONS.map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setTermDays(days)}
+                        className={`py-2 rounded-xl text-xs font-extrabold border transition-all ${
+                          termDays === days
+                            ? 'bg-[#00f0ff]/15 border-[#00f0ff] text-[#00f0ff]'
+                            : 'bg-[#0d1118] border-[#1f2937] text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {days} Hari
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Preview Box */}
+              <div className="bg-gradient-to-br from-[#131c29] to-[#0f1520] border border-cyan-500/25 rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-400 font-semibold">Nominal Pinjaman Diterima</span>
+                  <span className="text-lg font-black text-emerald-400 font-mono">
+                    {formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-white/5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Health Factor</span>
+                    <span
+                      className={`font-mono font-bold ${
+                        previewCalculations.healthFactor >= 1.5
+                          ? 'text-emerald-400'
+                          : previewCalculations.healthFactor >= 1.2
+                          ? 'text-amber-300'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {previewCalculations.healthFactor.toFixed(2)}x
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Harga Likuidasi</span>
+                    <span className="font-mono font-bold text-rose-300">
+                      ${previewCalculations.liquidationPriceUsd.toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Estimasi Bunga ({termDays}H)</span>
+                    <span className="font-mono font-bold text-amber-300">
+                      {formatLoanAmount(previewCalculations.estimatedInterest, borrowSymbol)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Proses Pencairan</span>
+                    <span className="font-bold text-cyan-300">
+                      {loanConfig.autoApproveInstantLoan ? 'Cair Instan' : 'Review Admin'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Dev Escrow Info */}
+                <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span className="flex items-center gap-1 truncate">
+                    <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+                    Vault Escrow: {targetDevWallet.slice(0, 8)}...{targetDevWallet.slice(-6)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(targetDevWallet)}
+                    className="text-cyan-300 hover:text-white flex items-center gap-1 shrink-0"
+                  >
+                    {copiedWallet === targetDevWallet ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedWallet === targetDevWallet ? 'Tersalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isSubmitting || !loanConfig.enabled}
+                onClick={handleSubmitBorrow}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-cyan-300 to-[#00f0ff] hover:brightness-110 active:scale-[0.99] disabled:opacity-50 text-black font-black text-sm shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Mengunci Jaminan & Memproses...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      Kunci {collateralSymbol} & Pinjam {formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {userPositions.length === 0 ? (
+                <div className="py-12 text-center space-y-3 bg-[#11161f] rounded-2xl border border-[#1d2534]">
+                  <Landmark className="w-10 h-10 text-slate-600 mx-auto" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-slate-300">Belum Ada Pinjaman</p>
+                    <p className="text-xs text-slate-500">
+                      Jaminkan aset kripto Anda untuk mendapatkan dana USDT, USDC, atau IDR secara instan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewTab('borrow')}
+                    className="px-4 py-2 rounded-xl bg-[#00f0ff] text-black text-xs font-black"
+                  >
+                    Ajukan Pinjaman Sekarang
+                  </button>
+                </div>
+              ) : (
+                userPositions.map((pos) => {
+                  const curColPrice = getLoanAssetPriceUsd(pos.collateralSymbol);
+                  const metrics = calculateLiveLoanMetrics(pos, curColPrice, idrRate, nowTick);
+                  const isEditingThis = activeActionCard?.id === pos.id;
+                  const ltvBarWidth = Math.min(100, Math.max(4, metrics.currentLtvPercent));
+
+                  return (
+                    <div
+                      key={pos.id}
+                      className="bg-[#121721] border border-[#1f2937] rounded-2xl p-3.5 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {renderAssetIcon(pos.collateralSymbol)}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-black text-white">
+                                Jaminan {formatLoanAmount(pos.collateralAmount, pos.collateralSymbol)}
+                              </span>
+                              <span className="text-slate-500">→</span>
+                              <span className="text-xs font-black text-[#00f0ff]">
+                                {formatLoanAmount(pos.principalAmount, pos.borrowSymbol)}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 font-mono">
+                              APR {pos.aprPercent}% · Tenor {pos.termDays}H · {pos.settlementType === 'onchain' ? 'On-Chain Escrow' : 'Vault Ledger'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase shrink-0 ${
+                            pos.status === 'active'
+                              ? metrics.isMarginCall
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                              : pos.status === 'pending_approval'
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                              : pos.status === 'repaid'
+                              ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/40'
+                              : 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
+                          }`}
+                        >
+                          {pos.status === 'active'
+                            ? metrics.isMarginCall
+                              ? 'Margin Call'
+                              : 'Aktif'
+                            : pos.status === 'pending_approval'
+                            ? 'Menunggu Admin'
+                            : pos.status === 'repaid'
+                            ? 'Lunas'
+                            : pos.status === 'liquidated'
+                            ? 'Terlikuidasi'
+                            : 'Ditolak'}
+                        </span>
+                      </div>
+
+                      {/* LTV Bar */}
+                      {(pos.status === 'active' || pos.status === 'pending_approval') && (
+                        <div className="space-y-1.5 bg-[#0d1118] border border-[#1b2230] rounded-xl p-2.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-slate-400">LTV Saat Ini</span>
+                            <span
+                              className={`font-mono font-black ${
+                                metrics.isLiquidatable
+                                  ? 'text-rose-400'
+                                  : metrics.isMarginCall
+                                  ? 'text-amber-300'
+                                  : 'text-emerald-400'
+                              }`}
+                            >
+                              {metrics.currentLtvPercent.toFixed(1)}% (Likuidasi {pos.liquidationLtvPercent}%)
+                            </span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-[#1a2230] overflow-hidden">
+                            <div
+                              className={`h-full transition-all ${
+                                metrics.isLiquidatable
+                                  ? 'bg-rose-500'
+                                  : metrics.isMarginCall
+                                  ? 'bg-amber-400'
+                                  : 'bg-gradient-to-r from-emerald-400 to-[#00f0ff]'
+                              }`}
+                              style={{ width: `${ltvBarWidth}%` }}
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] pt-1 font-mono">
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Sisa Hutang + Bunga:</span>
+                              <span className="text-white font-bold">
+                                {formatLoanAmount(metrics.totalDebt, pos.borrowSymbol)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Bunga Berjalan:</span>
+                              <span className="text-amber-300 font-bold">
+                                +{formatLoanAmount(metrics.accruedInterest, pos.borrowSymbol)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Health Factor:</span>
+                              <span className={metrics.healthFactor >= 1.3 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                                {metrics.healthFactor.toFixed(2)}x
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-500">Harga Likuidasi:</span>
+                              <span className="text-rose-300 font-bold">
+                                ${metrics.liquidationPriceUsd.toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {pos.status === 'pending_approval' && (
+                        <div className="flex items-center gap-2 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl p-2.5">
+                          <Clock className="w-4 h-4 shrink-0" />
+                          <span>Jaminan Anda sudah dikunci aman. Dana pinjaman akan dicairkan setelah disetujui Admin.</span>
+                        </div>
+                      )}
+
+                      {pos.status === 'repaid' && (
+                        <div className="flex items-center justify-between text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 rounded-xl p-2.5">
+                          <span className="flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>Pinjaman Lunas · Jaminan dikembalikan</span>
+                          </span>
+                          <span className="font-mono font-bold">
+                            Total Bayar: {formatLoanAmount(pos.totalRepaidAmount, pos.borrowSymbol)}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Explorer link if onchain */}
+                      {pos.explorerUrl && (
+                        <a
+                          href={pos.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-[#00f0ff] hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Lihat Bukti Escrow On-Chain
+                        </a>
+                      )}
+
+                      {/* Action Buttons for active loan */}
+                      {pos.status === 'active' && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg(null);
+                                if (isEditingThis && activeActionCard?.mode === 'collateral') {
+                                  setActiveActionCard(null);
+                                } else {
+                                  setActiveActionCard({ id: pos.id, mode: 'collateral', amountInput: '' });
+                                }
+                              }}
+                              className="py-2 px-3 rounded-xl bg-[#182130] hover:bg-[#222f44] border border-[#2a384f] text-xs font-extrabold text-amber-300 flex items-center justify-center gap-1.5"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Tambah Jaminan</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg(null);
+                                if (isEditingThis && activeActionCard?.mode === 'repay') {
+                                  setActiveActionCard(null);
+                                } else {
+                                  const suggested =
+                                    pos.borrowSymbol === 'IDR'
+                                      ? String(Math.ceil(metrics.totalDebt))
+                                      : metrics.totalDebt.toFixed(4);
+                                  setActiveActionCard({ id: pos.id, mode: 'repay', amountInput: suggested });
+                                }
+                              }}
+                              className="py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-400 to-[#00f0ff] text-black text-xs font-extrabold flex items-center justify-center gap-1.5"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Bayar / Lunasi</span>
+                            </button>
+                          </div>
+
+                          {isEditingThis && activeActionCard && (
+                            <div className="p-3 rounded-xl bg-[#0c1017] border border-cyan-500/30 space-y-2.5 animate-fade-in">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-bold text-white">
+                                  {activeActionCard.mode === 'repay'
+                                    ? `Nominal Bayar (${pos.borrowSymbol})`
+                                    : `Tambah Jaminan (${pos.collateralSymbol})`}
+                                </span>
+                                <span className="text-slate-400 font-mono">
+                                  Saldo:{' '}
+                                  {formatLoanAmount(
+                                    getLoanAvailableBalance(
+                                      activeActionCard.mode === 'repay' ? pos.borrowSymbol : pos.collateralSymbol
+                                    ).totalAvailable,
+                                    activeActionCard.mode === 'repay' ? pos.borrowSymbol : pos.collateralSymbol
+                                  )}
+                                </span>
+                              </div>
+
+                              <div className="flex gap-2">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={activeActionCard.amountInput}
+                                  onChange={(e) =>
+                                    setActiveActionCard({ ...activeActionCard, amountInput: e.target.value })
+                                  }
+                                  className="flex-1 bg-[#141b26] border border-[#283548] rounded-xl px-3 py-2 text-xs font-mono font-bold text-white outline-none focus:border-[#00f0ff]"
+                                />
+                                {activeActionCard.mode === 'repay' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveActionCard({
+                                        ...activeActionCard,
+                                        amountInput:
+                                          pos.borrowSymbol === 'IDR'
+                                            ? String(Math.ceil(metrics.totalDebt))
+                                            : metrics.totalDebt.toFixed(6)
+                                      })
+                                    }
+                                    className="px-2.5 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 text-[10px] font-black"
+                                  >
+                                    LUNAS 100%
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveActionCard(null)}
+                                  className="flex-1 py-2 rounded-xl bg-[#18202c] text-slate-300 text-xs font-bold"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProcessingCard}
+                                  onClick={() => handleCardActionSubmit(pos)}
+                                  className="flex-1 py-2 rounded-xl bg-[#00f0ff] text-black text-xs font-black disabled:opacity-50"
+                                >
+                                  {isProcessingCard ? 'Memproses...' : 'Konfirmasi'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

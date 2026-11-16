@@ -17,7 +17,8 @@ import {
   ArrowUpDown,
   Copy,
   Check,
-  Share2
+  Share2,
+  Landmark
 } from 'lucide-react';
 
 interface HomeViewProps {
@@ -33,6 +34,7 @@ interface HomeViewProps {
   onOpenP2P?: () => void;
   onOpenSlot?: () => void;
   onOpenEarn?: () => void;
+  onOpenLoan?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -47,7 +49,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenAddFuturesPair,
   onOpenP2P,
   onOpenSlot,
-  onOpenEarn
+  onOpenEarn,
+  onOpenLoan
 }) => {
   const { totalPortfolioUsd, livePrices, formatCurrency, convertCurrency, currencySymbol, t, activeCampaign, settings, language, referralProfile, showToast, isAirdropClaimed, activeAccount } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
@@ -257,6 +260,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
           <span>{t('earn')}</span>
+        </button>
+
+        {/* Pinjaman (Crypto Loan) */}
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenLoan?.();
+          }}
+          className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-500/20 to-cyan-500/15 hover:from-amber-500/30 hover:to-cyan-500/25 active:scale-95 border border-amber-500/40 rounded-full text-xs font-bold text-white transition-all shrink-0 shadow-sm cursor-pointer"
+        >
+          <Landmark className="w-3.5 h-3.5 text-amber-300" />
+          <span>Pinjaman</span>
         </button>
       </div>
 

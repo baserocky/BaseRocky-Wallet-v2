@@ -18,7 +18,9 @@ import {
   CustomerSupportConfig,
   SupportTicket,
   EarnGlobalConfig,
-  EarnStakePosition
+  EarnStakePosition,
+  LoanGlobalConfig,
+  LoanPositionRecord
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
@@ -55,6 +57,8 @@ export interface GlobalDeveloperControlPayload {
   supportTickets?: SupportTicket[];
   earnConfig?: EarnGlobalConfig;
   earnPositions?: EarnStakePosition[];
+  loanConfig?: LoanGlobalConfig;
+  loanPositions?: LoanPositionRecord[];
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -80,6 +84,8 @@ const STORAGE_SUPPORT_CONFIG_KEY = 'tapdex_customer_support_config_v1';
 const STORAGE_SUPPORT_TICKETS_KEY = 'tapdex_customer_support_tickets_v1';
 const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
 const STORAGE_EARN_POSITIONS_KEY = 'baserocky_earn_positions_v1';
+const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
+const STORAGE_LOAN_POSITIONS_KEY = 'baserocky_loan_positions_v1';
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -214,6 +220,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribePriceOverrides = () => {};
   let unsubscribeFuturesConfig = () => {};
   let unsubscribeEarnConfig = () => {};
+  let unsubscribeLoanConfig = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -410,6 +417,9 @@ export const subscribeToDeveloperControl = (
               }
               if (data.earnConfig && typeof data.earnConfig === 'object' && setJsonIfChanged(STORAGE_EARN_CONFIG_KEY, data.earnConfig)) {
                 window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: data.earnConfig }));
+              }
+              if (data.loanConfig && typeof data.loanConfig === 'object' && setJsonIfChanged(STORAGE_LOAN_CONFIG_KEY, data.loanConfig)) {
+                window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: data.loanConfig }));
               }
               onUpdate(sanitizedData);
             }
@@ -762,6 +772,25 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Earn config snapshot error:', err)
       );
+
+      // Dedicated listener for Crypto Loan Config
+      const loanDocRef = doc(db, 'system_config', 'loan_config');
+      unsubscribeLoanConfig = onSnapshot(
+        loanDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const lData = snapshot.data();
+            const cfg = (lData?.loanConfig || lData) as LoanGlobalConfig;
+            if (cfg && cfg.borrowAssets && !shouldDiscardIncomingUpdate(lData?.updatedAt)) {
+              if (setJsonIfChanged(STORAGE_LOAN_CONFIG_KEY, cfg)) {
+                window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: cfg }));
+                onUpdate({ loanConfig: cfg, updatedAt: lData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Loan config snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -912,12 +941,16 @@ export const subscribeToDeveloperControl = (
             if (data.earnConfig && typeof data.earnConfig === 'object' && setJsonIfChanged(STORAGE_EARN_CONFIG_KEY, data.earnConfig)) {
               window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: data.earnConfig }));
             }
+            if (data.loanConfig && typeof data.loanConfig === 'object' && setJsonIfChanged(STORAGE_LOAN_CONFIG_KEY, data.loanConfig)) {
+              window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: data.loanConfig }));
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
               protocolFee: data.protocolFee,
               futuresConfig: data.futuresConfig,
               earnConfig: data.earnConfig,
+              loanConfig: data.loanConfig,
               priceOverrides: data.priceOverrides,
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
               activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
@@ -1181,6 +1214,7 @@ export const subscribeToDeveloperControl = (
     unsubscribePriceOverrides();
     unsubscribeFuturesConfig();
     unsubscribeEarnConfig();
+    unsubscribeLoanConfig();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -1228,6 +1262,8 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.tokenCreationFees) sectionTimestamps.tokenCreationFees = nowTs;
   if (payload.earnConfig) sectionTimestamps.earnConfig = nowTs;
   if (payload.earnPositions) sectionTimestamps.earnPositions = nowTs;
+  if (payload.loanConfig) sectionTimestamps.loanConfig = nowTs;
+  if (payload.loanPositions) sectionTimestamps.loanPositions = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -1346,6 +1382,14 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.earnPositions && Array.isArray(payload.earnPositions)) {
       localStorage.setItem(STORAGE_EARN_POSITIONS_KEY, JSON.stringify(payload.earnPositions));
       window.dispatchEvent(new CustomEvent('earn-positions-updated', { detail: payload.earnPositions }));
+    }
+    if (payload.loanConfig && typeof payload.loanConfig === 'object') {
+      localStorage.setItem(STORAGE_LOAN_CONFIG_KEY, JSON.stringify(payload.loanConfig));
+      window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: payload.loanConfig }));
+    }
+    if (payload.loanPositions && Array.isArray(payload.loanPositions)) {
+      localStorage.setItem(STORAGE_LOAN_POSITIONS_KEY, JSON.stringify(payload.loanPositions));
+      window.dispatchEvent(new CustomEvent('loan-positions-updated', { detail: payload.loanPositions }));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
@@ -1564,6 +1608,22 @@ export const broadcastDeveloperControlGlobally = async (
           const epRef = doc(db, 'system_config', 'earn_positions');
           secondaryPromises.push(setDoc(epRef, stripUndefinedDeep({
             positions: fullPayload.earnPositions,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.loanConfig && typeof fullPayload.loanConfig === 'object') {
+          const lcRef = doc(db, 'system_config', 'loan_config');
+          secondaryPromises.push(setDoc(lcRef, stripUndefinedDeep({
+            loanConfig: fullPayload.loanConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.loanPositions && Array.isArray(fullPayload.loanPositions)) {
+          const lpRef = doc(db, 'system_config', 'loan_positions');
+          secondaryPromises.push(setDoc(lpRef, stripUndefinedDeep({
+            positions: fullPayload.loanPositions,
             updatedAt: nowTs
           }), { merge: true }));
         }

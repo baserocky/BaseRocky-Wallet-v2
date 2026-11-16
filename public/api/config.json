@@ -96,85 +96,172 @@
     "autoRouteOnChainWhenAvailable": true,
     "pools": {
       "BNB": {
-        "apyPercent": 14.5,
-        "description": "Hasilkan imbal hasil BNB harian dengan fleksibilitas tarik kapan saja atau kunci APY tinggi.",
-        "enabled": true,
-        "flexibleEnabled": true,
-        "lock30DaysBonusApy": 3.5,
         "lock90DaysBonusApy": 8.5,
-        "minStake": 0.01,
-        "name": "BNB Smart Chain Staking",
+        "symbol": "BNB",
+        "description": "Hasilkan imbal hasil BNB harian dengan fleksibilitas tarik kapan saja atau kunci APY tinggi.",
         "networkId": "bsc",
-        "networkLabel": "BNB Smart Chain (BEP-20)",
-        "symbol": "BNB"
+        "flexibleEnabled": true,
+        "apyPercent": 30,
+        "name": "BNB Smart Chain Staking",
+        "minStake": 0.05,
+        "enabled": true,
+        "lock30DaysBonusApy": 3.5,
+        "networkLabel": "BNB Smart Chain (BEP-20)"
       },
       "SOL": {
-        "apyPercent": 16,
-        "description": "Staking SOL berimbal hasil tinggi terhubung langsung ke vault validator BaseRocky.",
-        "enabled": true,
-        "flexibleEnabled": true,
-        "lock30DaysBonusApy": 4,
-        "lock90DaysBonusApy": 9,
-        "minStake": 0.1,
-        "name": "Solana Validator Earn",
         "networkId": "solana",
+        "minStake": 0.5,
         "networkLabel": "Solana Mainnet",
-        "symbol": "SOL"
+        "name": "Solana Validator Earn",
+        "lock30DaysBonusApy": 4,
+        "description": "Staking SOL berimbal hasil tinggi terhubung langsung ke vault validator BaseRocky.",
+        "lock90DaysBonusApy": 9,
+        "flexibleEnabled": true,
+        "symbol": "SOL",
+        "enabled": true,
+        "apyPercent": 36
       },
       "ETH": {
-        "apyPercent": 12,
-        "description": "Dapatkan bunga pasif ETH secara real-time dengan opsi kunci 30 atau 90 hari.",
-        "enabled": true,
-        "flexibleEnabled": true,
-        "lock30DaysBonusApy": 3,
         "lock90DaysBonusApy": 7,
-        "minStake": 0.005,
-        "name": "Ethereum Yield Vault",
         "networkId": "ethereum",
+        "name": "Ethereum Yield Vault",
         "networkLabel": "Ethereum / Base L2",
-        "symbol": "ETH"
+        "enabled": true,
+        "apyPercent": 32,
+        "symbol": "ETH",
+        "minStake": 0.05,
+        "lock30DaysBonusApy": 3,
+        "flexibleEnabled": true,
+        "description": "Dapatkan bunga pasif ETH secara real-time dengan opsi kunci 30 atau 90 hari."
       },
       "USDT": {
-        "apyPercent": 18,
-        "description": "Bunga stabil USDT tanpa volatilitas harga koin, cair langsung ke saldo dompet.",
         "enabled": true,
-        "flexibleEnabled": true,
-        "lock30DaysBonusApy": 4,
-        "lock90DaysBonusApy": 10,
-        "minStake": 5,
         "name": "Tether USD Stable Earn",
+        "symbol": "USDT",
+        "flexibleEnabled": true,
+        "minStake": 10,
+        "lock90DaysBonusApy": 10,
+        "lock30DaysBonusApy": 4,
         "networkId": "ethereum",
+        "apyPercent": 28,
         "networkLabel": "Multi-Chain (ERC-20 / BEP-20)",
-        "symbol": "USDT"
+        "description": "Bunga stabil USDT tanpa volatilitas harga koin, cair langsung ke saldo dompet."
       },
       "USDC": {
-        "apyPercent": 17.5,
-        "description": "Yield USDC berisiko rendah dengan distribusi bunga otomatis setiap detik.",
-        "enabled": true,
-        "flexibleEnabled": true,
-        "lock30DaysBonusApy": 4,
+        "networkLabel": "Base / Ethereum / Solana",
         "lock90DaysBonusApy": 9.5,
-        "minStake": 5,
+        "minStake": 10,
+        "apyPercent": 17.5,
         "name": "USD Coin Institutional Yield",
         "networkId": "base-mainnet",
-        "networkLabel": "Base / Ethereum / Solana",
-        "symbol": "USDC"
+        "flexibleEnabled": true,
+        "description": "Yield USDC berisiko rendah dengan distribusi bunga otomatis setiap detik.",
+        "symbol": "USDC",
+        "lock30DaysBonusApy": 4,
+        "enabled": true
       },
       "IDR": {
-        "apyPercent": 15,
-        "description": "Tabungan bunga Rupiah (IDR) harian fleksibel maupun deposito berjangka APY tinggi.",
-        "enabled": true,
-        "flexibleEnabled": true,
-        "lock30DaysBonusApy": 3,
-        "lock90DaysBonusApy": 8,
-        "minStake": 50000,
-        "name": "Rupiah Digital (IDR) Savings",
-        "networkId": "base-mainnet",
         "networkLabel": "BaseRocky Rupiah Ledger",
-        "symbol": "IDR"
+        "name": "Rupiah Digital (IDR) Savings",
+        "flexibleEnabled": true,
+        "lock90DaysBonusApy": 8,
+        "description": "Tabungan bunga Rupiah (IDR) harian fleksibel maupun deposito berjangka APY tinggi.",
+        "minStake": 50000,
+        "lock30DaysBonusApy": 3,
+        "symbol": "IDR",
+        "networkId": "base-mainnet",
+        "apyPercent": 20,
+        "enabled": true
       }
     },
-    "updatedAt": 1794805584333
+    "updatedAt": 1794806234760
+  },
+  "loanConfig": {
+    "enabled": true,
+    "autoApproveInstantLoan": true,
+    "autoRouteOnChainWhenAvailable": true,
+    "devCollateralEvmWallet": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+    "devCollateralSolanaWallet": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+    "devIdrTreasuryLabel": "Kas Likuiditas Pinjaman Developer (IDR)",
+    "initialMaxLtvPercent": 70,
+    "marginCallLtvPercent": 78,
+    "liquidationLtvPercent": 85,
+    "liquidationPenaltyPercent": 5,
+    "borrowAssets": {
+      "USDT": {
+        "symbol": "USDT",
+        "name": "Tether USD (USDT)",
+        "networkId": "ethereum",
+        "enabled": true,
+        "aprPercent": 9.5,
+        "minBorrow": 5,
+        "maxBorrow": 250000,
+        "description": "Pinjaman likuiditas USDT cepat dengan bunga tahunan kompetitif."
+      },
+      "USDC": {
+        "symbol": "USDC",
+        "name": "USD Coin (USDC)",
+        "networkId": "base-mainnet",
+        "enabled": true,
+        "aprPercent": 8.8,
+        "minBorrow": 5,
+        "maxBorrow": 250000,
+        "description": "Pinjaman stabil USDC jaringan Base / Ethereum, bebas biaya tersembunyi."
+      },
+      "IDR": {
+        "symbol": "IDR",
+        "name": "Rupiah Digital (IDR)",
+        "networkId": "base-mainnet",
+        "enabled": true,
+        "aprPercent": 11.5,
+        "minBorrow": 50000,
+        "maxBorrow": 2500000000,
+        "description": "Pinjaman tunai Rupiah langsung masuk ke saldo IDR dompet Anda."
+      }
+    },
+    "collateralAssets": {
+      "BTC": {
+        "symbol": "BTC",
+        "name": "Bitcoin (BTC)",
+        "networkId": "base-mainnet",
+        "enabled": true,
+        "maxLtvPercent": 72,
+        "minCollateral": 0.0002
+      },
+      "ETH": {
+        "symbol": "ETH",
+        "name": "Ethereum (ETH)",
+        "networkId": "ethereum",
+        "enabled": true,
+        "maxLtvPercent": 70,
+        "minCollateral": 0.005
+      },
+      "BNB": {
+        "symbol": "BNB",
+        "name": "BNB Smart Chain (BNB)",
+        "networkId": "bsc",
+        "enabled": true,
+        "maxLtvPercent": 68,
+        "minCollateral": 0.02
+      },
+      "SOL": {
+        "symbol": "SOL",
+        "name": "Solana (SOL)",
+        "networkId": "solana",
+        "enabled": true,
+        "maxLtvPercent": 65,
+        "minCollateral": 0.1
+      },
+      "BROCK": {
+        "symbol": "BROCK",
+        "name": "BaseRocky Token (BROCK)",
+        "networkId": "base-mainnet",
+        "enabled": true,
+        "maxLtvPercent": 55,
+        "minCollateral": 100
+      }
+    },
+    "updatedAt": 0
   },
   "qrisConfig": {
     "enabled": true,
@@ -183,7 +270,7 @@
     "accountNumber": "QRIS-LIVE-888",
     "accountHolderName": "ALINA CELL / BaseRocky Treasury",
     "bankName": "QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO",
-    "updatedAt": 1794805584333,
+    "updatedAt": 1794808462407,
     "qrisImageUrl": "",
     "instructions": "1. Buka aplikasi M-Banking/E-Wallet\n2. Scan QRIS\n3. Masukkan nominal tepat\n4. Simpan bukti transfer",
     "autoCreditEnabled": false,
@@ -371,60 +458,60 @@
   ],
   "priceOverrides": {
     "SG": {
-      "isPriceLocked": false,
-      "isLocked": false,
-      "updatedAt": 1794728597064,
       "change24h": 0,
-      "priceUsd": 0.005
-    },
-    "HASH": {
-      "isPriceLocked": false,
-      "isLocked": false,
-      "updatedAt": 1794728597064,
-      "change24h": 5.2,
-      "priceUsd": 0.00005
-    },
-    "SEGO": {
-      "isPriceLocked": false,
+      "priceUsd": 0.005,
       "updatedAt": 1794728597064,
       "isLocked": false,
-      "change24h": -89.77,
-      "priceUsd": 0.0000010593922867238993
-    },
-    "WOJ": {
-      "updatedAt": 1794728597064,
-      "priceUsd": 0.10018457062726446,
-      "isPriceLocked": false,
-      "isLocked": false,
-      "change24h": 3.49
-    },
-    "KONG": {
-      "change24h": 8.5,
-      "isLocked": false,
-      "priceUsd": 0.00005,
-      "isPriceLocked": false,
-      "updatedAt": 1794728597064
-    },
-    "TRON": {
-      "updatedAt": 1794728597064,
-      "priceUsd": 0.31,
-      "isLocked": false,
-      "isPriceLocked": false,
-      "change24h": 0
+      "isPriceLocked": false
     },
     "BROCK": {
+      "isLocked": false,
       "updatedAt": 1794728597064,
       "isPriceLocked": false,
       "priceUsd": 0.000057676909757283,
-      "change24h": 19,
+      "change24h": 19
+    },
+    "KONG": {
+      "change24h": 8.5,
+      "priceUsd": 0.00005,
+      "isPriceLocked": false,
+      "updatedAt": 1794728597064,
       "isLocked": false
     },
     "FROGG": {
-      "isPriceLocked": false,
       "priceUsd": 0.039,
+      "updatedAt": 1794728597064,
       "change24h": -10,
+      "isPriceLocked": false,
+      "isLocked": false
+    },
+    "TRON": {
+      "isLocked": false,
+      "updatedAt": 1794728597064,
+      "isPriceLocked": false,
+      "change24h": 0,
+      "priceUsd": 0.31
+    },
+    "HASH": {
+      "priceUsd": 0.00005,
+      "updatedAt": 1794728597064,
+      "change24h": 5.2,
+      "isPriceLocked": false,
+      "isLocked": false
+    },
+    "SEGO": {
+      "change24h": -89.77,
+      "priceUsd": 0.0000010593922867238993,
+      "isPriceLocked": false,
       "updatedAt": 1794728597064,
       "isLocked": false
+    },
+    "WOJ": {
+      "isLocked": false,
+      "change24h": 3.49,
+      "priceUsd": 0.10018457062726446,
+      "isPriceLocked": false,
+      "updatedAt": 1794728597064
     }
   },
   "dapps": [
@@ -575,44 +662,44 @@
   ],
   "tokenCreationFees": {
     "optimism": {
-      "isEnabled": true,
       "feeAmount": 0.002,
-      "currencySymbol": "ETH"
-    },
-    "polygon": {
-      "feeAmount": 5,
-      "currencySymbol": "POL",
-      "isEnabled": true
-    },
-    "avalanche": {
-      "isEnabled": true,
-      "currencySymbol": "AVAX",
-      "feeAmount": 0.1
-    },
-    "base-sepolia": {
-      "feeAmount": 0.0001,
       "currencySymbol": "ETH",
       "isEnabled": true
     },
-    "bsc": {
-      "currencySymbol": "BNB",
+    "polygon": {
       "isEnabled": true,
-      "feeAmount": 0.02
+      "currencySymbol": "POL",
+      "feeAmount": 5
+    },
+    "avalanche": {
+      "currencySymbol": "AVAX",
+      "isEnabled": true,
+      "feeAmount": 0.1
+    },
+    "base-sepolia": {
+      "isEnabled": true,
+      "currencySymbol": "ETH",
+      "feeAmount": 0.0001
+    },
+    "bsc": {
+      "isEnabled": true,
+      "feeAmount": 0.02,
+      "currencySymbol": "BNB"
     },
     "morph": {
+      "currencySymbol": "ETH",
       "isEnabled": true,
-      "feeAmount": 0.002,
-      "currencySymbol": "ETH"
+      "feeAmount": 0.002
     },
     "solana": {
-      "isEnabled": true,
+      "currencySymbol": "SOL",
       "feeAmount": 0.05,
-      "currencySymbol": "SOL"
+      "isEnabled": true
     },
     "arbitrum": {
-      "feeAmount": 0.002,
       "isEnabled": true,
-      "currencySymbol": "ETH"
+      "currencySymbol": "ETH",
+      "feeAmount": 0.002
     },
     "ethereum": {
       "isEnabled": true,
@@ -621,33 +708,34 @@
     },
     "base-mainnet": {
       "isEnabled": true,
-      "feeAmount": 0.0025,
-      "currencySymbol": "ETH"
+      "currencySymbol": "ETH",
+      "feeAmount": 0.0025
     },
     "robinhood-chain": {
-      "isEnabled": true,
       "currencySymbol": "ETH",
-      "feeAmount": 0.002
+      "feeAmount": 0.002,
+      "isEnabled": true
     }
   },
   "sectionTimestamps": {
-    "campaigns": 1794805584333,
-    "customTokens": 1794805584333,
-    "depositOrders": 1794805584333,
-    "withdrawalOrders": 1794805584333,
-    "customFuturesPairs": 1794805584333,
-    "priceOverrides": 1794805584333,
-    "dapps": 1794805584333,
-    "botConfig": 1794805584333,
-    "accountBalances": 1794805584333,
-    "qrisConfig": 1794805584333,
-    "systemFeatures": 1794805584333,
-    "protocolFee": 1794805584333,
-    "futuresConfig": 1794805584333,
-    "tokenCreationFees": 1794805584333,
+    "campaigns": 1794808462407,
+    "customTokens": 1794808462407,
+    "depositOrders": 1794808462407,
+    "withdrawalOrders": 1794808462407,
+    "customFuturesPairs": 1794808462407,
+    "priceOverrides": 1794808462407,
+    "dapps": 1794808462407,
+    "botConfig": 1794808462407,
+    "accountBalances": 1794808462407,
+    "qrisConfig": 1794808462407,
+    "systemFeatures": 1794808462407,
+    "protocolFee": 1794808462407,
+    "futuresConfig": 1794808462407,
+    "tokenCreationFees": 1794808462407,
     "coreConfig": 1794728597064,
-    "earnConfig": 1794805584333,
-    "earnPositions": 1794805584333
+    "earnConfig": 1794808462407,
+    "earnPositions": 1794808462407,
+    "loanPositions": 1794808462407
   },
-  "updatedAt": 1794805584333
+  "updatedAt": 1794808462407
 }

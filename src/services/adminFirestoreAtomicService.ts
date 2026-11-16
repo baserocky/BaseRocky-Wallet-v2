@@ -20,7 +20,8 @@ import {
   FuturesMarketPair,
   BotDevFeeConfig,
   Token,
-  EarnGlobalConfig
+  EarnGlobalConfig,
+  LoanGlobalConfig
 } from '../types';
 import { GlobalDeveloperControlPayload } from './globalDeveloperSyncService';
 
@@ -93,6 +94,7 @@ const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
 const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
 const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
+const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
 
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
 
@@ -769,6 +771,9 @@ export async function atomicSaveDeveloperControl(
     if (cleanPayload.earnConfig) {
       batch.set(doc(db, 'system_config', 'earn_config'), { earnConfig: cleanPayload.earnConfig, updatedAt: nowTs }, { merge: true });
     }
+    if (cleanPayload.loanConfig) {
+      batch.set(doc(db, 'system_config', 'loan_config'), { loanConfig: cleanPayload.loanConfig, updatedAt: nowTs }, { merge: true });
+    }
 
     await batch.commit();
     await syncServerAndLocal(cleanPayload, nowTs);
@@ -1106,6 +1111,54 @@ export async function atomicUpdateEarnConfig(
   }
 }
 
+export async function atomicUpdateLoanConfig(
+  loanConfig: LoanGlobalConfig
+): Promise<LoanGlobalConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/loan_config';
+  const cleanCfg = stripUndefinedDeep({ ...loanConfig, updatedAt: nowTs });
+
+  if (!db) {
+    localStorage.setItem(STORAGE_LOAN_CONFIG_KEY, JSON.stringify(cleanCfg));
+    fetch('/api/admin/loan/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loanConfig: cleanCfg }),
+      keepalive: true
+    }).catch(() => {});
+    await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
+    return cleanCfg;
+  }
+
+  try {
+    const lcRef = doc(db, 'system_config', 'loan_config');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(lcRef, { loanConfig: cleanCfg, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { loanConfig: cleanCfg, sectionTimestamps: { loanConfig: nowTs }, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    try {
+      localStorage.setItem(STORAGE_LOAN_CONFIG_KEY, JSON.stringify(cleanCfg));
+      window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: cleanCfg }));
+    } catch {}
+
+    fetch('/api/admin/loan/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loanConfig: cleanCfg }),
+      keepalive: true
+    }).catch(() => {});
+    await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
+
+    return cleanCfg;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export interface AdminAtomicPersistenceController {
   isSaving: boolean;
   activeTxCount: number;
@@ -1121,6 +1174,7 @@ export interface AdminAtomicPersistenceController {
   updateProtocolFeeAtomic: (protocolFee: ProtocolFeeConfig) => Promise<ProtocolFeeConfig>;
   updateFuturesConfigAtomic: (futuresConfig: FuturesConfig) => Promise<FuturesConfig>;
   updateEarnConfigAtomic: (earnConfig: EarnGlobalConfig) => Promise<EarnGlobalConfig>;
+  updateLoanConfigAtomic: (loanConfig: LoanGlobalConfig) => Promise<LoanGlobalConfig>;
   updateTokenCreationFeesAtomic: (fees: Record<string, any>) => Promise<Record<string, any>>;
   addCustomTokenAtomic: (token: Token) => Promise<Token[]>;
   deleteCustomTokenAtomic: (address: string, networkId: string) => Promise<Token[]>;

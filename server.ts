@@ -6430,6 +6430,394 @@ async function startServer() {
     res.json({ success: true, order });
   });
 
+  // ============================================================================
+  // LIVE STOCK MARKET QUOTES, OHLCV CHARTS & OFFICIAL LOGO PROXY (YAHOO + TV)
+  // ============================================================================
+  const STOCK_MARKET_REGISTRY: Record<string, { yahooSymbol: string; tvSlug: string; region: 'global' | 'indonesia' }> = {
+    QQQ: { yahooSymbol: 'QQQ', tvSlug: 'invesco', region: 'global' },
+    SPY: { yahooSymbol: 'SPY', tvSlug: 'spdr-sandp500-etf-tr', region: 'global' },
+    NVDA: { yahooSymbol: 'NVDA', tvSlug: 'nvidia', region: 'global' },
+    MU: { yahooSymbol: 'MU', tvSlug: 'micron-technology', region: 'global' },
+    AMD: { yahooSymbol: 'AMD', tvSlug: 'advanced-micro-devices', region: 'global' },
+    SPCX: { yahooSymbol: 'SPCX', tvSlug: 'spacex', region: 'global' },
+    AAPL: { yahooSymbol: 'AAPL', tvSlug: 'apple', region: 'global' },
+    SNDK: { yahooSymbol: 'SNDK', tvSlug: 'sandisk', region: 'global' },
+    TSLA: { yahooSymbol: 'TSLA', tvSlug: 'tesla', region: 'global' },
+    MSFT: { yahooSymbol: 'MSFT', tvSlug: 'microsoft', region: 'global' },
+    GOOGL: { yahooSymbol: 'GOOGL', tvSlug: 'alphabet', region: 'global' },
+    AMZN: { yahooSymbol: 'AMZN', tvSlug: 'amazon', region: 'global' },
+    META: { yahooSymbol: 'META', tvSlug: 'meta-platforms', region: 'global' },
+    COIN: { yahooSymbol: 'COIN', tvSlug: 'coinbase', region: 'global' },
+    GLD: { yahooSymbol: 'GLD', tvSlug: 'spdr-gold-trust', region: 'global' },
+    SLV: { yahooSymbol: 'SLV', tvSlug: 'ishares', region: 'global' },
+    USO: { yahooSymbol: 'USO', tvSlug: 'uscf-fund', region: 'global' },
+    TLT: { yahooSymbol: 'TLT', tvSlug: 'ishares', region: 'global' },
+    BBCA: { yahooSymbol: 'BBCA.JK', tvSlug: 'bank-central-asia', region: 'indonesia' },
+    BBRI: { yahooSymbol: 'BBRI.JK', tvSlug: 'bank-rakyat-indonesia', region: 'indonesia' },
+    BMRI: { yahooSymbol: 'BMRI.JK', tvSlug: 'bank-mandiri', region: 'indonesia' },
+    BBNI: { yahooSymbol: 'BBNI.JK', tvSlug: 'bank-negara-indonesia-persero-tbk', region: 'indonesia' },
+    AMMN: { yahooSymbol: 'AMMN.JK', tvSlug: 'amman-min-inter-rp-1285', region: 'indonesia' },
+    BREN: { yahooSymbol: 'BREN.JK', tvSlug: 'barito-pacific', region: 'indonesia' },
+    TLKM: { yahooSymbol: 'TLKM.JK', tvSlug: 'telekom-indonesia', region: 'indonesia' },
+    ASII: { yahooSymbol: 'ASII.JK', tvSlug: 'astra-international', region: 'indonesia' },
+    GOTO: { yahooSymbol: 'GOTO.JK', tvSlug: 'goto-gojek-tokopedia-rp-1', region: 'indonesia' },
+    BRIS: { yahooSymbol: 'BRIS.JK', tvSlug: 'bank-syariah-indonesia', region: 'indonesia' },
+    ADRO: { yahooSymbol: 'ADRO.JK', tvSlug: 'adaro-energy-tbk', region: 'indonesia' },
+    ANTM: { yahooSymbol: 'ANTM.JK', tvSlug: 'antam', region: 'indonesia' },
+    ICBP: { yahooSymbol: 'ICBP.JK', tvSlug: 'indofood-cbp', region: 'indonesia' },
+    INDF: { yahooSymbol: 'INDF.JK', tvSlug: 'indofood', region: 'indonesia' },
+    UNVR: { yahooSymbol: 'UNVR.JK', tvSlug: 'unilever', region: 'indonesia' },
+    KLBF: { yahooSymbol: 'KLBF.JK', tvSlug: 'kalbe-farma', region: 'indonesia' }
+  };
+
+  const stockLogoCache = new Map<string, { buffer: Buffer; contentType: string; cachedAt: number }>();
+  let stockQuotesCache: { updatedAt: number; usdIdrRate: number; quotes: Record<string, any> } | null = null;
+  const stockChartCache = new Map<string, { cachedAt: number; payload: any }>();
+
+  const formatCompactVolumeUsd = (volUsd: number): string => {
+    if (!Number.isFinite(volUsd) || volUsd <= 0) return '$0';
+    if (volUsd >= 1_000_000_000) return `$${(volUsd / 1_000_000_000).toFixed(2)}B`;
+    if (volUsd >= 1_000_000) return `$${(volUsd / 1_000_000).toFixed(2)}M`;
+    if (volUsd >= 1_000) return `$${(volUsd / 1_000).toFixed(1)}K`;
+    return `$${volUsd.toFixed(0)}`;
+  };
+
+  async function fetchYahooChartRaw(yahooSymbol: string, range: string, interval: string) {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?range=${encodeURIComponent(range)}&interval=${encodeURIComponent(interval)}`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) throw new Error(`Yahoo HTTP ${res.status}`);
+    const json = await res.json();
+    const result = json?.chart?.result?.[0];
+    if (!result || !result.meta) throw new Error('Empty Yahoo result');
+    return result;
+  }
+
+  async function getLiveUsdIdrRate(): Promise<number> {
+    if (stockQuotesCache && Date.now() - stockQuotesCache.updatedAt < 60_000 && stockQuotesCache.usdIdrRate > 1000) {
+      return stockQuotesCache.usdIdrRate;
+    }
+    try {
+      const fx = await fetchYahooChartRaw('IDR=X', '1d', '1h');
+      const rate = Number(fx?.meta?.regularMarketPrice);
+      if (Number.isFinite(rate) && rate > 1000) return rate;
+    } catch {}
+    return stockQuotesCache?.usdIdrRate || 18250;
+  }
+
+  // Official Brand Logo Proxy (TradingView official SVGs + dynamic search + Parqet PNG fallback)
+  app.get('/api/stock-logo/:symbol', async (req, res) => {
+    const sym = String(req.params.symbol || '').toUpperCase().replace(/[^A-Z0-9._-]/g, '').trim();
+    if (!sym) return res.status(400).end();
+
+    const cached = stockLogoCache.get(sym);
+    if (cached && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(cached.buffer);
+    }
+
+    const entry = STOCK_MARKET_REGISTRY[sym];
+    let tvSlug = entry?.tvSlug;
+
+    if (!tvSlug) {
+      try {
+        const searchUrl = `https://symbol-search.tradingview.com/symbol_search/v3/?text=${encodeURIComponent(sym)}&hl=0&lang=en&domain=production`;
+        const sr = await fetch(searchUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0', Origin: 'https://www.tradingview.com' },
+          signal: AbortSignal.timeout(3000)
+        });
+        if (sr.ok) {
+          const sj = await sr.json();
+          const hit = (sj?.symbols || []).find((x: any) => x?.logoid);
+          if (hit?.logoid) tvSlug = String(hit.logoid);
+        }
+      } catch {}
+    }
+
+    if (tvSlug) {
+      try {
+        const tvUrl = `https://s3-symbol-logo.tradingview.com/${tvSlug}--big.svg`;
+        const lr = await fetch(tvUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(4000)
+        });
+        if (lr.ok) {
+          const buf = Buffer.from(await lr.arrayBuffer());
+          const ct = lr.headers.get('content-type') || 'image/svg+xml';
+          if (buf.length > 50) {
+            stockLogoCache.set(sym, { buffer: buf, contentType: ct, cachedAt: Date.now() });
+            res.setHeader('Content-Type', ct);
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            return res.send(buf);
+          }
+        }
+      } catch {}
+    }
+
+    // Fallback to Parqet symbol PNG
+    try {
+      const yahooSym = entry?.yahooSymbol || sym;
+      const pUrl = `https://assets.parqet.com/logos/symbol/${encodeURIComponent(yahooSym)}?format=png`;
+      const pr = await fetch(pUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (pr.ok) {
+        const buf = Buffer.from(await pr.arrayBuffer());
+        const ct = pr.headers.get('content-type') || 'image/png';
+        if (buf.length > 100) {
+          stockLogoCache.set(sym, { buffer: buf, contentType: ct, cachedAt: Date.now() });
+          res.setHeader('Content-Type', ct);
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          return res.send(buf);
+        }
+      }
+    } catch {}
+
+    return res.status(404).json({ success: false, error: 'Logo unavailable' });
+  });
+
+  // Live Stock Market Quotes (Global + Indonesia IDX via Yahoo Finance v8)
+  app.get('/api/stocks/quotes', async (_req, res) => {
+    const now = Date.now();
+    if (stockQuotesCache && now - stockQuotesCache.updatedAt < 15_000 && Object.keys(stockQuotesCache.quotes).length > 0) {
+      return res.json({ success: true, cached: true, ...stockQuotesCache });
+    }
+
+    try {
+      const usdIdrRate = await getLiveUsdIdrRate();
+      const entries = Object.entries(STOCK_MARKET_REGISTRY);
+      const quotes: Record<string, any> = { ...(stockQuotesCache?.quotes || {}) };
+
+      const settled = await Promise.allSettled(
+        entries.map(async ([sym, info]) => {
+          const result = await fetchYahooChartRaw(info.yahooSymbol, '5d', '1d');
+          const meta = result.meta;
+          const quoteBlock = result?.indicators?.quote?.[0] || {};
+          const rawCloses = Array.isArray(quoteBlock.close)
+            ? quoteBlock.close.filter((v: any) => typeof v === 'number' && Number.isFinite(v) && v > 0)
+            : [];
+          const rawHighs = Array.isArray(quoteBlock.high)
+            ? quoteBlock.high.filter((v: any) => typeof v === 'number' && Number.isFinite(v) && v > 0)
+            : [];
+          const rawLows = Array.isArray(quoteBlock.low)
+            ? quoteBlock.low.filter((v: any) => typeof v === 'number' && Number.isFinite(v) && v > 0)
+            : [];
+          const rawVols = Array.isArray(quoteBlock.volume)
+            ? quoteBlock.volume.filter((v: any) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+            : [];
+
+          const marketPriceNative = Number(meta.regularMarketPrice || rawCloses[rawCloses.length - 1] || 0);
+          if (!Number.isFinite(marketPriceNative) || marketPriceNative <= 0) return;
+
+          // Accurate 1-day previous close from daily bars (avoiding 5d chartPreviousClose distortion)
+          const prevCloseNative =
+            Number(meta.previousClose) ||
+            (rawCloses.length >= 2 ? Number(rawCloses[rawCloses.length - 2]) : Number(meta.chartPreviousClose || marketPriceNative));
+
+          const isIdr = String(meta.currency || '').toUpperCase() === 'IDR' || info.region === 'indonesia';
+          const divisor = isIdr ? usdIdrRate : 1;
+
+          const priceUsd = marketPriceNative / divisor;
+          const roundedPriceUsd = priceUsd >= 1 ? Number(priceUsd.toFixed(2)) : Number(priceUsd.toFixed(4));
+          const priceIdr = isIdr ? Math.round(marketPriceNative) : Math.round(priceUsd * usdIdrRate);
+
+          const change24h = prevCloseNative > 0
+            ? Number((((marketPriceNative - prevCloseNative) / prevCloseNative) * 100).toFixed(2))
+            : 0;
+          const changeUsd = Number(((roundedPriceUsd * change24h) / 100).toFixed(roundedPriceUsd < 1 ? 4 : 2));
+
+          const dayHighNative = Number(meta.regularMarketDayHigh || rawHighs[rawHighs.length - 1] || marketPriceNative * 1.01);
+          const dayLowNative = Number(meta.regularMarketDayLow || rawLows[rawLows.length - 1] || marketPriceNative * 0.99);
+          const week52HighNative = Number(meta.fiftyTwoWeekHigh || dayHighNative * 1.15);
+          const week52LowNative = Number(meta.fiftyTwoWeekLow || dayLowNative * 0.75);
+          const volumeShares = Number(meta.regularMarketVolume || rawVols[rawVols.length - 1] || 0);
+          const volumeRawUsd = volumeShares > 0 ? Math.round(volumeShares * priceUsd) : 0;
+
+          quotes[sym] = {
+            symbol: sym,
+            yahooSymbol: info.yahooSymbol,
+            region: info.region,
+            currency: isIdr ? 'IDR' : 'USD',
+            priceUsd: roundedPriceUsd,
+            priceIdr,
+            change24h,
+            changeUsd,
+            high24h: Number((dayHighNative / divisor).toFixed(priceUsd < 1 ? 4 : 2)),
+            low24h: Number((dayLowNative / divisor).toFixed(priceUsd < 1 ? 4 : 2)),
+            week52High: Number((week52HighNative / divisor).toFixed(priceUsd < 1 ? 4 : 2)),
+            week52Low: Number((week52LowNative / divisor).toFixed(priceUsd < 1 ? 4 : 2)),
+            volumeRawUsd: volumeRawUsd > 0 ? volumeRawUsd : undefined,
+            volume24h: volumeRawUsd > 0 ? formatCompactVolumeUsd(volumeRawUsd) : undefined,
+            marketState: meta.marketState || 'REGULAR'
+          };
+        })
+      );
+
+      const updatedAt = Date.now();
+      const hasFailures = settled.every(r => r.status === 'rejected');
+      if (!hasFailures || Object.keys(quotes).length > 0) {
+        stockQuotesCache = { updatedAt, usdIdrRate, quotes };
+      }
+
+      return res.json({
+        success: true,
+        cached: false,
+        updatedAt,
+        usdIdrRate,
+        quotes
+      });
+    } catch (err: any) {
+      if (stockQuotesCache) {
+        return res.json({ success: true, cached: true, ...stockQuotesCache });
+      }
+      return res.status(502).json({ success: false, error: err?.message || 'Failed to fetch live stock quotes' });
+    }
+  });
+
+  // Live Stock OHLCV Candlestick Chart Data (Yahoo Finance v8)
+  app.get('/api/stocks/chart/:symbol', async (req, res) => {
+    const sym = String(req.params.symbol || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '').trim();
+    const timeframe = String(req.query.timeframe || '15m').trim();
+    if (!sym) return res.status(400).json({ success: false, error: 'Missing symbol' });
+
+    const entry = STOCK_MARKET_REGISTRY[sym];
+    const yahooSymbol = entry?.yahooSymbol || sym;
+    const tfKey = timeframe.toLowerCase();
+
+    let yahooRange = '5d';
+    let yahooInterval = '15m';
+    let aggregate4H = false;
+
+    if (tfKey === '1s' || tfKey === '1d' || tfKey === '5s' || tfKey === '5d' || tfKey === '15s' || tfKey === '15d' || tfKey === '1m') {
+      yahooRange = '1d';
+      yahooInterval = '1m';
+    } else if (tfKey === '5m') {
+      yahooRange = '5d';
+      yahooInterval = '5m';
+    } else if (tfKey === '15m') {
+      yahooRange = '5d';
+      yahooInterval = '15m';
+    } else if (tfKey === '30m') {
+      yahooRange = '1mo';
+      yahooInterval = '30m';
+    } else if (tfKey === '1h' || tfKey === '1j' || tfKey === '2h' || tfKey === '2j') {
+      yahooRange = '1mo';
+      yahooInterval = '1h';
+    } else if (tfKey === '4h' || tfKey === '4j' || tfKey === '6h' || tfKey === '6j' || tfKey === '8h' || tfKey === '8j' || tfKey === '12h' || tfKey === '12j') {
+      yahooRange = '3mo';
+      yahooInterval = '1h';
+      aggregate4H = true;
+    } else if (timeframe === '1D' || tfKey === '3d' || tfKey === '3h') {
+      yahooRange = '3mo';
+      yahooInterval = '1d';
+    } else if (tfKey === '1w' || timeframe === '1M' || timeframe === '1Y' || tfKey === 'all') {
+      yahooRange = timeframe === '1Y' || tfKey === 'all' ? '2y' : '1y';
+      yahooInterval = '1wk';
+    }
+
+    const cacheKey = `${sym}:${yahooRange}:${yahooInterval}:${aggregate4H ? '4h' : 'raw'}`;
+    const cached = stockChartCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < 15_000) {
+      return res.json({ success: true, cached: true, ...cached.payload });
+    }
+
+    try {
+      const [usdIdrRate, chartRes] = await Promise.all([
+        getLiveUsdIdrRate(),
+        fetchYahooChartRaw(yahooSymbol, yahooRange, yahooInterval)
+      ]);
+
+      const meta = chartRes.meta;
+      const isIdr = String(meta.currency || '').toUpperCase() === 'IDR' || entry?.region === 'indonesia';
+      const divisor = isIdr ? usdIdrRate : 1;
+
+      const timestamps: number[] = Array.isArray(chartRes.timestamp) ? chartRes.timestamp : [];
+      const quote = chartRes?.indicators?.quote?.[0] || {};
+      const opens: any[] = Array.isArray(quote.open) ? quote.open : [];
+      const highs: any[] = Array.isArray(quote.high) ? quote.high : [];
+      const lows: any[] = Array.isArray(quote.low) ? quote.low : [];
+      const closes: any[] = Array.isArray(quote.close) ? quote.close : [];
+      const volumes: any[] = Array.isArray(quote.volume) ? quote.volume : [];
+
+      let candles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }> = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const o = opens[i];
+        const h = highs[i];
+        const l = lows[i];
+        const c = closes[i];
+        if (
+          typeof timestamps[i] === 'number' &&
+          typeof o === 'number' && Number.isFinite(o) && o > 0 &&
+          typeof h === 'number' && Number.isFinite(h) && h > 0 &&
+          typeof l === 'number' && Number.isFinite(l) && l > 0 &&
+          typeof c === 'number' && Number.isFinite(c) && c > 0
+        ) {
+          candles.push({
+            time: timestamps[i] * 1000,
+            open: o / divisor,
+            high: h / divisor,
+            low: l / divisor,
+            close: c / divisor,
+            volume: typeof volumes[i] === 'number' && Number.isFinite(volumes[i]) ? volumes[i] : 0
+          });
+        }
+      }
+
+      if (aggregate4H && candles.length > 4) {
+        const bucketed: typeof candles = [];
+        for (let i = 0; i < candles.length; i += 4) {
+          const slice = candles.slice(i, i + 4);
+          if (!slice.length) continue;
+          bucketed.push({
+            time: slice[0].time,
+            open: slice[0].open,
+            high: Math.max(...slice.map(x => x.high)),
+            low: Math.min(...slice.map(x => x.low)),
+            close: slice[slice.length - 1].close,
+            volume: slice.reduce((sum, x) => sum + x.volume, 0)
+          });
+        }
+        candles = bucketed;
+      }
+
+      // Limit to latest 65 candles for crisp PriceChart readability
+      if (candles.length > 65) {
+        candles = candles.slice(-65);
+      }
+
+      // Ensure final candle close precisely matches real-time regularMarketPrice
+      const liveNativePrice = Number(meta.regularMarketPrice || 0);
+      const liveUsdPrice = liveNativePrice > 0 ? liveNativePrice / divisor : (candles[candles.length - 1]?.close || 0);
+      if (candles.length > 0 && liveUsdPrice > 0) {
+        const last = candles[candles.length - 1];
+        candles[candles.length - 1] = {
+          ...last,
+          close: liveUsdPrice,
+          high: Math.max(last.high, liveUsdPrice),
+          low: Math.min(last.low, liveUsdPrice)
+        };
+      }
+
+      const payload = {
+        symbol: sym,
+        yahooSymbol,
+        timeframe,
+        currency: 'USD',
+        usdIdrRate,
+        currentPriceUsd: liveUsdPrice,
+        candles
+      };
+      stockChartCache.set(cacheKey, { cachedAt: Date.now(), payload });
+      return res.json({ success: true, cached: false, ...payload });
+    } catch (err: any) {
+      return res.status(502).json({ success: false, error: err?.message || 'Failed to load stock chart' });
+    }
+  });
+
   // Vite middleware for development vs static asset serving for production
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');

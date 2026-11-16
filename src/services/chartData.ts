@@ -462,6 +462,14 @@ export async function fetchTokenKlineData(
     '1W': '1w'
   };
 
+  const STOCK_CHART_SYMBOLS = new Set([
+    'QQQ', 'SPY', 'NVDA', 'MU', 'AMD', 'SPCX', 'AAPL', 'SNDK',
+    'TSLA', 'MSFT', 'GOOGL', 'AMZN', 'META', 'COIN',
+    'GLD', 'SLV', 'USO', 'TLT',
+    'BBCA', 'BBRI', 'BMRI', 'BBNI', 'AMMN', 'BREN', 'TLKM', 'ASII',
+    'GOTO', 'BRIS', 'ADRO', 'ANTM', 'ICBP', 'INDF', 'UNVR', 'KLBF'
+  ]);
+
   if (binanceMap[sym]) {
     try {
       const pair = binanceMap[sym];
@@ -499,6 +507,44 @@ export async function fetchTokenKlineData(
       }
     } catch {
       // Fallback
+    }
+  } else if (STOCK_CHART_SYMBOLS.has(sym)) {
+    try {
+      const res = await fetch(`/api/stocks/chart/${encodeURIComponent(sym)}?timeframe=${encodeURIComponent(timeframe)}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.candles) && data.candles.length > 0) {
+          let candles: ChartCandle[] = data.candles.map((k: any) => ({
+            time: Number(k.time),
+            open: Number(k.open),
+            high: Number(k.high),
+            low: Number(k.low),
+            close: Number(k.close),
+            volume: Number(k.volume || 0)
+          }));
+
+          // Keep real Yahoo candles synced unless developer explicitly overrode price far away (> 10%)
+          if (estPrice && estPrice > 0 && candles.length > 0) {
+            const lastClose = candles[candles.length - 1].close;
+            if (lastClose > 0 && Math.abs(lastClose - estPrice) / lastClose > 0.10) {
+              const scale = estPrice / lastClose;
+              candles = candles.map(c => ({
+                ...c,
+                open: c.open * scale,
+                high: c.high * scale,
+                low: c.low * scale,
+                close: c.close * scale
+              }));
+            }
+          }
+
+          return enrichWithIndicators(candles);
+        }
+      }
+    } catch {
+      // Fallback cleanly to deterministic series
     }
   }
 

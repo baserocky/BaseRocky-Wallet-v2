@@ -163,20 +163,20 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
   ARB: { symbol: 'ARB', priceUsd: 0.78, change24h: -1.25, high24h: 0.82, low24h: 0.76, volume24h: 185000000 },
   DOGE: { symbol: 'DOGE', priceUsd: 0.142, change24h: 3.12, high24h: 0.148, low24h: 0.138, volume24h: 320000000 },
   PEPE: { symbol: 'PEPE', priceUsd: 0.0000105, change24h: 8.40, high24h: 0.0000112, low24h: 0.0000098, volume24h: 180000000 },
-  QQQ: { symbol: 'QQQ', priceUsd: 660.71, change24h: 0.63, high24h: 661.98, low24h: 650.39, volume24h: 46380000000 },
-  SPY: { symbol: 'SPY', priceUsd: 740.05, change24h: 0.55, high24h: 742.30, low24h: 736.10, volume24h: 42790000000 },
-  NVDA: { symbol: 'NVDA', priceUsd: 180.50, change24h: -3.38, high24h: 187.20, low24h: 178.90, volume24h: 33630000000 },
-  MU: { symbol: 'MU', priceUsd: 695.68, change24h: 0.94, high24h: 698.40, low24h: 684.20, volume24h: 30970000000 },
-  AMD: { symbol: 'AMD', priceUsd: 456.71, change24h: 2.31, high24h: 462.10, low24h: 442.80, volume24h: 20540000000 },
-  SPCX: { symbol: 'SPCX', priceUsd: 137.80, change24h: 2.37, high24h: 141.20, low24h: 132.60, volume24h: 15500000000 },
-  AAPL: { symbol: 'AAPL', priceUsd: 344.78, change24h: 0.40, high24h: 347.50, low24h: 342.10, volume24h: 15200000000 },
-  SNDK: { symbol: 'SNDK', priceUsd: 839.71, change24h: 1.85, high24h: 846.00, low24h: 822.00, volume24h: 12800000000 },
-  TSLA: { symbol: 'TSLA', priceUsd: 298.50, change24h: 3.85, high24h: 304.20, low24h: 286.00, volume24h: 28400000000 },
-  MSFT: { symbol: 'MSFT', priceUsd: 448.20, change24h: 1.15, high24h: 452.00, low24h: 441.50, volume24h: 19200000000 },
-  GOOGL: { symbol: 'GOOGL', priceUsd: 186.40, change24h: 0.82, high24h: 188.50, low24h: 184.20, volume24h: 16800000000 },
-  AMZN: { symbol: 'AMZN', priceUsd: 212.10, change24h: 1.44, high24h: 215.00, low24h: 208.50, volume24h: 21500000000 },
-  META: { symbol: 'META', priceUsd: 615.30, change24h: 2.18, high24h: 624.00, low24h: 602.00, volume24h: 18900000000 },
-  COIN: { symbol: 'COIN', priceUsd: 274.60, change24h: 5.20, high24h: 285.00, low24h: 258.00, volume24h: 14100000000 },
+  QQQ: { symbol: 'QQQ', priceUsd: 679.89, change24h: 0.45, high24h: 682.10, low24h: 674.20, volume24h: 46380000000 },
+  SPY: { symbol: 'SPY', priceUsd: 754.37, change24h: 0.38, high24h: 756.80, low24h: 749.50, volume24h: 42790000000 },
+  NVDA: { symbol: 'NVDA', priceUsd: 162.85, change24h: -2.01, high24h: 168.40, low24h: 161.50, volume24h: 33630000000 },
+  MU: { symbol: 'MU', priceUsd: 778.31, change24h: 0.94, high24h: 782.00, low24h: 769.40, volume24h: 30970000000 },
+  AMD: { symbol: 'AMD', priceUsd: 534.06, change24h: 1.85, high24h: 539.20, low24h: 524.10, volume24h: 20540000000 },
+  SPCX: { symbol: 'SPCX', priceUsd: 139.11, change24h: 1.42, high24h: 141.00, low24h: 136.50, volume24h: 15500000000 },
+  AAPL: { symbol: 'AAPL', priceUsd: 356.27, change24h: 0.62, high24h: 359.10, low24h: 352.40, volume24h: 15200000000 },
+  SNDK: { symbol: 'SNDK', priceUsd: 885.01, change24h: 1.15, high24h: 892.00, low24h: 874.20, volume24h: 12800000000 },
+  TSLA: { symbol: 'TSLA', priceUsd: 390.22, change24h: 2.15, high24h: 396.50, low24h: 382.10, volume24h: 28400000000 },
+  MSFT: { symbol: 'MSFT', priceUsd: 523.88, change24h: 0.88, high24h: 527.40, low24h: 518.90, volume24h: 19200000000 },
+  GOOGL: { symbol: 'GOOGL', priceUsd: 295.77, change24h: 0.74, high24h: 298.50, low24h: 292.10, volume24h: 16800000000 },
+  AMZN: { symbol: 'AMZN', priceUsd: 266.66, change24h: 1.12, high24h: 269.40, low24h: 263.10, volume24h: 21500000000 },
+  META: { symbol: 'META', priceUsd: 641.69, change24h: 1.48, high24h: 648.00, low24h: 634.50, volume24h: 18900000000 },
+  COIN: { symbol: 'COIN', priceUsd: 127.65, change24h: 2.40, high24h: 131.20, low24h: 124.80, volume24h: 14100000000 },
   POL: { symbol: 'POL', priceUsd: 0.42, change24h: 0.85, high24h: 0.44, low24h: 0.41, volume24h: 65000000 },
   MATIC: { symbol: 'MATIC', priceUsd: 0.42, change24h: 0.85, high24h: 0.44, low24h: 0.41, volume24h: 65000000 },
   BASE: { symbol: 'BASE', priceUsd: 2650.00, change24h: 1.82, high24h: 2720, low24h: 2590, volume24h: 2100000000 },
@@ -769,4 +769,29 @@ export async function syncServerPriceOverrides(): Promise<void> {
       applyServerPriceOverrides(data.overrides);
     }
   } catch {}
+}
+
+export function syncExternalStockPricesToLiveMarket(
+  quotes: Record<string, { priceUsd: number; change24h: number; high24h?: number; low24h?: number; volumeRawUsd?: number }>
+): void {
+  if (!quotes || typeof quotes !== 'object') return;
+  let updated = false;
+  Object.entries(quotes).forEach(([sym, q]) => {
+    const upper = sym.toUpperCase().trim();
+    if (!upper || !q || !Number.isFinite(q.priceUsd) || q.priceUsd <= 0) return;
+    if (lockedPrices[upper] || pairLockedPrices[upper]) return;
+    baseAnchorPrices[upper] = q.priceUsd;
+    currentLivePrices[upper] = {
+      symbol: upper,
+      priceUsd: q.priceUsd,
+      change24h: Number((q.change24h || 0).toFixed(2)),
+      high24h: q.high24h || currentLivePrices[upper]?.high24h || q.priceUsd * 1.02,
+      low24h: q.low24h || currentLivePrices[upper]?.low24h || q.priceUsd * 0.98,
+      volume24h: q.volumeRawUsd || currentLivePrices[upper]?.volume24h || 100000000
+    };
+    updated = true;
+  });
+  if (updated) {
+    notifySubscribers();
+  }
 }

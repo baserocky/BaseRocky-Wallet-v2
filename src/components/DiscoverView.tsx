@@ -34,6 +34,7 @@ import { StockMarketView } from './StockMarketView';
 import { StockLogo } from './StockLogo';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
+import { getStockBySymbol, syncStocksFromMarketApi } from '../services/stockMarketService';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -163,12 +164,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [showTradeModal, setShowTradeModal] = useState<boolean>(false);
   const [isPriceAlertOpen, setIsPriceAlertOpen] = useState<boolean>(false);
   const [alertsCount, setAlertsCount] = useState<number>(() => getActiveAlertsCount());
+  const [qqqChange, setQqqChange] = useState<number>(() => getStockBySymbol('QQQ')?.change24h ?? 0.63);
+  const [nvdaChange, setNvdaChange] = useState<number>(() => getStockBySymbol('NVDA')?.change24h ?? -3.38);
 
   useEffect(() => {
     const sync = () => setAlertsCount(getActiveAlertsCount());
     sync();
     window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, sync);
     return () => window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    const syncStockBadges = () => {
+      const qqq = getStockBySymbol('QQQ');
+      const nvda = getStockBySymbol('NVDA');
+      if (qqq) setQqqChange(qqq.change24h);
+      if (nvda) setNvdaChange(nvda.change24h);
+    };
+    syncStockBadges();
+    void syncStocksFromMarketApi();
+    window.addEventListener('stocks-updated', syncStockBadges);
+    return () => window.removeEventListener('stocks-updated', syncStockBadges);
   }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [showBanner, setShowBanner] = useState(true);
@@ -318,7 +334,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         >
           <StockLogo symbol="QQQ" size={16} />
           <span className="font-bold text-white">QQQ</span>
-          <span className="text-[#00d182] font-semibold">+0.63%</span>
+          <span className={`font-semibold tabular-nums ${qqqChange >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+            {qqqChange >= 0 ? '+' : ''}{Number(qqqChange || 0).toFixed(2)}%
+          </span>
         </button>
 
         <button
@@ -331,7 +349,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         >
           <StockLogo symbol="NVDA" size={16} />
           <span className="font-bold text-white">NVDA</span>
-          <span className="text-[#ff3b69] font-semibold">-3.38%</span>
+          <span className={`font-semibold tabular-nums ${nvdaChange >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+            {nvdaChange >= 0 ? '+' : ''}{Number(nvdaChange || 0).toFixed(2)}%
+          </span>
         </button>
       </div>
 

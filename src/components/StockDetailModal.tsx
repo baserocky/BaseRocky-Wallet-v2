@@ -25,7 +25,7 @@ import { StockLogo } from './StockLogo';
 import { PriceChart } from './PriceChart';
 import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { ChartTimeframe } from '../services/chartData';
-import { isStockFavorite, toggleStockFavorite, updateStockPrice } from '../services/stockMarketService';
+import { isStockFavorite, toggleStockFavorite, updateStockPrice, getStockMarketUsdIdrRate } from '../services/stockMarketService';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { PriceAlertModal } from './PriceAlertModal';
@@ -112,10 +112,14 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
   if (!isOpen) return null;
 
-  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16350;
+  const rateIdr = getStockMarketUsdIdrRate() || qrisConfig?.exchangeRateIdrPerUsd || 18250;
   const computedIdr = currentStock.priceIdr || (currentStock.priceUsd * rateIdr);
   const idrPrice = computedIdr.toLocaleString('id-ID', { maximumFractionDigits: computedIdr >= 100 ? 0 : 2 });
   const isPositive = currentStock.change24h >= 0;
+  const rawChangeUsd = Math.abs(currentStock.changeUsd) > 0
+    ? currentStock.changeUsd
+    : currentStock.priceUsd * (currentStock.change24h / 100);
+  const absChangeUsdStr = Math.abs(rawChangeUsd).toFixed(currentStock.priceUsd < 1 ? 4 : 2);
 
   // Available USDT or USD collateral in user wallet
   const usdtToken = tokens.find(t => t.symbol.toUpperCase() === 'USDT') || tokens[0];
@@ -312,7 +316,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                     : `Rp${idrPrice}`}
                 </span>
                 <span className={`font-bold ${isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                  {isPositive ? '+' : ''}${Math.abs(currentStock.changeUsd) > 0 ? currentStock.changeUsd.toFixed(currentStock.priceUsd < 1 ? 4 : 2) : (currentStock.priceUsd * (currentStock.change24h / 100)).toFixed(currentStock.priceUsd < 1 ? 4 : 2)} ({isPositive ? '+' : ''}{currentStock.change24h}%)
+                  {rawChangeUsd >= 0 ? '+' : '-'}${absChangeUsdStr} ({isPositive ? '+' : ''}{currentStock.change24h.toFixed(2)}%)
                 </span>
               </div>
             </div>
@@ -396,6 +400,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             change24h={currentStock.change24h}
             height={280}
             timeframe={chartTimeframe}
+            chartType={chartType}
             showControls={false}
             showIndicators={true}
             compact={true}

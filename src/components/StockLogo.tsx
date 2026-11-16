@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 
 interface StockLogoProps {
   symbol: string;
@@ -7,7 +7,13 @@ interface StockLogoProps {
 }
 
 export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, className = '' }) => {
-  const sym = (symbol || '').toUpperCase().trim();
+  const sym = (symbol || '').toUpperCase().replace('/USDT', '').trim();
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [sym]);
+
   const iconSize = Math.max(10, Math.round(size * 0.62));
   const compactFontSize = Math.max(8, Math.round(size * 0.28));
 
@@ -573,13 +579,25 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
   };
 
   const rendered = renderInner();
+  const useRemoteLogo = Boolean(sym) && !imgFailed;
 
   return (
     <div
       style={{ width: size, height: size }}
-      className={`rounded-full flex items-center justify-center shrink-0 shadow-sm border relative overflow-hidden ${rendered.bg} ${className}`}
+      className={`rounded-full flex items-center justify-center shrink-0 shadow-sm border relative overflow-hidden ${useRemoteLogo ? 'bg-[#0f172a] border-white/15' : rendered.bg} ${className}`}
     >
-      {rendered.svg}
+      {useRemoteLogo ? (
+        <img
+          src={`/api/stock-logo/${encodeURIComponent(sym)}`}
+          alt={sym}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover block select-none"
+        />
+      ) : (
+        rendered.svg
+      )}
     </div>
   );
 };

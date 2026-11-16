@@ -17,7 +17,8 @@ import { StockDetailModal } from './StockDetailModal';
 import {
   getAllStocks,
   isStockFavorite,
-  initStockMarketService
+  initStockMarketService,
+  getStockMarketUsdIdrRate
 } from '../services/stockMarketService';
 import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
@@ -37,9 +38,9 @@ const formatStockUsd = (price: number): string => {
 };
 
 export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
-  const { settings, qrisConfig } = useWallet();
+  const { settings } = useWallet();
   const isId = settings?.language === 'id';
-  const rateIdr = qrisConfig?.exchangeRateIdrPerUsd || 16350;
+  const rateIdr = getStockMarketUsdIdrRate();
 
   // State
   const [stocksList, setStocksList] = useState<StockAsset[]>(() => {

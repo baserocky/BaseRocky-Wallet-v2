@@ -35,6 +35,7 @@ export interface PriceChartProps {
   change24h: number;
   height?: number;
   timeframe?: ChartTimeframe;
+  chartType?: 'candle' | 'line';
   showControls?: boolean;
   showIndicators?: boolean;
   compact?: boolean;
@@ -67,6 +68,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   change24h,
   height = 260,
   timeframe: externalTimeframe,
+  chartType: externalChartType,
   showControls = true,
   showIndicators = true,
   compact = false,
@@ -92,7 +94,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const activeTimeframe = externalTimeframe || internalTimeframe;
 
   // View modes
-  const [chartType, setChartType] = useState<'line' | 'candle'>('candle');
+  const [internalChartType, setInternalChartType] = useState<'line' | 'candle'>(externalChartType || 'candle');
+  const chartType = externalChartType || internalChartType;
+  const setChartType = setInternalChartType;
   const [priceMode] = useState<'price' | 'mcap'>('price');
   const [showVolume] = useState<boolean>(true);
   const [showBubbles, setShowBubbles] = useState<boolean>(true); // Pump.fun signature Buy/Sell bubbles
@@ -213,7 +217,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         if (!prev || prev.length === 0) return prev;
         const last = prev[prev.length - 1];
 
-        if (now >= last.time + intervalMs) {
+        if (now >= last.time + intervalMs && now - last.time < intervalMs * 2.5) {
           lastCandleTimeRef.current = currentPeriod;
           const newCandle: ChartCandle = {
             time: currentPeriod,

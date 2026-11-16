@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import { SUPPORTED_NETWORKS } from '../services/networks';
+import { getLocalDeployedTokens, fetchAllDeployedTokens } from '../services/tokenDeployer';
 import { CryptoIcon } from './CryptoIcon';
 import { NetworkId, Token, DeployedTokenRecord, LiquidityPool } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
@@ -108,28 +109,28 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
   const [deployStep, setDeployStep] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Load deployed tokens created by user
+  // Load deployed tokens created by user (local + server verified)
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('user_deployed_tokens');
-      if (raw) {
-        const parsed: DeployedTokenRecord[] = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setDeployedTokens(parsed);
-          if (!preselectedToken && parsed.length > 0) {
-            const first = parsed[0];
-            setSelectedTokenA({
-              symbol: first.symbol,
-              name: first.name,
-              address: first.contractAddress,
-              decimals: first.decimals || 18,
-              priceUsd: 0.0001
-            });
-            setSelectedNetworkId(first.networkId);
-          }
-        }
+    const applyTokens = (list: DeployedTokenRecord[]) => {
+      if (!Array.isArray(list)) return;
+      setDeployedTokens(list);
+      if (!preselectedToken && list.length > 0) {
+        const first = list[0];
+        setSelectedTokenA({
+          symbol: first.symbol,
+          name: first.name,
+          address: first.contractAddress,
+          decimals: first.decimals || (first.networkId === 'solana' ? 9 : 18),
+          priceUsd: 0.0001
+        });
+        setSelectedNetworkId(first.networkId);
       }
+    };
+
+    try {
+      applyTokens(getLocalDeployedTokens());
     } catch {}
+    fetchAllDeployedTokens().then(applyTokens).catch(() => {});
   }, []);
 
   // Handle preselected token if passed

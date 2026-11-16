@@ -498,6 +498,7 @@ interface WalletContextType {
     website?: string;
     telegram?: string;
     twitter?: string;
+    pin?: string;
     onProgress?: (stage: string, msg: string) => void;
   }) => Promise<DeployedTokenRecord>;
   fetchServerPresaleCampaigns: () => Promise<void>;
@@ -6910,7 +6911,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
-  // Direct On-Chain ERC-20 Token Deployment (Factory-less Bytecode Deployment)
+  // Direct On-Chain ERC-20 / SPL Token Deployment (Zero Simulation)
   const deployTokenOnChain = async (params: {
     name: string;
     symbol: string;
@@ -6923,33 +6924,65 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     website?: string;
     telegram?: string;
     twitter?: string;
+    pin?: string;
     onProgress?: (stage: string, msg: string) => void;
   }): Promise<DeployedTokenRecord> => {
-    const decryptedAccounts = memoryVaultRef.current?.accounts;
+    let decryptedAccounts = memoryVaultRef.current?.accounts;
+
+    // Auto-decrypt vault if PIN is provided (or session PIN cached)
+    const pinToUse = params.pin || currentPinRef.current || undefined;
+    if ((!decryptedAccounts || decryptedAccounts.length === 0 || !decryptedAccounts.some(a => (a as any).privateKey)) && encryptedVault && pinToUse) {
+      try {
+        const decrypted = await decryptVault(encryptedVault, pinToUse);
+        memoryVaultRef.current = decrypted;
+        currentPinRef.current = pinToUse;
+        setIsLocked(false);
+        decryptedAccounts = decrypted.accounts;
+      } catch {
+        throw new Error('PIN dompet salah. Harap periksa kembali PIN Anda untuk membuka kunci penandatanganan on-chain.');
+      }
+    }
+
     const vaultAccounts = encryptedVault?.accounts || [];
     const currentAcc = decryptedAccounts?.find(a => a.id === activeAccountId) ||
                        decryptedAccounts?.[0] ||
                        vaultAccounts.find(a => a.id === activeAccountId) ||
                        vaultAccounts[0];
 
-    if (!currentAcc) {
-      throw new Error('Akun dompet tidak ditemukan atau dompet masih terkunci. Harap buka kunci dompet Anda.');
+    const privateKey: string | undefined = (currentAcc as any)?.privateKey;
+    const isExternalWeb3 = !privateKey && Boolean(
+      web3Connection.isConnected ||
+      (typeof window !== 'undefined' && ((window as any).ethereum || (window as any).solana || (window as any).phantom?.solana))
+    );
+
+    if (!currentAcc && !web3Connection.address) {
+      throw new Error('WALLET_LOCKED_NEED_PIN: Akun dompet tidak ditemukan atau masih terkunci. Silakan buka kunci dompet Anda.');
+    }
+    if (!privateKey && !isExternalWeb3) {
+      throw new Error('WALLET_LOCKED_NEED_PIN: Kunci privat belum terbuka di sesi ini. Masukkan PIN dompet Anda untuk menandatangani transaksi on-chain.');
     }
 
-    const privateKey = (currentAcc as any).privateKey;
+    const baseCreatorAddress = currentAcc?.address || web3Connection.address || '';
+    const effectiveCreatorAddress = params.networkId === 'solana'
+      ? (isValidSolanaAddress(baseCreatorAddress)
+          ? baseCreatorAddress
+          : deriveSolanaAddress(privateKey || baseCreatorAddress))
+      : baseCreatorAddress;
+
     const treasuryRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
     const result = await executeOnChainTokenDeployment({
       ...params,
-      creatorAddress: currentAcc.address,
+      creatorAddress: effectiveCreatorAddress,
       privateKey,
+      useExternalWeb3Signer: isExternalWeb3,
       treasuryRecipientAddress: treasuryRecipient,
       onProgress: (stage, msg) => {
         params.onProgress?.(stage, msg);
       }
     });
 
-    // Auto add newly deployed token to custom tokens list
+    // Auto add newly deployed verified token to custom tokens list
     try {
       await addCustomToken(
         result.contractAddress,
@@ -6957,30 +6990,45 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         result.tokenRecord.decimals,
         result.tokenRecord.name,
         result.tokenRecord.networkId,
-        result.tokenRecord.logoUrl
+        result.tokenRecord.logoUrl,
+        {
+          name: result.tokenRecord.name,
+          symbol: result.tokenRecord.symbol,
+          decimals: result.tokenRecord.decimals,
+          contractAddress: result.contractAddress,
+          totalSupply: result.tokenRecord.totalSupply,
+          standard: result.tokenRecord.networkId === 'bsc' ? 'BEP-20' : result.tokenRecord.networkId === 'solana' ? 'SPL' : 'ERC-20',
+          verified: true,
+          description: result.tokenRecord.description,
+          officialWebsite: result.tokenRecord.website || undefined,
+          telegramUrl: result.tokenRecord.telegram || undefined,
+          twitterUrl: result.tokenRecord.twitter || undefined,
+          blockExplorerUrl: result.tokenRecord.explorerTokenUrl || undefined
+        }
       );
     } catch (e) {
       console.warn('Auto add custom token notice:', e);
     }
 
-    // Set initial token supply balance in creator local balance
+    // Store initial creator balance & immediately trigger real on-chain balance verification
     try {
       const cleanSupply = params.totalSupply.replace(/,/g, '').trim();
       saveAccountTokenBalance(
-        currentAcc.address,
+        result.tokenRecord.creatorAddress || effectiveCreatorAddress,
         result.tokenRecord.networkId,
         result.tokenRecord.symbol,
         cleanSupply
       );
+      refreshBalances(true, result.tokenRecord.creatorAddress || effectiveCreatorAddress, result.tokenRecord.networkId).catch(() => {});
     } catch (e) {
       console.warn('Set initial balance notice:', e);
     }
 
-    // Record deployment transaction in history
+    // Record real confirmed on-chain deployment transaction in history
     const deployTxRecord: TransactionRecord = {
       id: `deploy_${Date.now()}`,
       hash: result.deploymentTxHash,
-      from: currentAcc.address,
+      from: result.tokenRecord.creatorAddress || effectiveCreatorAddress,
       to: result.contractAddress,
       amount: params.totalSupply,
       symbol: result.tokenRecord.symbol,

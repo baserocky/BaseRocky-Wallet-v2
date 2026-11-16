@@ -157,14 +157,15 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     id: 'robinhood-chain',
     name: 'Robinhood Settlement Chain',
     shortName: 'Robinhood',
-    chainId: 1337,
+    chainId: 4663,
     currencySymbol: 'ETH',
     currencyName: 'Ether',
     decimals: 18,
     rpcUrls: [
-      'https://arb1.arbitrum.io/rpc'
+      'https://rpc.mainnet.chain.robinhood.com',
+      'https://robinhood.drpc.org'
     ],
-    blockExplorerUrl: 'https://arbiscan.io',
+    blockExplorerUrl: 'https://robinhoodchain.blockscout.com',
     logo: '🏹',
     color: '#00c805'
   },
@@ -271,7 +272,10 @@ export async function executeWithRpcFallback<T>(
   const norm = normalizeNetworkId(networkId);
   const allNets = getAllNetworks();
   const config = allNets[norm] || SUPPORTED_NETWORKS['base-mainnet'];
-  const rpcs = config.rpcUrls && config.rpcUrls.length > 0 ? config.rpcUrls : ['https://mainnet.base.org'];
+  const rpcs = [...(config.rpcUrls && config.rpcUrls.length > 0 ? config.rpcUrls : ['https://mainnet.base.org'])];
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    rpcs.push(`${window.location.origin}/api/evm-rpc/${norm}`);
+  }
 
   const networkDef = config.chainId ? {
     name: config.shortName || config.name,
@@ -282,7 +286,7 @@ export async function executeWithRpcFallback<T>(
   for (const rpc of rpcs) {
     try {
       const fetchReq = new ethers.FetchRequest(rpc);
-      fetchReq.timeout = 5000;
+      fetchReq.timeout = 8000;
       const p = new ethers.JsonRpcProvider(fetchReq, networkDef, { staticNetwork: true });
       return await callback(p);
     } catch (err) {
@@ -297,6 +301,20 @@ export async function executeWithRpcFallback<T>(
   } catch {
     throw lastErr || new Error(`All RPC endpoints failed for network ${networkId}`);
   }
+}
+
+export function getExplorerTokenUrl(networkId: NetworkId, contractAddress: string): string {
+  const norm = normalizeNetworkId(networkId);
+  const net = getAllNetworks()[norm] || SUPPORTED_NETWORKS['base-mainnet'];
+  const base = (net.blockExplorerUrl || 'https://basescan.org').replace(/\/+$/, '');
+  return `${base}/token/${contractAddress}`;
+}
+
+export function getExplorerTxUrl(networkId: NetworkId, txHash: string): string {
+  const norm = normalizeNetworkId(networkId);
+  const net = getAllNetworks()[norm] || SUPPORTED_NETWORKS['base-mainnet'];
+  const base = (net.blockExplorerUrl || 'https://basescan.org').replace(/\/+$/, '');
+  return `${base}/tx/${txHash}`;
 }
 
 export async function fetchMainnetNativeBalance(address: string, networkId: NetworkId): Promise<string> {

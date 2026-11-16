@@ -3609,6 +3609,74 @@ async function startServer() {
     });
   });
 
+  // EVM JSON-RPC Relay Proxy (eliminates browser/APK CORS errors & provides multi-node failover for deployment)
+  app.post(['/api/evm-rpc', '/api/evm-rpc/:networkId'], async (req, res) => {
+    const netParam = String(req.params.networkId || req.query.networkId || 'base-mainnet').toLowerCase().trim();
+    const normMap: Record<string, string> = {
+      base: 'base-mainnet',
+      'base-mainnet': 'base-mainnet',
+      eth: 'ethereum',
+      ethereum: 'ethereum',
+      mainnet: 'ethereum',
+      bnb: 'bsc',
+      bsc: 'bsc',
+      arb: 'arbitrum',
+      arbitrum: 'arbitrum',
+      matic: 'polygon',
+      polygon: 'polygon',
+      op: 'optimism',
+      optimism: 'optimism',
+      morph: 'morph',
+      robinhood: 'robinhood-chain',
+      'robinhood-chain': 'robinhood-chain',
+      avax: 'avalanche',
+      avalanche: 'avalanche'
+    };
+    const netKey = normMap[netParam] || netParam;
+    const rpcNodes = SERVER_RPC_ENDPOINTS[netKey] || SERVER_RPC_ENDPOINTS['base-mainnet'];
+    const payload = req.body;
+
+    if (!payload || (typeof payload !== 'object')) {
+      return res.status(400).json({ error: { code: -32600, message: 'Invalid JSON-RPC payload' } });
+    }
+
+    let lastError: any = null;
+    for (const rpcUrl of rpcNodes) {
+      try {
+        const rpcRes = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(9000)
+        });
+        if (!rpcRes.ok) {
+          lastError = `HTTP ${rpcRes.status}`;
+          continue;
+        }
+        const json: any = await rpcRes.json();
+        if (json !== undefined && json !== null) {
+          // If node returned a transient internal/rate-limit error on read calls, try next node;
+          // otherwise forward valid result or deterministic revert/nonce error back to signer.
+          const errCode = json?.error?.code;
+          if (errCode === -32005 || errCode === 429) {
+            lastError = json.error;
+            continue;
+          }
+          return res.json(json);
+        }
+      } catch (err: any) {
+        lastError = err?.message || err;
+        continue;
+      }
+    }
+
+    return res.status(502).json({
+      jsonrpc: '2.0',
+      id: Array.isArray(payload) ? null : (payload.id ?? 1),
+      error: { code: -32603, message: `Semua RPC node (${netKey}) gagal merespons: ${String(lastError || 'timeout')}` }
+    });
+  });
+
   // Real-Time Smart DEX New Listings API Cache & Proxy
   let cachedDexListings: any[] = [];
   let lastDexFetchTime = 0;
@@ -4288,12 +4356,60 @@ async function startServer() {
 
   app.post('/api/tokens/create', (req, res) => {
     const tokenData = req.body;
+    if (!tokenData || !tokenData.contractAddress || !tokenData.deploymentTxHash || !tokenData.symbol) {
+      return res.status(400).json({
+        success: false,
+        message: 'Token harus memiliki contractAddress, deploymentTxHash, dan symbol yang valid dari blockchain.'
+      });
+    }
     if (!tokenData.id) {
       tokenData.id = `token_${Date.now()}`;
     }
     tokenData.createdAt = tokenData.createdAt || Date.now();
-    tokenData.status = tokenData.status || 'deployed';
+    tokenData.status = tokenData.isOnChainVerified ? 'verified' : (tokenData.status || 'deployed');
+
+    // Deduplicate by contractAddress + networkId
+    serverDeployedTokens = serverDeployedTokens.filter(
+      t => !(t.contractAddress?.toLowerCase() === String(tokenData.contractAddress).toLowerCase() && t.networkId === tokenData.networkId)
+    );
     serverDeployedTokens.unshift(tokenData);
+
+    // Also register in global custom tokens list so wallets/explorers auto-discover the real contract
+    const cleanAddr = String(tokenData.contractAddress).trim();
+    const netId = String(tokenData.networkId || 'base-mainnet');
+    const existingIdx = serverCustomTokens.findIndex(
+      t => t.address.toLowerCase() === cleanAddr.toLowerCase() && t.networkId === netId
+    );
+    const customEntry: ServerCustomToken = {
+      address: cleanAddr,
+      symbol: String(tokenData.symbol).trim().toUpperCase(),
+      name: String(tokenData.name || tokenData.symbol).trim(),
+      decimals: Number(tokenData.decimals) || (netId === 'solana' ? 9 : 18),
+      networkId: netId,
+      logoUrl: tokenData.logoUrl,
+      verified: Boolean(tokenData.isOnChainVerified ?? true),
+      addedAt: tokenData.createdAt,
+      metadata: {
+        name: String(tokenData.name || tokenData.symbol).trim(),
+        symbol: String(tokenData.symbol).trim().toUpperCase(),
+        decimals: Number(tokenData.decimals) || (netId === 'solana' ? 9 : 18),
+        contractAddress: cleanAddr,
+        totalSupply: tokenData.totalSupply,
+        standard: netId === 'bsc' ? 'BEP-20' : netId === 'solana' ? 'SPL' : 'ERC-20',
+        verified: true,
+        description: tokenData.description,
+        officialWebsite: tokenData.website || undefined,
+        telegramUrl: tokenData.telegram || undefined,
+        twitterUrl: tokenData.twitter || undefined,
+        blockExplorerUrl: tokenData.explorerTokenUrl || undefined
+      }
+    };
+    if (existingIdx >= 0) {
+      serverCustomTokens[existingIdx] = { ...serverCustomTokens[existingIdx], ...customEntry };
+    } else {
+      serverCustomTokens.unshift(customEntry);
+    }
+    markSectionUpdated('customTokens');
     saveDatabase(true, true);
     res.json({ success: true, token: tokenData, allTokens: serverDeployedTokens });
   });

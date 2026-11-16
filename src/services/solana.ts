@@ -3,7 +3,7 @@
  * Provides real Solana JSON-RPC endpoints, Base58 encoding/decoding,
  * deterministic address derivation, and SPL token balance queries.
  */
-import { Connection, PublicKey, Transaction, SystemProgram, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { Connection, PublicKey, Transaction, TransactionInstruction, SystemProgram, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
 
 // Base58 Alphabet for Solana
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -743,3 +743,353 @@ export async function sendRealSolanaTransaction(
   }
   throw lastErr || new Error('Gagal menyiarkan transaksi ke RPC Solana.');
 }
+
+const SPL_TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+const SPL_ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
+
+function writeUint64LE(value: bigint): Uint8Array {
+  const out = new Uint8Array(8);
+  let v = value;
+  for (let i = 0; i < 8; i++) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+}
+
+function buildInitializeMint2Data(decimals: number, mintAuthority: PublicKey): Uint8Array {
+  // SPL Token InitializeMint2 layout:
+  // [0] discriminator = 20
+  // [1] decimals (u8)
+  // [2..34] mint_authority (32 bytes)
+  // [34] freeze_authority COption tag = 0 (None)
+  const data = new Uint8Array(35);
+  data[0] = 20;
+  data[1] = decimals & 0xff;
+  data.set(mintAuthority.toBytes(), 2);
+  data[34] = 0;
+  return data;
+}
+
+function buildMintToData(rawAmount: bigint): Uint8Array {
+  // SPL Token MintTo layout:
+  // [0] discriminator = 7
+  // [1..9] amount (u64 LE)
+  const data = new Uint8Array(9);
+  data[0] = 7;
+  data.set(writeUint64LE(rawAmount), 1);
+  return data;
+}
+
+export interface DeploySolanaSplTokenParams {
+  senderPrivateKeyHex?: string;
+  useExternalSolanaWallet?: boolean;
+  decimals: number;
+  totalSupply: string;
+  treasuryRecipientAddress: string;
+  creationFeeSol: number;
+  onProgress?: (stage: 'checking_balance' | 'broadcasting_fee' | 'deploying_contract' | 'verifying_onchain', msg: string) => void;
+}
+
+export interface DeploySolanaSplTokenResult {
+  mintAddress: string;
+  ataAddress: string;
+  creatorSolAddress: string;
+  signature: string;
+  slot?: number;
+  explorerTokenUrl: string;
+  explorerTxUrl: string;
+}
+
+/**
+ * Deploys an authentic SPL Token Mint directly on Solana Mainnet-Beta:
+ * 1. Verifies real on-chain SOL balance (creation fee + Mint rent + ATA rent + tx fee)
+ * 2. Builds atomic transaction: optional creation fee transfer + CreateAccount(Mint) + InitializeMint2 + CreateATA + MintTo
+ * 3. Broadcasts across redundant Solana RPC nodes (including /api/solana-rpc relay fallback)
+ * 4. Confirms signature finality & verifies Mint account + totalSupply directly on-chain
+ */
+export async function deployRealSolanaSplToken(
+  params: DeploySolanaSplTokenParams
+): Promise<DeploySolanaSplTokenResult> {
+  const cleanSupplyStr = params.totalSupply.replace(/,/g, '').trim();
+  if (!/^\d+$/.test(cleanSupplyStr) || BigInt(cleanSupplyStr) <= 0n) {
+    throw new Error('Total pasokan SPL Token Solana harus berupa bilangan bulat positif.');
+  }
+  const decimals = Math.max(0, Math.min(9, Math.floor(Number(params.decimals) || 9)));
+  const rawUnits = BigInt(cleanSupplyStr) * (10n ** BigInt(decimals));
+  const MAX_U64 = 18446744073709551615n;
+  if (rawUnits > MAX_U64) {
+    throw new Error(
+      `Total pasokan (${cleanSupplyStr}) dengan ${decimals} desimal melebihi batas maksimum uint64 SPL Token Solana (~18.44 Miliar jika desimal 9). Kurangi jumlah pasokan atau gunakan desimal 6.`
+    );
+  }
+
+  let payerKeypair: Keypair | null = null;
+  let externalSolanaProvider: any = null;
+  let payerPubkey: PublicKey;
+
+  if (params.senderPrivateKeyHex) {
+    payerKeypair = getSolanaKeypairFromPrivateKey(params.senderPrivateKeyHex);
+    payerPubkey = payerKeypair.publicKey;
+  } else if (params.useExternalSolanaWallet && typeof window !== 'undefined') {
+    const win = window as any;
+    const solProvider = win.solana || win.phantom?.solana;
+    if (!solProvider) {
+      throw new Error('Dompet Solana eksternal (Phantom) tidak ditemukan dan kunci privat internal belum terbuka.');
+    }
+    if (!solProvider.isConnected) {
+      await solProvider.connect();
+    }
+    if (!solProvider.publicKey) {
+      throw new Error('Gagal mendapatkan alamat publik dari dompet Phantom.');
+    }
+    externalSolanaProvider = solProvider;
+    payerPubkey = new PublicKey(solProvider.publicKey.toString());
+  } else {
+    throw new Error('Kunci dompet Solana tidak tersedia. Harap buka kunci dompet dengan PIN atau sambungkan Phantom Wallet.');
+  }
+
+  const creatorSolAddress = payerPubkey.toBase58();
+  const safeTreasuryStr = isValidSolanaAddress(params.treasuryRecipientAddress)
+    ? params.treasuryRecipientAddress.trim()
+    : deriveSolanaAddress(params.treasuryRecipientAddress);
+  const treasuryPubkey = new PublicKey(safeTreasuryStr);
+
+  const activeNode = getActiveSolanaNode();
+  const originProxy = typeof window !== 'undefined' && window.location?.origin
+    ? `${window.location.origin}/api/solana-rpc`
+    : null;
+  const endpointPool = [
+    ...(originProxy ? [originProxy] : []),
+    activeNode,
+    ...SOLANA_RPC_ENDPOINTS.filter(u => u !== activeNode)
+  ];
+
+  const makeConnection = (url: string) =>
+    new Connection(url, {
+      commitment: 'confirmed',
+      fetch: (fetchUrl, options) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        return fetch(fetchUrl, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+      }
+    });
+
+  // 1. Check live on-chain SOL balance and rent requirements across redundant RPCs
+  params.onProgress?.('checking_balance', `Memeriksa saldo SOL on-chain untuk ${creatorSolAddress.slice(0, 6)}...${creatorSolAddress.slice(-4)}...`);
+
+  let connection: Connection | null = null;
+  let balanceLamports = 0;
+  let mintRentLamports = 1461600;
+  let ataRentLamports = 2039280;
+  let balanceCheckSucceeded = false;
+
+  for (const endpoint of endpointPool) {
+    try {
+      const conn = makeConnection(endpoint);
+      const [bal, mRent, aRent] = await Promise.all([
+        conn.getBalance(payerPubkey, 'confirmed'),
+        conn.getMinimumBalanceForRentExemption(82),
+        conn.getMinimumBalanceForRentExemption(165)
+      ]);
+      connection = conn;
+      balanceLamports = bal;
+      mintRentLamports = mRent || 1461600;
+      ataRentLamports = aRent || 2039280;
+      balanceCheckSucceeded = true;
+      break;
+    } catch {
+      continue;
+    }
+  }
+
+  if (!balanceCheckSucceeded || !connection) {
+    throw new Error('Gagal terhubung ke node RPC Solana Mainnet untuk memeriksa saldo SOL on-chain. Silakan periksa koneksi atau pilih node RPC Solana lainnya.');
+  }
+
+  const feeSol = Math.max(0, Number(params.creationFeeSol) || 0);
+  const feeLamports = treasuryPubkey.equals(payerPubkey) ? 0 : Math.round(feeSol * LAMPORTS_PER_SOL);
+  const txNetworkFeeReserve = 25000; // ~0.000025 SOL for 2 signatures
+  const totalRequiredLamports = feeLamports + mintRentLamports + ataRentLamports + txNetworkFeeReserve;
+
+  const balanceSol = balanceLamports / LAMPORTS_PER_SOL;
+  const requiredSol = totalRequiredLamports / LAMPORTS_PER_SOL;
+
+  if (balanceLamports < totalRequiredLamports) {
+    throw new Error(
+      `Saldo SOL On-Chain tidak mencukupi untuk mendaftarkan SPL Token Mint di Solana Mainnet. ` +
+      `Saldo Anda (${creatorSolAddress}): ${balanceSol.toFixed(6)} SOL, dibutuhkan minimal ${requiredSol.toFixed(6)} SOL ` +
+      `(biaya pembuatan ${feeSol} SOL + sewa akun Mint/ATA ~0.0035 SOL + gas). ` +
+      `Silakan deposit SOL ke alamat Solana Anda sebelum melanjutkan.`
+    );
+  }
+
+  // 2. Construct atomic SPL Token creation transaction
+  params.onProgress?.('deploying_contract', 'Menyiapkan transaksi SPL Token Mint + Associated Token Account di Solana Mainnet...');
+  const mintKeypair = Keypair.generate();
+  const mintPubkey = mintKeypair.publicKey;
+  const [ataPubkey] = PublicKey.findProgramAddressSync(
+    [payerPubkey.toBytes(), SPL_TOKEN_PROGRAM_ID.toBytes(), mintPubkey.toBytes()],
+    SPL_ASSOCIATED_TOKEN_PROGRAM_ID
+  );
+
+  const instructions: TransactionInstruction[] = [];
+
+  if (feeLamports > 0) {
+    instructions.push(
+      SystemProgram.transfer({
+        fromPubkey: payerPubkey,
+        toPubkey: treasuryPubkey,
+        lamports: feeLamports
+      })
+    );
+  }
+
+  // Create Mint account (82 bytes)
+  instructions.push(
+    SystemProgram.createAccount({
+      fromPubkey: payerPubkey,
+      newAccountPubkey: mintPubkey,
+      lamports: mintRentLamports,
+      space: 82,
+      programId: SPL_TOKEN_PROGRAM_ID
+    })
+  );
+
+  // InitializeMint2 (no Rent sysvar needed)
+  instructions.push(
+    new TransactionInstruction({
+      keys: [{ pubkey: mintPubkey, isSigner: false, isWritable: true }],
+      programId: SPL_TOKEN_PROGRAM_ID,
+      data: buildInitializeMint2Data(decimals, payerPubkey) as any
+    })
+  );
+
+  // Create Associated Token Account for creator
+  instructions.push(
+    new TransactionInstruction({
+      keys: [
+        { pubkey: payerPubkey, isSigner: true, isWritable: true },
+        { pubkey: ataPubkey, isSigner: false, isWritable: true },
+        { pubkey: payerPubkey, isSigner: false, isWritable: false },
+        { pubkey: mintPubkey, isSigner: false, isWritable: false },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false }
+      ],
+      programId: SPL_ASSOCIATED_TOKEN_PROGRAM_ID,
+      data: new Uint8Array(0) as any
+    })
+  );
+
+  // Mint initial supply to creator ATA
+  instructions.push(
+    new TransactionInstruction({
+      keys: [
+        { pubkey: mintPubkey, isSigner: false, isWritable: true },
+        { pubkey: ataPubkey, isSigner: false, isWritable: true },
+        { pubkey: payerPubkey, isSigner: true, isWritable: false }
+      ],
+      programId: SPL_TOKEN_PROGRAM_ID,
+      data: buildMintToData(rawUnits) as any
+    })
+  );
+
+  let signature = '';
+  let lastBroadcastErr: any = null;
+
+  for (const endpoint of endpointPool) {
+    try {
+      const conn = makeConnection(endpoint);
+      const { blockhash } = await conn.getLatestBlockhash('confirmed');
+      const tx = new Transaction({
+        recentBlockhash: blockhash,
+        feePayer: payerPubkey
+      });
+      tx.add(...instructions);
+
+      let rawTx: Uint8Array;
+      if (payerKeypair) {
+        tx.sign(payerKeypair, mintKeypair);
+        rawTx = tx.serialize();
+      } else {
+        tx.partialSign(mintKeypair);
+        const signedTx = await externalSolanaProvider.signTransaction(tx);
+        rawTx = signedTx.serialize();
+      }
+
+      signature = await conn.sendRawTransaction(rawTx, {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed'
+      });
+      connection = conn;
+      break;
+    } catch (err: any) {
+      lastBroadcastErr = err;
+      continue;
+    }
+  }
+
+  if (!signature) {
+    throw new Error(`Gagal menyiarkan transaksi SPL Token ke jaringan Solana: ${lastBroadcastErr?.message || lastBroadcastErr || 'RPC error'}`);
+  }
+
+  // 3. Poll RPC for finality confirmation & verify on-chain Mint account
+  params.onProgress?.('verifying_onchain', `Menunggu konfirmasi finalitas blok Solana (${signature.slice(0, 8)}...)...`);
+
+  let confirmedSlot: number | undefined;
+  let isConfirmed = false;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    try {
+      const statuses = await callSolanaRpc<{ value: Array<{ slot: number; confirmationStatus?: string; err: any } | null> }>(
+        'getSignatureStatuses',
+        [[signature], { searchTransactionHistory: true }],
+        5000
+      );
+      const st = statuses?.value?.[0];
+      if (st) {
+        if (st.err) {
+          throw new Error(`Transaksi Solana ditolak on-chain: ${JSON.stringify(st.err)}`);
+        }
+        if (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized') {
+          confirmedSlot = st.slot;
+          isConfirmed = true;
+          break;
+        }
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('ditolak on-chain')) throw err;
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+
+  // Fallback check via getAccountInfo on the newly created mintPubkey
+  const mintAddress = mintPubkey.toBase58();
+  let mintVerified = false;
+  for (let check = 0; check < 6; check++) {
+    try {
+      const supplyInfo = await fetchSolanaTokenSupply(mintAddress);
+      if (supplyInfo && BigInt(supplyInfo.supply) === rawUnits) {
+        mintVerified = true;
+        break;
+      }
+    } catch {}
+    await new Promise(r => setTimeout(r, 1200));
+  }
+
+  if (!isConfirmed && !mintVerified) {
+    throw new Error(
+      `Transaksi dikirim (${signature}) namun belum terverifikasi di validator Solana. Periksa status transaksi di Solscan sebelum mengulang.`
+    );
+  }
+
+  return {
+    mintAddress,
+    ataAddress: ataPubkey.toBase58(),
+    creatorSolAddress,
+    signature,
+    slot: confirmedSlot,
+    explorerTokenUrl: `https://solscan.io/token/${mintAddress}`,
+    explorerTxUrl: `https://solscan.io/tx/${signature}`
+  };
+}
+

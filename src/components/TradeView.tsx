@@ -1508,9 +1508,6 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
       {showCreateTokenModal && (
         <CreateTokenModal
           onClose={() => setShowCreateTokenModal(false)}
-          onSuccessCreated={() => {
-            setShowCreateTokenModal(false);
-          }}
           onAddLiquidity={(token) => {
             setShowCreateTokenModal(false);
             setPreselectedPoolToken(token);

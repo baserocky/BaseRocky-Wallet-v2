@@ -1,17 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NetworkId, DeployedTokenRecord } from '../types';
-import { SUPPORTED_NETWORKS, getProviderForNetwork } from '../services/networks';
+import {
+  SUPPORTED_NETWORKS,
+  fetchMainnetNativeBalance,
+  getExplorerTokenUrl,
+  getExplorerTxUrl
+} from '../services/networks';
+import {
+  deriveSolanaAddress,
+  fetchRealOnChainSolanaBalance,
+  isValidSolanaAddress
+} from '../services/solana';
 import {
   getTokenCreationFees,
   syncTokenCreationFeesFromServer,
   TOKEN_CREATION_FEES_UPDATED_EVENT,
-  generateContractAddress,
-  syncDeployedTokenToServer
+  fetchAllDeployedTokens,
+  getLocalDeployedTokens
 } from '../services/tokenDeployer';
 import { NativeBridge } from '../services/nativeBridge';
-import { BaseRockyLogo } from './BaseRockyLogo';
-import { ethers } from 'ethers';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -19,17 +27,16 @@ import {
   Sparkles,
   ShieldCheck,
   Globe,
-  Upload,
   RefreshCw,
   CheckCircle2,
   ExternalLink,
-  Info,
-  Layers,
-  ArrowRight,
   Lock,
-  Zap,
   Image as ImageIcon,
-  Droplets
+  Droplets,
+  Copy,
+  History,
+  AlertTriangle,
+  Wallet
 } from 'lucide-react';
 
 interface CreateTokenModalProps {
@@ -44,39 +51,52 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
     activeNetworkId,
     switchNetwork,
     settings,
-    tokens,
-    addCustomToken,
+    isLocked,
+    web3Connection,
     showToast,
-    formatCurrency,
+    updateToast,
     deployTokenOnChain,
     t
   } = useWallet();
 
+  const [activeModalTab, setActiveModalTab] = useState<'create' | 'history'>('create');
   const [selectedNetworkId, setSelectedNetworkId] = useState<NetworkId>(
     activeNetworkId !== 'all' ? activeNetworkId : 'base-mainnet'
   );
   const [tokenName, setTokenName] = useState<string>('');
   const [tokenSymbol, setTokenSymbol] = useState<string>('');
-  const [decimals, setDecimals] = useState<number>(18);
+  const [decimals, setDecimals] = useState<number>(activeNetworkId === 'solana' ? 9 : 18);
   const [totalSupply, setTotalSupply] = useState<string>('1,000,000,000');
-  const [tokenType, setTokenType] = useState<'standard' | 'mintable' | 'burnable' | 'tax_token' | 'solana_spl'>('standard');
+  const [tokenType, setTokenType] = useState<'standard' | 'mintable' | 'burnable' | 'tax_token' | 'solana_spl'>(
+    activeNetworkId === 'solana' ? 'solana_spl' : 'standard'
+  );
   const [logoUrl, setLogoUrl] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [website, setWebsite] = useState<string>('');
   const [telegram, setTelegram] = useState<string>('');
   const [twitter, setTwitter] = useState<string>('');
+  const [walletPin, setWalletPin] = useState<string>('');
+  const [showPinInput, setShowPinInput] = useState<boolean>(false);
+
   const [isDeploying, setIsDeploying] = useState<boolean>(false);
   const [deployStatusMsg, setDeployStatusMsg] = useState<string>('');
   const [createdToken, setCreatedToken] = useState<DeployedTokenRecord | null>(null);
   const [error, setError] = useState<string>('');
 
+  const [onChainBalance, setOnChainBalance] = useState<string | null>(null);
+  const [isCheckingBalance, setIsCheckingBalance] = useState<boolean>(false);
+  const [deployedHistory, setDeployedHistory] = useState<DeployedTokenRecord[]>(() => getLocalDeployedTokens());
+
   const [dynamicFees, setDynamicFees] = useState(() => getTokenCreationFees());
 
-  // Immediately pull latest global fees from server on modal mount
+  // Immediately pull latest global fees & deployed tokens from server on modal mount
   useEffect(() => {
     setDynamicFees(getTokenCreationFees());
     syncTokenCreationFeesFromServer().then(remoteFees => {
       if (remoteFees) setDynamicFees(remoteFees);
+    }).catch(() => {});
+    fetchAllDeployedTokens().then(list => {
+      if (Array.isArray(list)) setDeployedHistory(list);
     }).catch(() => {});
   }, []);
 
@@ -90,12 +110,56 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
   }, []);
 
   const networkDef = SUPPORTED_NETWORKS[selectedNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
-  const feeConfig = dynamicFees[selectedNetworkId] || { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true };
+  const feeConfig = dynamicFees[selectedNetworkId] || { feeAmount: 0.002, currencySymbol: networkDef.currencySymbol || 'ETH', isEnabled: true };
   const feeInfo = {
     feeAmount: feeConfig.isEnabled !== false ? feeConfig.feeAmount : 0,
-    currencySymbol: feeConfig.currencySymbol
+    currencySymbol: feeConfig.currencySymbol || networkDef.currencySymbol
   };
   const treasuryRecipient = settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
+  const rawCreatorAddr = activeAccount?.address || web3Connection?.address || '';
+  const deployerAddress = selectedNetworkId === 'solana'
+    ? (isValidSolanaAddress(rawCreatorAddr) ? rawCreatorAddr : (rawCreatorAddr ? deriveSolanaAddress(rawCreatorAddr) : ''))
+    : rawCreatorAddr;
+
+  // Query live on-chain balance for the selected network
+  const refreshDeployerBalance = async () => {
+    if (!deployerAddress) {
+      setOnChainBalance(null);
+      return;
+    }
+    setIsCheckingBalance(true);
+    try {
+      if (selectedNetworkId === 'solana') {
+        const solBal = await fetchRealOnChainSolanaBalance(deployerAddress);
+        setOnChainBalance(solBal.toFixed(6));
+      } else {
+        const evmBal = await fetchMainnetNativeBalance(deployerAddress, selectedNetworkId);
+        setOnChainBalance(evmBal);
+      }
+    } catch {
+      setOnChainBalance('0.0000');
+    } finally {
+      setIsCheckingBalance(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshDeployerBalance();
+  }, [selectedNetworkId, deployerAddress]);
+
+  const handleSelectNetwork = (netId: NetworkId) => {
+    NativeBridge.hapticFeedback('light');
+    setSelectedNetworkId(netId);
+    setError('');
+    if (netId === 'solana') {
+      if (decimals === 18) setDecimals(9);
+      setTokenType('solana_spl');
+    } else {
+      if (decimals === 9 || tokenType === 'solana_spl') setDecimals(18);
+      if (tokenType === 'solana_spl') setTokenType('standard');
+    }
+    if (activeNetworkId !== netId) switchNetwork(netId);
+  };
 
   // Preset logo options for fast token creation
   const presetLogos = [
@@ -114,73 +178,94 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
       return;
     }
 
-    if (!activeAccount) {
-      setError(isId ? 'Dompet belum siap. Silakan buka kunci dompet Anda.' : 'Wallet is not ready. Please unlock your wallet.');
+    if (!activeAccount && !web3Connection?.address) {
+      setError(isId ? 'Dompet belum siap. Silakan buka kunci atau sambungkan dompet Anda.' : 'Wallet is not ready. Please unlock or connect your wallet.');
+      return;
+    }
+
+    if (isLocked && !walletPin.trim() && !web3Connection?.isConnected) {
+      setShowPinInput(true);
+      setError(isId ? 'Dompet terkunci. Masukkan PIN dompet Anda untuk menandatangani deployment on-chain.' : 'Wallet is locked. Enter your wallet PIN to sign the on-chain deployment.');
       return;
     }
 
     setIsDeploying(true);
     setError('');
-    setDeployStatusMsg(isId ? 'Menginisialisasi deployment smart contract...' : 'Initializing smart contract deployment...');
+    setDeployStatusMsg(isId ? 'Memeriksa saldo & menghubungkan ke node RPC blockchain...' : 'Checking balance & connecting to blockchain RPC node...');
     NativeBridge.hapticFeedback('medium');
 
     const toastId = showToast({
       type: 'pending',
-      title: isId ? 'Menyebarkan Smart Contract Token On-Chain...' : 'Deploying Token Smart Contract On-Chain...',
-      message: `${isId ? 'Mengompilasi bytecode token & menyiarkan' : 'Compiling token bytecode & broadcasting'} ${feeInfo.feeAmount} ${feeInfo.currencySymbol} (${networkDef.name})...`,
+      title: isId ? 'Mendeploy Smart Contract On-Chain...' : 'Deploying Smart Contract On-Chain...',
+      message: `${tokenName.trim()} (${tokenSymbol.trim().toUpperCase()}) • ${networkDef.name}...`,
       duration: 0
     });
 
     try {
       const cleanSupply = totalSupply.replace(/,/g, '');
 
-      // Execute real on-chain token deployment directly to the network RPC node
+      // Execute genuine on-chain token deployment (EVM ERC-20 bytecode or Solana SPL Mint)
       const newDeployedToken = await deployTokenOnChain({
         name: tokenName.trim(),
         symbol: tokenSymbol.trim().toUpperCase(),
-        decimals: Number(decimals) || 18,
+        decimals: Number(decimals) || (selectedNetworkId === 'solana' ? 9 : 18),
         totalSupply: cleanSupply,
         networkId: selectedNetworkId,
-        tokenType,
+        tokenType: selectedNetworkId === 'solana' ? 'solana_spl' : tokenType,
         logoUrl: logoUrl.trim() || '/baserocky.png',
-        description: description.trim() || `${tokenName} deployed on-chain on ${networkDef.name}.`,
+        description: description.trim() || `${tokenName.trim()} deployed on-chain on ${networkDef.name}.`,
         website: website.trim(),
         telegram: telegram.trim(),
         twitter: twitter.trim(),
+        pin: walletPin.trim() || undefined,
         onProgress: (_stage, msg) => {
           setDeployStatusMsg(msg);
+          updateToast(toastId, { message: msg });
         }
       });
 
       setCreatedToken(newDeployedToken);
+      setDeployedHistory(getLocalDeployedTokens());
       setIsDeploying(false);
       setDeployStatusMsg('');
+      setWalletPin('');
+      setShowPinInput(false);
       NativeBridge.hapticFeedback('success');
       confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } });
 
-      showToast({
+      updateToast(toastId, {
         type: 'success',
-        title: isId ? 'Token On-Chain Berhasil Dibuat!' : 'Token Successfully Deployed On-Chain!',
-        message: `Smart Contract ${newDeployedToken.name} (${newDeployedToken.symbol}) ${isId ? 'aktif di' : 'active on'} ${networkDef.name}. Contract: ${newDeployedToken.contractAddress.slice(0, 8)}...${newDeployedToken.contractAddress.slice(-6)}`
+        title: isId ? 'Token Resmi Terdaftar On-Chain!' : 'Token Successfully Registered On-Chain!',
+        message: `${newDeployedToken.name} (${newDeployedToken.symbol}) aktif di ${networkDef.name}. Contract: ${newDeployedToken.contractAddress.slice(0, 8)}...${newDeployedToken.contractAddress.slice(-6)}`,
+        duration: 7000
       });
 
       onSuccessCreated?.(newDeployedToken);
+      refreshDeployerBalance().catch(() => {});
     } catch (err: any) {
       setIsDeploying(false);
       setDeployStatusMsg('');
-      const errorMsg = err?.shortMessage || err?.reason || err?.message || (isId ? 'Gagal membuat token di blockchain' : 'Failed to deploy token on blockchain');
-      setError(errorMsg);
-      showToast({
+      const rawErrMsg = err?.shortMessage || err?.reason || err?.message || (isId ? 'Gagal membuat token di blockchain' : 'Failed to deploy token on blockchain');
+      if (rawErrMsg.includes('WALLET_LOCKED_NEED_PIN')) {
+        setShowPinInput(true);
+      }
+      const cleanErrMsg = rawErrMsg.replace('WALLET_LOCKED_NEED_PIN:', '').trim();
+      setError(cleanErrMsg);
+      updateToast(toastId, {
         type: 'error',
         title: isId ? 'Gagal Deploy Token On-Chain' : 'Token Deployment Failed',
-        message: errorMsg
+        message: cleanErrMsg,
+        duration: 8000
       });
       NativeBridge.hapticFeedback('error');
     }
   };
 
+  const balNum = onChainBalance !== null ? parseFloat(onChainBalance) : null;
+  const isBalanceBelowFee = balNum !== null && feeInfo.feeAmount > 0 && balNum < feeInfo.feeAmount;
+
   return (
-    <div className="fixed inset-0 z-50 bg-[#0d1117] flex flex-col justify-between p-4 sm:p-6 overflow-y-auto select-none animate-fade-in">
+    <div className="fixed inset-0 z-50 bg-[#0d1117] flex flex-col justify-between p-4 sm:p-6 overflow-y-auto overscroll-none select-none animate-fade-in">
       <div className="max-w-md mx-auto w-full space-y-4 pb-6">
         {/* Top Header */}
         <div className="flex items-center justify-between border-b border-[#212835] pb-3.5">
@@ -207,14 +292,57 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
           </button>
         </div>
 
+        {/* Mode Switcher when not showing final receipt */}
+        {!createdToken && (
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#161c24] border border-[#212835] rounded-2xl">
+            <button
+              type="button"
+              onClick={() => setActiveModalTab('create')}
+              className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                activeModalTab === 'create'
+                  ? 'bg-[#00f0ff] text-black shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isId ? 'Buat Token On-Chain' : 'Deploy Token'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveModalTab('history');
+                fetchAllDeployedTokens().then(list => {
+                  if (Array.isArray(list)) setDeployedHistory(list);
+                }).catch(() => {});
+              }}
+              className={`py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                activeModalTab === 'history'
+                  ? 'bg-[#00f0ff] text-black shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>{isId ? `Terdaftar (${deployedHistory.length})` : `Deployed (${deployedHistory.length})`}</span>
+            </button>
+          </div>
+        )}
+
         {createdToken ? (
-          /* Success Screen */
+          /* Verified On-Chain Success Screen */
           <div className="space-y-4 animate-fade-in py-2">
             <div className="p-5 bg-emerald-500/10 border border-emerald-500/30 rounded-3xl text-center space-y-3">
               <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold mb-1.5">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>
+                    {createdToken.blockNumber
+                      ? (selectedNetworkId === 'solana' ? `Slot #${createdToken.blockNumber} Terverifikasi` : `Block #${createdToken.blockNumber} Terverifikasi`)
+                      : (isId ? 'Bytecode / Mint Aktif On-Chain' : 'On-Chain Verified')}
+                  </span>
+                </div>
                 <h3 className="text-lg font-bold text-white">{createdToken.name} ({createdToken.symbol})</h3>
                 <p className="text-xs text-emerald-400 font-medium">{t('tokenSuccessfullyDeployed')}</p>
               </div>
@@ -222,7 +350,13 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               <div className="p-3 bg-[#0d1117] rounded-2xl border border-[#212835] text-left space-y-2 text-xs">
                 <div className="flex justify-between items-center text-slate-400">
                   <span>{isId ? 'Jaringan Blockchain:' : 'Blockchain Network:'}</span>
-                  <span className="font-semibold text-white">{networkDef.name}</span>
+                  <span className="font-semibold text-white">{(SUPPORTED_NETWORKS[createdToken.networkId] || networkDef).name}</span>
+                </div>
+                <div className="flex justify-between items-center text-slate-400">
+                  <span>{isId ? 'Standar Kontrak:' : 'Token Standard:'}</span>
+                  <span className="font-mono text-emerald-400 font-bold">
+                    {createdToken.networkId === 'solana' ? 'Solana SPL Mint' : createdToken.networkId === 'bsc' ? 'BEP-20' : 'ERC-20'}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center text-slate-400">
                   <span>{t('totalSupply')}:</span>
@@ -233,9 +367,45 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                   <span className="font-mono text-white">{createdToken.decimals}</span>
                 </div>
                 <div className="flex justify-between items-center text-slate-400">
-                  <span>{t('contractAddress')}:</span>
-                  <span className="font-mono text-[#00f0ff] font-semibold">{createdToken.contractAddress.slice(0, 10)}...{createdToken.contractAddress.slice(-6)}</span>
+                  <span>{createdToken.networkId === 'solana' ? 'Mint Address:' : t('contractAddress') + ':'}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.copyToClipboard(createdToken.contractAddress);
+                      showToast({ type: 'info', title: isId ? 'Disalin!' : 'Copied!', message: createdToken.contractAddress });
+                    }}
+                    className="font-mono text-[#00f0ff] font-semibold flex items-center gap-1 hover:underline"
+                  >
+                    <span>{createdToken.contractAddress.slice(0, 8)}...{createdToken.contractAddress.slice(-6)}</span>
+                    <Copy className="w-3 h-3" />
+                  </button>
                 </div>
+                <div className="flex justify-between items-center text-slate-400">
+                  <span>Deployment TxHash:</span>
+                  <a
+                    href={createdToken.explorerTxUrl || getExplorerTxUrl(createdToken.networkId, createdToken.deploymentTxHash)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-[#00f0ff] hover:underline flex items-center gap-1"
+                  >
+                    <span>{createdToken.deploymentTxHash.slice(0, 8)}...{createdToken.deploymentTxHash.slice(-6)}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                {createdToken.feeTxHash && createdToken.feeTxHash !== createdToken.deploymentTxHash && (
+                  <div className="flex justify-between items-center text-slate-400">
+                    <span>Fee TxHash:</span>
+                    <a
+                      href={getExplorerTxUrl(createdToken.networkId, createdToken.feeTxHash)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-emerald-400 hover:underline flex items-center gap-1"
+                    >
+                      <span>{createdToken.feeTxHash.slice(0, 8)}...{createdToken.feeTxHash.slice(-6)}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                )}
                 <div className="flex justify-between items-center text-slate-400">
                   <span>Creation Fee:</span>
                   <span className="font-mono text-emerald-400">{createdToken.creationFeePaid} {createdToken.creationFeeCurrency}</span>
@@ -253,7 +423,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                   {t('copyContractAddress')}
                 </button>
                 <a
-                  href={`${networkDef.blockExplorerUrl}/token/${createdToken.contractAddress}`}
+                  href={createdToken.explorerTokenUrl || getExplorerTokenUrl(createdToken.networkId, createdToken.contractAddress)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex-1 py-2.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all"
@@ -287,6 +457,72 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               {t('doneAndGoToWallet')}
             </button>
           </div>
+        ) : activeModalTab === 'history' ? (
+          /* On-Chain Deployed Token Registry History */
+          <div className="space-y-3 animate-fade-in">
+            {deployedHistory.length === 0 ? (
+              <div className="p-6 bg-[#161c24] border border-[#212835] rounded-3xl text-center text-xs text-slate-400">
+                {isId ? 'Belum ada token on-chain yang di-deploy.' : 'No on-chain deployed tokens yet.'}
+              </div>
+            ) : (
+              deployedHistory.map(tok => {
+                const net = SUPPORTED_NETWORKS[tok.networkId] || SUPPORTED_NETWORKS['base-mainnet'];
+                const tokenUrl = tok.explorerTokenUrl || getExplorerTokenUrl(tok.networkId, tok.contractAddress);
+                const txUrl = tok.explorerTxUrl || getExplorerTxUrl(tok.networkId, tok.deploymentTxHash);
+                return (
+                  <div key={tok.id} className="p-3.5 bg-[#161c24] border border-[#212835] rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={tok.logoUrl || '/baserocky.png'}
+                          alt={tok.symbol}
+                          className="w-8 h-8 rounded-full object-cover border border-[#212835]"
+                          onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/baserocky.png'; }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-white truncate">
+                            {tok.name} <span className="text-[#00f0ff]">({tok.symbol})</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {net.shortName || net.name} • {tok.totalSupply}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                        {tok.blockNumber ? `#${tok.blockNumber}` : 'Verified'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] bg-[#0d1117] px-2.5 py-1.5 rounded-xl border border-[#212835]">
+                      <span className="font-mono text-slate-300 truncate max-w-[190px]">{tok.contractAddress}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.copyToClipboard(tok.contractAddress);
+                            showToast({ type: 'info', title: isId ? 'Disalin!' : 'Copied!', message: tok.contractAddress });
+                          }}
+                          className="text-slate-400 hover:text-white"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <a href={tokenUrl} target="_blank" rel="noopener noreferrer" className="text-[#00f0ff] hover:underline flex items-center gap-0.5 font-semibold">
+                          <span>Token</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        {tok.deploymentTxHash && (
+                          <a href={txUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:underline flex items-center gap-0.5 font-semibold">
+                            <span>Tx</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         ) : (
           /* Form Screen */
           <div className="space-y-4">
@@ -305,11 +541,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                     <button
                       key={netId}
                       type="button"
-                      onClick={() => {
-                        NativeBridge.hapticFeedback('light');
-                        setSelectedNetworkId(netId);
-                        if (activeNetworkId !== netId) switchNetwork(netId);
-                      }}
+                      onClick={() => handleSelectNetwork(netId)}
                       className={`p-2 rounded-2xl border text-left transition-all flex flex-col items-center justify-center gap-1 ${
                         isSel
                           ? 'bg-[#00f0ff]/10 border-[#00f0ff] text-white font-bold shadow-sm'
@@ -355,6 +587,8 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                   <label className="text-xs font-bold text-slate-300">{t('decimals')}</label>
                   <input
                     type="number"
+                    min={0}
+                    max={selectedNetworkId === 'solana' ? 9 : 18}
                     value={decimals}
                     onChange={e => setDecimals(Number(e.target.value))}
                     className="w-full bg-[#0d1117] border border-[#212835] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 font-mono focus:outline-none focus:border-[#00f0ff]"
@@ -373,29 +607,35 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                 />
               </div>
 
-              {/* Token Type Selection */}
+              {/* Token Standard / Type Selection */}
               <div className="space-y-1.5 pt-1">
                 <label className="text-xs font-bold text-slate-300">{t('tokenType')}</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { id: 'standard', label: 'Standard ERC-20' },
-                    { id: 'mintable', label: 'Mintable & Burn' },
-                    { id: 'tax_token', label: 'Deflationary Tax' }
-                  ].map(t => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setTokenType(t.id as any)}
-                      className={`py-2 px-2 rounded-xl text-[11px] font-semibold border text-center transition-all ${
-                        tokenType === t.id
-                          ? 'bg-[#00f0ff]/10 border-[#00f0ff] text-white font-bold'
-                          : 'bg-[#0d1117] border-[#212835] text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
+                {selectedNetworkId === 'solana' ? (
+                  <div className="p-2.5 rounded-xl bg-[#00f0ff]/10 border border-[#00f0ff]/40 text-xs text-white font-semibold flex items-center justify-between">
+                    <span>Solana SPL Token (TokenkegQfe...Q5DA)</span>
+                    <span className="text-[10px] font-mono text-[#00f0ff]">Mainnet-Beta</span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { id: 'standard', label: 'Standard ERC-20' },
+                      { id: 'mintable', label: 'Mintable & Burn' }
+                    ].map(item => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setTokenType(item.id as any)}
+                        className={`py-2 px-2 rounded-xl text-[11px] font-semibold border text-center transition-all ${
+                          tokenType === item.id
+                            ? 'bg-[#00f0ff]/10 border-[#00f0ff] text-white font-bold'
+                            : 'bg-[#0d1117] border-[#212835] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -417,7 +657,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                 />
 
                 {/* Preset Logo Quick Select */}
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-2 pt-1 flex-wrap">
                   <span className="text-[10px] text-slate-400">{t('quickSelect')}</span>
                   {presetLogos.map((p, idx) => (
                     <button
@@ -468,24 +708,83 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
               </div>
             </div>
 
-            {/* Creation Fee & Summary */}
+            {/* On-Chain Preflight Summary */}
             <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-2xl space-y-2 text-xs">
               <div className="flex justify-between items-center text-slate-400">
+                <span className="flex items-center gap-1">
+                  <Wallet className="w-3.5 h-3.5 text-[#00f0ff]" />
+                  <span>{isId ? 'Dompet Deployer:' : 'Deployer Wallet:'}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (deployerAddress) {
+                      NativeBridge.copyToClipboard(deployerAddress);
+                      showToast({ type: 'info', title: isId ? 'Alamat Disalin' : 'Address Copied', message: deployerAddress });
+                    }
+                  }}
+                  className="font-mono text-slate-200 text-[11px] hover:text-[#00f0ff] flex items-center gap-1"
+                >
+                  <span>{deployerAddress ? `${deployerAddress.slice(0, 7)}...${deployerAddress.slice(-5)}` : '-'}</span>
+                  {deployerAddress && <Copy className="w-3 h-3" />}
+                </button>
+              </div>
+              <div className="flex justify-between items-center text-slate-400">
+                <span>{isId ? `Saldo On-Chain (${networkDef.currencySymbol}):` : `On-Chain Balance (${networkDef.currencySymbol}):`}</span>
+                <span className={`font-mono font-bold flex items-center gap-1.5 ${isBalanceBelowFee ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  {isCheckingBalance ? (
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <span>{onChainBalance ?? '...'} {networkDef.currencySymbol}</span>
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-slate-400">
                 <span>{isId ? 'Biaya Pembuatan On-Chain:' : 'On-Chain Creation Fee:'}</span>
-                <span className="font-bold text-[#00f0ff] font-mono">{feeInfo.feeAmount} {feeInfo.currencySymbol}</span>
+                <span className="font-bold text-[#00f0ff] font-mono">
+                  {feeInfo.feeAmount} {feeInfo.currencySymbol} + Gas
+                </span>
               </div>
               <div className="flex justify-between items-center text-slate-400">
                 <span>Developer Treasury:</span>
                 <span className="font-mono text-slate-300 text-[11px]">{treasuryRecipient.slice(0, 8)}...{treasuryRecipient.slice(-6)}</span>
               </div>
               <div className="flex justify-between items-center text-slate-400 border-t border-[#212835] pt-1.5">
-                <span>{isId ? 'Verifikasi Kontrak:' : 'Contract Verification:'}</span>
+                <span>{isId ? 'Verifikasi On-Chain:' : 'On-Chain Verification:'}</span>
                 <span className="text-emerald-400 font-semibold flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>100% On-Chain Bytecode</span>
+                  <span>{selectedNetworkId === 'solana' ? 'Real SPL Token Mint' : 'Real ERC-20 Bytecode'}</span>
                 </span>
               </div>
             </div>
+
+            {isBalanceBelowFee && (
+              <div className="text-xs text-amber-300 bg-amber-500/10 p-3 rounded-2xl border border-amber-500/30 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <span>
+                  {isId
+                    ? `Saldo ${networkDef.currencySymbol} on-chain Anda (${onChainBalance}) belum mencukupi biaya deployment (${feeInfo.feeAmount} ${feeInfo.currencySymbol} + gas/sewa akun). Deposit ${networkDef.currencySymbol} ke alamat di atas agar transaksi dapat terdaftar di blockchain.`
+                    : `Your on-chain ${networkDef.currencySymbol} balance (${onChainBalance}) is below the required deployment fee (${feeInfo.feeAmount} ${feeInfo.currencySymbol} + gas/rent).`}
+                </span>
+              </div>
+            )}
+
+            {(showPinInput || (isLocked && !web3Connection?.isConnected)) && (
+              <div className="p-3.5 bg-[#161c24] border border-[#00f0ff]/30 rounded-2xl space-y-2">
+                <label className="text-xs font-bold text-[#00f0ff] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{isId ? 'PIN Dompet (Wajib untuk Tanda Tangan On-Chain)' : 'Wallet PIN (Required for On-Chain Signing)'}</span>
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  placeholder={isId ? 'Masukkan PIN dompet Anda...' : 'Enter your wallet PIN...'}
+                  value={walletPin}
+                  onChange={e => setWalletPin(e.target.value)}
+                  className="w-full bg-[#0d1117] border border-[#212835] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
+                />
+              </div>
+            )}
 
             {isDeploying && deployStatusMsg && (
               <div className="text-xs text-[#00f0ff] bg-[#00f0ff]/10 p-3 rounded-2xl border border-[#00f0ff]/20 flex items-center gap-2 animate-pulse">

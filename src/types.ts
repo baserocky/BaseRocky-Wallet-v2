@@ -920,6 +920,12 @@ export interface DeployedTokenRecord {
   createdAt: number;
   status: 'deployed' | 'verified' | 'pending';
   securityScore?: number;
+  feeTxHash?: string;
+  blockNumber?: number;
+  isOnChainVerified?: boolean;
+  explorerTokenUrl?: string;
+  explorerTxUrl?: string;
+  chainId?: number;
 }
 
 export interface LiquidityPool {

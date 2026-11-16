@@ -16,7 +16,9 @@ import {
   WithdrawalOrderRecord,
   SlotEngineConfig,
   CustomerSupportConfig,
-  SupportTicket
+  SupportTicket,
+  EarnGlobalConfig,
+  EarnStakePosition
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
@@ -51,6 +53,8 @@ export interface GlobalDeveloperControlPayload {
   slotEngineConfig?: SlotEngineConfig;
   supportConfig?: CustomerSupportConfig;
   supportTickets?: SupportTicket[];
+  earnConfig?: EarnGlobalConfig;
+  earnPositions?: EarnStakePosition[];
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -74,6 +78,8 @@ export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1
 export const TOKEN_CREATION_FEES_UPDATED_EVENT = 'token_creation_fees_updated';
 const STORAGE_SUPPORT_CONFIG_KEY = 'tapdex_customer_support_config_v1';
 const STORAGE_SUPPORT_TICKETS_KEY = 'tapdex_customer_support_tickets_v1';
+const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
+const STORAGE_EARN_POSITIONS_KEY = 'baserocky_earn_positions_v1';
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -207,6 +213,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribeProtocolFee = () => {};
   let unsubscribePriceOverrides = () => {};
   let unsubscribeFuturesConfig = () => {};
+  let unsubscribeEarnConfig = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -400,6 +407,9 @@ export const subscribeToDeveloperControl = (
               }
               if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object' && setJsonIfChanged(STORAGE_TOKEN_CREATION_FEES_KEY, data.tokenCreationFees)) {
                 window.dispatchEvent(new CustomEvent(TOKEN_CREATION_FEES_UPDATED_EVENT, { detail: data.tokenCreationFees }));
+              }
+              if (data.earnConfig && typeof data.earnConfig === 'object' && setJsonIfChanged(STORAGE_EARN_CONFIG_KEY, data.earnConfig)) {
+                window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: data.earnConfig }));
               }
               onUpdate(sanitizedData);
             }
@@ -733,6 +743,25 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Futures config snapshot error:', err)
       );
+
+      // Dedicated listener for Bunga & Earn Staking Config
+      const earnDocRef = doc(db, 'system_config', 'earn_config');
+      unsubscribeEarnConfig = onSnapshot(
+        earnDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const eData = snapshot.data();
+            const cfg = (eData?.earnConfig || eData) as EarnGlobalConfig;
+            if (cfg && cfg.pools && !shouldDiscardIncomingUpdate(eData?.updatedAt)) {
+              if (setJsonIfChanged(STORAGE_EARN_CONFIG_KEY, cfg)) {
+                window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: cfg }));
+                onUpdate({ earnConfig: cfg, updatedAt: eData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Earn config snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -880,11 +909,15 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
               }
             }
+            if (data.earnConfig && typeof data.earnConfig === 'object' && setJsonIfChanged(STORAGE_EARN_CONFIG_KEY, data.earnConfig)) {
+              window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: data.earnConfig }));
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
               protocolFee: data.protocolFee,
               futuresConfig: data.futuresConfig,
+              earnConfig: data.earnConfig,
               priceOverrides: data.priceOverrides,
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
               activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
@@ -1147,6 +1180,7 @@ export const subscribeToDeveloperControl = (
     unsubscribeProtocolFee();
     unsubscribePriceOverrides();
     unsubscribeFuturesConfig();
+    unsubscribeEarnConfig();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -1192,6 +1226,8 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.withdrawalOrders) sectionTimestamps.withdrawalOrders = nowTs;
   if (payload.accountBalances) sectionTimestamps.accountBalances = nowTs;
   if (payload.tokenCreationFees) sectionTimestamps.tokenCreationFees = nowTs;
+  if (payload.earnConfig) sectionTimestamps.earnConfig = nowTs;
+  if (payload.earnPositions) sectionTimestamps.earnPositions = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -1302,6 +1338,14 @@ export const broadcastDeveloperControlGlobally = async (
         localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
       } catch {}
+    }
+    if (payload.earnConfig && typeof payload.earnConfig === 'object') {
+      localStorage.setItem(STORAGE_EARN_CONFIG_KEY, JSON.stringify(payload.earnConfig));
+      window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: payload.earnConfig }));
+    }
+    if (payload.earnPositions && Array.isArray(payload.earnPositions)) {
+      localStorage.setItem(STORAGE_EARN_POSITIONS_KEY, JSON.stringify(payload.earnPositions));
+      window.dispatchEvent(new CustomEvent('earn-positions-updated', { detail: payload.earnPositions }));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
@@ -1504,6 +1548,22 @@ export const broadcastDeveloperControlGlobally = async (
           const poRef = doc(db, 'system_config', 'price_overrides');
           secondaryPromises.push(setDoc(poRef, stripUndefinedDeep({
             overrides: fullPayload.priceOverrides,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.earnConfig && typeof fullPayload.earnConfig === 'object') {
+          const ecRef = doc(db, 'system_config', 'earn_config');
+          secondaryPromises.push(setDoc(ecRef, stripUndefinedDeep({
+            earnConfig: fullPayload.earnConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.earnPositions && Array.isArray(fullPayload.earnPositions)) {
+          const epRef = doc(db, 'system_config', 'earn_positions');
+          secondaryPromises.push(setDoc(epRef, stripUndefinedDeep({
+            positions: fullPayload.earnPositions,
             updatedAt: nowTs
           }), { merge: true }));
         }

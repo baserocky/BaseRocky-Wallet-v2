@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket, FuturesConfig } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
-import { formatAddress } from '../services/crypto';
+import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
+import { EARN_SUPPORTED_ASSETS, normalizeEarnConfig, formatEarnAssetAmount, getEffectivePoolApy } from '../services/earnService';
 import { CryptoIcon } from './CryptoIcon';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { p2pService } from '../services/p2pService';
@@ -129,7 +131,8 @@ import {
   atomicAddCustomToken,
   atomicDeleteCustomToken,
   atomicSaveDApp,
-  atomicUpdatePriceOverrides
+  atomicUpdatePriceOverrides,
+  atomicUpdateEarnConfig
 } from '../services/adminFirestoreAtomicService';
 
 interface AdminPanelProps {
@@ -191,12 +194,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     customNetworks,
     globalKeystoreStatus,
     syncGlobalKeystore,
-    broadcastGlobalKeystore
+    broadcastGlobalKeystore,
+    earnConfig,
+    earnPositions,
+    fetchServerEarnData,
+    updateEarnConfig
   } = useWallet();
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
+  const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
+  const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
+  const [earnPosFilter, setEarnPosFilter] = useState<'all' | 'active' | 'unstaked'>('all');
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
@@ -217,12 +228,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isRefreshingFutures, setIsRefreshingFutures] = useState<boolean>(false);
   const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
 
-  // Sync positions when futures tab is opened
+  // Sync positions when futures or earn_staking tab is opened
   useEffect(() => {
     if (activeTab === 'futures') {
       fetchServerFuturesPositions?.();
     }
+    if (activeTab === 'earn_staking') {
+      fetchServerEarnData?.();
+    }
   }, [activeTab]);
+
+  useEffect(() => {
+    setEarnConfigForm(normalizeEarnConfig(earnConfig));
+  }, [earnConfig]);
 
   useEffect(() => {
     const handleCSUpdate = () => {
@@ -3022,6 +3040,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             <Sliders className="w-3.5 h-3.5" />
             <span>Kontrol Fitur & Sakelar APK</span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          </button>
+
+          <button
+            onClick={() => setActiveTab('earn_staking')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'earn_staking'
+                ? 'bg-gradient-to-r from-emerald-400 to-[#00f0ff] text-black font-extrabold shadow-md shadow-emerald-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Coins className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Bunga & Earn ({(earnPositions || []).filter(p => p.status === 'active').length} Aktif)</span>
           </button>
 
           <button
@@ -11247,6 +11277,420 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       );
                     })()}
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: BUNGA & EARN (GLOBAL STAKING APY & DEV WALLET) */}
+          {activeTab === 'earn_staking' && (
+            <div className="space-y-4">
+              {/* Top Control Header */}
+              <div className="bg-gradient-to-r from-[#0e1b26] via-[#122230] to-[#0e1824] border border-emerald-500/30 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-400 flex items-center justify-center">
+                      <Coins className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-extrabold text-white">
+                        Pengaturan Bunga & Earn Global (6 Aset)
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur APY untuk BNB, SOL, ETH, USDT, USDC & IDR serta Dompet Developer penerima dana staking user.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEarnConfigForm(prev => ({ ...prev, enabled: !prev.enabled }));
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition-all ${
+                        earnConfigForm.enabled
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                          : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                      }`}
+                    >
+                      {earnConfigForm.enabled ? 'Program Earn: AKTIF' : 'Program Earn: NONAKTIF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fetchServerEarnData?.()}
+                      className="p-2 rounded-xl bg-[#16202e] hover:bg-[#1e2c40] border border-[#26354a] text-slate-300"
+                      title="Refresh Data Staking"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Developer Staking Receiver Wallets Card */}
+              <div className="bg-[#111722] border border-[#1f2938] rounded-3xl p-4 space-y-3.5">
+                <div className="flex items-center justify-between border-b border-[#1d2636] pb-2.5">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-white flex items-center gap-2">
+                      <Wallet className="w-4 h-4 text-[#00f0ff]" />
+                      <span>Dompet Developer Penerima Dana Staking</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Seluruh dana staking user (BNB, ETH, USDT, USDC, SOL, IDR) otomatis dialirkan ke dompet di bawah ini.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {/* Dev EVM Wallet */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-slate-300">
+                        Dompet EVM Dev (BNB · ETH · USDT · USDC)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const masterAddr = activeAccount?.address || settings.protocolFee?.feeRecipientAddress || '';
+                          if (masterAddr && ethers.isAddress(masterAddr)) {
+                            setEarnConfigForm(prev => ({
+                              ...prev,
+                              devEvmWalletAddress: ethers.getAddress(masterAddr)
+                            }));
+                          }
+                        }}
+                        className="text-[10px] font-bold text-[#00f0ff] hover:underline"
+                      >
+                        Pakai Dompet Utama
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={earnConfigForm.devEvmWalletAddress}
+                      onChange={(e) => setEarnConfigForm(prev => ({ ...prev, devEvmWalletAddress: e.target.value.trim() }))}
+                      placeholder="0x..."
+                      className="w-full bg-[#0a0f16] border border-[#222f42] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
+                    />
+                    {earnConfigForm.devEvmWalletAddress && !ethers.isAddress(earnConfigForm.devEvmWalletAddress) && (
+                      <p className="text-[10px] text-rose-400">Alamat EVM tidak valid (harus 0x... 42 karakter).</p>
+                    )}
+                  </div>
+
+                  {/* Dev Solana Wallet */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-slate-300">
+                        Dompet Solana Dev (SOL Staking)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const derived = deriveSolanaAddress(earnConfigForm.devEvmWalletAddress || activeAccount?.address || '');
+                          setEarnConfigForm(prev => ({ ...prev, devSolanaWalletAddress: derived }));
+                        }}
+                        className="text-[10px] font-bold text-[#00f0ff] hover:underline"
+                      >
+                        Auto-Derive dari EVM
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={earnConfigForm.devSolanaWalletAddress}
+                      onChange={(e) => setEarnConfigForm(prev => ({ ...prev, devSolanaWalletAddress: e.target.value.trim() }))}
+                      placeholder="Base58 Solana Address..."
+                      className="w-full bg-[#0a0f16] border border-[#222f42] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none"
+                    />
+                    {earnConfigForm.devSolanaWalletAddress && !isValidSolanaAddress(earnConfigForm.devSolanaWalletAddress) && (
+                      <p className="text-[10px] text-rose-400">Alamat Solana Base58 tidak valid.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300">Label Vault IDR Developer</label>
+                    <input
+                      type="text"
+                      value={earnConfigForm.devIdrAccountLabel || ''}
+                      onChange={(e) => setEarnConfigForm(prev => ({ ...prev, devIdrAccountLabel: e.target.value }))}
+                      placeholder="Kas Staking Developer (IDR Vault)"
+                      className="w-full bg-[#0a0f16] border border-[#222f42] focus:border-[#00f0ff] rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between bg-[#0a0f16] border border-[#222f42] rounded-xl px-3 py-2">
+                    <div className="pr-2">
+                      <div className="text-xs font-bold text-white">Auto Transfer On-Chain ke Dev</div>
+                      <div className="text-[10px] text-slate-400">
+                        Kirim tx blockchain asli jika saldo on-chain & gas user mencukupi (selain IDR).
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={earnConfigForm.autoRouteOnChainWhenAvailable}
+                      onChange={(e) => setEarnConfigForm(prev => ({ ...prev, autoRouteOnChainWhenAvailable: e.target.checked }))}
+                      className="w-4 h-4 accent-[#00f0ff] cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 6-Asset APY Configuration Grid */}
+              <div className="bg-[#111722] border border-[#1f2938] rounded-3xl p-4 space-y-3">
+                <h4 className="text-xs font-extrabold text-white border-b border-[#1d2636] pb-2">
+                  Konfigurasi APY & Minimal Stake per Aset
+                </h4>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {EARN_SUPPORTED_ASSETS.map((sym: EarnAssetSymbol) => {
+                    const pool = earnConfigForm.pools[sym];
+                    const updatePoolField = (field: string, value: any) => {
+                      setEarnConfigForm(prev => ({
+                        ...prev,
+                        pools: {
+                          ...prev.pools,
+                          [sym]: {
+                            ...prev.pools[sym],
+                            [field]: value
+                          }
+                        }
+                      }));
+                    };
+
+                    return (
+                      <div
+                        key={sym}
+                        className="bg-[#0b1017] border border-[#1e2938] rounded-2xl p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            {sym === 'IDR' ? (
+                              <div className="w-7 h-7 rounded-full bg-rose-600 flex items-center justify-center text-[11px] font-black text-white">
+                                Rp
+                              </div>
+                            ) : (
+                              <CryptoIcon symbol={sym} size={28} />
+                            )}
+                            <div>
+                              <div className="text-xs font-extrabold text-white">{sym} — {pool.name}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                Fleksibel {getEffectivePoolApy(pool, 0)}% · 30H {getEffectivePoolApy(pool, 30)}% · 90H {getEffectivePoolApy(pool, 90)}%
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => updatePoolField('enabled', !pool.enabled)}
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border ${
+                              pool.enabled
+                                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                                : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                            }`}
+                          >
+                            {pool.enabled ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">APY Fleksibel (%)</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              value={pool.apyPercent}
+                              onChange={(e) => updatePoolField('apyPercent', parseFloat(e.target.value) || 0)}
+                              className="w-full bg-[#121924] border border-[#243245] rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-emerald-300 focus:outline-none focus:border-[#00f0ff]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">Min Stake</label>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={pool.minStake}
+                              onChange={(e) => updatePoolField('minStake', parseFloat(e.target.value) || 0)}
+                              className="w-full bg-[#121924] border border-[#243245] rounded-lg px-2 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">Bonus 30H (%)</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              value={pool.lock30DaysBonusApy}
+                              onChange={(e) => updatePoolField('lock30DaysBonusApy', parseFloat(e.target.value) || 0)}
+                              className="w-full bg-[#121924] border border-[#243245] rounded-lg px-2 py-1.5 text-xs font-mono text-amber-300 focus:outline-none focus:border-[#00f0ff]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">Bonus 90H (%)</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              value={pool.lock90DaysBonusApy}
+                              onChange={(e) => updatePoolField('lock90DaysBonusApy', parseFloat(e.target.value) || 0)}
+                              className="w-full bg-[#121924] border border-[#243245] rounded-lg px-2 py-1.5 text-xs font-mono text-[#00f0ff] focus:outline-none focus:border-[#00f0ff]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Save & Global Broadcast Button */}
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-slate-400">
+                    Perubahan APY & Dompet Dev tersimpan ke Server + Firestore dan berlaku langsung untuk semua user global.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSavingEarnConfig}
+                    onClick={async () => {
+                      if (!ethers.isAddress(earnConfigForm.devEvmWalletAddress)) {
+                        showToast({ type: 'error', title: 'Alamat EVM Tidak Valid', message: 'Periksa alamat dompet EVM Dev.' });
+                        return;
+                      }
+                      if (!isValidSolanaAddress(earnConfigForm.devSolanaWalletAddress)) {
+                        showToast({ type: 'error', title: 'Alamat Solana Tidak Valid', message: 'Periksa alamat dompet Solana Dev.' });
+                        return;
+                      }
+                      setIsSavingEarnConfig(true);
+                      try {
+                        const normalized = normalizeEarnConfig({ ...earnConfigForm, updatedAt: Date.now() });
+                        await updateEarnConfig(normalized);
+                        if (atomicController?.updateEarnConfigAtomic) {
+                          await atomicController.updateEarnConfigAtomic(normalized).catch(() => {});
+                        } else {
+                          await atomicUpdateEarnConfig(normalized).catch(() => {});
+                        }
+                        setEarnSavedSuccess(true);
+                        setTimeout(() => setEarnSavedSuccess(false), 2500);
+                        showToast({
+                          type: 'success',
+                          title: 'Pengaturan Bunga & Earn Disimpan!',
+                          message: 'APY 6 aset & Dompet Dev telah disiarkan secara global.'
+                        });
+                      } catch (err: any) {
+                        showToast({ type: 'error', title: 'Gagal Menyimpan', message: err?.message || 'Terjadi kesalahan.' });
+                      } finally {
+                        setIsSavingEarnConfig(false);
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-[#00f0ff] hover:opacity-95 text-black font-extrabold text-xs shadow-lg flex items-center gap-2 transition-all disabled:opacity-50"
+                  >
+                    {isSavingEarnConfig ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan & Menyiarkan...</span>
+                      </>
+                    ) : earnSavedSuccess ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Tersimpan Secara Global!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Simpan & Siarkan Pengaturan Earn</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Global Staking Monitoring & Inflow to Dev Wallet */}
+              <div className="bg-[#111722] border border-[#1f2938] rounded-3xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2636] pb-2.5">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-white">
+                      Monitoring Dana Staking Global Masuk ke Dompet Dev
+                    </h4>
+                    <p className="text-[11px] text-slate-400">
+                      Total posisi aktif: {(earnPositions || []).filter(p => p.status === 'active').length} · Total riwayat: {(earnPositions || []).length}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 bg-[#0b1017] p-1 rounded-xl border border-[#1f2938] text-[11px] font-bold">
+                    {(['all', 'active', 'unstaked'] as const).map(f => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setEarnPosFilter(f)}
+                        className={`px-2.5 py-1 rounded-lg transition-colors ${
+                          earnPosFilter === f ? 'bg-[#00f0ff] text-black' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {f === 'all' ? 'Semua' : f === 'active' ? 'Aktif' : 'Selesai'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Per-asset TVL summary */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                  {EARN_SUPPORTED_ASSETS.map(sym => {
+                    const activeForSym = (earnPositions || []).filter(p => p.symbol === sym && p.status === 'active');
+                    const totalAmt = activeForSym.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+                    return (
+                      <div key={sym} className="bg-[#0b1017] border border-[#1c2635] rounded-xl p-2.5">
+                        <div className="text-[10px] font-bold text-slate-400">{sym} ({activeForSym.length})</div>
+                        <div className="text-xs font-black font-mono text-emerald-400 truncate mt-0.5">
+                          {formatEarnAssetAmount(totalAmt, sym)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Positions List */}
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {(earnPositions || [])
+                    .filter(p => earnPosFilter === 'all' || p.status === earnPosFilter)
+                    .map(pos => (
+                      <div
+                        key={pos.id}
+                        className="bg-[#0b1017] border border-[#1c2635] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-extrabold text-white flex items-center gap-2">
+                            <span>{formatEarnAssetAmount(pos.amount, pos.symbol)}</span>
+                            <span className="text-[10px] font-mono text-emerald-400">{pos.apyPercent}% APY</span>
+                            <span className="text-[10px] font-mono text-slate-400">
+                              {pos.settlementType === 'onchain' ? 'On-Chain' : 'Vault Ledger'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            User: {pos.userAddress} → Dev: {pos.devWalletAddress}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className={`text-[10px] font-bold ${pos.status === 'active' ? 'text-emerald-400' : 'text-slate-500'}`}>
+                            {pos.status === 'active' ? 'Aktif' : 'Unstaked'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!confirm(`Hapus catatan staking ${pos.id}?`)) return;
+                              await fetch(`/api/admin/earn/position/${pos.id}`, { method: 'DELETE' }).catch(() => {});
+                              await fetchServerEarnData?.();
+                            }}
+                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20"
+                            title="Hapus Posisi"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  {(earnPositions || []).filter(p => earnPosFilter === 'all' || p.status === earnPosFilter).length === 0 && (
+                    <div className="text-center py-6 text-xs text-slate-500">
+                      Belum ada transaksi staking pada filter ini.
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

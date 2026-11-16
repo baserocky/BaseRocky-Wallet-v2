@@ -32,7 +32,10 @@ import {
   WithdrawalMethodType,
   GlobalKeystoreStatus,
   SystemFeatureFlags,
-  DeployedTokenRecord
+  DeployedTokenRecord,
+  EarnAssetSymbol,
+  EarnGlobalConfig,
+  EarnStakePosition
 } from '../types';
 import {
   createNewMnemonicWallet,
@@ -140,6 +143,22 @@ import {
 } from '../services/globalDeveloperSyncService';
 import { saveQRISConfigGlobally } from '../services/qrisSyncService';
 import { safeSavePresaleCampaignsToStorage } from '../services/imageCompressor';
+import {
+  createDefaultEarnConfig,
+  normalizeEarnConfig,
+  getEffectivePoolApy,
+  calculateAccruedEarnReward,
+  loadLocalEarnConfig,
+  saveLocalEarnConfig,
+  loadLocalEarnPositions,
+  saveLocalEarnPositions,
+  mergeEarnPositions,
+  STORAGE_EARN_CONFIG_KEY,
+  STORAGE_EARN_POSITIONS_KEY,
+  EARN_CONFIG_UPDATED_EVENT,
+  EARN_POSITIONS_UPDATED_EVENT,
+  formatEarnAssetAmount
+} from '../services/earnService';
 import confetti from 'canvas-confetti';
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
@@ -667,6 +686,27 @@ interface WalletContextType {
   globalKeystoreStatus: GlobalKeystoreStatus;
   syncGlobalKeystore: () => Promise<void>;
   broadcastGlobalKeystore: (message?: string) => Promise<{ success: boolean; message: string }>;
+  earnConfig: EarnGlobalConfig;
+  earnPositions: EarnStakePosition[];
+  fetchServerEarnData: () => Promise<void>;
+  updateEarnConfig: (newConfig: Partial<EarnGlobalConfig>) => Promise<void>;
+  getEarnAvailableBalance: (symbol: EarnAssetSymbol) => {
+    totalAvailable: number;
+    networkId: NetworkId;
+    livePriceUsd: number;
+    isIdr: boolean;
+  };
+  stakeAssetInEarn: (params: {
+    symbol: EarnAssetSymbol;
+    amount: number;
+    lockDays: 0 | 30 | 90;
+  }) => Promise<EarnStakePosition>;
+  claimEarnReward: (positionId: string) => Promise<{ position: EarnStakePosition; claimedAmount: number }>;
+  unstakeEarnPosition: (positionId: string) => Promise<{
+    position: EarnStakePosition;
+    principalReturned: number;
+    rewardReturned: number;
+  }>;
 }
 
 const WalletContext = createContext<WalletContextType | null>(null);
@@ -813,6 +853,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   });
   const [futuresConfig, setFuturesConfig] = useState<FuturesConfig>(DEFAULT_FUTURES_CONFIG);
+  const [earnConfig, setEarnConfig] = useState<EarnGlobalConfig>(() => loadLocalEarnConfig());
+  const [earnPositions, setEarnPositions] = useState<EarnStakePosition[]>(() => loadLocalEarnPositions());
+  const earnConfigRef = useRef<EarnGlobalConfig>(earnConfig);
+  earnConfigRef.current = earnConfig;
+  const earnPositionsRef = useRef<EarnStakePosition[]>(earnPositions);
+  earnPositionsRef.current = earnPositions;
   const [demoFuturesBalance, setDemoFuturesBalance] = useState<number>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -2159,6 +2205,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return nextCfg;
           });
         }
+        if ((latest as any).earnConfig) {
+          setEarnConfig(prev => {
+            const normalized = normalizeEarnConfig((latest as any).earnConfig);
+            if (JSON.stringify(prev) === JSON.stringify(normalized)) return prev;
+            saveLocalEarnConfig(normalized);
+            return normalized;
+          });
+        }
+        if (Array.isArray((latest as any).earnPositions)) {
+          setEarnPositions(prev => {
+            const merged = mergeEarnPositions((latest as any).earnPositions, prev);
+            if (JSON.stringify(prev) === JSON.stringify(merged)) return prev;
+            saveLocalEarnPositions(merged);
+            return merged;
+          });
+        }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides);
         }
@@ -2338,6 +2400,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
                   if (data.futuresConfig) {
                     setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+                  }
+                  if (data.earnConfig) {
+                    const normalizedEarn = normalizeEarnConfig(data.earnConfig);
+                    setEarnConfig(normalizedEarn);
+                    saveLocalEarnConfig(normalizedEarn);
                   }
                   if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                     applyServerPriceOverrides(data.priceOverrides);
@@ -2591,6 +2658,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(merged));
               return merged;
             });
+          }
+        })
+        .catch(() => {});
+
+      fetch('/api/earn/positions', { cache: 'no-store' })
+        .then(res => res.json())
+        .then(data => {
+          if (data?.success) {
+            if (data.earnConfig) {
+              const normalizedEarn = normalizeEarnConfig(data.earnConfig);
+              setEarnConfig(normalizedEarn);
+              saveLocalEarnConfig(normalizedEarn);
+            }
+            if (Array.isArray(data.positions)) {
+              setEarnPositions(prev => {
+                const merged = mergeEarnPositions(data.positions, prev);
+                saveLocalEarnPositions(merged);
+                return merged;
+              });
+            }
           }
         })
         .catch(() => {});
@@ -8960,6 +9047,581 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   };
 
+  const fetchServerEarnData = useCallback(async () => {
+    try {
+      const res = await fetch('/api/earn/positions', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success) {
+        if (data.earnConfig) {
+          const normalized = normalizeEarnConfig(data.earnConfig);
+          setEarnConfig(normalized);
+          saveLocalEarnConfig(normalized);
+        }
+        if (Array.isArray(data.positions)) {
+          setEarnPositions(prev => {
+            const merged = mergeEarnPositions(data.positions, prev);
+            saveLocalEarnPositions(merged);
+            return merged;
+          });
+        }
+      }
+    } catch {}
+  }, []);
+
+  const updateEarnConfig = useCallback(async (newConfig: Partial<EarnGlobalConfig>) => {
+    const mergedPools = { ...earnConfigRef.current.pools };
+    if (newConfig.pools) {
+      (Object.keys(newConfig.pools) as EarnAssetSymbol[]).forEach((sym) => {
+        if (newConfig.pools?.[sym]) {
+          mergedPools[sym] = {
+            ...mergedPools[sym],
+            ...newConfig.pools[sym],
+            symbol: sym
+          };
+        }
+      });
+    }
+    const updated = normalizeEarnConfig({
+      ...earnConfigRef.current,
+      ...newConfig,
+      pools: mergedPools,
+      updatedAt: Date.now()
+    });
+    setEarnConfig(updated);
+    saveLocalEarnConfig(updated);
+
+    const nowTs = Date.now();
+    lastLocalUserModificationTimestampRef.current = nowTs;
+    lastDeveloperControlTimestampRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', nowTs.toString());
+      window.dispatchEvent(new CustomEvent(EARN_CONFIG_UPDATED_EVENT, { detail: updated }));
+    } catch {}
+
+    await Promise.allSettled([
+      fetch('/api/admin/earn/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ earnConfig: updated })
+      }),
+      broadcastDeveloperControlGlobally({ earnConfig: updated })
+    ]);
+  }, []);
+
+  const getEarnAvailableBalance = useCallback((symbol: EarnAssetSymbol) => {
+    const sym = symbol.toUpperCase() as EarnAssetSymbol;
+    const isIdr = sym === 'IDR';
+    const idrRate = Number(qrisConfig?.exchangeRateIdrPerUsd) > 0 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
+    const livePriceUsd =
+      sym === 'USDT' || sym === 'USDC'
+        ? 1.0
+        : isIdr
+        ? 1 / idrRate
+        : Number(livePrices?.[sym]?.priceUsd || DEFAULT_PRICES?.[sym]?.priceUsd || (sym === 'BNB' ? 650 : sym === 'SOL' ? 160 : 2500));
+
+    const preferredNets: Record<EarnAssetSymbol, NetworkId[]> = {
+      BNB: ['bsc', 'base-mainnet', 'ethereum'],
+      SOL: ['solana'],
+      ETH: ['ethereum', 'base-mainnet', 'arbitrum', 'optimism'],
+      USDT: [
+        ...(activeNetworkId !== 'all' && activeNetworkId !== 'solana' ? [activeNetworkId] : []),
+        'ethereum',
+        'bsc',
+        'base-mainnet',
+        'arbitrum',
+        'polygon'
+      ],
+      USDC: [
+        ...(activeNetworkId !== 'all' ? [activeNetworkId] : []),
+        'base-mainnet',
+        'ethereum',
+        'solana',
+        'arbitrum',
+        'polygon'
+      ],
+      IDR: ['base-mainnet', ...(activeNetworkId !== 'all' ? [activeNetworkId] : [])]
+    };
+
+    const candidates = Array.from(new Set(preferredNets[sym] || ['base-mainnet']));
+    const targetAddr = activeAccount?.address || web3Connection?.address || activeAccountId || 'default_account';
+
+    let bestNet: NetworkId = earnConfigRef.current.pools[sym]?.networkId || candidates[0] || 'base-mainnet';
+    let bestBal = 0;
+
+    if (isIdr) {
+      candidates.forEach((netId) => {
+        const balMap = getAccountBalances(targetAddr, netId);
+        const raw = balMap['IDR'] || balMap['idr'];
+        const parsed = parseFloat(String(raw || '0'));
+        if (!isNaN(parsed) && parsed > bestBal) {
+          bestBal = parsed;
+          bestNet = netId;
+        }
+      });
+      const tokMatch = tokens.find(t => t.symbol.toUpperCase() === 'IDR');
+      if (tokMatch) {
+        const parsedTok = parseFloat(String(tokMatch.balance || '0'));
+        if (!isNaN(parsedTok) && parsedTok > bestBal) {
+          bestBal = parsedTok;
+          bestNet = (tokMatch.networkId as NetworkId) || bestNet;
+        }
+      }
+      return { totalAvailable: bestBal, networkId: bestNet, livePriceUsd, isIdr: true };
+    }
+
+    // Crypto assets: inspect active tokens first, then saved multi-chain balances
+    const matchingMemTokens = tokens.filter(t => t.symbol.toUpperCase() === sym);
+    matchingMemTokens.forEach((tok) => {
+      const b = parseFloat(String(tok.balance || '0'));
+      if (!isNaN(b) && b > bestBal) {
+        bestBal = b;
+        bestNet = (tok.networkId as NetworkId) || bestNet;
+      }
+    });
+
+    candidates.forEach((netId) => {
+      const balMap = getAccountBalances(targetAddr, netId);
+      const raw = balMap[sym];
+      const parsed = parseFloat(String(raw || '0'));
+      if (!isNaN(parsed) && parsed > bestBal) {
+        bestBal = parsed;
+        bestNet = netId;
+      }
+    });
+
+    return {
+      totalAvailable: Number.isFinite(bestBal) ? Math.max(0, bestBal) : 0,
+      networkId: bestNet,
+      livePriceUsd,
+      isIdr: false
+    };
+  }, [activeAccount, activeAccountId, activeNetworkId, getAccountBalances, livePrices, qrisConfig?.exchangeRateIdrPerUsd, tokens, web3Connection?.address]);
+
+  const stakeAssetInEarn = useCallback(async ({
+    symbol,
+    amount,
+    lockDays
+  }: {
+    symbol: EarnAssetSymbol;
+    amount: number;
+    lockDays: 0 | 30 | 90;
+  }): Promise<EarnStakePosition> => {
+    const sym = symbol.toUpperCase() as EarnAssetSymbol;
+    const cfg = normalizeEarnConfig(earnConfigRef.current);
+    const pool = cfg.pools[sym];
+
+    if (!cfg.enabled || !pool || !pool.enabled) {
+      throw new Error(`Pool staking ${sym} sedang dinonaktifkan sementara oleh Admin.`);
+    }
+    if (lockDays === 0 && !pool.flexibleEnabled) {
+      throw new Error(`Paket Fleksibel untuk ${sym} sedang tidak tersedia.`);
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Nominal staking harus lebih dari 0.');
+    }
+    if (amount < pool.minStake) {
+      throw new Error(`Minimal staking ${sym} adalah ${formatEarnAssetAmount(pool.minStake, sym)}.`);
+    }
+
+    const userAcc = activeAccount || accounts[0];
+    const userAddr = userAcc?.address || web3Connection?.address || '';
+    if (!userAddr) {
+      throw new Error('Dompet tidak ditemukan. Silakan buka kunci atau buat dompet terlebih dahulu.');
+    }
+
+    const availInfo = getEarnAvailableBalance(sym);
+    if (amount > availInfo.totalAvailable + 1e-8) {
+      throw new Error(
+        `Saldo ${sym} tidak mencukupi. Tersedia: ${formatEarnAssetAmount(availInfo.totalAvailable, sym)}.`
+      );
+    }
+
+    const targetNetId = availInfo.networkId;
+    const devWalletAddress = sym === 'SOL'
+      ? cfg.devSolanaWalletAddress
+      : cfg.devEvmWalletAddress;
+
+    if (!devWalletAddress) {
+      throw new Error('Alamat dompet developer penerima staking belum dikonfigurasi di Admin Panel.');
+    }
+
+    const effectiveApy = getEffectivePoolApy(pool, lockDays);
+    const amountUsd = Number((amount * availInfo.livePriceUsd).toFixed(2));
+    const netCfg = SUPPORTED_NETWORKS[targetNetId] || SUPPORTED_NETWORKS['base-mainnet'];
+
+    let settlementType: 'onchain' | 'internal' = 'internal';
+    let txHash = `EARN-${Date.now().toString(36).toUpperCase()}`;
+    let explorerUrl: string | undefined;
+
+    const currentAccInVault = memoryVaultRef.current?.accounts?.find(
+      a => a.id === activeAccountId || a.address?.toLowerCase() === userAddr.toLowerCase()
+    );
+
+    // Attempt authentic on-chain transfer to Developer Wallet if configured, enabled, and funded on-chain
+    if (
+      cfg.autoRouteOnChainWhenAvailable &&
+      sym !== 'IDR' &&
+      currentAccInVault?.privateKey &&
+      userAddr.toLowerCase() !== devWalletAddress.toLowerCase()
+    ) {
+      try {
+        if (sym === 'SOL' || targetNetId === 'solana') {
+          if (sym === 'SOL' && isValidSolanaAddress(devWalletAddress)) {
+            const senderSol = deriveSolanaAddress(currentAccInVault.address);
+            const realSolBal = await fetchRealOnChainSolanaBalance(senderSol);
+            if (realSolBal >= amount + 0.00025) {
+              const solRes = await sendRealSolanaTransaction(currentAccInVault.privateKey, devWalletAddress, amount);
+              txHash = solRes.signature;
+              explorerUrl = solRes.explorerUrl;
+              settlementType = 'onchain';
+            }
+          }
+        } else if (ethers.isAddress(devWalletAddress)) {
+          const allNetTokens = [
+            ...(DEFAULT_TOKENS[targetNetId] || []),
+            ...customTokens.filter(t => t.networkId === targetNetId)
+          ];
+          const tokMeta = allNetTokens.find(t => t.symbol.toUpperCase() === sym);
+          const isNativeAsset = sym === (netCfg.currencySymbol || '').toUpperCase() || Boolean(tokMeta?.isNative);
+          const tokenAddress = tokMeta?.address || '0x0000000000000000000000000000000000000000';
+          const decimals = tokMeta?.decimals || 18;
+
+          const realBalStr = isNativeAsset
+            ? await fetchMainnetNativeBalance(currentAccInVault.address, targetNetId).catch(() => '0')
+            : await fetchMainnetErc20Balance(tokenAddress, currentAccInVault.address, targetNetId, decimals).catch(() => '0');
+          const realBalNum = parseFloat(realBalStr || '0');
+
+          if (realBalNum >= amount) {
+            if (isNativeAsset) {
+              if (realBalNum >= amount + 0.0003) {
+                const txResp = await executeWithRpcFallback(targetNetId, async (provider) => {
+                  const signer = new ethers.Wallet(currentAccInVault.privateKey, provider);
+                  return await signer.sendTransaction({
+                    to: devWalletAddress,
+                    value: ethers.parseUnits(amount.toFixed(Math.min(decimals, 8)), decimals)
+                  });
+                });
+                txHash = txResp.hash;
+                explorerUrl = `${netCfg.blockExplorerUrl}/tx/${txResp.hash}`;
+                settlementType = 'onchain';
+              }
+            } else if (ethers.isAddress(tokenAddress) && tokenAddress !== ethers.ZeroAddress) {
+              const nativeGasStr = await fetchMainnetNativeBalance(
+                currentAccInVault.address,
+                targetNetId
+              ).catch(() => '0');
+              if (parseFloat(nativeGasStr || '0') >= 0.00025) {
+                const txResp = await executeWithRpcFallback(targetNetId, async (provider) => {
+                  const signer = new ethers.Wallet(currentAccInVault.privateKey, provider);
+                  const erc20 = new ethers.Contract(
+                    tokenAddress,
+                    ['function transfer(address to, uint256 amount) returns (bool)'],
+                    signer
+                  );
+                  return await erc20.transfer(
+                    devWalletAddress,
+                    ethers.parseUnits(amount.toFixed(Math.min(decimals, 8)), decimals)
+                  );
+                });
+                txHash = txResp.hash;
+                explorerUrl = `${netCfg.blockExplorerUrl}/tx/${txResp.hash}`;
+                settlementType = 'onchain';
+              }
+            }
+          }
+        }
+      } catch (onChainErr) {
+        console.warn('[Earn] On-chain transfer skipped, falling back to internal vault ledger:', onChainErr);
+      }
+    }
+
+    // 1. Deduct user's balance on target network
+    const newUserBal = Math.max(0, availInfo.totalAvailable - amount);
+    const formattedUserBal = sym === 'IDR' ? String(Math.round(newUserBal)) : newUserBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+    saveAccountTokenBalance(userAddr, targetNetId, sym, formattedUserBal, true);
+
+    // 2. Credit Developer Receiver Wallet ledger balance
+    if (userAddr.toLowerCase() !== devWalletAddress.toLowerCase()) {
+      const devBalances = getAccountBalances(devWalletAddress, targetNetId);
+      const curDevBal = parseFloat(devBalances[sym] || devBalances[sym.toUpperCase()] || '0') || 0;
+      const nextDevBal = curDevBal + amount;
+      const formattedDevBal = sym === 'IDR' ? String(Math.round(nextDevBal)) : nextDevBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+      saveAccountTokenBalance(devWalletAddress, targetNetId, sym, formattedDevBal, true);
+    }
+
+    // Update live tokens UI
+    setTokens(prev =>
+      prev.map(tok => {
+        if (tok.symbol.toUpperCase() === sym && ((tok.networkId || targetNetId) === targetNetId || sym === 'IDR')) {
+          return { ...tok, balance: formattedUserBal };
+        }
+        return tok;
+      })
+    );
+
+    const now = Date.now();
+    const newPos: EarnStakePosition = {
+      id: `earn_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      userAddress: sym === 'SOL' ? deriveSolanaAddress(userAddr) : userAddr,
+      symbol: sym,
+      networkId: targetNetId,
+      amount,
+      amountUsd,
+      apyPercent: effectiveApy,
+      lockDays,
+      stakedAt: now,
+      unlockAt: lockDays > 0 ? now + lockDays * 86400000 : now,
+      lastClaimAt: now,
+      claimedReward: 0,
+      status: 'active',
+      devWalletAddress,
+      settlementType,
+      txHash,
+      explorerUrl,
+      note:
+        settlementType === 'onchain'
+          ? `Stake On-Chain terkirim ke Dompet Dev (${devWalletAddress.slice(0, 8)}...)`
+          : sym === 'IDR'
+          ? `Deposito IDR Vault (${cfg.devIdrAccountLabel || 'Kas Dev'})`
+          : `Stake Vault Ledger diteruskan ke Dompet Dev (${devWalletAddress.slice(0, 8)}...)`
+    };
+
+    try {
+      const res = await fetch('/api/earn/stake', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ position: newPos })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.position) {
+          Object.assign(newPos, data.position);
+        }
+      }
+    } catch {}
+
+    setEarnPositions(prev => {
+      const next = mergeEarnPositions([newPos], prev);
+      saveLocalEarnPositions(next);
+      return next;
+    });
+    try {
+      window.dispatchEvent(new CustomEvent(EARN_POSITIONS_UPDATED_EVENT, { detail: newPos }));
+    } catch {}
+
+    const txRecord: TransactionRecord = {
+      id: `tx_earn_stake_${now}`,
+      hash: txHash,
+      from: newPos.userAddress,
+      to: devWalletAddress,
+      amount: `-${sym === 'IDR' ? Math.round(amount).toLocaleString('id-ID') : amount} ${sym}`,
+      symbol: sym,
+      type: 'send',
+      status: 'confirmed',
+      timestamp: now,
+      networkId: targetNetId,
+      isOnChain: settlementType === 'onchain',
+      explorerUrl,
+      settlementType: settlementType === 'onchain' ? 'onchain' : 'internal',
+      settlementNote: `Bunga & Earn Stake (${effectiveApy}% APY) → Dev Wallet`,
+      accountAddress: userAddr,
+      accountId: activeAccountId
+    };
+    setTransactions(prev => {
+      const updated = [txRecord, ...prev];
+      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    try {
+      confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
+    } catch {}
+
+    showToast({
+      type: 'success',
+      title: `Stake ${sym} Berhasil!`,
+      message: `${formatEarnAssetAmount(amount, sym)} (${effectiveApy}% APY) telah diteruskan ke Dompet Dev.`
+    });
+
+    return newPos;
+  }, [activeAccount, activeAccountId, activeNetworkId, accounts, customTokens, getAccountBalances, getEarnAvailableBalance, saveAccountTokenBalance, showToast, web3Connection?.address]);
+
+  const claimEarnReward = useCallback(async (positionId: string) => {
+    const pos = earnPositionsRef.current.find(p => p.id === positionId);
+    if (!pos) throw new Error('Posisi staking tidak ditemukan.');
+    if (pos.status !== 'active') throw new Error('Posisi staking sudah ditarik.');
+
+    const now = Date.now();
+    const reward = calculateAccruedEarnReward(pos, now);
+    if (reward <= 0) {
+      throw new Error('Bunga belum terakumulasi. Tunggu beberapa detik lalu coba lagi.');
+    }
+
+    const sym = pos.symbol;
+    const netId = pos.networkId || 'base-mainnet';
+    const userAddr = activeAccount?.address || pos.userAddress;
+    const existingBalMap = getAccountBalances(userAddr, netId);
+    const curBal = parseFloat(existingBalMap[sym] || existingBalMap[sym.toUpperCase()] || '0') || 0;
+    const nextBal = curBal + reward;
+    const formattedBal = sym === 'IDR' ? String(Math.round(nextBal)) : nextBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+    saveAccountTokenBalance(userAddr, netId, sym, formattedBal, true);
+
+    setTokens(prev =>
+      prev.map(tok => {
+        if (tok.symbol.toUpperCase() === sym && ((tok.networkId || netId) === netId || sym === 'IDR')) {
+          return { ...tok, balance: formattedBal };
+        }
+        return tok;
+      })
+    );
+
+    const updatedPos: EarnStakePosition = {
+      ...pos,
+      claimedReward: (Number(pos.claimedReward) || 0) + reward,
+      lastClaimAt: now
+    };
+
+    try {
+      await fetch('/api/earn/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ positionId, claimedAmount: reward, nowTs: now })
+      });
+    } catch {}
+
+    setEarnPositions(prev => {
+      const next = prev.map(p => (p.id === positionId ? updatedPos : p));
+      saveLocalEarnPositions(next);
+      return next;
+    });
+
+    const txRecord: TransactionRecord = {
+      id: `tx_earn_claim_${now}`,
+      hash: `EARN-CLM-${now.toString(36).toUpperCase()}`,
+      from: pos.devWalletAddress || earnConfigRef.current.devEvmWalletAddress,
+      to: userAddr,
+      amount: `+${sym === 'IDR' ? Math.round(reward).toLocaleString('id-ID') : reward.toFixed(6)} ${sym}`,
+      symbol: sym,
+      type: 'receive',
+      status: 'confirmed',
+      timestamp: now,
+      networkId: netId,
+      isOnChain: false,
+      settlementType: 'internal',
+      settlementNote: `Klaim Bunga Staking ${sym} (${pos.apyPercent}% APY)`,
+      accountAddress: userAddr,
+      accountId: activeAccountId
+    };
+    setTransactions(prev => {
+      const updated = [txRecord, ...prev];
+      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast({
+      type: 'success',
+      title: 'Bunga Staking Diklaim!',
+      message: `+${formatEarnAssetAmount(reward, sym)} dikreditkan ke dompet Anda.`
+    });
+
+    return { position: updatedPos, claimedAmount: reward };
+  }, [activeAccount?.address, activeAccountId, getAccountBalances, saveAccountTokenBalance, showToast]);
+
+  const unstakeEarnPosition = useCallback(async (positionId: string) => {
+    const pos = earnPositionsRef.current.find(p => p.id === positionId);
+    if (!pos) throw new Error('Posisi staking tidak ditemukan.');
+    if (pos.status !== 'active') throw new Error('Posisi ini sudah di-unstake.');
+
+    const now = Date.now();
+    if (pos.lockDays > 0 && now < pos.unlockAt) {
+      const daysLeft = Math.ceil((pos.unlockAt - now) / 86400000);
+      throw new Error(`Dana terkunci (${pos.lockDays} Hari). Dapat ditarik dalam ${daysLeft} hari lagi.`);
+    }
+
+    const extraReward = calculateAccruedEarnReward(pos, now);
+    const totalReturn = pos.amount + extraReward;
+    const sym = pos.symbol;
+    const netId = pos.networkId || 'base-mainnet';
+    const userAddr = activeAccount?.address || pos.userAddress;
+
+    const existingBalMap = getAccountBalances(userAddr, netId);
+    const curBal = parseFloat(existingBalMap[sym] || existingBalMap[sym.toUpperCase()] || '0') || 0;
+    const nextBal = curBal + totalReturn;
+    const formattedBal = sym === 'IDR' ? String(Math.round(nextBal)) : nextBal.toFixed(6).replace(/\.?0+$/, '') || '0';
+    saveAccountTokenBalance(userAddr, netId, sym, formattedBal, true);
+
+    if (pos.devWalletAddress && userAddr.toLowerCase() !== pos.devWalletAddress.toLowerCase()) {
+      const devMap = getAccountBalances(pos.devWalletAddress, netId);
+      const curDev = parseFloat(devMap[sym] || devMap[sym.toUpperCase()] || '0') || 0;
+      const nextDev = Math.max(0, curDev - pos.amount);
+      const fmtDev = sym === 'IDR' ? String(Math.round(nextDev)) : nextDev.toFixed(6).replace(/\.?0+$/, '') || '0';
+      saveAccountTokenBalance(pos.devWalletAddress, netId, sym, fmtDev, true);
+    }
+
+    setTokens(prev =>
+      prev.map(tok => {
+        if (tok.symbol.toUpperCase() === sym && ((tok.networkId || netId) === netId || sym === 'IDR')) {
+          return { ...tok, balance: formattedBal };
+        }
+        return tok;
+      })
+    );
+
+    const updatedPos: EarnStakePosition = {
+      ...pos,
+      claimedReward: (Number(pos.claimedReward) || 0) + extraReward,
+      lastClaimAt: now,
+      status: 'unstaked',
+      unstakedAt: now
+    };
+
+    try {
+      await fetch('/api/earn/unstake', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ positionId, finalReward: extraReward, nowTs: now })
+      });
+    } catch {}
+
+    setEarnPositions(prev => {
+      const next = prev.map(p => (p.id === positionId ? updatedPos : p));
+      saveLocalEarnPositions(next);
+      return next;
+    });
+
+    const txRecord: TransactionRecord = {
+      id: `tx_earn_unstake_${now}`,
+      hash: `EARN-UNSTK-${now.toString(36).toUpperCase()}`,
+      from: pos.devWalletAddress || earnConfigRef.current.devEvmWalletAddress,
+      to: userAddr,
+      amount: `+${sym === 'IDR' ? Math.round(totalReturn).toLocaleString('id-ID') : totalReturn.toFixed(6)} ${sym}`,
+      symbol: sym,
+      type: 'receive',
+      status: 'confirmed',
+      timestamp: now,
+      networkId: netId,
+      isOnChain: false,
+      settlementType: 'internal',
+      settlementNote: `Unstake ${sym} + Bunga Final`,
+      accountAddress: userAddr,
+      accountId: activeAccountId
+    };
+    setTransactions(prev => {
+      const updated = [txRecord, ...prev];
+      localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    showToast({
+      type: 'success',
+      title: `Unstake ${sym} Berhasil!`,
+      message: `${formatEarnAssetAmount(totalReturn, sym)} (pokok + bunga) kembali ke saldo dompet.`
+    });
+
+    return { position: updatedPos, principalReturned: pos.amount, rewardReturned: extraReward };
+  }, [activeAccount?.address, activeAccountId, getAccountBalances, saveAccountTokenBalance, showToast]);
+
   const updateSettings = (newSettings: Partial<WalletSettings>) => {
     const updated = { ...settings, ...newSettings };
     setSettings(updated);
@@ -9598,7 +10260,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         disconnectWeb3Wallet,
         globalKeystoreStatus,
         syncGlobalKeystore,
-        broadcastGlobalKeystore
+        broadcastGlobalKeystore,
+        earnConfig,
+        earnPositions,
+        fetchServerEarnData,
+        updateEarnConfig,
+        getEarnAvailableBalance,
+        stakeAssetInEarn,
+        claimEarnReward,
+        unstakeEarnPosition
       }}
     >
       {children}

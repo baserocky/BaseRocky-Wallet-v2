@@ -32,6 +32,7 @@ interface HomeViewProps {
   onOpenAddFuturesPair?: () => void;
   onOpenP2P?: () => void;
   onOpenSlot?: () => void;
+  onOpenEarn?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -45,7 +46,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenTradingBot,
   onOpenAddFuturesPair,
   onOpenP2P,
-  onOpenSlot
+  onOpenSlot,
+  onOpenEarn
 }) => {
   const { totalPortfolioUsd, livePrices, formatCurrency, convertCurrency, currencySymbol, t, activeCampaign, settings, language, referralProfile, showToast, isAirdropClaimed, activeAccount } = useWallet();
   const isId = language === 'id' || settings?.language === 'id';
@@ -245,13 +247,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span>{t('dapps')}</span>
         </button>
 
-        {/* Earn (DeFi) */}
+        {/* Earn (Staking & Yield Vault) */}
         <button
           onClick={() => {
-            NativeBridge.hapticFeedback('light');
-            onOpenTrade();
+            NativeBridge.hapticFeedback('medium');
+            (onOpenEarn || onOpenTrade)();
           }}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#212835] rounded-full text-xs font-bold text-white transition-all shrink-0 shadow-sm"
+          className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-emerald-500/20 to-teal-500/15 hover:from-emerald-500/30 hover:to-teal-500/25 active:scale-95 border border-emerald-500/40 rounded-full text-xs font-bold text-white transition-all shrink-0 shadow-sm cursor-pointer"
         >
           <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
           <span>{t('earn')}</span>

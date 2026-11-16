@@ -471,6 +471,94 @@ let serverConfig = {
     'robinhood-chain': { feeAmount: 0.002, currencySymbol: 'ETH', isEnabled: true },
     'base-sepolia': { feeAmount: 0.0001, currencySymbol: 'ETH', isEnabled: true }
   },
+  earnConfig: {
+    enabled: true,
+    devEvmWalletAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
+    devSolanaWalletAddress: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU',
+    devIdrAccountLabel: 'Kas Staking Developer (IDR Vault)',
+    autoRouteOnChainWhenAvailable: true,
+    pools: {
+      BNB: {
+        symbol: 'BNB',
+        name: 'BNB Smart Chain Staking',
+        networkId: 'bsc',
+        networkLabel: 'BNB Smart Chain (BEP-20)',
+        enabled: true,
+        apyPercent: 14.5,
+        minStake: 0.01,
+        flexibleEnabled: true,
+        lock30DaysBonusApy: 3.5,
+        lock90DaysBonusApy: 8.5,
+        description: 'Hasilkan imbal hasil BNB harian dengan fleksibilitas tarik kapan saja atau kunci APY tinggi.'
+      },
+      SOL: {
+        symbol: 'SOL',
+        name: 'Solana Validator Earn',
+        networkId: 'solana',
+        networkLabel: 'Solana Mainnet',
+        enabled: true,
+        apyPercent: 16.0,
+        minStake: 0.1,
+        flexibleEnabled: true,
+        lock30DaysBonusApy: 4.0,
+        lock90DaysBonusApy: 9.0,
+        description: 'Staking SOL berimbal hasil tinggi terhubung langsung ke vault validator BaseRocky.'
+      },
+      ETH: {
+        symbol: 'ETH',
+        name: 'Ethereum Yield Vault',
+        networkId: 'ethereum',
+        networkLabel: 'Ethereum / Base L2',
+        enabled: true,
+        apyPercent: 12.0,
+        minStake: 0.005,
+        flexibleEnabled: true,
+        lock30DaysBonusApy: 3.0,
+        lock90DaysBonusApy: 7.0,
+        description: 'Dapatkan bunga pasif ETH secara real-time dengan opsi kunci 30 atau 90 hari.'
+      },
+      USDT: {
+        symbol: 'USDT',
+        name: 'Tether USD Stable Earn',
+        networkId: 'ethereum',
+        networkLabel: 'Multi-Chain (ERC-20 / BEP-20)',
+        enabled: true,
+        apyPercent: 18.0,
+        minStake: 5,
+        flexibleEnabled: true,
+        lock30DaysBonusApy: 4.0,
+        lock90DaysBonusApy: 10.0,
+        description: 'Bunga stabil USDT tanpa volatilitas harga koin, cair langsung ke saldo dompet.'
+      },
+      USDC: {
+        symbol: 'USDC',
+        name: 'USD Coin Institutional Yield',
+        networkId: 'base-mainnet',
+        networkLabel: 'Base / Ethereum / Solana',
+        enabled: true,
+        apyPercent: 17.5,
+        minStake: 5,
+        flexibleEnabled: true,
+        lock30DaysBonusApy: 4.0,
+        lock90DaysBonusApy: 9.5,
+        description: 'Yield USDC berisiko rendah dengan distribusi bunga otomatis setiap detik.'
+      },
+      IDR: {
+        symbol: 'IDR',
+        name: 'Rupiah Digital (IDR) Savings',
+        networkId: 'base-mainnet',
+        networkLabel: 'BaseRocky Rupiah Ledger',
+        enabled: true,
+        apyPercent: 15.0,
+        minStake: 50000,
+        flexibleEnabled: true,
+        lock30DaysBonusApy: 3.0,
+        lock90DaysBonusApy: 8.0,
+        description: 'Tabungan bunga Rupiah (IDR) harian fleksibel maupun deposito berjangka APY tinggi.'
+      }
+    },
+    updatedAt: 0
+  },
   hideDeveloperMode: false,
   updatedAt: 0
 };
@@ -531,6 +619,69 @@ let serverFuturesStats = {
   totalTradesCount: 68,
   totalOpenInterestUsd: 14820.0
 };
+
+interface ServerEarnStakePosition {
+  id: string;
+  userAddress: string;
+  symbol: string;
+  networkId: string;
+  amount: number;
+  amountUsd: number;
+  apyPercent: number;
+  lockDays: 0 | 30 | 90;
+  stakedAt: number;
+  unlockAt: number;
+  lastClaimAt: number;
+  claimedReward: number;
+  status: 'active' | 'unstaked';
+  unstakedAt?: number;
+  devWalletAddress: string;
+  settlementType: 'onchain' | 'internal';
+  txHash: string;
+  explorerUrl?: string;
+  note?: string;
+}
+
+let serverEarnPositions: ServerEarnStakePosition[] = [];
+
+function computeServerEarnStats() {
+  const activePositions = serverEarnPositions.filter(p => p.status === 'active');
+  const perAsset: Record<string, { totalStaked: number; totalStakedUsd: number; activeCount: number; totalClaimedReward: number }> = {
+    BNB: { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 },
+    SOL: { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 },
+    ETH: { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 },
+    USDT: { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 },
+    USDC: { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 },
+    IDR: { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 }
+  };
+  let totalTvlUsd = 0;
+  let totalInflowDevUsd = 0;
+
+  serverEarnPositions.forEach(p => {
+    const sym = String(p.symbol || '').toUpperCase();
+    if (!perAsset[sym]) {
+      perAsset[sym] = { totalStaked: 0, totalStakedUsd: 0, activeCount: 0, totalClaimedReward: 0 };
+    }
+    const amt = Number(p.amount) || 0;
+    const usd = Number(p.amountUsd) || 0;
+    totalInflowDevUsd += usd;
+    perAsset[sym].totalClaimedReward += Number(p.claimedReward) || 0;
+    if (p.status === 'active') {
+      totalTvlUsd += usd;
+      perAsset[sym].totalStaked += amt;
+      perAsset[sym].totalStakedUsd += usd;
+      perAsset[sym].activeCount += 1;
+    }
+  });
+
+  return {
+    totalPositions: serverEarnPositions.length,
+    activeCount: activePositions.length,
+    totalTvlUsd,
+    totalInflowDevUsd,
+    perAsset
+  };
+}
 
 interface ServerDeployedToken {
   id: string;
@@ -1150,7 +1301,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       balSnap,
       priceOverridesSnap,
       dappsSnap,
-      botConfigSnap
+      botConfigSnap,
+      earnConfigSnap,
+      earnPositionsSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1166,7 +1319,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'account_balances')),
       getDoc(doc(db, 'system_config', 'price_overrides')),
       getDoc(doc(db, 'system_config', 'dapps')),
-      getDoc(doc(db, 'system_config', 'bot_config'))
+      getDoc(doc(db, 'system_config', 'bot_config')),
+      getDoc(doc(db, 'system_config', 'earn_config')),
+      getDoc(doc(db, 'system_config', 'earn_positions'))
     ]);
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
@@ -1250,6 +1405,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (devData.tokenCreationFees) {
         result.config.tokenCreationFees = devData.tokenCreationFees;
         secTs.tokenCreationFees = getDevSecTs('tokenCreationFees');
+      }
+      if (devData.earnConfig && typeof devData.earnConfig === 'object') {
+        result.config.earnConfig = devData.earnConfig;
+        secTs.earnConfig = getDevSecTs('earnConfig');
+      }
+      if (Array.isArray(devData.earnPositions)) {
+        result.earnPositions = devData.earnPositions;
+        secTs.earnPositions = getDevSecTs('earnPositions');
       }
       if (devData.config && typeof devData.config === 'object') {
         result.config = { ...result.config, ...devData.config };
@@ -1419,6 +1582,27 @@ async function loadStateFromFirestore(): Promise<any | null> {
       }
     }
 
+    if (earnConfigSnap && earnConfigSnap.exists()) {
+      hasCloudData = true;
+      const ecData = earnConfigSnap.data();
+      const subTs = Number(ecData?.updatedAt || ecData?.savedAt || 0);
+      const cfg = ecData?.earnConfig || ecData;
+      if (cfg && cfg.pools && (!result.config.earnConfig || subTs >= (secTs.earnConfig || 0))) {
+        result.config.earnConfig = cfg;
+        secTs.earnConfig = Math.max(secTs.earnConfig || 0, subTs);
+      }
+    }
+
+    if (earnPositionsSnap && earnPositionsSnap.exists()) {
+      hasCloudData = true;
+      const epData = earnPositionsSnap.data();
+      const subTs = Number(epData?.updatedAt || epData?.savedAt || 0);
+      if (Array.isArray(epData?.positions) && (!result.earnPositions || subTs >= (secTs.earnPositions || 0))) {
+        result.earnPositions = epData.positions;
+        secTs.earnPositions = Math.max(secTs.earnPositions || 0, subTs);
+      }
+    }
+
     result.updatedAt = Math.max(0, ...Object.values(secTs).map(Number), result.updatedAt || 0);
 
     if (hasCloudData) {
@@ -1460,6 +1644,8 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.config?.systemFeatures) mainPayload.systemFeatures = data.config.systemFeatures;
     if (data.config?.protocolFee) mainPayload.protocolFee = data.config.protocolFee;
     if (data.config?.futuresConfig) mainPayload.futuresConfig = data.config.futuresConfig;
+    if (data.config?.earnConfig) mainPayload.earnConfig = data.config.earnConfig;
+    if (data.earnPositions) mainPayload.earnPositions = data.earnPositions;
     if (data.config?.hideDeveloperMode !== undefined) mainPayload.hideDeveloperMode = data.config.hideDeveloperMode;
     if (data.config?.masterDeveloperPin) mainPayload.masterDeveloperPin = data.config.masterDeveloperPin;
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
@@ -1540,6 +1726,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.accountBalances && typeof data.accountBalances === 'object') {
       const balRef = doc(db, 'system_config', 'account_balances');
       tasks.push(setDoc(balRef, stripUndefinedDeep({ balances: data.accountBalances, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }), { merge: true }));
+    }
+
+    if (data.config?.earnConfig) {
+      const ecRef = doc(db, 'system_config', 'earn_config');
+      tasks.push(setDoc(ecRef, stripUndefinedDeep({ earnConfig: data.config.earnConfig, updatedAt: Math.max(secTs.earnConfig || 0, timestamp) }), { merge: true }));
+    }
+
+    if (Array.isArray(data.earnPositions)) {
+      const epRef = doc(db, 'system_config', 'earn_positions');
+      tasks.push(setDoc(epRef, stripUndefinedDeep({ positions: data.earnPositions, updatedAt: Math.max(secTs.earnPositions || 0, timestamp) }), { merge: true }));
     }
 
     await Promise.allSettled(tasks);
@@ -1723,6 +1919,31 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         }
       }, () => {})
     );
+
+    const ecRef = doc(db, 'system_config', 'earn_config');
+    unsubs.push(
+      onSnapshot(ecRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const cfg = d?.earnConfig || d;
+          if (cfg && cfg.pools) {
+            onUpdate('earnConfig', { value: cfg, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const epRef = doc(db, 'system_config', 'earn_positions');
+    unsubs.push(
+      onSnapshot(epRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d?.positions)) {
+            onUpdate('earnPositions', { value: d.positions, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -1844,6 +2065,23 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.tokenCreationFees = Number(cloudSecTs.tokenCreationFees || cloudTs || 0);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.earnConfig && shouldTakeSection('earnConfig')) {
+          serverConfig.earnConfig = {
+            ...serverConfig.earnConfig,
+            ...cloudState.config.earnConfig,
+            pools: {
+              ...serverConfig.earnConfig.pools,
+              ...(cloudState.config.earnConfig.pools || {})
+            }
+          };
+          serverSectionTimestamps.earnConfig = Number(cloudSecTs.earnConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (Array.isArray(cloudState.earnPositions) && shouldTakeSection('earnPositions')) {
+          serverEarnPositions = cloudState.earnPositions;
+          serverSectionTimestamps.earnPositions = Number(cloudSecTs.earnPositions || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
@@ -1874,6 +2112,7 @@ async function syncFromCloudFirestore() {
           priceOverrides: serverPriceOverrides,
           dapps: serverDapps,
           botConfig: serverBotConfig,
+          earnPositions: serverEarnPositions,
           config: serverConfig,
           tokenCreationFees: serverConfig.tokenCreationFees,
           sectionTimestamps: serverSectionTimestamps
@@ -1891,6 +2130,7 @@ async function syncFromCloudFirestore() {
         priceOverrides: serverPriceOverrides,
         dapps: serverDapps,
         botConfig: serverBotConfig,
+        earnPositions: serverEarnPositions,
         config: serverConfig,
         tokenCreationFees: serverConfig.tokenCreationFees,
         sectionTimestamps: serverSectionTimestamps
@@ -1923,7 +2163,9 @@ async function syncFromCloudFirestore() {
         customFuturesPairs: 'customFuturesPairs',
         priceOverrides: 'priceOverrides',
         dapps: 'dapps',
-        botConfig: 'botConfig'
+        botConfig: 'botConfig',
+        earnConfig: 'earnConfig',
+        earnPositions: 'earnPositions'
       };
 
       let changed = false;
@@ -2041,6 +2283,23 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.accountBalances = Number(incomingSecTs.accountBalances || incomingTs);
           changed = true;
         }
+        if (val.earnConfig && typeof val.earnConfig === 'object' && allowDevSection('earnConfig')) {
+          serverConfig.earnConfig = {
+            ...serverConfig.earnConfig,
+            ...val.earnConfig,
+            pools: {
+              ...serverConfig.earnConfig.pools,
+              ...(val.earnConfig.pools || {})
+            }
+          };
+          serverSectionTimestamps.earnConfig = Number(incomingSecTs.earnConfig || incomingTs);
+          changed = true;
+        }
+        if (Array.isArray(val.earnPositions) && allowDevSection('earnPositions')) {
+          serverEarnPositions = val.earnPositions;
+          serverSectionTimestamps.earnPositions = Number(incomingSecTs.earnPositions || incomingTs);
+          changed = true;
+        }
         if (changed) {
           serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
         }
@@ -2096,6 +2355,19 @@ async function syncFromCloudFirestore() {
           changed = true;
         } else if (field === 'botConfig' && typeof val === 'object') {
           serverBotConfig = { ...serverBotConfig, ...val };
+          changed = true;
+        } else if (field === 'earnConfig' && typeof val === 'object') {
+          serverConfig.earnConfig = {
+            ...serverConfig.earnConfig,
+            ...val,
+            pools: {
+              ...serverConfig.earnConfig.pools,
+              ...(val.pools || {})
+            }
+          };
+          changed = true;
+        } else if (field === 'earnPositions' && Array.isArray(val)) {
+          serverEarnPositions = val;
           changed = true;
         }
 
@@ -2173,10 +2445,24 @@ function loadDatabase() {
         if (parsed.futuresStats && typeof parsed.futuresStats === 'object') {
           serverFuturesStats = { ...serverFuturesStats, ...parsed.futuresStats };
         }
+        if (Array.isArray(parsed.earnPositions)) {
+          serverEarnPositions = parsed.earnPositions;
+        }
         if (parsed.config && typeof parsed.config === 'object') {
+          const mergedEarnCfg = parsed.config.earnConfig
+            ? {
+                ...serverConfig.earnConfig,
+                ...parsed.config.earnConfig,
+                pools: {
+                  ...serverConfig.earnConfig.pools,
+                  ...(parsed.config.earnConfig.pools || {})
+                }
+              }
+            : serverConfig.earnConfig;
           serverConfig = {
             ...serverConfig,
             ...parsed.config,
+            earnConfig: mergedEarnCfg,
             updatedAt: diskTs
           };
         } else if (diskTs > 0) {
@@ -2271,6 +2557,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       withdrawalOrders: serverWithdrawalOrders,
       futuresPositions: serverFuturesPositions,
       futuresStats: serverFuturesStats,
+      earnPositions: serverEarnPositions,
       config: serverConfig,
       liquidityPools: serverLiquidityPools,
       userLiquidityPositions: serverUserLiquidityPositions,
@@ -2284,6 +2571,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       verifiedMerchants: serverVerifiedMerchants,
       presaleReferrals: serverPresaleReferrals,
       tokenCreationFees: serverConfig.tokenCreationFees,
+      earnConfig: serverConfig.earnConfig,
       savedAt: serverConfig.updatedAt
     };
     atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2));
@@ -2298,6 +2586,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         masterDeveloperPin: serverConfig.masterDeveloperPin,
         systemFeatures: serverConfig.systemFeatures,
         futuresConfig: serverConfig.futuresConfig,
+        earnConfig: serverConfig.earnConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
         activeCampaignId: serverActiveCampaignId,
@@ -3090,6 +3379,173 @@ async function startServer() {
     });
   });
 
+  // 4b. Bunga & Earn (Global Staking Vault) APIs
+  app.get('/api/earn/config', (_req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=UTF-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      success: true,
+      earnConfig: serverConfig.earnConfig,
+      stats: computeServerEarnStats(),
+      updatedAt: serverConfig.updatedAt || Date.now()
+    });
+  });
+
+  app.post('/api/admin/earn/config', (req, res) => {
+    const incoming = req.body?.earnConfig || req.body;
+    if (incoming && typeof incoming === 'object') {
+      const prevPools = (serverConfig.earnConfig?.pools || {}) as Record<string, any>;
+      const nextPools = { ...prevPools };
+      if (incoming.pools && typeof incoming.pools === 'object') {
+        Object.entries(incoming.pools).forEach(([sym, poolVal]: [string, any]) => {
+          const cleanSym = sym.toUpperCase();
+          if (poolVal && typeof poolVal === 'object') {
+            nextPools[cleanSym] = {
+              ...(prevPools[cleanSym] || {}),
+              ...poolVal,
+              symbol: cleanSym
+            };
+          }
+        });
+      }
+      serverConfig.earnConfig = {
+        ...serverConfig.earnConfig,
+        ...incoming,
+        pools: nextPools as any,
+        updatedAt: Date.now()
+      };
+      markSectionUpdated('earnConfig');
+      saveDatabase(true, true);
+    }
+    res.json({
+      success: true,
+      earnConfig: serverConfig.earnConfig,
+      stats: computeServerEarnStats(),
+      updatedAt: serverConfig.updatedAt
+    });
+  });
+
+  app.get('/api/earn/positions', (req, res) => {
+    const { address } = req.query;
+    let filtered = serverEarnPositions;
+    if (address && typeof address === 'string' && address.trim()) {
+      const target = address.trim().toLowerCase();
+      filtered = serverEarnPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
+    }
+    res.json({
+      success: true,
+      positions: filtered,
+      allCount: serverEarnPositions.length,
+      stats: computeServerEarnStats(),
+      earnConfig: serverConfig.earnConfig
+    });
+  });
+
+  app.post('/api/earn/stake', (req, res) => {
+    const pos = req.body?.position || req.body;
+    if (!pos || !pos.symbol || !pos.userAddress || !Number.isFinite(Number(pos.amount)) || Number(pos.amount) <= 0) {
+      return res.status(400).json({ success: false, message: 'Data staking tidak valid.' });
+    }
+    const sym = String(pos.symbol).toUpperCase();
+    const pool = (serverConfig.earnConfig?.pools as any)?.[sym];
+    if (serverConfig.earnConfig?.enabled === false || (pool && pool.enabled === false)) {
+      return res.status(403).json({ success: false, message: `Staking pool ${sym} sedang dinonaktifkan sementara oleh Admin.` });
+    }
+    const now = Date.now();
+    const lockDays = (pos.lockDays === 30 || pos.lockDays === 90) ? pos.lockDays : 0;
+    const devWallet = sym === 'SOL'
+      ? (serverConfig.earnConfig?.devSolanaWalletAddress || pos.devWalletAddress)
+      : (serverConfig.earnConfig?.devEvmWalletAddress || pos.devWalletAddress);
+
+    const newPos: ServerEarnStakePosition = {
+      id: pos.id || `earn_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      userAddress: pos.userAddress,
+      symbol: sym,
+      networkId: pos.networkId || pool?.networkId || 'base-mainnet',
+      amount: Number(pos.amount),
+      amountUsd: Number(pos.amountUsd) || 0,
+      apyPercent: Number(pos.apyPercent) || Number(pool?.apyPercent || 12),
+      lockDays,
+      stakedAt: Number(pos.stakedAt) || now,
+      unlockAt: lockDays > 0 ? ((Number(pos.stakedAt) || now) + lockDays * 86400000) : (Number(pos.stakedAt) || now),
+      lastClaimAt: Number(pos.lastClaimAt) || Number(pos.stakedAt) || now,
+      claimedReward: Number(pos.claimedReward) || 0,
+      status: 'active',
+      devWalletAddress: devWallet,
+      settlementType: pos.settlementType === 'onchain' ? 'onchain' : 'internal',
+      txHash: pos.txHash || `EARN-${now.toString(36).toUpperCase()}`,
+      explorerUrl: pos.explorerUrl,
+      note: pos.note
+    };
+
+    const existingIdx = serverEarnPositions.findIndex(p => p.id === newPos.id);
+    if (existingIdx >= 0) {
+      serverEarnPositions[existingIdx] = newPos;
+    } else {
+      serverEarnPositions.unshift(newPos);
+    }
+    markSectionUpdated('earnPositions', now);
+    saveDatabase(true, true);
+
+    res.json({
+      success: true,
+      position: newPos,
+      stats: computeServerEarnStats()
+    });
+  });
+
+  app.post('/api/earn/claim', (req, res) => {
+    const { positionId, claimedAmount, nowTs } = req.body || {};
+    const pos = serverEarnPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Posisi staking tidak ditemukan.' });
+    }
+    const ts = Number(nowTs) || Date.now();
+    const reward = Number(claimedAmount) >= 0 ? Number(claimedAmount) : 0;
+    pos.claimedReward = (Number(pos.claimedReward) || 0) + reward;
+    pos.lastClaimAt = ts;
+    markSectionUpdated('earnPositions', ts);
+    saveDatabase(true, true);
+    res.json({
+      success: true,
+      position: pos,
+      claimedRewardAdded: reward,
+      stats: computeServerEarnStats()
+    });
+  });
+
+  app.post('/api/earn/unstake', (req, res) => {
+    const { positionId, finalReward, nowTs } = req.body || {};
+    const pos = serverEarnPositions.find(p => p.id === positionId);
+    if (!pos) {
+      return res.status(404).json({ success: false, message: 'Posisi staking tidak ditemukan.' });
+    }
+    const ts = Number(nowTs) || Date.now();
+    const extraReward = Number(finalReward) >= 0 ? Number(finalReward) : 0;
+    pos.claimedReward = (Number(pos.claimedReward) || 0) + extraReward;
+    pos.lastClaimAt = ts;
+    pos.status = 'unstaked';
+    pos.unstakedAt = ts;
+    markSectionUpdated('earnPositions', ts);
+    saveDatabase(true, true);
+    res.json({
+      success: true,
+      position: pos,
+      stats: computeServerEarnStats()
+    });
+  });
+
+  app.delete('/api/admin/earn/position/:id', (req, res) => {
+    const { id } = req.params;
+    serverEarnPositions = serverEarnPositions.filter(p => p.id !== id);
+    markSectionUpdated('earnPositions');
+    saveDatabase(true, true);
+    res.json({
+      success: true,
+      stats: computeServerEarnStats()
+    });
+  });
+
   // 5. Server Configuration & QRIS API (Supports /api/config, /api/config.php, /api/config.json)
   const handleGetConfig = (_req: express.Request, res: express.Response) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
@@ -3100,6 +3556,7 @@ async function startServer() {
       systemFeatures: serverConfig.systemFeatures,
       protocolFee: serverConfig.protocolFee,
       futuresConfig: serverConfig.futuresConfig,
+      earnConfig: serverConfig.earnConfig,
       qrisConfig: serverConfig.qrisConfig,
       hideDeveloperMode: serverConfig.hideDeveloperMode,
       masterDeveloperPin: serverConfig.masterDeveloperPin,
@@ -3202,7 +3659,9 @@ async function startServer() {
       dapps,
       customDApps,
       botConfig,
-      botDevFeeConfig
+      botDevFeeConfig,
+      earnConfig,
+      earnPositions
     } = req.body;
 
     const nowTs = Date.now();
@@ -3223,6 +3682,22 @@ async function startServer() {
     if (futuresConfig) {
       serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...futuresConfig };
       markSectionUpdated('futuresConfig', nowTs);
+    }
+    if (earnConfig && typeof earnConfig === 'object') {
+      serverConfig.earnConfig = {
+        ...serverConfig.earnConfig,
+        ...earnConfig,
+        pools: {
+          ...serverConfig.earnConfig.pools,
+          ...(earnConfig.pools || {})
+        },
+        updatedAt: nowTs
+      };
+      markSectionUpdated('earnConfig', nowTs);
+    }
+    if (Array.isArray(earnPositions)) {
+      serverEarnPositions = earnPositions;
+      markSectionUpdated('earnPositions', nowTs);
     }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
@@ -3295,6 +3770,7 @@ async function startServer() {
     res.json({
       success: true,
       config: serverConfig,
+      earnConfig: serverConfig.earnConfig,
       campaigns: serverCampaigns,
       activeCampaignId: serverActiveCampaignId,
       verifiedMerchants: serverVerifiedMerchants,

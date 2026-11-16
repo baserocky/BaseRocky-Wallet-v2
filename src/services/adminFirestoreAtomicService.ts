@@ -19,7 +19,8 @@ import {
   PresaleCampaign,
   FuturesMarketPair,
   BotDevFeeConfig,
-  Token
+  Token,
+  EarnGlobalConfig
 } from '../types';
 import { GlobalDeveloperControlPayload } from './globalDeveloperSyncService';
 
@@ -91,6 +92,7 @@ const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v1';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
 const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
+const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
 
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
 
@@ -764,6 +766,9 @@ export async function atomicSaveDeveloperControl(
     if (cleanPayload.tokenCreationFees) {
       batch.set(doc(db, 'system_config', 'token_creation_fees'), { fees: cleanPayload.tokenCreationFees, updatedAt: nowTs }, { merge: true });
     }
+    if (cleanPayload.earnConfig) {
+      batch.set(doc(db, 'system_config', 'earn_config'), { earnConfig: cleanPayload.earnConfig, updatedAt: nowTs }, { merge: true });
+    }
 
     await batch.commit();
     await syncServerAndLocal(cleanPayload, nowTs);
@@ -1053,6 +1058,54 @@ export async function atomicUpdatePriceOverrides(
   }
 }
 
+export async function atomicUpdateEarnConfig(
+  earnConfig: EarnGlobalConfig
+): Promise<EarnGlobalConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/earn_config';
+  const cleanCfg = stripUndefinedDeep({ ...earnConfig, updatedAt: nowTs });
+
+  if (!db) {
+    localStorage.setItem(STORAGE_EARN_CONFIG_KEY, JSON.stringify(cleanCfg));
+    fetch('/api/admin/earn/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ earnConfig: cleanCfg }),
+      keepalive: true
+    }).catch(() => {});
+    await syncServerAndLocal({ earnConfig: cleanCfg }, nowTs);
+    return cleanCfg;
+  }
+
+  try {
+    const ecRef = doc(db, 'system_config', 'earn_config');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(ecRef, { earnConfig: cleanCfg, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { earnConfig: cleanCfg, sectionTimestamps: { earnConfig: nowTs }, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    try {
+      localStorage.setItem(STORAGE_EARN_CONFIG_KEY, JSON.stringify(cleanCfg));
+      window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: cleanCfg }));
+    } catch {}
+
+    fetch('/api/admin/earn/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ earnConfig: cleanCfg }),
+      keepalive: true
+    }).catch(() => {});
+    await syncServerAndLocal({ earnConfig: cleanCfg }, nowTs);
+
+    return cleanCfg;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export interface AdminAtomicPersistenceController {
   isSaving: boolean;
   activeTxCount: number;
@@ -1067,6 +1120,7 @@ export interface AdminAtomicPersistenceController {
   deletePresaleCampaignAtomic: (id: string) => Promise<PresaleCampaign[]>;
   updateProtocolFeeAtomic: (protocolFee: ProtocolFeeConfig) => Promise<ProtocolFeeConfig>;
   updateFuturesConfigAtomic: (futuresConfig: FuturesConfig) => Promise<FuturesConfig>;
+  updateEarnConfigAtomic: (earnConfig: EarnGlobalConfig) => Promise<EarnGlobalConfig>;
   updateTokenCreationFeesAtomic: (fees: Record<string, any>) => Promise<Record<string, any>>;
   addCustomTokenAtomic: (token: Token) => Promise<Token[]>;
   deleteCustomTokenAtomic: (address: string, networkId: string) => Promise<Token[]>;
@@ -1075,4 +1129,3 @@ export interface AdminAtomicPersistenceController {
   saveDeveloperControlAtomic: (payload: Partial<GlobalDeveloperControlPayload>) => Promise<void>;
   testConnection: () => Promise<boolean>;
 }
-

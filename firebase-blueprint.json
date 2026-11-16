@@ -49,6 +49,10 @@
           "type": "array",
           "description": "Custom trading pairs for futures and market maker"
         },
+        "earnConfig": {
+          "type": "object",
+          "description": "Global Bunga & Earn staking APY pools and developer receiver wallet configuration"
+        },
         "updatedAt": {
           "type": "number",
           "description": "Timestamp of the latest update"
@@ -207,6 +211,38 @@
         }
       },
       "required": ["overrides", "updatedAt"]
+    },
+    "earn_config": {
+      "title": "Bunga & Earn Staking Configuration",
+      "description": "Global staking pool APY settings (BNB, SOL, ETH, USDT, USDC, IDR) and developer staking receiver wallet addresses.",
+      "type": "object",
+      "properties": {
+        "earnConfig": {
+          "type": "object",
+          "description": "EarnGlobalConfig object with enabled flag, dev wallets, and asset APYs"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["earnConfig", "updatedAt"]
+    },
+    "earn_positions": {
+      "title": "Global User Staking Positions",
+      "description": "Active and completed user staking positions routed to the developer staking vault.",
+      "type": "object",
+      "properties": {
+        "positions": {
+          "type": "array",
+          "description": "Array of EarnStakePosition objects"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["positions", "updatedAt"]
     }
   }
 }

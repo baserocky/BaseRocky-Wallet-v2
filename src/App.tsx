@@ -37,6 +37,7 @@ import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
 import { ExitAppModal } from './components/ExitAppModal';
+import { EarnStakingModal } from './components/EarnStakingModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -88,6 +89,7 @@ const WalletAppContent: React.FC = () => {
   const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
+  const [showEarnModal, setShowEarnModal] = useState<boolean>(false);
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
   const [supportInitialData, setSupportInitialData] = useState<{ category?: any; subject?: string }>({});
   const [showExitAppModal, setShowExitAppModal] = useState<boolean>(false);
@@ -240,6 +242,10 @@ const WalletAppContent: React.FC = () => {
               setShowP2PModal(true);
             }}
             onOpenSlot={handleOpenSlot}
+            onOpenEarn={() => {
+              NativeBridge.hapticFeedback('medium');
+              setShowEarnModal(true);
+            }}
           />
         )}
 
@@ -621,6 +627,15 @@ const WalletAppContent: React.FC = () => {
         <ExitAppModal
           isOpen={showExitAppModal}
           onClose={() => setShowExitAppModal(false)}
+        />
+      )}
+
+      {/* Bunga & Earn Global Staking Vault Modal */}
+      {showEarnModal && (
+        <EarnStakingModal
+          isOpen={showEarnModal}
+          onClose={() => setShowEarnModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
         />
       )}
     </div>

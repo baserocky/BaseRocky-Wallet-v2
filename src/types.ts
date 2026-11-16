@@ -702,6 +702,7 @@ export interface SystemFeatureFlags {
   p2pVerifiedMerchants?: P2PVerifiedMerchant[];
   slotEngineEnabled?: boolean;
   slotEngineConfig?: SlotEngineConfig;
+  earnEnabled?: boolean;
   [key: string]: any;
 }
 
@@ -771,6 +772,7 @@ export interface WalletSettings {
   notifications?: NotificationSettings;
   systemFeatures?: SystemFeatureFlags;
   slotEngineConfig?: SlotEngineConfig;
+  earnConfig?: EarnGlobalConfig;
 }
 
 export interface PresaleCampaign {
@@ -1304,7 +1306,54 @@ export interface PriceAlertRule {
   lastTriggeredPrice?: number;
 }
 
+// ==========================================
+// BUNGA & EARN (GLOBAL STAKING VAULT) TYPES
+// ==========================================
 
+export type EarnAssetSymbol = 'BNB' | 'SOL' | 'ETH' | 'USDT' | 'USDC' | 'IDR';
 
+export interface EarnAssetPoolConfig {
+  symbol: EarnAssetSymbol;
+  name: string;
+  networkId: NetworkId;
+  networkLabel: string;
+  enabled: boolean;
+  apyPercent: number; // Base flexible APY %
+  minStake: number;
+  flexibleEnabled: boolean;
+  lock30DaysBonusApy: number; // Extra APY % for 30-day lock
+  lock90DaysBonusApy: number; // Extra APY % for 90-day lock
+  description?: string;
+}
 
+export interface EarnGlobalConfig {
+  enabled: boolean;
+  devEvmWalletAddress: string;
+  devSolanaWalletAddress: string;
+  devIdrAccountLabel?: string;
+  autoRouteOnChainWhenAvailable?: boolean;
+  pools: Record<EarnAssetSymbol, EarnAssetPoolConfig>;
+  updatedAt?: number;
+}
 
+export interface EarnStakePosition {
+  id: string;
+  userAddress: string;
+  symbol: EarnAssetSymbol;
+  networkId: NetworkId;
+  amount: number;
+  amountUsd: number;
+  apyPercent: number;
+  lockDays: 0 | 30 | 90;
+  stakedAt: number;
+  unlockAt: number;
+  lastClaimAt: number;
+  claimedReward: number;
+  status: 'active' | 'unstaked';
+  unstakedAt?: number;
+  devWalletAddress: string;
+  settlementType: 'onchain' | 'internal';
+  txHash: string;
+  explorerUrl?: string;
+  note?: string;
+}

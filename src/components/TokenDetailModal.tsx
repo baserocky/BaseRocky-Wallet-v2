@@ -352,6 +352,7 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               showIndicators={true}
               networkId={effectiveNetworkId}
               networkName={network?.name}
+              isPumpToken={false}
             />
 
             {/* Quick Market Overview cards */}

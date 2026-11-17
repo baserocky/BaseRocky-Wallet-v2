@@ -141,7 +141,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const [internalChartType, setInternalChartType] = useState<'line' | 'candle'>(externalChartType || 'candle');
   const chartType = externalChartType || internalChartType;
   const setChartType = setInternalChartType;
-  const [priceMode] = useState<'price' | 'mcap'>('price');
+  const [priceMode, setPriceMode] = useState<'price' | 'mcap'>('price');
   const [showVolume] = useState<boolean>(true);
   const [showBubbles, setShowBubbles] = useState<boolean>(true);
   const [activeIndicator, setActiveIndicator] = useState<'none' | 'MA' | 'EMA' | 'BOLL' | 'RSI'>('MA');
@@ -206,45 +206,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       ? computedMarketCap / currentTokenPrice
       : 1_000_000_000;
 
-  // Initialize with immediate deterministic candles
-  const [candles, setCandles] = useState<ChartCandle[]>(() =>
-    generateDeterministicPriceSeries(symbol || 'TOKEN', currentTokenPrice, change24h || 0, activeTimeframe)
-  );
-
-  // Load candles when symbol, timeframe, or pairAddress changes
-  useEffect(() => {
-    let isMounted = true;
-    const fallback = generateDeterministicPriceSeries(
-      symbol || 'TOKEN',
-      currentTokenPrice,
-      change24h || 0,
-      activeTimeframe
-    );
-    setCandles(fallback);
-
-    fetchTokenKlineData(
-      symbol,
-      currentTokenPrice,
-      change24h,
-      activeTimeframe,
-      pairAddress,
-      networkId,
-      contractAddress
-    )
-      .then(data => {
-        if (isMounted && data && data.length > 0) {
-          setCandles(data);
-        }
-      })
-      .catch(() => {
-        // fallback already set
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
-
   // Timeframe interval tracking & candle rollover
   const intervalMs = useMemo(() => getTimeframeDurationMs(activeTimeframe), [activeTimeframe]);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(() => {
@@ -258,6 +219,11 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const latestPriceRef = useRef<number>(currentTokenPrice);
   latestPriceRef.current = currentTokenPrice;
 
+  // Initialize with immediate deterministic candles
+  const [candles, setCandles] = useState<ChartCandle[]>(() =>
+    generateDeterministicPriceSeries(symbol || 'TOKEN', currentTokenPrice, change24h || 0, activeTimeframe)
+  );
+
   const lastCandleTimeRef = useRef<number>(candles[candles.length - 1]?.time || 0);
   useEffect(() => {
     if (candles.length > 0) {
@@ -265,17 +231,96 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     }
   }, [candles]);
 
-  // Update active live candle strictly on discrete price ticks
+  // Load candles when symbol, timeframe, or pairAddress changes and strictly sync final candle to live price
+  useEffect(() => {
+    let isMounted = true;
+    const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : currentTokenPrice;
+    const fallback = generateDeterministicPriceSeries(
+      symbol || 'TOKEN',
+      initPrice,
+      change24h || 0,
+      activeTimeframe
+    );
+    setCandles(fallback);
+
+    fetchTokenKlineData(
+      symbol,
+      initPrice,
+      change24h,
+      activeTimeframe,
+      pairAddress,
+      networkId,
+      contractAddress
+    )
+      .then(data => {
+        if (!isMounted || !data || data.length === 0) return;
+
+        const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : initPrice;
+        let synced = data.map(c => ({ ...c }));
+        const lastIdx = synced.length - 1;
+        const lastCandle = synced[lastIdx];
+
+        if (targetPrice > 0 && lastCandle.close > 0) {
+          const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
+          if (diffRatio > 0.08) {
+            const scale = targetPrice / lastCandle.close;
+            synced = synced.map(c => ({
+              ...c,
+              open: c.open * scale,
+              high: c.high * scale,
+              low: c.low * scale,
+              close: c.close * scale
+            }));
+          } else {
+            synced[lastIdx] = {
+              ...lastCandle,
+              close: targetPrice,
+              high: Math.max(lastCandle.high, targetPrice),
+              low: Math.min(lastCandle.low, targetPrice)
+            };
+          }
+        }
+
+        // Ensure latest candle advances to current timeframe bucket so rollover never stalls on stale feeds
+        const dur = getTimeframeDurationMs(activeTimeframe);
+        const now = Date.now();
+        const curPeriod = Math.floor(now / dur) * dur;
+        const tail = synced[synced.length - 1];
+        if (tail && curPeriod > tail.time) {
+          synced.push({
+            time: curPeriod,
+            open: tail.close,
+            high: Math.max(tail.close, targetPrice),
+            low: Math.min(tail.close, targetPrice),
+            close: targetPrice,
+            volume: Math.max(10, Math.round((tail.volume || 100) * 0.35))
+          });
+          synced = synced.slice(-56);
+        }
+
+        setCandles(enrichWithIndicators(synced));
+      })
+      .catch(() => {
+        // fallback already set
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
+
+  // Update active live candle strictly on discrete price ticks (true OHLC, zero artificial 5% clamp)
   useEffect(() => {
     if (!currentTokenPrice || currentTokenPrice <= 0) return;
     setCandles(prev => {
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
-      if (Math.abs(last.close - currentTokenPrice) < 0.0000000001) return prev;
+      if (Math.abs(last.close - currentTokenPrice) < 1e-12) return prev;
 
+      // If live price jumped >20% from stale history (e.g. token just hydrated real price), rescale series cleanly
       if (
         last.close > 0 &&
-        Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.25
+        Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.2
       ) {
         const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({
@@ -288,25 +333,21 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         return enrichWithIndicators(rescaled);
       }
 
-      const maxAllowedHigh = Math.max(last.high, last.open * 1.05);
-      const minAllowedLow = Math.min(last.low, last.open * 0.95);
-      const safeHigh = Math.min(maxAllowedHigh, Math.max(last.high, currentTokenPrice));
-      const safeLow = Math.max(minAllowedLow, Math.min(last.low, currentTokenPrice));
+      const relMove = last.close > 0 ? Math.abs(currentTokenPrice - last.close) / last.close : 0;
+      const volIncrement = Math.max(1, Math.round(relMove * Math.max(120, last.volume * 0.35)));
 
       const updatedLast: ChartCandle = {
         ...last,
         close: currentTokenPrice,
-        high: safeHigh,
-        low: safeLow,
-        volume:
-          last.volume +
-          Math.round(Math.abs(currentTokenPrice - last.close) * (last.volume > 0 ? 50 : 10))
+        high: Math.max(last.high, currentTokenPrice),
+        low: Math.min(last.low, currentTokenPrice),
+        volume: last.volume + volIncrement
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
   }, [currentTokenPrice]);
 
-  // Real-time candle rollover following the selected timeframe
+  // Real-time candle rollover following the selected timeframe (never stalls on stale timestamps)
   useEffect(() => {
     const checkRollover = () => {
       const now = Date.now();
@@ -315,7 +356,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const nextSec = Math.ceil(remaining / 1000);
       setCountdownSeconds(prev => (prev === nextSec ? prev : nextSec));
 
-      if (lastCandleTimeRef.current > 0 && now < lastCandleTimeRef.current + intervalMs) {
+      if (lastCandleTimeRef.current > 0 && currentPeriod <= lastCandleTimeRef.current) {
         return;
       }
 
@@ -323,20 +364,41 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       setCandles(prev => {
         if (!prev || prev.length === 0) return prev;
         const last = prev[prev.length - 1];
+        if (currentPeriod <= last.time) return prev;
 
-        if (now >= last.time + intervalMs && now - last.time < intervalMs * 2.5) {
-          lastCandleTimeRef.current = currentPeriod;
-          const newCandle: ChartCandle = {
-            time: currentPeriod,
-            open: last.close,
-            high: Math.max(last.close, latestPrice),
-            low: Math.min(last.close, latestPrice),
-            close: latestPrice,
-            volume: Math.floor(Math.random() * 15) + 5
-          };
-          return enrichWithIndicators([...prev.slice(-55), newCandle]);
+        lastCandleTimeRef.current = currentPeriod;
+        const missedSteps = Math.floor((currentPeriod - last.time) / intervalMs);
+        const nextList = [...prev];
+
+        // Fill at most 3 bridged steps if app resumed after background gap, landing cleanly on currentPeriod
+        if (missedSteps > 1) {
+          const bridgeCount = Math.min(2, missedSteps - 1);
+          for (let b = bridgeCount; b >= 1; b--) {
+            const bridgePrev = nextList[nextList.length - 1];
+            const stepFrac = 1 / (b + 1);
+            const bridgeClose = bridgePrev.close + (latestPrice - bridgePrev.close) * stepFrac;
+            nextList.push({
+              time: currentPeriod - b * intervalMs,
+              open: bridgePrev.close,
+              high: Math.max(bridgePrev.close, bridgeClose),
+              low: Math.min(bridgePrev.close, bridgeClose),
+              close: bridgeClose,
+              volume: Math.max(5, Math.round((bridgePrev.volume || 50) * 0.25))
+            });
+          }
         }
-        return prev;
+
+        const prevTail = nextList[nextList.length - 1];
+        const newCandle: ChartCandle = {
+          time: currentPeriod,
+          open: prevTail.close,
+          high: Math.max(prevTail.close, latestPrice),
+          low: Math.min(prevTail.close, latestPrice),
+          close: latestPrice,
+          volume: Math.max(5, Math.round((prevTail.volume || 50) * 0.2))
+        };
+        nextList.push(newCandle);
+        return enrichWithIndicators(nextList.slice(-56));
       });
     };
 
@@ -477,8 +539,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
   const showRsiPanel = activeIndicator === 'RSI';
   const rsiHeight = showRsiPanel ? 45 : 0;
-  const topPadding = 16;
-  const bottomPadding = 16;
+  const topPadding = 28;
+  const bottomPadding = 20;
 
   const availableHeight = Math.max(60, canvasHeight - rsiHeight - topPadding - bottomPadding);
   const chartHeight = availableHeight;
@@ -573,13 +635,13 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     availableHeight
   ]);
 
-  // Pump.fun Signature Buy/Sell Bubbles (only shown on memecoin/pump charts, not stocks)
+  // Pump.fun Signature Buy/Sell Bubbles (only shown on memecoin/pump charts, spaced clear of High/Low/Countdown)
   const bubbles = useMemo(() => {
     if (!isPumpToken || !showBubbles || !points.length) return [];
     const sampleIndices = [
-      Math.max(0, points.length - 2),
-      Math.max(0, points.length - 7),
-      Math.max(0, points.length - 14)
+      Math.max(0, points.length - 3),
+      Math.max(0, points.length - 9),
+      Math.max(0, points.length - 16)
     ];
 
     const results: BuySellBubble[] = [];
@@ -588,19 +650,24 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       if (!pt) return;
       const isBuy = i % 2 === 0;
       const solAmount = (0.2 + ((idx * 0.17) % 3.5)).toFixed(2);
+      let bY = isBuy
+        ? Math.max(topPadding + 4, pt.highY - 22)
+        : Math.min(topPadding + availableHeight - 24, pt.lowY + 6);
+      // Avoid top-right countdown pill area
+      if (pt.x > chartAreaWidth - 175 && bY < 34) {
+        bY = Math.min(topPadding + availableHeight - 24, pt.lowY + 6);
+      }
       results.push({
         id: `bubble-${idx}-${i}`,
         candleIndex: idx,
         type: isBuy ? 'buy' : 'sell',
         amount: `${isBuy ? '+' : '-'}${solAmount} SOL`,
         x: pt.x,
-        y: isBuy
-          ? Math.max(14, pt.highY - 22)
-          : Math.min(topPadding + availableHeight - 22, pt.lowY + 8)
+        y: bY
       });
     });
     return results;
-  }, [points, showBubbles, isPumpToken, topPadding, availableHeight]);
+  }, [points, showBubbles, isPumpToken, topPadding, availableHeight, chartAreaWidth]);
 
   // Current Live Price Y Coordinate
   const currentLiveY = useMemo(() => {
@@ -1239,22 +1306,42 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
               <span>{chartType === 'candle' ? 'Candles' : 'Line'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                NativeBridge.hapticFeedback('light');
-                setShowBubbles(!showBubbles);
-              }}
-              className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
-                showBubbles
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'text-slate-500 hover:text-white'
-              }`}
-              title="Toggle live trade bubbles"
-            >
-              <span>🫧</span>
-              <span>Bubbles</span>
-            </button>
+            {isPumpToken && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    setPriceMode(prev => (prev === 'price' ? 'mcap' : 'price'));
+                  }}
+                  className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
+                    priceMode === 'mcap'
+                      ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                  title="Tampilkan Harga vs Market Cap"
+                >
+                  <span>{priceMode === 'mcap' ? 'MCap' : 'Price'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    NativeBridge.hapticFeedback('light');
+                    setShowBubbles(!showBubbles);
+                  }}
+                  className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
+                    showBubbles
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'text-slate-500 hover:text-white'
+                  }`}
+                  title="Toggle live trade bubbles"
+                >
+                  <span>🫧</span>
+                  <span>Bubbles</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -1347,7 +1434,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           {/* Real-time Candle Interval Countdown Badge */}
           <div
-            className="absolute top-2 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/95 border border-neutral-800 text-[10px] font-mono shadow-sm"
+            className="absolute top-1.5 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/95 border border-neutral-800 text-[10px] font-mono shadow-sm"
             style={{ right: `${rightAxisWidth + 6}px` }}
           >
             <Clock className="w-3 h-3 text-[#00e5ff]" />
@@ -1359,19 +1446,28 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             </span>
           </div>
 
-          {/* High / Low Badges in exact CSS pixel coordinates */}
-          {points[highestIndex] && candles[highestIndex] && (
-            <div
-              className="absolute pointer-events-none text-[9px] font-mono font-bold text-emerald-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-emerald-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
-              style={{
-                left: `${Math.max(6, Math.min(chartAreaWidth - 96, points[highestIndex].x - 36))}px`,
-                top: `${Math.max(4, Math.min(chartActualHeight - 36, points[highestIndex].highY - 20))}px`
-              }}
-            >
-              <span>▲ H:</span>
-              <span>{formatPrice(toDisplayValue(candles[highestIndex].high))}</span>
-            </div>
-          )}
+          {/* High / Low Badges in exact CSS pixel coordinates (collision-safe vs countdown pill) */}
+          {points[highestIndex] && candles[highestIndex] && (() => {
+            const rawLeft = Math.max(6, Math.min(chartAreaWidth - 96, points[highestIndex].x - 36));
+            const rawTop = Math.max(4, Math.min(chartActualHeight - 36, points[highestIndex].highY - 20));
+            const hitsCountdown = rawLeft > chartAreaWidth - 195 && rawTop < 28;
+            const safeLeft = hitsCountdown ? Math.max(6, rawLeft - 95) : rawLeft;
+            const safeTop = hitsCountdown && safeLeft > chartAreaWidth - 195
+              ? Math.max(28, Math.min(chartActualHeight - 36, points[highestIndex].highY + 4))
+              : rawTop;
+            return (
+              <div
+                className="absolute pointer-events-none text-[9px] font-mono font-bold text-emerald-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-emerald-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
+                style={{
+                  left: `${safeLeft}px`,
+                  top: `${safeTop}px`
+                }}
+              >
+                <span>▲ H:</span>
+                <span>{formatPrice(toDisplayValue(candles[highestIndex].high))}</span>
+              </div>
+            );
+          })()}
 
           {points[lowestIndex] && candles[lowestIndex] && (
             <div
@@ -1380,7 +1476,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                 left: `${Math.max(6, Math.min(chartAreaWidth - 96, points[lowestIndex].x - 36))}px`,
                 top: `${
                   points[lowestIndex].lowY > chartActualHeight - 48
-                    ? Math.max(4, points[lowestIndex].lowY - 22)
+                    ? Math.max(28, points[lowestIndex].lowY - 22)
                     : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)
                 }px`
               }}

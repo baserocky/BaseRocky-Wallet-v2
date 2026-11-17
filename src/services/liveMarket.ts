@@ -716,8 +716,12 @@ export function subscribeToLivePrices(callback: (prices: Record<string, LivePric
   };
 }
 
+const priceMomentumMap: Record<string, number> = {};
+const openAnchorMap: Record<string, { openPrice: number; baseChange24h: number }> = {};
+
 export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
   const stableCoins = new Set(['USDT', 'USDC']);
+  const nowSec = Date.now() / 1000;
 
   Object.keys(currentLivePrices).forEach(sym => {
     if (lockedPrices[sym] || pairLockedPrices[sym] || stableCoins.has(sym)) {
@@ -730,25 +734,46 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     if (!baseAnchorPrices[sym] || baseAnchorPrices[sym] <= 0) {
       baseAnchorPrices[sym] = item.priceUsd;
     }
+    if (!openAnchorMap[sym] || openAnchorMap[sym].openPrice <= 0) {
+      openAnchorMap[sym] = {
+        openPrice: item.priceUsd,
+        baseChange24h: Number(item.change24h || 0)
+      };
+    }
+
     const anchor = baseAnchorPrices[sym];
+    const openInfo = openAnchorMap[sym];
 
-    // Smooth, realistic micro-tick (±0.02% to ±0.12%) with gentle mean reversion
-    // so prices feel alive without erratic runaway jumps or snapbacks
-    const deviationRatio = (item.priceUsd - anchor) / anchor;
-    const meanReversionBias = -deviationRatio * 0.08;
+    // Persistent momentum random-walk + cyclical wave so candlesticks form organic swings/trends
+    // instead of vibrating rigidly around a static anchor
+    const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
+    const waveDrift = Math.sin(nowSec / 18 + symHash * 0.4) * 0.0009;
     const isSmallCap = item.priceUsd < 1;
-    const stepAmplitude = isSmallCap ? 0.0012 : 0.0006;
-    const deltaRatio = (Math.random() - 0.5) * 2 * stepAmplitude + meanReversionBias;
+    const impulseAmp = isSmallCap ? 0.0032 : 0.0018;
+    const prevMom = priceMomentumMap[sym] || 0;
+    const nextMom = prevMom * 0.68 + (Math.random() - 0.5) * 2 * impulseAmp + waveDrift;
+    priceMomentumMap[sym] = Math.max(-0.009, Math.min(0.009, nextMom));
 
+    // Only apply a gentle guardrail if price drifts > ±22% away from its initial anchor
+    const deviationRatio = (item.priceUsd - anchor) / anchor;
+    const softGuard = Math.abs(deviationRatio) > 0.22 ? -Math.sign(deviationRatio) * 0.004 : -deviationRatio * 0.008;
+
+    const deltaRatio = priceMomentumMap[sym] + softGuard;
     const rawNext = Math.max(0.00000001, item.priceUsd * (1 + deltaRatio));
-    const precision = anchor < 0.0001 ? 8 : anchor < 0.01 ? 6 : anchor < 1 ? 5 : 2;
+    const precision = anchor < 0.0001 ? 8 : anchor < 0.01 ? 6 : anchor < 1 ? 4 : 2;
     const roundedPrice = Number(rawNext.toFixed(precision));
 
+    const prevPrice = item.priceUsd;
     item.priceUsd = roundedPrice;
-    item.change24h = Number((item.change24h || 0).toFixed(2));
-    item.direction = deltaRatio >= 0 ? 'up' : 'down';
-    if (item.high24h && roundedPrice > item.high24h) item.high24h = roundedPrice;
-    if (item.low24h && roundedPrice < item.low24h) item.low24h = roundedPrice;
+
+    // Dynamically update 24h change percentage in strict sync with live price movement
+    const sessionDeltaPct = ((roundedPrice - openInfo.openPrice) / openInfo.openPrice) * 100;
+    item.change24h = Number((openInfo.baseChange24h + sessionDeltaPct).toFixed(2));
+    item.direction = roundedPrice > prevPrice ? 'up' : roundedPrice < prevPrice ? 'down' : item.direction || 'neutral';
+    item.lastUpdated = Date.now();
+    item.high24h = Math.max(item.high24h || roundedPrice, roundedPrice);
+    item.low24h = item.low24h && item.low24h > 0 ? Math.min(item.low24h, roundedPrice) : roundedPrice;
+    item.volume24h = (item.volume24h || 1000000) + Math.round(Math.abs(deltaRatio) * (item.volume24h || 1000000) * 0.15 + 250);
   });
 
   notifySubscribers();

@@ -1578,8 +1578,8 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                       botTakeProfitPrice={livePrice * (1 + (token.takeProfitPercent || 40) / 100)}
                       botStopLossPrice={livePrice * (1 - (token.stopLossPercent || 15) / 100)}
                       botEntryPrice={token.priceUsd || livePrice}
-                      marketCapUsd={token.marketCapUsd}
-                      volume24hUsd={token.volume24hUsd}
+                      marketCapUsd={liveMarketCap}
+                      volume24hUsd={liveVolume24h}
                       isPumpToken={true}
                     />
 

@@ -63,9 +63,15 @@ import { getStockBySymbol } from '../services/stockMarketService';
 
 const parseNumericSupply = (supplyStr?: string): number => {
   if (!supplyStr) return 0;
-  const clean = supplyStr.replace(/[^0-9.]/g, '');
-  const val = parseFloat(clean);
-  return isNaN(val) ? 0 : val;
+  const upper = supplyStr.toUpperCase();
+  const match = upper.replace(/,/g, '').match(/([0-9]+(\.[0-9]+)?)/);
+  if (!match) return 0;
+  let val = parseFloat(match[1]);
+  if (/\d\s*T\b|TRILLION/.test(upper)) val *= 1e12;
+  else if (/\d\s*B\b|BILLION/.test(upper)) val *= 1e9;
+  else if (/\d\s*M\b|MILLION/.test(upper)) val *= 1e6;
+  else if (/\d\s*K\b/.test(upper)) val *= 1e3;
+  return Number.isFinite(val) && val > 0 ? val : 0;
 };
 
 const priceTierUsd = (price: number): number => {
@@ -1015,17 +1021,30 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     name: currentPairMeta.name,
     description: `${currentPairMeta.name} (${currentPairMeta.baseSymbol}) is a high-liquidity digital asset traded on decentralized perpetual markets.`,
     consensus: 'Decentralized Blockchain Protocol',
-    maxSupply: 'N/A',
+    maxSupply: currentPairTokenSupply ? `${currentPairTokenSupply.toLocaleString()} ${currentPairMeta.baseSymbol}` : 'N/A',
     issueDate: '2022-01-01',
     whitepaper: '#'
   };
 
-  // Dynamic Volume ratios for Order Book sentiment card
+  // Live synced Market Cap & FDV for active Futures pair
+  const tokenMetaEntry = (TOKEN_METADATA_CATALOG as Record<string, any>)[currentPairMeta.baseSymbol];
+  const liveMarketCapUsd =
+    currentPrice > 0 && currentPairTokenSupply > 0
+      ? currentPrice * currentPairTokenSupply
+      : tokenMetaEntry?.marketCapUsd || currentPairMeta.openInterestUsd * 12;
+  const liveHigh24h = Math.max(currentPrice, basePriceData.high24h || currentPrice * 1.025);
+  const liveLow24h = Math.min(currentPrice, basePriceData.low24h && basePriceData.low24h > 0 ? basePriceData.low24h : currentPrice * 0.975);
+
+  // Dynamic Volume ratios for Order Book sentiment card (updates with live ticks)
   const isDrop = basePriceData.change24h < 0;
-  const buyRatio = isDrop ? 2.29 : 62.45;
-  const sellRatio = (100 - buyRatio).toFixed(2);
-  const top20Buy = isDrop ? 2.73 : 68.20;
-  const top20Sell = (100 - top20Buy).toFixed(2);
+  const momentumTilt = basePriceData.direction === 'up' ? 3.4 : basePriceData.direction === 'down' ? -3.4 : 0;
+  const baseBuy = isDrop ? 41.2 : 61.8;
+  const buyRatioNum = Math.max(15, Math.min(88, Number((baseBuy + momentumTilt + Math.sin(currentPrice * 1000) * 2.5).toFixed(2))));
+  const buyRatio = buyRatioNum.toFixed(2);
+  const sellRatio = (100 - buyRatioNum).toFixed(2);
+  const top20BuyNum = Math.max(18, Math.min(86, Number((buyRatioNum + (isDrop ? -2.1 : 3.2)).toFixed(2))));
+  const top20Buy = top20BuyNum.toFixed(2);
+  const top20Sell = (100 - top20BuyNum).toFixed(2);
 
   if (!isOpen) return null;
 
@@ -2206,29 +2225,35 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   </span>
                 </div>
 
-                {/* 3-Column Metrics: Mark | 24h vol (USDT) | 24h vol (Base Token) */}
-                <div className="grid grid-cols-3 gap-2 pt-3 pb-1 border-b border-neutral-900 text-[11px] font-mono">
+                {/* 4-Column Metrics: Mark | MCap | 24h vol (USDT) | 24h vol (Base Token) */}
+                <div className="grid grid-cols-4 gap-1.5 pt-3 pb-1 border-b border-neutral-900 text-[10px] sm:text-[11px] font-mono">
                   <div>
-                    <span className="text-neutral-500 block text-[10px]">Mark</span>
-                    <span className="text-neutral-200 font-semibold">
+                    <span className="text-neutral-500 block text-[9.5px]">Mark</span>
+                    <span className="text-neutral-200 font-semibold tabular-nums">
                       ${formatCryptoPrice(currentPrice)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-neutral-500 block text-[10px]">24h vol (USDT)</span>
-                    <span className="text-neutral-200 font-semibold">{formatVolumeUsd(liveVolumeUsd)}</span>
+                    <span className="text-neutral-500 block text-[9.5px]">{isId ? 'Kap. Pasar' : 'Market Cap'}</span>
+                    <span className="text-[#00e5ff] font-semibold tabular-nums">
+                      {formatVolumeUsd(liveMarketCapUsd)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500 block text-[9.5px]">24h vol (USDT)</span>
+                    <span className="text-neutral-200 font-semibold tabular-nums">{formatVolumeUsd(liveVolumeUsd)}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-neutral-500 block text-[10px]">24h vol ({currentPairMeta.baseSymbol})</span>
-                      <span className="text-neutral-200 font-semibold">
+                    <div className="min-w-0">
+                      <span className="text-neutral-500 block text-[9.5px] truncate">Vol ({currentPairMeta.baseSymbol})</span>
+                      <span className="text-neutral-200 font-semibold tabular-nums">
                         {currentPrice > 0 ? formatTokenVolume(liveVolumeUsd / currentPrice) : '—'}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setIsStatsExpanded(!isStatsExpanded)}
-                      className="p-1 text-neutral-500 hover:text-white"
+                      className="p-0.5 text-neutral-500 hover:text-white shrink-0"
                     >
                       {isStatsExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                     </button>
@@ -2236,22 +2261,30 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
 
                 {isStatsExpanded && (
-                  <div className="grid grid-cols-3 gap-2 pt-2 text-[10px] font-mono text-neutral-400">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-[10px] font-mono text-neutral-400">
                     <div>
                       <span className="text-neutral-500 block">24h High</span>
                       <span className="text-emerald-400 font-semibold">
-                        ${currentPrice >= 1 ? (currentPrice * 1.025).toFixed(2) : currentPrice < 0.001 ? (currentPrice * 1.025).toFixed(6) : (currentPrice * 1.025).toFixed(4)}
+                        ${formatCryptoPrice(liveHigh24h)}
                       </span>
                     </div>
                     <div>
                       <span className="text-neutral-500 block">24h Low</span>
                       <span className="text-rose-400 font-semibold">
-                        ${currentPrice >= 1 ? (currentPrice * 0.975).toFixed(2) : currentPrice < 0.001 ? (currentPrice * 0.975).toFixed(6) : (currentPrice * 0.975).toFixed(4)}
+                        ${formatCryptoPrice(liveLow24h)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-neutral-500 block">{isId ? 'Kap. Pasar' : 'Market Cap'}</span>
+                      <span className="text-[#00e5ff] font-semibold">
+                        {formatVolumeUsd(liveMarketCapUsd)}
                       </span>
                     </div>
                     <div>
                       <span className="text-neutral-500 block">Funding Rate</span>
-                      <span className="text-amber-400 font-semibold">0.0100% / 03:45:12</span>
+                      <span className="text-amber-400 font-semibold">
+                        {(currentPairMeta.fundingRate * 100).toFixed(4)}%
+                      </span>
                     </div>
                   </div>
                 )}
@@ -2320,7 +2353,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       showControls={false}
                       showIndicators={true}
                       compact={true}
+                      marketCapUsd={liveMarketCapUsd}
                       volume24hUsd={liveVolumeUsd}
+                      isPumpToken={false}
                       binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
                       binaryPredictionSide={activeBinaryTrade?.side || null}
                       binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}
@@ -2381,7 +2416,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       <span className="text-[10px] font-mono">{isId ? '20m lalu' : '20m ago'}</span>
                     </div>
                     <h4 className="text-xs font-bold text-white leading-snug">
-                      {currentPairMeta.baseSymbol}, Ether ETFs Pull In $2.6B In Strongest Week Since October
+                      {isId
+                        ? `${currentPairMeta.baseSymbol} bergerak ${isPositive ? 'naik' : 'koreksi'} ${isPositive ? '+' : ''}${basePriceData.change24h}% · Kap. Pasar ${formatVolumeUsd(liveMarketCapUsd)} · Vol ${formatVolumeUsd(liveVolumeUsd)}`
+                        : `${currentPairMeta.baseSymbol} ${isPositive ? 'up' : 'down'} ${isPositive ? '+' : ''}${basePriceData.change24h}% · Market Cap ${formatVolumeUsd(liveMarketCapUsd)} · 24h Vol ${formatVolumeUsd(liveVolumeUsd)}`}
                     </h4>
                   </div>
 
@@ -2447,6 +2484,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       <div className="flex justify-between">
                         <span className="text-neutral-500">{isId ? 'Nama koin' : 'Coin name'}</span>
                         <span className="text-white font-sans font-bold">{currentCoinAbout.name}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-500">{isId ? 'Kapitalisasi Pasar (Live)' : 'Market Cap (Live)'}</span>
+                        <span className="text-[#00e5ff] font-bold">{formatVolumeUsd(liveMarketCapUsd)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-500">{isId ? 'Tertinggi / Terendah 24j' : '24h High / Low'}</span>
+                        <span className="text-neutral-200">
+                          <span className="text-emerald-400">${formatCryptoPrice(liveHigh24h)}</span> /{' '}
+                          <span className="text-rose-400">${formatCryptoPrice(liveLow24h)}</span>
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-neutral-500">{isId ? 'Konsensus' : 'Consensus'}</span>

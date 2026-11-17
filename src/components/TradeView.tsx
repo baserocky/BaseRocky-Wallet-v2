@@ -770,6 +770,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                     showIndicators={true}
                     contractAddress={targetTok.address}
                     networkId={targetTok.networkId}
+                    isPumpToken={false}
                   />
                 );
               })()}

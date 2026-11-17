@@ -60,7 +60,45 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
     setTimeout(() => setCopiedAddr(false), 2000);
   };
 
-  const curPrice = currentPriceUsd || (meta.marketCapUsd && meta.circulatingSupply ? meta.marketCapUsd / parseFloat(meta.circulatingSupply.replace(/,/g, '')) : 1);
+  const parseSupplyNum = (supplyStr?: string): number => {
+    if (!supplyStr) return 0;
+    const clean = supplyStr.replace(/,/g, '').match(/([0-9]+(\.[0-9]+)?)/);
+    if (!clean) return 0;
+    let num = parseFloat(clean[1]);
+    const upper = supplyStr.toUpperCase();
+    if (upper.includes('TRILLION') || /\d\s*T\b/.test(upper)) num *= 1e12;
+    else if (upper.includes('BILLION') || /\d\s*B\b/.test(upper)) num *= 1e9;
+    else if (upper.includes('MILLION') || /\d\s*M\b/.test(upper)) num *= 1e6;
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  };
+
+  const formatCompactUsd = (val?: number): string => {
+    if (!val || !Number.isFinite(val) || val <= 0) return '—';
+    if (val >= 1e12) return '$' + (val / 1e12).toFixed(2) + 'T';
+    if (val >= 1e9) return '$' + (val / 1e9).toFixed(2) + 'B';
+    if (val >= 1e6) return '$' + (val / 1e6).toFixed(2) + 'M';
+    if (val >= 1e3) return '$' + (val / 1e3).toFixed(2) + 'K';
+    return '$' + val.toFixed(2);
+  };
+
+  const circSupplyNum = parseSupplyNum(meta.circulatingSupply);
+  const totalSupplyNum = parseSupplyNum(meta.totalSupply);
+  const curPrice =
+    currentPriceUsd && currentPriceUsd > 0
+      ? currentPriceUsd
+      : meta.marketCapUsd && circSupplyNum > 0
+        ? meta.marketCapUsd / circSupplyNum
+        : 1;
+
+  // Dynamic live Market Cap and FDV synced strictly with currentPriceUsd
+  const liveMarketCapUsd =
+    currentPriceUsd && currentPriceUsd > 0 && circSupplyNum > 0
+      ? currentPriceUsd * circSupplyNum
+      : meta.marketCapUsd;
+  const liveFdvUsd =
+    currentPriceUsd && currentPriceUsd > 0 && totalSupplyNum > 0
+      ? currentPriceUsd * totalSupplyNum
+      : liveMarketCapUsd || meta.fdvUsd;
 
   // ATH & ATL calculations
   const athDrawdown = meta.allTimeHighUsd && curPrice
@@ -117,13 +155,12 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
       {/* 2. Key Token Market Metrics Grid */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="p-3.5 bg-[#11161d] border border-[#212835] rounded-2xl space-y-1">
-          <div className="text-[10px] text-slate-400 font-medium">{t('marketCap')}</div>
+          <div className="text-[10px] text-slate-400 font-medium flex items-center justify-between">
+            <span>{t('marketCap')}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-[#00d182] animate-pulse" />
+          </div>
           <div className="text-sm font-extrabold text-white font-mono">
-            {meta.marketCapUsd
-              ? '$' + (meta.marketCapUsd >= 1e9
-                  ? (meta.marketCapUsd / 1e9).toFixed(2) + 'B'
-                  : (meta.marketCapUsd / 1e6).toFixed(2) + 'M')
-              : '—'}
+            {formatCompactUsd(liveMarketCapUsd)}
           </div>
         </div>
 
@@ -135,13 +172,12 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
         </div>
 
         <div className="p-3.5 bg-[#11161d] border border-[#212835] rounded-2xl space-y-1">
-          <div className="text-[10px] text-slate-400 font-medium">{t('fullyDilutedFdv')}</div>
+          <div className="text-[10px] text-slate-400 font-medium flex items-center justify-between">
+            <span>{t('fullyDilutedFdv')}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-[#00f0ff] animate-pulse" />
+          </div>
           <div className="text-sm font-extrabold text-white font-mono">
-            {meta.fdvUsd
-              ? '$' + (meta.fdvUsd >= 1e9
-                  ? (meta.fdvUsd / 1e9).toFixed(2) + 'B'
-                  : (meta.fdvUsd / 1e6).toFixed(2) + 'M')
-              : '—'}
+            {formatCompactUsd(liveFdvUsd)}
           </div>
         </div>
 

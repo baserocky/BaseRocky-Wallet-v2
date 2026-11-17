@@ -760,6 +760,7 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
                   showIndicators={true}
                   contractAddress={selectedToken.address}
                   networkId={selectedToken.networkId}
+                  isPumpToken={false}
                 />
               </div>
 
@@ -981,6 +982,7 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
                   showIndicators={true}
                   contractAddress={selectedToken.address}
                   networkId={selectedToken.networkId}
+                  isPumpToken={false}
                 />
               </div>
             </div>

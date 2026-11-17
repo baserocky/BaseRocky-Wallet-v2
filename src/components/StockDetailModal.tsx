@@ -491,6 +491,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             showControls={false}
             showIndicators={true}
             compact={true}
+            volume24hUsd={currentStock.volumeRawUsd}
             isPumpToken={false}
           />
         </div>
@@ -647,8 +648,37 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5 font-mono text-xs">
               <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
-                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Kap. pasar' : 'Market Cap'}</div>
-                <div className="text-sm font-extrabold text-white mt-0.5">{currentStock.marketCap}</div>
+                <div className="text-[10px] text-slate-400 font-sans flex items-center justify-between">
+                  <span>{isId ? 'Kap. pasar' : 'Market Cap'}</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#00d182] animate-pulse" />
+                </div>
+                <div className="text-sm font-extrabold text-white mt-0.5">
+                  {(() => {
+                    const sRaw = String(currentStock.sharesOutstanding || '').toUpperCase();
+                    const m = sRaw.replace(/,/g, '').match(/([0-9]+(\.[0-9]+)?)\s*([TBMK])?/);
+                    let sharesNum = 0;
+                    if (m) {
+                      sharesNum = parseFloat(m[1]);
+                      if (m[3] === 'T') sharesNum *= 1e12;
+                      else if (m[3] === 'B') sharesNum *= 1e9;
+                      else if (m[3] === 'M') sharesNum *= 1e6;
+                      else if (m[3] === 'K') sharesNum *= 1e3;
+                    }
+                    const liveMcapUsd = sharesNum > 0 && currentStock.priceUsd > 0 ? sharesNum * currentStock.priceUsd : 0;
+                    if (liveMcapUsd > 0) {
+                      if (isIdxStock) {
+                        const mcapIdr = liveMcapUsd * rateIdr;
+                        return mcapIdr >= 1e12
+                          ? `Rp${(mcapIdr / 1e12).toFixed(2)} T`
+                          : `Rp${(mcapIdr / 1e9).toFixed(1)} M`;
+                      }
+                      if (liveMcapUsd >= 1e12) return `$${(liveMcapUsd / 1e12).toFixed(2)}T`;
+                      if (liveMcapUsd >= 1e9) return `$${(liveMcapUsd / 1e9).toFixed(2)}B`;
+                      return `$${(liveMcapUsd / 1e6).toFixed(1)}M`;
+                    }
+                    return currentStock.marketCap;
+                  })()}
+                </div>
               </div>
 
               <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">

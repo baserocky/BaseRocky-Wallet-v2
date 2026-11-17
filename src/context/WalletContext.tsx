@@ -42,6 +42,7 @@ import {
   LoanPositionRecord,
   LoanTermDays
 } from '../types';
+import { applyStockMarketAdminConfig } from '../services/stockMarketService';
 import {
   createNewMnemonicWallet,
   createSocialDerivedWallet,
@@ -554,6 +555,8 @@ interface WalletContextType {
     takeProfitPrice?: number;
     stopLossPrice?: number;
     customEntryPrice?: number;
+    customTradingFeePercent?: number;
+    customMaxLeverage?: number;
     isDemo?: boolean;
     accountType?: 'demo' | 'real';
   }) => Promise<FuturesPosition>;
@@ -2291,6 +2294,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             return merged;
           });
         }
+        if ((latest as any).stockMarketConfig) {
+          applyStockMarketAdminConfig((latest as any).stockMarketConfig, { saveLocal: true, resyncLive: true });
+        }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides);
         }
@@ -2480,6 +2486,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     const normalizedLoan = normalizeLoanConfig(data.loanConfig);
                     setLoanConfig(normalizedLoan);
                     saveLocalLoanConfig(normalizedLoan);
+                  }
+                  if (data.stockMarketConfig) {
+                    applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
                   }
                   if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                     applyServerPriceOverrides(data.priceOverrides);
@@ -8365,6 +8374,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     takeProfitPrice?: number;
     stopLossPrice?: number;
     customEntryPrice?: number;
+    customTradingFeePercent?: number;
+    customMaxLeverage?: number;
     isDemo?: boolean;
     accountType?: 'demo' | 'real';
   }): Promise<FuturesPosition> => {
@@ -8377,7 +8388,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       collateralSymbol = 'USDT',
       takeProfitPrice,
       stopLossPrice,
-      customEntryPrice
+      customEntryPrice,
+      customTradingFeePercent,
+      customMaxLeverage
     } = params;
 
     const isDemoTrade = params.isDemo ?? (params.accountType === 'demo');
@@ -8390,8 +8403,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error(`Margin minimal untuk futures adalah $${futuresConfig.minMarginUsd || 1.0} USD`);
     }
 
-    if (leverage > (futuresConfig.maxLeverage || 100) || leverage < 1) {
-      throw new Error(`Leverage harus antara 1x hingga ${futuresConfig.maxLeverage || 100}x`);
+    const effectiveMaxLev = typeof customMaxLeverage === 'number' && customMaxLeverage >= 1
+      ? customMaxLeverage
+      : (futuresConfig.maxLeverage || 100);
+    if (leverage > effectiveMaxLev || leverage < 1) {
+      throw new Error(`Leverage harus antara 1x hingga ${effectiveMaxLev}x`);
     }
 
     const priceInfo = livePrices[baseSymbol] || DEFAULT_PRICES[baseSymbol];
@@ -8415,8 +8431,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
     }
 
-    // Developer Trading Fee (e.g., 0.08% on position size)
-    const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
+    // Developer Trading Fee (e.g., 0.08% on position size, or custom Stock Market Admin fee)
+    const effectiveFeePercent = typeof customTradingFeePercent === 'number' && customTradingFeePercent >= 0
+      ? customTradingFeePercent
+      : (futuresConfig.tradingFeePercent || 0.08);
+    const feeRate = effectiveFeePercent / 100;
     const openFeeUsd = Number((notionalSizeUsd * feeRate).toFixed(4));
     const totalRequiredUsd = marginUsd + openFeeUsd;
 

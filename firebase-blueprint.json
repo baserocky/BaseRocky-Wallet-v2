@@ -57,6 +57,10 @@
           "type": "object",
           "description": "Global Crypto Loan / Pinjaman LTV, APR, collateral, and developer escrow wallet configuration"
         },
+        "stockMarketConfig": {
+          "type": "object",
+          "description": "Global and Indonesia (IDX) Stock Market admin controls, custom stocks, per-stock live/locked overrides, fee, and leverage settings"
+        },
         "updatedAt": {
           "type": "number",
           "description": "Timestamp of the latest update"
@@ -279,6 +283,22 @@
         }
       },
       "required": ["positions", "updatedAt"]
+    },
+    "stock_market_config": {
+      "title": "Global & IDX Stock Market Configuration",
+      "description": "Admin control settings for Stock Market (Global US/ETF/Commodity & Indonesia IDX), custom stocks, visibility toggles, and per-stock live/manual overrides.",
+      "type": "object",
+      "properties": {
+        "stockMarketConfig": {
+          "type": "object",
+          "description": "StockMarketAdminConfig object"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["stockMarketConfig", "updatedAt"]
     }
   }
 }

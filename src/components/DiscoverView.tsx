@@ -34,7 +34,7 @@ import { StockMarketView } from './StockMarketView';
 import { StockLogo } from './StockLogo';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
-import { getStockBySymbol, syncStocksFromMarketApi } from '../services/stockMarketService';
+import { getStockBySymbol, syncStocksFromMarketApi, getStockMarketAdminConfig } from '../services/stockMarketService';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -166,6 +166,20 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [alertsCount, setAlertsCount] = useState<number>(() => getActiveAlertsCount());
   const [qqqChange, setQqqChange] = useState<number>(() => getStockBySymbol('QQQ')?.change24h ?? 0.63);
   const [nvdaChange, setNvdaChange] = useState<number>(() => getStockBySymbol('NVDA')?.change24h ?? -3.38);
+  const [stockConfigEnabled, setStockConfigEnabled] = useState<boolean>(() => getStockMarketAdminConfig().enabled !== false);
+  const isStocksFeatureEnabled = settings?.systemFeatures?.stocksEnabled !== false && stockConfigEnabled;
+
+  useEffect(() => {
+    const syncCfg = () => setStockConfigEnabled(getStockMarketAdminConfig().enabled !== false);
+    window.addEventListener('stock-market-config-updated', syncCfg);
+    return () => window.removeEventListener('stock-market-config-updated', syncCfg);
+  }, []);
+
+  useEffect(() => {
+    if (!isStocksFeatureEnabled && activeCategory === 'stocks') {
+      setActiveCategory('crypto');
+    }
+  }, [isStocksFeatureEnabled, activeCategory]);
 
   useEffect(() => {
     const sync = () => setAlertsCount(getActiveAlertsCount());
@@ -577,23 +591,25 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </span>
         </button>
 
-        <button
-          onClick={() => {
-            NativeBridge.hapticFeedback('light');
-            setActiveCategory('stocks');
-          }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-colors shrink-0 ${
-            activeCategory === 'stocks'
-              ? 'bg-gradient-to-r from-emerald-500/25 via-teal-500/25 to-cyan-500/25 text-white border border-emerald-500/40 shadow-md shadow-emerald-500/10 font-black'
-              : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
-          }`}
-        >
-          <CandlestickChart className="w-3.5 h-3.5 text-emerald-400" />
-          <span>{isId ? 'Saham 24x7' : 'Stocks 24x7'}</span>
-          <span className="text-[9px] bg-emerald-400 text-black font-black px-1.5 py-0.2 rounded-full shadow-sm">
-            US/ETF
-          </span>
-        </button>
+        {isStocksFeatureEnabled && (
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              setActiveCategory('stocks');
+            }}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl text-xs font-bold transition-colors shrink-0 ${
+              activeCategory === 'stocks'
+                ? 'bg-gradient-to-r from-emerald-500/25 via-teal-500/25 to-cyan-500/25 text-white border border-emerald-500/40 shadow-md shadow-emerald-500/10 font-black'
+                : 'bg-[#161c24] text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            <CandlestickChart className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{isId ? 'Saham 24x7' : 'Stocks 24x7'}</span>
+            <span className="text-[9px] bg-emerald-400 text-black font-black px-1.5 py-0.2 rounded-full shadow-sm">
+              US/IDX
+            </span>
+          </button>
+        )}
       </div>
 
       {/* 4.5 Sub-tabs for Trending & Hot (Radar Memecoin Baru vs Hot Pairs) */}
@@ -637,7 +653,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       )}
 
       {/* 5. Main Content: Saham 24x7 Market vs Radar Memecoin Baru vs Market List */}
-      {activeCategory === 'stocks' ? (
+      {activeCategory === 'stocks' && isStocksFeatureEnabled ? (
         <StockMarketView />
       ) : activeCategory === 'hot' && hotSubTab === 'radar' ? (
         <SmartDexMarketRadar

@@ -21,9 +21,11 @@ import {
   BotDevFeeConfig,
   Token,
   EarnGlobalConfig,
-  LoanGlobalConfig
+  LoanGlobalConfig,
+  StockMarketAdminConfig
 } from '../types';
 import { GlobalDeveloperControlPayload } from './globalDeveloperSyncService';
+import { applyStockMarketAdminConfig } from './stockMarketService';
 
 // Initialize Firebase App & Firestore with explicit database ID
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -774,6 +776,9 @@ export async function atomicSaveDeveloperControl(
     if (cleanPayload.loanConfig) {
       batch.set(doc(db, 'system_config', 'loan_config'), { loanConfig: cleanPayload.loanConfig, updatedAt: nowTs }, { merge: true });
     }
+    if (cleanPayload.stockMarketConfig) {
+      batch.set(doc(db, 'system_config', 'stock_market_config'), { stockMarketConfig: cleanPayload.stockMarketConfig, updatedAt: nowTs }, { merge: true });
+    }
 
     await batch.commit();
     await syncServerAndLocal(cleanPayload, nowTs);
@@ -1153,6 +1158,38 @@ export async function atomicUpdateLoanConfig(
     }).catch(() => {});
     await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
 
+    return cleanCfg;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function atomicUpdateStockMarketConfig(
+  stockMarketConfig: StockMarketAdminConfig
+): Promise<StockMarketAdminConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/stock_market_config';
+  const cleanCfg = stripUndefinedDeep({ ...stockMarketConfig, updatedAt: nowTs });
+
+  // Apply immediately to local stock service & live market price locks
+  applyStockMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: true });
+
+  if (!db) {
+    await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
+    return cleanCfg;
+  }
+
+  try {
+    const smRef = doc(db, 'system_config', 'stock_market_config');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(smRef, { stockMarketConfig: cleanCfg, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { stockMarketConfig: cleanCfg, sectionTimestamps: { stockMarketConfig: nowTs }, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
     return cleanCfg;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);

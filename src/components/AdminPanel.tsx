@@ -8,6 +8,9 @@ import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../ser
 import { EARN_SUPPORTED_ASSETS, normalizeEarnConfig, formatEarnAssetAmount, getEffectivePoolApy } from '../services/earnService';
 import { LOAN_BORROW_ASSETS, LOAN_COLLATERAL_ASSETS, normalizeLoanConfig, formatLoanAmount, calculateLiveLoanMetrics } from '../services/loanService';
 import { CryptoIcon } from './CryptoIcon';
+import { AdminStockMarketTab } from './AdminStockMarketTab';
+import { getStockMarketAdminConfig, getAllStocksForAdmin } from '../services/stockMarketService';
+import { atomicUpdateStockMarketConfig } from '../services/adminFirestoreAtomicService';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { p2pService } from '../services/p2pService';
 import { getCustomDApps, saveCustomDApps, getAllMergedDApps, BASE_DAPPS, deleteDApp, getDeletedDAppIds, restoreAllDefaultDApps } from '../services/dapps';
@@ -211,7 +214,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
   const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
   const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
   const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
@@ -316,6 +319,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       qrisEnabled: src.qrisEnabled ?? true,
       sendEnabled: src.sendEnabled ?? true,
       slotEngineEnabled: src.slotEngineEnabled ?? true,
+      stocksEnabled: src.stocksEnabled ?? true,
       p2pEnabled: src.p2pEnabled ?? true,
       p2pWhitelistOnly: src.p2pWhitelistOnly ?? true,
       p2pWhitelistedWallets: src.p2pWhitelistedWallets || [
@@ -400,13 +404,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const toggleFeatureFlag = async (key: keyof SystemFeatureFlags) => {
     NativeBridge.hapticFeedback('selection');
     lastUserToggleTimeRef.current = Date.now();
-    const desiredVal = !featureFlags[key];
+    const currentFlagVal = key === 'stocksEnabled' ? featureFlags.stocksEnabled !== false : Boolean(featureFlags[key]);
+    const desiredVal = !currentFlagVal;
     const optimistic: SystemFeatureFlags = {
       ...featureFlags,
       [key]: desiredVal
     };
     setFeatureFlags(optimistic);
     updateSettings({ systemFeatures: optimistic });
+
+    if (key === 'stocksEnabled') {
+      void atomicUpdateStockMarketConfig({
+        ...getStockMarketAdminConfig(),
+        enabled: desiredVal,
+        updatedAt: Date.now()
+      }).catch(() => {});
+    }
 
     try {
       let result: SystemFeatureFlags;
@@ -3086,6 +3099,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           </button>
 
           <button
+            onClick={() => setActiveTab('stock_market')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'stock_market'
+                ? 'bg-gradient-to-r from-emerald-400 via-teal-400 to-[#00f0ff] text-black font-extrabold shadow-md shadow-emerald-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Market Saham (Global & IDX · {getAllStocksForAdmin().length})</span>
+            {getStockMarketAdminConfig().globalAutoSyncEnabled && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
             onClick={() => setActiveTab('p2p_whitelist')}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
               activeTab === 'p2p_whitelist'
@@ -3584,6 +3612,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.slotEngineEnabled !== false ? 'bg-amber-400' : 'bg-slate-700'}`}
                     >
                       <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.slotEngineEnabled !== false ? 'left-5' : 'left-0.5'}`} />
+                    </button>
+                  </div>
+
+                  {/* Market Saham Global & IDX */}
+                  <div className="p-3.5 bg-[#17202d] border border-emerald-500/30 rounded-2xl flex items-center justify-between sm:col-span-2 lg:col-span-4">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-2">
+                        <span>📈 Market Saham 24x7 (Global US/ETF & Indonesia IDX)</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${featureFlags.stocksEnabled !== false ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                          {featureFlags.stocksEnabled !== false ? 'AKTIF' : 'NONAKTIF'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Kontrol visibilitas pasar saham US & BEI (IDX). Harga otomatis sinkron real-time kecuali dikunci manual.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('stock_market')}
+                        className="mt-1.5 text-[11px] font-bold text-emerald-300 hover:text-emerald-200 flex items-center gap-1 underline underline-offset-2"
+                      >
+                        <span>Buka Kontrol Penuh Market Saham ({getAllStocksForAdmin().length} Saham)</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleFeatureFlag('stocksEnabled')}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ml-2 ${featureFlags.stocksEnabled !== false ? 'bg-emerald-400' : 'bg-slate-700'}`}
+                    >
+                      <span className={`w-5 h-5 rounded-full bg-white transition-transform block absolute top-0.5 ${featureFlags.stocksEnabled !== false ? 'left-5' : 'left-0.5'}`} />
                     </button>
                   </div>
                 </div>
@@ -12272,6 +12330,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB: Market Saham Global US & Indonesia IDX */}
+          {activeTab === 'stock_market' && (
+            <AdminStockMarketTab onToast={showToast} />
           )}
 
           {/* Modal Popup: Atur Harga Token Semau Developer / Admin */}

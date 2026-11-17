@@ -416,7 +416,18 @@ let serverConfig = {
     depositMaxIdr: 50000000,
     withdrawMinUsd: 10,
     earnEnabled: true,
-    loanEnabled: true
+    loanEnabled: true,
+    stocksEnabled: true
+  },
+  stockMarketConfig: {
+    enabled: true,
+    globalAutoSyncEnabled: true,
+    tradingFeePercent: 0.08,
+    maxLeverage: 50,
+    usdIdrOverride: 0,
+    overrides: {} as Record<string, any>,
+    customStocks: [] as any[],
+    updatedAt: 0
   },
   protocolFee: {
     feePercent: 0.35,
@@ -2744,6 +2755,9 @@ function loadDatabase() {
             ...parsed.config,
             earnConfig: mergedEarnCfg,
             loanConfig: mergedLoanCfg,
+            stockMarketConfig: parsed.config.stockMarketConfig
+              ? { ...serverConfig.stockMarketConfig, ...parsed.config.stockMarketConfig }
+              : serverConfig.stockMarketConfig,
             updatedAt: diskTs
           };
         } else if (diskTs > 0) {
@@ -4135,6 +4149,7 @@ async function startServer() {
       futuresConfig: serverConfig.futuresConfig,
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
+      stockMarketConfig: serverConfig.stockMarketConfig,
       qrisConfig: serverConfig.qrisConfig,
       hideDeveloperMode: serverConfig.hideDeveloperMode,
       masterDeveloperPin: serverConfig.masterDeveloperPin,
@@ -4241,7 +4256,8 @@ async function startServer() {
       earnConfig,
       earnPositions,
       loanConfig,
-      loanPositions
+      loanPositions,
+      stockMarketConfig
     } = req.body;
 
     const nowTs = Date.now();
@@ -4298,6 +4314,14 @@ async function startServer() {
     if (Array.isArray(loanPositions)) {
       serverLoanPositions = loanPositions;
       markSectionUpdated('loanPositions', nowTs);
+    }
+    if (stockMarketConfig && typeof stockMarketConfig === 'object') {
+      serverConfig.stockMarketConfig = {
+        ...serverConfig.stockMarketConfig,
+        ...stockMarketConfig,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('stockMarketConfig', nowTs);
     }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
@@ -4372,6 +4396,7 @@ async function startServer() {
       config: serverConfig,
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
+      stockMarketConfig: serverConfig.stockMarketConfig,
       campaigns: serverCampaigns,
       activeCampaignId: serverActiveCampaignId,
       verifiedMerchants: serverVerifiedMerchants,
@@ -6580,16 +6605,41 @@ async function startServer() {
     return res.status(404).json({ success: false, error: 'Logo unavailable' });
   });
 
-  // Live Stock Market Quotes (Global + Indonesia IDX via Yahoo Finance v8)
-  app.get('/api/stocks/quotes', async (_req, res) => {
+  // Live Stock Market Quotes (Global + Indonesia IDX + Custom Admin Stocks via Yahoo Finance v8)
+  app.get('/api/stocks/quotes', async (req, res) => {
+    const extraRaw = String(req.query.extra || '').trim();
+    const extraEntries: Array<[string, { yahooSymbol: string; tvSlug: string; region: 'global' | 'indonesia' }]> = [];
+
+    // Include custom stocks persisted on server plus any ?extra=SYM:YAHOO:region query
+    if (Array.isArray(serverConfig.stockMarketConfig?.customStocks)) {
+      serverConfig.stockMarketConfig.customStocks.forEach((cs: any) => {
+        const sym = String(cs?.symbol || '').toUpperCase().replace(/[^A-Z0-9._-]/g, '').trim();
+        if (!sym || STOCK_MARKET_REGISTRY[sym]) return;
+        const reg = cs?.region === 'indonesia' ? 'indonesia' : 'global';
+        const ySym = String(cs?.yahooSymbol || (reg === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym)).trim();
+        extraEntries.push([sym, { yahooSymbol: ySym, tvSlug: sym.toLowerCase(), region: reg }]);
+      });
+    }
+    if (extraRaw) {
+      extraRaw.split(',').slice(0, 40).forEach((item) => {
+        const [rawSym, rawYahoo, rawReg] = item.split(':');
+        const sym = String(rawSym || '').toUpperCase().replace(/[^A-Z0-9._-]/g, '').trim();
+        if (!sym || STOCK_MARKET_REGISTRY[sym] || extraEntries.some(([k]) => k === sym)) return;
+        const reg = rawReg === 'indonesia' ? 'indonesia' : 'global';
+        const ySym = String(rawYahoo || (reg === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym)).trim();
+        extraEntries.push([sym, { yahooSymbol: ySym, tvSlug: sym.toLowerCase(), region: reg }]);
+      });
+    }
+
     const now = Date.now();
-    if (stockQuotesCache && now - stockQuotesCache.updatedAt < 15_000 && Object.keys(stockQuotesCache.quotes).length > 0) {
+    const hasMissingExtras = extraEntries.some(([sym]) => !stockQuotesCache?.quotes?.[sym]);
+    if (!hasMissingExtras && stockQuotesCache && now - stockQuotesCache.updatedAt < 15_000 && Object.keys(stockQuotesCache.quotes).length > 0) {
       return res.json({ success: true, cached: true, ...stockQuotesCache });
     }
 
     try {
       const usdIdrRate = await getLiveUsdIdrRate();
-      const entries = Object.entries(STOCK_MARKET_REGISTRY);
+      const entries = [...Object.entries(STOCK_MARKET_REGISTRY), ...extraEntries];
       const quotes: Record<string, any> = { ...(stockQuotesCache?.quotes || {}) };
 
       const settled = await Promise.allSettled(
@@ -6684,7 +6734,14 @@ async function startServer() {
     const timeframe = String(req.query.timeframe || '15m').trim();
     if (!sym) return res.status(400).json({ success: false, error: 'Missing symbol' });
 
-    const entry = STOCK_MARKET_REGISTRY[sym];
+    const customMatch = Array.isArray(serverConfig.stockMarketConfig?.customStocks)
+      ? serverConfig.stockMarketConfig.customStocks.find((cs: any) => String(cs?.symbol || '').toUpperCase() === sym)
+      : undefined;
+    const entry = STOCK_MARKET_REGISTRY[sym] || (customMatch ? {
+      yahooSymbol: customMatch.yahooSymbol || (customMatch.region === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym),
+      tvSlug: sym.toLowerCase(),
+      region: (customMatch.region === 'indonesia' ? 'indonesia' : 'global') as 'global' | 'indonesia'
+    } : undefined);
     const yahooSymbol = entry?.yahooSymbol || sym;
     const tfKey = timeframe.toLowerCase();
 

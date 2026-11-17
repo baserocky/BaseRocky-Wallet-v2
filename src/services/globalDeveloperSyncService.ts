@@ -20,10 +20,12 @@ import {
   EarnGlobalConfig,
   EarnStakePosition,
   LoanGlobalConfig,
-  LoanPositionRecord
+  LoanPositionRecord,
+  StockMarketAdminConfig
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
+import { applyStockMarketAdminConfig } from './stockMarketService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -59,6 +61,7 @@ export interface GlobalDeveloperControlPayload {
   earnPositions?: EarnStakePosition[];
   loanConfig?: LoanGlobalConfig;
   loanPositions?: LoanPositionRecord[];
+  stockMarketConfig?: StockMarketAdminConfig;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -86,6 +89,7 @@ const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
 const STORAGE_EARN_POSITIONS_KEY = 'baserocky_earn_positions_v1';
 const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
 const STORAGE_LOAN_POSITIONS_KEY = 'baserocky_loan_positions_v1';
+const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -221,6 +225,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribeFuturesConfig = () => {};
   let unsubscribeEarnConfig = () => {};
   let unsubscribeLoanConfig = () => {};
+  let unsubscribeStockMarketConfig = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -420,6 +425,9 @@ export const subscribeToDeveloperControl = (
               }
               if (data.loanConfig && typeof data.loanConfig === 'object' && setJsonIfChanged(STORAGE_LOAN_CONFIG_KEY, data.loanConfig)) {
                 window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: data.loanConfig }));
+              }
+              if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object' && hasSectionChanged('dev_stock_market', data.stockMarketConfig)) {
+                applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
               }
               onUpdate(sanitizedData);
             }
@@ -791,6 +799,25 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Loan config snapshot error:', err)
       );
+
+      // Dedicated listener for Global & IDX Stock Market Control
+      const stockDocRef = doc(db, 'system_config', 'stock_market_config');
+      unsubscribeStockMarketConfig = onSnapshot(
+        stockDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const sData = snapshot.data();
+            const cfg = (sData?.stockMarketConfig || sData) as StockMarketAdminConfig;
+            if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(sData?.updatedAt)) {
+              if (hasSectionChanged('snap_stock_market', cfg)) {
+                applyStockMarketAdminConfig(cfg, { saveLocal: true, resyncLive: true });
+                onUpdate({ stockMarketConfig: cfg, updatedAt: sData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Stock Market config snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -944,6 +971,9 @@ export const subscribeToDeveloperControl = (
             if (data.loanConfig && typeof data.loanConfig === 'object' && setJsonIfChanged(STORAGE_LOAN_CONFIG_KEY, data.loanConfig)) {
               window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: data.loanConfig }));
             }
+            if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object' && hasSectionChanged('poll_stock_market', data.stockMarketConfig)) {
+              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
@@ -951,6 +981,7 @@ export const subscribeToDeveloperControl = (
               futuresConfig: data.futuresConfig,
               earnConfig: data.earnConfig,
               loanConfig: data.loanConfig,
+              stockMarketConfig: data.stockMarketConfig,
               priceOverrides: data.priceOverrides,
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
               activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
@@ -1215,6 +1246,7 @@ export const subscribeToDeveloperControl = (
     unsubscribeFuturesConfig();
     unsubscribeEarnConfig();
     unsubscribeLoanConfig();
+    unsubscribeStockMarketConfig();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -1264,6 +1296,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.earnPositions) sectionTimestamps.earnPositions = nowTs;
   if (payload.loanConfig) sectionTimestamps.loanConfig = nowTs;
   if (payload.loanPositions) sectionTimestamps.loanPositions = nowTs;
+  if (payload.stockMarketConfig) sectionTimestamps.stockMarketConfig = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -1390,6 +1423,10 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.loanPositions && Array.isArray(payload.loanPositions)) {
       localStorage.setItem(STORAGE_LOAN_POSITIONS_KEY, JSON.stringify(payload.loanPositions));
       window.dispatchEvent(new CustomEvent('loan-positions-updated', { detail: payload.loanPositions }));
+    }
+    if (payload.stockMarketConfig && typeof payload.stockMarketConfig === 'object') {
+      localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(payload.stockMarketConfig));
+      applyStockMarketAdminConfig(payload.stockMarketConfig, { saveLocal: true, resyncLive: false });
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
@@ -1624,6 +1661,14 @@ export const broadcastDeveloperControlGlobally = async (
           const lpRef = doc(db, 'system_config', 'loan_positions');
           secondaryPromises.push(setDoc(lpRef, stripUndefinedDeep({
             positions: fullPayload.loanPositions,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.stockMarketConfig && typeof fullPayload.stockMarketConfig === 'object') {
+          const smRef = doc(db, 'system_config', 'stock_market_config');
+          secondaryPromises.push(setDoc(smRef, stripUndefinedDeep({
+            stockMarketConfig: fullPayload.stockMarketConfig,
             updatedAt: nowTs
           }), { merge: true }));
         }

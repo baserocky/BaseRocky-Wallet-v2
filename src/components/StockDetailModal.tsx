@@ -32,7 +32,8 @@ import {
   isStockFavorite,
   toggleStockFavorite,
   getStockMarketUsdIdrRate,
-  syncStocksFromMarketApi
+  syncStocksFromMarketApi,
+  getStockMarketAdminConfig
 } from '../services/stockMarketService';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
@@ -88,11 +89,22 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const [leverage, setLeverage] = useState<number>(10);
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
   const [isPriceAlertOpen, setIsPriceAlertOpen] = useState(false);
+  const [stockAdminCfg, setStockAdminCfg] = useState(() => getStockMarketAdminConfig());
   const [stockAlertCount, setStockAlertCount] = useState<number>(() => getActiveAlertsCount(initialStock.symbol, 'stock'));
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(() => new Date());
   const [isRefreshingQuote, setIsRefreshingQuote] = useState(false);
   const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
   const prevPriceRef = React.useRef<number>(initialStock.priceUsd);
+
+  useEffect(() => {
+    const onCfgUpdate = (e: any) => {
+      const next = e?.detail || getStockMarketAdminConfig();
+      setStockAdminCfg(next);
+      setLeverage((prev) => Math.min(prev, next.maxLeverage || 50));
+    };
+    window.addEventListener('stock-market-config-updated', onCfgUpdate);
+    return () => window.removeEventListener('stock-market-config-updated', onCfgUpdate);
+  }, []);
 
   useEffect(() => {
     const syncCount = () => setStockAlertCount(getActiveAlertsCount(currentStock.symbol, 'stock'));
@@ -231,15 +243,17 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     NativeBridge.hapticFeedback('medium');
 
     try {
-      // Execute through the real futures perpetual trading engine
+      // Execute through the real futures perpetual trading engine using Admin Stock Market fee/leverage settings
       await openFuturesPosition({
         symbol: `${currentStock.symbol}/USDT`,
         baseSymbol: currentStock.symbol,
         side: tradeSide === 'buy' ? 'long' : 'short',
-        leverage: tradeMode === 'perps' ? leverage : 1,
+        leverage: tradeMode === 'perps' ? Math.min(leverage, stockAdminCfg.maxLeverage || 50) : 1,
         marginUsd: amountNum,
         collateralSymbol: 'USDT',
-        customEntryPrice: currentStock.priceUsd
+        customEntryPrice: currentStock.priceUsd,
+        customTradingFeePercent: stockAdminCfg.tradingFeePercent,
+        customMaxLeverage: stockAdminCfg.maxLeverage
       });
 
       NativeBridge.hapticFeedback('success');
@@ -807,22 +821,22 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               <div className="p-3 bg-[#131d2a] border border-[#1f2e42] rounded-2xl space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-300 font-medium">{isId ? 'Daya Ungkit (Leverage)' : 'Leverage'}</span>
-                  <span className="text-[#00f0ff] font-bold font-mono">{leverage}x</span>
+                  <span className="text-[#00f0ff] font-bold font-mono">{Math.min(leverage, stockAdminCfg.maxLeverage || 50)}x</span>
                 </div>
                 <input
                   type="range"
                   min="1"
-                  max="50"
+                  max={stockAdminCfg.maxLeverage || 50}
                   step="1"
-                  value={leverage}
+                  value={Math.min(leverage, stockAdminCfg.maxLeverage || 50)}
                   onChange={e => setLeverage(parseInt(e.target.value))}
                   className="w-full accent-[#00f0ff] cursor-pointer"
                 />
                 <div className="flex justify-between text-[9px] text-slate-500 font-mono">
                   <span>1x (Spot)</span>
-                  <span>10x</span>
-                  <span>20x</span>
-                  <span>50x Max</span>
+                  <span>{Math.max(2, Math.round((stockAdminCfg.maxLeverage || 50) * 0.25))}x</span>
+                  <span>{Math.max(5, Math.round((stockAdminCfg.maxLeverage || 50) * 0.5))}x</span>
+                  <span>{stockAdminCfg.maxLeverage || 50}x Max</span>
                 </div>
               </div>
             )}
@@ -882,9 +896,17 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                 </span>
               </div>
               <div className="flex justify-between text-slate-400 text-[11px]">
-                <span>{isId ? 'Biaya Trading (0.08%)' : 'Trading Fee (0.08%)'}</span>
+                <span>
+                  {isId
+                    ? `Biaya Trading (${(stockAdminCfg.tradingFeePercent ?? 0.08).toFixed(2)}%)`
+                    : `Trading Fee (${(stockAdminCfg.tradingFeePercent ?? 0.08).toFixed(2)}%)`}
+                </span>
                 <span className="text-slate-300">
-                  ${(parseFloat(tradeAmountUsd || '0') * 0.0008).toFixed(2)}
+                  ${(
+                    parseFloat(tradeAmountUsd || '0') *
+                    (tradeMode === 'perps' ? Math.min(leverage, stockAdminCfg.maxLeverage || 50) : 1) *
+                    ((stockAdminCfg.tradingFeePercent ?? 0.08) / 100)
+                  ).toFixed(2)}
                 </span>
               </div>
             </div>

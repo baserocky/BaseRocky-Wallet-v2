@@ -704,6 +704,7 @@ export interface SystemFeatureFlags {
   slotEngineConfig?: SlotEngineConfig;
   earnEnabled?: boolean;
   loanEnabled?: boolean;
+  stocksEnabled?: boolean;
   [key: string]: any;
 }
 
@@ -756,7 +757,8 @@ export const DEFAULT_SYSTEM_FEATURES: SystemFeatureFlags = {
   ],
   slotEngineEnabled: true,
   earnEnabled: true,
-  loanEnabled: true
+  loanEnabled: true,
+  stocksEnabled: true
 };
 
 export interface WalletSettings {
@@ -1274,7 +1276,11 @@ export interface StockAsset {
   beta?: number;
   is24x7: boolean;
   logoBgColor: string;
+  logoUrl?: string;
   logoSvg?: string;
+  yahooSymbol?: string;
+  isCustom?: boolean;
+  isPriceLocked?: boolean;
   isPopular?: boolean;
   turnoverRank: number;
   earningsDate?: string;
@@ -1285,6 +1291,29 @@ export interface StockAsset {
     expectedEps: string;
     quarter: string;
   };
+}
+
+export interface StockOverrideControl {
+  symbol: string;
+  mode: 'live' | 'locked'; // 'live' = auto-sync Global / IDX market; 'locked' = fixed admin manual price
+  manualPriceUsd?: number;
+  manualPriceIdr?: number;
+  change24h?: number;
+  is24x7?: boolean;
+  isPopular?: boolean;
+  hidden?: boolean;
+  updatedAt?: number;
+}
+
+export interface StockMarketAdminConfig {
+  enabled: boolean;
+  globalAutoSyncEnabled: boolean;
+  tradingFeePercent: number;
+  maxLeverage: number;
+  usdIdrOverride?: number;
+  overrides: Record<string, StockOverrideControl>;
+  customStocks: StockAsset[];
+  updatedAt?: number;
 }
 
 export interface StockTradeParams {

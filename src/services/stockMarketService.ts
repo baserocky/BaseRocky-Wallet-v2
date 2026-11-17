@@ -1,8 +1,25 @@
-import { StockAsset } from '../types';
-import { isTokenPriceLocked, syncExternalStockPricesToLiveMarket } from './liveMarket';
+import { StockAsset, StockMarketAdminConfig, StockOverrideControl } from '../types';
+import {
+  isTokenPriceLocked,
+  removeCustomTokenPrice,
+  setCustomTokenPrice,
+  syncExternalStockPricesToLiveMarket
+} from './liveMarket';
 
 const STORAGE_FAVORITES_KEY = 'baserocky_stock_favorites_v1';
 const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_stock_prices_v1';
+const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
+
+export const DEFAULT_STOCK_MARKET_ADMIN_CONFIG: StockMarketAdminConfig = {
+  enabled: true,
+  globalAutoSyncEnabled: true,
+  tradingFeePercent: 0.08,
+  maxLeverage: 50,
+  usdIdrOverride: 0,
+  overrides: {},
+  customStocks: [],
+  updatedAt: 0
+};
 
 export const INITIAL_STOCKS: StockAsset[] = [
   {
@@ -909,24 +926,259 @@ export const INITIAL_STOCKS: StockAsset[] = [
 ];
 
 let liveUsdIdrRate = 18250;
+let stockAdminConfig: StockMarketAdminConfig = loadLocalStockAdminConfig();
+const lastLiveQuotesCache: Record<string, any> = {};
 
 function roundStockPrice(price: number): number {
   if (price >= 1) return Number(price.toFixed(2));
   return Number(Math.max(0.0001, price).toFixed(4));
 }
 
+export function normalizeStockMarketConfig(raw?: Partial<StockMarketAdminConfig> | null): StockMarketAdminConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cleanOverrides: Record<string, StockOverrideControl> = {};
+  if (src.overrides && typeof src.overrides === 'object') {
+    Object.entries(src.overrides).forEach(([k, v]) => {
+      const sym = String(k || '').toUpperCase().trim();
+      if (!sym || !v || typeof v !== 'object') return;
+      cleanOverrides[sym] = {
+        symbol: sym,
+        mode: v.mode === 'locked' ? 'locked' : 'live',
+        ...(typeof v.manualPriceUsd === 'number' && Number.isFinite(v.manualPriceUsd) && v.manualPriceUsd > 0 ? { manualPriceUsd: v.manualPriceUsd } : {}),
+        ...(typeof v.manualPriceIdr === 'number' && Number.isFinite(v.manualPriceIdr) && v.manualPriceIdr > 0 ? { manualPriceIdr: v.manualPriceIdr } : {}),
+        ...(typeof v.change24h === 'number' && Number.isFinite(v.change24h) ? { change24h: v.change24h } : {}),
+        ...(typeof v.is24x7 === 'boolean' ? { is24x7: v.is24x7 } : {}),
+        ...(typeof v.isPopular === 'boolean' ? { isPopular: v.isPopular } : {}),
+        ...(typeof v.hidden === 'boolean' ? { hidden: v.hidden } : {}),
+        ...(typeof v.updatedAt === 'number' ? { updatedAt: v.updatedAt } : {})
+      };
+    });
+  }
+
+  const customStocks = Array.isArray(src.customStocks)
+    ? src.customStocks
+        .filter((s) => s && typeof s === 'object' && s.symbol)
+        .map((s) => ({
+          ...s,
+          symbol: String(s.symbol).toUpperCase().trim(),
+          isCustom: true
+        }))
+    : [];
+
+  return {
+    enabled: src.enabled !== false,
+    globalAutoSyncEnabled: src.globalAutoSyncEnabled !== false,
+    tradingFeePercent:
+      typeof src.tradingFeePercent === 'number' && Number.isFinite(src.tradingFeePercent) && src.tradingFeePercent >= 0
+        ? Number(src.tradingFeePercent.toFixed(4))
+        : 0.08,
+    maxLeverage:
+      typeof src.maxLeverage === 'number' && Number.isFinite(src.maxLeverage) && src.maxLeverage >= 1
+        ? Math.min(200, Math.round(src.maxLeverage))
+        : 50,
+    usdIdrOverride:
+      typeof src.usdIdrOverride === 'number' && Number.isFinite(src.usdIdrOverride) && src.usdIdrOverride > 1000
+        ? Math.round(src.usdIdrOverride)
+        : 0,
+    overrides: cleanOverrides,
+    customStocks,
+    updatedAt: typeof src.updatedAt === 'number' ? src.updatedAt : 0
+  };
+}
+
+function loadLocalStockAdminConfig(): StockMarketAdminConfig {
+  if (typeof window === 'undefined') return { ...DEFAULT_STOCK_MARKET_ADMIN_CONFIG };
+  try {
+    const raw = localStorage.getItem(STORAGE_STOCK_ADMIN_CONFIG_KEY);
+    if (raw) {
+      return normalizeStockMarketConfig(JSON.parse(raw));
+    }
+  } catch {}
+  return { ...DEFAULT_STOCK_MARKET_ADMIN_CONFIG };
+}
+
+export function getStockMarketAdminConfig(): StockMarketAdminConfig {
+  return stockAdminConfig;
+}
+
 export function getStockMarketUsdIdrRate(): number {
+  if (stockAdminConfig.usdIdrOverride && stockAdminConfig.usdIdrOverride > 1000) {
+    return stockAdminConfig.usdIdrOverride;
+  }
   return liveUsdIdrRate;
 }
 
 // In-memory stock state with local storage cache
-let liveStocks: StockAsset[] = [...INITIAL_STOCKS];
+let allMergedStocks: StockAsset[] = [...INITIAL_STOCKS];
 let favoriteSymbols: string[] = ['QQQ', 'SPY', 'NVDA', 'AAPL', 'BBCA', 'BBRI'];
 let activeQuotesSyncPromise: Promise<void> | null = null;
 let lastQuotesSyncedAt = 0;
 
+function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
+  const effectiveRate = getStockMarketUsdIdrRate();
+  const baseMap = new Map<string, StockAsset>();
+
+  // Preserve current runtime quote state for live stocks so rebuild never flickers to stale seed values
+  const runtimeBySym = new Map<string, StockAsset>();
+  allMergedStocks.forEach((s) => runtimeBySym.set(s.symbol.toUpperCase(), s));
+
+  INITIAL_STOCKS.forEach((seed) => {
+    const sym = seed.symbol.toUpperCase();
+    const runtime = runtimeBySym.get(sym);
+    const liveQuote = lastLiveQuotesCache[sym];
+    const base = runtime ? { ...seed, ...runtime } : { ...seed };
+    if (liveQuote && stockAdminConfig.overrides[sym]?.mode !== 'locked') {
+      base.priceUsd = Number(liveQuote.priceUsd) || base.priceUsd;
+      base.priceIdr = typeof liveQuote.priceIdr === 'number' ? liveQuote.priceIdr : base.priceIdr;
+      base.change24h = typeof liveQuote.change24h === 'number' ? liveQuote.change24h : base.change24h;
+      base.changeUsd = typeof liveQuote.changeUsd === 'number' ? liveQuote.changeUsd : base.changeUsd;
+      base.high24h = typeof liveQuote.high24h === 'number' ? liveQuote.high24h : base.high24h;
+      base.low24h = typeof liveQuote.low24h === 'number' ? liveQuote.low24h : base.low24h;
+      base.week52High = typeof liveQuote.week52High === 'number' ? liveQuote.week52High : base.week52High;
+      base.week52Low = typeof liveQuote.week52Low === 'number' ? liveQuote.week52Low : base.week52Low;
+      base.volume24h = liveQuote.volume24h || base.volume24h;
+      base.volumeRawUsd = typeof liveQuote.volumeRawUsd === 'number' && liveQuote.volumeRawUsd > 0 ? liveQuote.volumeRawUsd : base.volumeRawUsd;
+    }
+    baseMap.set(sym, base);
+  });
+
+  (stockAdminConfig.customStocks || []).forEach((cs) => {
+    const sym = cs.symbol.toUpperCase().trim();
+    if (!sym) return;
+    const runtime = runtimeBySym.get(sym);
+    const liveQuote = lastLiveQuotesCache[sym];
+    const existing = baseMap.get(sym);
+    const merged: StockAsset = {
+      ...(existing || {}),
+      ...cs,
+      ...(runtime && stockAdminConfig.overrides[sym]?.mode !== 'locked' ? {
+        priceUsd: runtime.priceUsd,
+        priceIdr: runtime.priceIdr,
+        change24h: runtime.change24h,
+        changeUsd: runtime.changeUsd,
+        high24h: runtime.high24h,
+        low24h: runtime.low24h
+      } : {}),
+      ...(liveQuote && stockAdminConfig.overrides[sym]?.mode !== 'locked' ? {
+        priceUsd: Number(liveQuote.priceUsd) || cs.priceUsd,
+        priceIdr: typeof liveQuote.priceIdr === 'number' ? liveQuote.priceIdr : cs.priceIdr,
+        change24h: typeof liveQuote.change24h === 'number' ? liveQuote.change24h : cs.change24h,
+        changeUsd: typeof liveQuote.changeUsd === 'number' ? liveQuote.changeUsd : cs.changeUsd,
+        high24h: typeof liveQuote.high24h === 'number' ? liveQuote.high24h : cs.high24h,
+        low24h: typeof liveQuote.low24h === 'number' ? liveQuote.low24h : cs.low24h,
+        volume24h: liveQuote.volume24h || cs.volume24h,
+        volumeRawUsd: typeof liveQuote.volumeRawUsd === 'number' && liveQuote.volumeRawUsd > 0 ? liveQuote.volumeRawUsd : cs.volumeRawUsd
+      } : {}),
+      symbol: sym,
+      isCustom: !existing
+    };
+    baseMap.set(sym, merged);
+  });
+
+  const nextStocks: StockAsset[] = [];
+  baseMap.forEach((stock, sym) => {
+    const ov = stockAdminConfig.overrides[sym];
+    let updated = { ...stock };
+
+    if (ov) {
+      if (typeof ov.is24x7 === 'boolean') updated.is24x7 = ov.is24x7;
+      if (typeof ov.isPopular === 'boolean') updated.isPopular = ov.isPopular;
+
+      if (ov.mode === 'locked') {
+        let lockedUsd = updated.priceUsd;
+        let lockedIdr = updated.priceIdr;
+
+        if (updated.region === 'indonesia' && typeof ov.manualPriceIdr === 'number' && ov.manualPriceIdr > 0) {
+          lockedIdr = Math.round(ov.manualPriceIdr);
+          lockedUsd = roundStockPrice(lockedIdr / effectiveRate);
+        } else if (typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0) {
+          lockedUsd = roundStockPrice(ov.manualPriceUsd);
+          lockedIdr = updated.region === 'indonesia'
+            ? Math.max(1, Math.round(lockedUsd * effectiveRate))
+            : Math.max(1, Math.round(lockedUsd * effectiveRate));
+        } else if (typeof ov.manualPriceIdr === 'number' && ov.manualPriceIdr > 0) {
+          lockedIdr = Math.round(ov.manualPriceIdr);
+          lockedUsd = roundStockPrice(lockedIdr / effectiveRate);
+        }
+
+        const c24 = typeof ov.change24h === 'number' && Number.isFinite(ov.change24h) ? ov.change24h : updated.change24h;
+        updated = {
+          ...updated,
+          priceUsd: lockedUsd,
+          priceIdr: updated.region === 'indonesia' ? lockedIdr : updated.priceIdr,
+          change24h: c24,
+          changeUsd: Number((lockedUsd * (c24 / 100)).toFixed(lockedUsd < 1 ? 4 : 2)),
+          high24h: Math.max(updated.high24h || lockedUsd, lockedUsd),
+          low24h: Math.min(updated.low24h || lockedUsd, lockedUsd),
+          isPriceLocked: true
+        };
+
+        setCustomTokenPrice(sym, lockedUsd, c24, true);
+      } else {
+        updated.isPriceLocked = false;
+        if (isTokenPriceLocked(sym)) {
+          removeCustomTokenPrice(sym);
+        }
+      }
+    } else {
+      updated.isPriceLocked = false;
+    }
+
+    // Recompute IDR consistently if Indonesian stock or override rate applied
+    if (updated.region === 'indonesia' && (!updated.priceIdr || (stockAdminConfig.usdIdrOverride && stockAdminConfig.usdIdrOverride > 1000 && ov?.mode !== 'locked'))) {
+      updated.priceIdr = Math.max(1, Math.round(updated.priceUsd * effectiveRate));
+    }
+
+    nextStocks.push(updated);
+  });
+
+  allMergedStocks = nextStocks;
+
+  if (dispatchEvents && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('stocks-updated', { detail: getAllStocks() }));
+    window.dispatchEvent(new CustomEvent('stock-market-config-updated', { detail: stockAdminConfig }));
+  }
+
+  return allMergedStocks;
+}
+
+export function applyStockMarketAdminConfig(
+  incomingCfg: Partial<StockMarketAdminConfig> | null | undefined,
+  options: { saveLocal?: boolean; resyncLive?: boolean } = {}
+): StockMarketAdminConfig {
+  const { saveLocal = true, resyncLive = true } = options;
+  const normalized = normalizeStockMarketConfig(incomingCfg);
+  const prevOverrides = stockAdminConfig.overrides || {};
+  stockAdminConfig = normalized;
+
+  // Unlock any symbol that transitioned back from 'locked' to 'live' or disappeared from overrides
+  Object.keys(prevOverrides).forEach((sym) => {
+    const wasLocked = prevOverrides[sym]?.mode === 'locked';
+    const isNowLocked = normalized.overrides[sym]?.mode === 'locked';
+    if (wasLocked && !isNowLocked) {
+      removeCustomTokenPrice(sym);
+    }
+  });
+
+  if (saveLocal && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(normalized));
+    } catch {}
+  }
+
+  rebuildStocksFromConfig(true);
+
+  if (resyncLive && normalized.globalAutoSyncEnabled) {
+    void syncStocksFromMarketApi(true);
+  }
+
+  return stockAdminConfig;
+}
+
 export async function syncStocksFromMarketApi(force: boolean = false): Promise<void> {
   if (typeof window === 'undefined') return;
+  if (!stockAdminConfig.globalAutoSyncEnabled && !force) return;
+
   const now = Date.now();
   if (!force && now - lastQuotesSyncedAt < 10_000 && activeQuotesSyncPromise) {
     return activeQuotesSyncPromise;
@@ -935,7 +1187,21 @@ export async function syncStocksFromMarketApi(force: boolean = false): Promise<v
 
   activeQuotesSyncPromise = (async () => {
     try {
-      const res = await fetch('/api/stocks/quotes', { cache: 'no-store' });
+      // Include any custom admin-added stocks so they also pull live Yahoo Finance quotes!
+      const customExtras = (stockAdminConfig.customStocks || [])
+        .map((cs) => {
+          const sym = cs.symbol.toUpperCase().trim();
+          const yahoo = (cs.yahooSymbol || (cs.region === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym)).trim();
+          const reg = cs.region === 'indonesia' ? 'indonesia' : 'global';
+          return `${sym}:${yahoo}:${reg}`;
+        })
+        .filter(Boolean);
+
+      const url = customExtras.length > 0
+        ? `/api/stocks/quotes?extra=${encodeURIComponent(customExtras.join(','))}`
+        : '/api/stocks/quotes';
+
+      const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
       if (!data?.success || !data?.quotes) return;
@@ -945,16 +1211,60 @@ export async function syncStocksFromMarketApi(force: boolean = false): Promise<v
       }
 
       const quotes = data.quotes as Record<string, any>;
-      syncExternalStockPricesToLiveMarket(quotes);
+      Object.entries(quotes).forEach(([k, v]) => {
+        if (v && Number.isFinite(Number(v.priceUsd)) && Number(v.priceUsd) > 0) {
+          lastLiveQuotesCache[k.toUpperCase()] = v;
+        }
+      });
 
-      liveStocks = liveStocks.map(stock => {
-        const q = quotes[stock.symbol.toUpperCase()];
-        if (!q || isTokenPriceLocked(stock.symbol)) return stock;
+      // Only pass unlocked stocks to liveMarket so locked stocks stay untouched
+      const unlockedQuotes: Record<string, any> = {};
+      Object.entries(quotes).forEach(([sym, q]) => {
+        const upper = sym.toUpperCase();
+        const ov = stockAdminConfig.overrides[upper];
+        if (ov?.mode === 'locked' || isTokenPriceLocked(upper)) return;
+        // If usdIdrOverride is active and stock is Indonesian, recalculate priceUsd cleanly
+        if (
+          stockAdminConfig.usdIdrOverride &&
+          stockAdminConfig.usdIdrOverride > 1000 &&
+          q.region === 'indonesia' &&
+          typeof q.priceIdr === 'number' &&
+          q.priceIdr > 0
+        ) {
+          unlockedQuotes[upper] = {
+            ...q,
+            priceUsd: roundStockPrice(q.priceIdr / stockAdminConfig.usdIdrOverride)
+          };
+        } else {
+          unlockedQuotes[upper] = q;
+        }
+      });
+
+      if (stockAdminConfig.globalAutoSyncEnabled) {
+        syncExternalStockPricesToLiveMarket(unlockedQuotes);
+      }
+
+      const effectiveRate = getStockMarketUsdIdrRate();
+
+      allMergedStocks = allMergedStocks.map((stock) => {
+        const sym = stock.symbol.toUpperCase();
+        const ov = stockAdminConfig.overrides[sym];
+        if (!stockAdminConfig.globalAutoSyncEnabled || ov?.mode === 'locked' || isTokenPriceLocked(sym)) {
+          return stock;
+        }
+        const q = quotes[sym];
+        if (!q) return stock;
+
+        const priceIdrVal = typeof q.priceIdr === 'number' ? q.priceIdr : stock.priceIdr;
+        const priceUsdVal =
+          stock.region === 'indonesia' && stockAdminConfig.usdIdrOverride && stockAdminConfig.usdIdrOverride > 1000 && priceIdrVal
+            ? roundStockPrice(priceIdrVal / effectiveRate)
+            : (Number(q.priceUsd) || stock.priceUsd);
 
         return {
           ...stock,
-          priceUsd: Number(q.priceUsd) || stock.priceUsd,
-          priceIdr: typeof q.priceIdr === 'number' ? q.priceIdr : stock.priceIdr,
+          priceUsd: priceUsdVal,
+          priceIdr: priceIdrVal,
           change24h: typeof q.change24h === 'number' ? q.change24h : stock.change24h,
           changeUsd: typeof q.changeUsd === 'number' ? q.changeUsd : stock.changeUsd,
           high24h: typeof q.high24h === 'number' ? q.high24h : stock.high24h,
@@ -962,12 +1272,13 @@ export async function syncStocksFromMarketApi(force: boolean = false): Promise<v
           week52High: typeof q.week52High === 'number' ? q.week52High : stock.week52High,
           week52Low: typeof q.week52Low === 'number' ? q.week52Low : stock.week52Low,
           volume24h: q.volume24h || stock.volume24h,
-          volumeRawUsd: typeof q.volumeRawUsd === 'number' && q.volumeRawUsd > 0 ? q.volumeRawUsd : stock.volumeRawUsd
+          volumeRawUsd: typeof q.volumeRawUsd === 'number' && q.volumeRawUsd > 0 ? q.volumeRawUsd : stock.volumeRawUsd,
+          isPriceLocked: false
         };
       });
 
       lastQuotesSyncedAt = Date.now();
-      window.dispatchEvent(new CustomEvent('stocks-updated', { detail: liveStocks }));
+      window.dispatchEvent(new CustomEvent('stocks-updated', { detail: getAllStocks() }));
     } catch {
       // Keep cached values smoothly on transient network errors
     } finally {
@@ -988,27 +1299,28 @@ export function initStockMarketService() {
     }
   } catch {}
 
+  stockAdminConfig = loadLocalStockAdminConfig();
+
+  // Migrate any legacy locked stock prices into stockAdminConfig overrides smoothly
   try {
     const rawPrices = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
     if (rawPrices) {
       const overrides: Record<string, { priceUsd: number; change24h: number }> = JSON.parse(rawPrices);
-      liveStocks = liveStocks.map(s => {
-        if (overrides[s.symbol] && isTokenPriceLocked(s.symbol)) {
-          const p = overrides[s.symbol].priceUsd;
-          const c = overrides[s.symbol].change24h;
-          const nextIdr = s.region === 'indonesia' ? Math.max(1, Math.round(p * liveUsdIdrRate)) : s.priceIdr;
-          return {
-            ...s,
-            priceUsd: p,
-            priceIdr: nextIdr,
-            change24h: c,
-            changeUsd: Number((p * (c / 100)).toFixed(p < 1 ? 4 : 2))
+      Object.entries(overrides).forEach(([sym, val]) => {
+        const upper = sym.toUpperCase();
+        if (isTokenPriceLocked(upper) && !stockAdminConfig.overrides[upper] && val?.priceUsd > 0) {
+          stockAdminConfig.overrides[upper] = {
+            symbol: upper,
+            mode: 'locked',
+            manualPriceUsd: val.priceUsd,
+            change24h: val.change24h || 0
           };
         }
-        return s;
       });
     }
   } catch {}
+
+  rebuildStocksFromConfig(false);
 
   // Fetch live current Yahoo Finance prices immediately and start real-time sync loop
   void syncStocksFromMarketApi(true);
@@ -1020,19 +1332,25 @@ function startLiveTicker() {
   if (tickerStarted || typeof window === 'undefined') return;
   tickerStarted = true;
 
-  // Poll live real-world Yahoo Finance quotes every 15 seconds so prices stay strictly aligned to market
+  // Poll live real-world Yahoo Finance quotes every 15 seconds so unlocked prices stay strictly aligned to market
   setInterval(() => {
-    void syncStocksFromMarketApi(true);
+    if (stockAdminConfig.globalAutoSyncEnabled) {
+      void syncStocksFromMarketApi(true);
+    }
   }, 15_000);
 }
 
 export function getAllStocks(): StockAsset[] {
-  return liveStocks;
+  return allMergedStocks.filter((s) => !stockAdminConfig.overrides[s.symbol.toUpperCase()]?.hidden);
+}
+
+export function getAllStocksForAdmin(): StockAsset[] {
+  return allMergedStocks;
 }
 
 export function getStockBySymbol(symbol: string): StockAsset | undefined {
   const sym = (symbol || '').toUpperCase().trim();
-  return liveStocks.find(s => s.symbol.toUpperCase() === sym);
+  return allMergedStocks.find(s => s.symbol.toUpperCase() === sym);
 }
 
 export function isStockFavorite(symbol: string): boolean {
@@ -1061,31 +1379,83 @@ export function toggleStockFavorite(symbol: string): boolean {
 
 export function updateStockPrice(symbol: string, newPrice: number, change24h?: number) {
   const sym = (symbol || '').toUpperCase().trim();
-  liveStocks = liveStocks.map(s => {
-    if (s.symbol.toUpperCase() === sym) {
-      const c = change24h !== undefined ? change24h : s.change24h;
-      return {
-        ...s,
-        priceUsd: newPrice,
-        priceIdr: s.region === 'indonesia' ? Math.max(1, Math.round(newPrice * liveUsdIdrRate)) : s.priceIdr,
+  if (!sym || !Number.isFinite(newPrice) || newPrice <= 0) return;
+
+  const existing = getStockBySymbol(sym);
+  const c = change24h !== undefined ? change24h : (existing?.change24h || 0);
+  const effectiveRate = getStockMarketUsdIdrRate();
+
+  const nextConfig: StockMarketAdminConfig = {
+    ...stockAdminConfig,
+    updatedAt: Date.now(),
+    overrides: {
+      ...stockAdminConfig.overrides,
+      [sym]: {
+        ...(stockAdminConfig.overrides[sym] || { symbol: sym }),
+        symbol: sym,
+        mode: 'locked',
+        manualPriceUsd: roundStockPrice(newPrice),
+        ...(existing?.region === 'indonesia' ? { manualPriceIdr: Math.max(1, Math.round(newPrice * effectiveRate)) } : {}),
         change24h: c,
-        changeUsd: Number((newPrice * (c / 100)).toFixed(newPrice < 1 ? 4 : 2)),
-        high24h: Math.max(s.high24h, newPrice),
-        low24h: Math.min(s.low24h, newPrice)
-      };
+        updatedAt: Date.now()
+      }
     }
-    return s;
-  });
+  };
 
-  try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
-    const overrides = raw ? JSON.parse(raw) : {};
-    overrides[sym] = {
-      priceUsd: newPrice,
-      change24h: change24h || 0
-    };
-    localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
-  } catch {}
-
-  window.dispatchEvent(new CustomEvent('stocks-updated', { detail: liveStocks }));
+  applyStockMarketAdminConfig(nextConfig, { saveLocal: true, resyncLive: false });
 }
+
+export function buildUpdatedStockModeConfig(
+  symbol: string,
+  mode: 'live' | 'locked',
+  manualInput?: { priceUsd?: number; priceIdr?: number; change24h?: number }
+): StockMarketAdminConfig {
+  const sym = (symbol || '').toUpperCase().trim();
+  const current = getStockBySymbol(sym);
+  const effectiveRate = getStockMarketUsdIdrRate();
+  const prevOv = stockAdminConfig.overrides[sym] || { symbol: sym, mode: 'live' as const };
+
+  let nextOv: StockOverrideControl = {
+    ...prevOv,
+    symbol: sym,
+    mode,
+    updatedAt: Date.now()
+  };
+
+  if (mode === 'locked') {
+    let usdVal = manualInput?.priceUsd && manualInput.priceUsd > 0 ? manualInput.priceUsd : (current?.priceUsd || 10);
+    let idrVal = manualInput?.priceIdr && manualInput.priceIdr > 0 ? manualInput.priceIdr : current?.priceIdr;
+
+    if (current?.region === 'indonesia' && manualInput?.priceIdr && manualInput.priceIdr > 0) {
+      idrVal = Math.round(manualInput.priceIdr);
+      usdVal = roundStockPrice(idrVal / effectiveRate);
+    } else if (manualInput?.priceUsd && manualInput.priceUsd > 0) {
+      usdVal = roundStockPrice(manualInput.priceUsd);
+      if (current?.region === 'indonesia') {
+        idrVal = Math.max(1, Math.round(usdVal * effectiveRate));
+      }
+    }
+
+    nextOv = {
+      ...nextOv,
+      manualPriceUsd: usdVal,
+      ...(idrVal ? { manualPriceIdr: idrVal } : {}),
+      change24h: manualInput?.change24h !== undefined ? Number(manualInput.change24h.toFixed(2)) : (current?.change24h || 0)
+    };
+  } else {
+    // Switching back to LIVE Global/IDX market
+    delete nextOv.manualPriceUsd;
+    delete nextOv.manualPriceIdr;
+    delete nextOv.change24h;
+  }
+
+  return {
+    ...stockAdminConfig,
+    updatedAt: Date.now(),
+    overrides: {
+      ...stockAdminConfig.overrides,
+      [sym]: nextOv
+    }
+  };
+}
+

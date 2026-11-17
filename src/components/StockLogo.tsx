@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from 'react';
+import { getStockBySymbol } from '../services/stockMarketService';
 
 interface StockLogoProps {
   symbol: string;
   size?: number;
   className?: string;
+  logoUrl?: string;
 }
 
-export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, className = '' }) => {
+export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, className = '', logoUrl }) => {
   const sym = (symbol || '').toUpperCase().replace('/USDT', '').trim();
   const [imgFailed, setImgFailed] = useState(false);
+  const resolvedCustomLogo = logoUrl || getStockBySymbol(sym)?.logoUrl || '';
 
   useEffect(() => {
     setImgFailed(false);
-  }, [sym]);
+  }, [sym, resolvedCustomLogo]);
 
   const iconSize = Math.max(10, Math.round(size * 0.62));
   const compactFontSize = Math.max(8, Math.round(size * 0.28));
@@ -580,6 +583,7 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
 
   const rendered = renderInner();
   const useRemoteLogo = Boolean(sym) && !imgFailed;
+  const imgSrc = resolvedCustomLogo ? resolvedCustomLogo : `/api/stock-logo/${encodeURIComponent(sym)}`;
 
   return (
     <div
@@ -588,7 +592,7 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
     >
       {useRemoteLogo ? (
         <img
-          src={`/api/stock-logo/${encodeURIComponent(sym)}`}
+          src={imgSrc}
           alt={sym}
           loading="lazy"
           referrerPolicy="no-referrer"

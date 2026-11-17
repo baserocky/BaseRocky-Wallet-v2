@@ -186,14 +186,45 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
 
 export const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
 export const STORAGE_PRICE_LOCKS_KEY = 'baserocky_token_price_locks_v1';
+const STORAGE_FUTURES_MARKET_CFG_KEY = 'baserocky_futures_market_admin_config_v1';
 
 // In-memory runtime state
 const currentLivePrices: Record<string, LivePriceData> = { ...DEFAULT_PRICES };
+const lastGlobalLivePrices: Record<string, LivePriceData> = {};
 const lockedPrices: Record<string, boolean> = {};
 const pairLockedPrices: Record<string, boolean> = {};
 const baseAnchorPrices: Record<string, number> = {};
 const lastAppliedServerOverrides: Record<string, { priceUsd: number; change24h: number; isLocked: boolean }> = {};
 let storageInitialized = false;
+let futuresGlobalAutoSyncEnabled = true;
+let activeCryptoFetchPromise: Promise<Record<string, LivePriceData>> | null = null;
+
+function syncAutoSyncFlagFromStorage(): boolean {
+  if (typeof window === 'undefined') return futuresGlobalAutoSyncEnabled;
+  try {
+    const raw = localStorage.getItem(STORAGE_FUTURES_MARKET_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.globalAutoSyncEnabled === 'boolean') {
+        futuresGlobalAutoSyncEnabled = parsed.globalAutoSyncEnabled;
+      }
+    }
+  } catch {}
+  return futuresGlobalAutoSyncEnabled;
+}
+
+export function setFuturesGlobalAutoSyncEnabled(enabled: boolean): void {
+  futuresGlobalAutoSyncEnabled = Boolean(enabled);
+}
+
+export function isFuturesGlobalAutoSyncEnabled(): boolean {
+  return syncAutoSyncFlagFromStorage();
+}
+
+export function getLastGlobalLivePrice(symbol: string): LivePriceData | null {
+  const sym = (symbol || '').toUpperCase().trim();
+  return lastGlobalLivePrices[sym] || null;
+}
 
 // Initialize state from localStorage with explicit persistent lock support
 function initFromStorage(overwriteExistingPrices: boolean = false): void {
@@ -558,9 +589,54 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
   if (!sym) return;
 
   lockedPrices[sym] = locked;
+  pairLockedPrices[sym] = locked;
 
   let currentPrice = currentLivePrices[sym]?.priceUsd || DEFAULT_PRICES[sym]?.priceUsd || 0;
   let currentChange = currentLivePrices[sym]?.change24h || DEFAULT_PRICES[sym]?.change24h || 0;
+
+  if (!locked) {
+    // Switching back to Global / Live Market: restore cached global quote if available
+    // and clear manual override entry so stale manual price never blocks live feed
+    const cachedGlobal = lastGlobalLivePrices[sym];
+    if (cachedGlobal && cachedGlobal.priceUsd > 0) {
+      currentLivePrices[sym] = { ...cachedGlobal };
+      baseAnchorPrices[sym] = cachedGlobal.priceUsd;
+      currentPrice = cachedGlobal.priceUsd;
+      currentChange = cachedGlobal.change24h;
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        let explicitLocks: Record<string, boolean> = {};
+        try {
+          const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
+          if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
+        } catch {}
+        explicitLocks[sym] = false;
+        localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
+
+        const overrides = getCustomPriceOverrides();
+        delete overrides[sym];
+        localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
+
+        fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
+          method: 'DELETE'
+        }).catch(() => {});
+
+        window.dispatchEvent(new CustomEvent('price-lock-changed', {
+          detail: { symbol: sym, isLocked: false, timestamp: Date.now() }
+        }));
+      } catch (e) {
+        console.warn('Error unlocking price to global:', e);
+      }
+    }
+
+    notifySubscribers();
+    if (syncAutoSyncFlagFromStorage()) {
+      void fetchLiveCryptoPrices(true);
+    }
+    return;
+  }
 
   if (typeof window !== 'undefined') {
     try {
@@ -570,20 +646,20 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
         const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
         if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
       } catch {}
-      explicitLocks[sym] = locked;
+      explicitLocks[sym] = true;
       localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
 
       // 2. Update custom price overrides map
       const overrides = getCustomPriceOverrides();
       if (overrides[sym]) {
-        overrides[sym].isLocked = locked;
+        overrides[sym].isLocked = true;
         currentPrice = overrides[sym].priceUsd;
         currentChange = overrides[sym].change24h;
       } else {
         overrides[sym] = {
           priceUsd: currentPrice,
           change24h: currentChange,
-          isLocked: locked
+          isLocked: true
         };
       }
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
@@ -596,14 +672,14 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
           symbol: sym,
           priceUsd: currentPrice,
           change24h: currentChange,
-          isLocked: locked,
-          isPriceLocked: locked
+          isLocked: true,
+          isPriceLocked: true
         })
       }).catch(e => console.warn('Failed to sync price lock to server:', e));
 
       // 4. Dispatch event for instant multi-component reactivity
       window.dispatchEvent(new CustomEvent('price-lock-changed', {
-        detail: { symbol: sym, isLocked: locked, timestamp: Date.now() }
+        detail: { symbol: sym, isLocked: true, timestamp: Date.now() }
       }));
     } catch (e) {
       console.warn('Error in setTokenPriceLock:', e);
@@ -659,53 +735,167 @@ export function getLivePricesSnapshot(): Record<string, LivePriceData> {
   return { ...currentLivePrices };
 }
 
-export async function fetchLiveCryptoPrices(): Promise<Record<string, LivePriceData>> {
-  // 1. Fetch real-world live market prices from Binance public ticker API
-  try {
-    const binanceSymbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT'];
-    const binanceUrl = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`;
-    const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
-    if (bRes && bRes.ok) {
-      const bData = await bRes.json().catch(() => null);
-      if (Array.isArray(bData)) {
-        bData.forEach((item: any) => {
-          const sym = item.symbol.replace('USDT', '');
-          const price = parseFloat(item.lastPrice);
-          const change = parseFloat(item.priceChangePercent);
-          const high = parseFloat(item.highPrice);
-          const low = parseFloat(item.lowPrice);
-          const vol = parseFloat(item.quoteVolume);
-          if (!isNaN(price) && price > 0 && !lockedPrices[sym] && !pairLockedPrices[sym]) {
-            baseAnchorPrices[sym] = price;
-            currentLivePrices[sym] = {
-              symbol: sym,
-              priceUsd: price,
-              change24h: !isNaN(change) ? parseFloat(change.toFixed(2)) : 0,
-              high24h: !isNaN(high) ? high : price * 1.02,
-              low24h: !isNaN(low) ? low : price * 0.98,
-              volume24h: !isNaN(vol) ? vol : 10000000
-            };
+export async function fetchLiveCryptoPrices(
+  force: boolean = false,
+  extraDescriptors?: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string }>
+): Promise<Record<string, LivePriceData>> {
+  if (activeCryptoFetchPromise && !force) {
+    return activeCryptoFetchPromise;
+  }
+
+  const runFetch = async (): Promise<Record<string, LivePriceData>> => {
+    const autoSync = syncAutoSyncFlagFromStorage();
+
+    // Gather custom futures pairs + overrides descriptors from localStorage if not explicitly passed
+    let descriptors: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string }> = extraDescriptors || [];
+    if (descriptors.length === 0 && typeof window !== 'undefined') {
+      try {
+        const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
+        const rawFutCfg = localStorage.getItem(STORAGE_FUTURES_MARKET_CFG_KEY);
+        const futCfg = rawFutCfg ? JSON.parse(rawFutCfg) : null;
+        const ovMap = (futCfg && futCfg.overrides) || {};
+
+        const seen = new Set<string>();
+        const pushDesc = (base: string, src?: string, gSym?: string, addr?: string) => {
+          const clean = String(base || '').toUpperCase().trim();
+          if (!clean || seen.has(clean)) return;
+          seen.add(clean);
+          descriptors.push({
+            baseSymbol: clean,
+            globalSource: ovMap[clean]?.globalSource || src || 'auto',
+            globalSymbol: ovMap[clean]?.globalSymbol || gSym || '',
+            contractAddress: addr || ''
+          });
+        };
+
+        if (rawPairs) {
+          const parsedPairs = JSON.parse(rawPairs);
+          if (Array.isArray(parsedPairs)) {
+            parsedPairs.forEach((p: any) => {
+              const base = p?.baseSymbol || String(p?.symbol || '').split('/')[0];
+              pushDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress);
+            });
+          }
+        }
+        FUTURES_PAIRS_CATALOG.forEach(p => {
+          pushDesc(p.baseSymbol, p.globalSource, p.globalSymbol, p.contractAddress);
+        });
+        Object.entries(ovMap).forEach(([k, ov]: [string, any]) => {
+          if (ov && (ov.globalSource || ov.globalSymbol)) {
+            pushDesc(k, ov.globalSource, ov.globalSymbol);
           }
         });
-      }
+      } catch {}
     }
-  } catch {}
 
-  // 2. Sync locks/missing entries from localStorage without clobbering unlocked live prices, then check server overrides
-  initFromStorage(false);
+    const applyGlobalQuoteEntry = (sym: string, q: { priceUsd: number; change24h: number; high24h?: number; low24h?: number; volume24h?: number }) => {
+      const upper = sym.toUpperCase().trim();
+      if (!upper || !Number.isFinite(q.priceUsd) || q.priceUsd <= 0) return;
 
-  try {
-    const res = await fetch('/api/prices/overrides', { cache: 'no-store' }).catch(() => null);
-    if (res && res.ok) {
-      const data = await res.json().catch(() => null);
-      if (data && data.overrides) {
-        applyServerPriceOverrides(data.overrides);
-      }
+      const quoteObj: LivePriceData = {
+        symbol: upper,
+        priceUsd: q.priceUsd,
+        change24h: Number.isFinite(q.change24h) ? Number(q.change24h.toFixed(2)) : 0,
+        high24h: q.high24h && q.high24h > 0 ? q.high24h : q.priceUsd * 1.02,
+        low24h: q.low24h && q.low24h > 0 ? q.low24h : q.priceUsd * 0.98,
+        volume24h: q.volume24h && q.volume24h > 0 ? q.volume24h : (currentLivePrices[upper]?.volume24h || 10000000),
+        lastUpdated: Date.now()
+      };
+
+      // Always keep the latest global benchmark cached so unlocking a manual override snaps back immediately
+      lastGlobalLivePrices[upper] = quoteObj;
+
+      if (!autoSync) return;
+      if (lockedPrices[upper] || pairLockedPrices[upper]) return;
+
+      baseAnchorPrices[upper] = q.priceUsd;
+      currentLivePrices[upper] = quoteObj;
+    };
+
+    // 1. Primary: Fetch unified real-world Global quotes from server (/api/futures/quotes)
+    let serverOk = false;
+    if (typeof fetch !== 'undefined') {
+      try {
+        const extraParam = descriptors
+          .filter(d => d.baseSymbol)
+          .slice(0, 50)
+          .map(d => `${d.baseSymbol}:${d.globalSource || 'auto'}:${d.globalSymbol || ''}:${d.contractAddress || ''}`)
+          .join(',');
+        const url = extraParam
+          ? `/api/futures/quotes?extra=${encodeURIComponent(extraParam)}`
+          : '/api/futures/quotes';
+        const sRes = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => null);
+        if (sRes && sRes.ok) {
+          const sData = await sRes.json().catch(() => null);
+          if (sData?.success && sData?.quotes && typeof sData.quotes === 'object') {
+            serverOk = true;
+            Object.entries(sData.quotes).forEach(([sym, q]: [string, any]) => {
+              if (!q || typeof q !== 'object') return;
+              applyGlobalQuoteEntry(sym, {
+                priceUsd: Number(q.priceUsd),
+                change24h: Number(q.change24h || 0),
+                high24h: Number(q.high24h || 0),
+                low24h: Number(q.low24h || 0),
+                volume24h: Number(q.volume24h || q.volumeRawUsd || 0)
+              });
+            });
+          }
+        }
+      } catch {}
     }
-  } catch {}
 
-  notifySubscribers();
-  return { ...currentLivePrices };
+    // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or offline APK
+    if (!serverOk) {
+      try {
+        const binanceSymbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT', 'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT'];
+        const binanceUrl = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`;
+        const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
+        if (bRes && bRes.ok) {
+          const bData = await bRes.json().catch(() => null);
+          if (Array.isArray(bData)) {
+            bData.forEach((item: any) => {
+              const sym = item.symbol.replace('USDT', '');
+              const price = parseFloat(item.lastPrice);
+              const change = parseFloat(item.priceChangePercent);
+              const high = parseFloat(item.highPrice);
+              const low = parseFloat(item.lowPrice);
+              const vol = parseFloat(item.quoteVolume);
+              if (!isNaN(price) && price > 0) {
+                applyGlobalQuoteEntry(sym, {
+                  priceUsd: price,
+                  change24h: !isNaN(change) ? change : 0,
+                  high24h: !isNaN(high) ? high : price * 1.02,
+                  low24h: !isNaN(low) ? low : price * 0.98,
+                  volume24h: !isNaN(vol) ? vol : 10000000
+                });
+              }
+            });
+          }
+        }
+      } catch {}
+    }
+
+    // 3. Sync locks/missing entries from localStorage without clobbering unlocked live prices, then check server overrides
+    initFromStorage(false);
+
+    try {
+      const res = await fetch('/api/prices/overrides', { cache: 'no-store' }).catch(() => null);
+      if (res && res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.overrides) {
+          applyServerPriceOverrides(data.overrides);
+        }
+      }
+    } catch {}
+
+    notifySubscribers();
+    return { ...currentLivePrices };
+  };
+
+  activeCryptoFetchPromise = runFetch().finally(() => {
+    activeCryptoFetchPromise = null;
+  });
+  return activeCryptoFetchPromise;
 }
 
 export function subscribeToLivePrices(callback: (prices: Record<string, LivePriceData>) => void): () => void {
@@ -722,6 +912,7 @@ const openAnchorMap: Record<string, { openPrice: number; baseChange24h: number }
 export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
   const stableCoins = new Set(['USDT', 'USDC']);
   const nowSec = Date.now() / 1000;
+  const autoSync = syncAutoSyncFlagFromStorage();
 
   Object.keys(currentLivePrices).forEach(sym => {
     if (lockedPrices[sym] || pairLockedPrices[sym] || stableCoins.has(sym)) {
@@ -730,6 +921,26 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
 
     const item = currentLivePrices[sym];
     if (!item || item.priceUsd <= 0) return;
+
+    const hasGlobalFeed = Boolean(lastGlobalLivePrices[sym] && lastGlobalLivePrices[sym].priceUsd > 0);
+    if (hasGlobalFeed && autoSync) {
+      // Tightly track the real-world global anchor between API polls (max ±0.08% organic microstructure tick)
+      const globalRef = lastGlobalLivePrices[sym];
+      const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
+      const microOsc = (Math.sin(nowSec * 1.4 + symHash) * 0.00025) + ((Math.random() - 0.5) * 0.00055);
+      const boundedRatio = Math.max(-0.0008, Math.min(0.0008, microOsc));
+      const rawNext = Math.max(0.00000001, globalRef.priceUsd * (1 + boundedRatio));
+      const precision = globalRef.priceUsd < 0.0001 ? 8 : globalRef.priceUsd < 0.01 ? 6 : globalRef.priceUsd < 1 ? 4 : 2;
+      const roundedPrice = Number(rawNext.toFixed(precision));
+      const prevPrice = item.priceUsd;
+      item.priceUsd = roundedPrice;
+      item.change24h = globalRef.change24h;
+      item.direction = roundedPrice > prevPrice ? 'up' : roundedPrice < prevPrice ? 'down' : item.direction || 'neutral';
+      item.lastUpdated = Date.now();
+      item.high24h = Math.max(globalRef.high24h || roundedPrice, roundedPrice);
+      item.low24h = globalRef.low24h && globalRef.low24h > 0 ? Math.min(globalRef.low24h, roundedPrice) : roundedPrice;
+      return;
+    }
 
     if (!baseAnchorPrices[sym] || baseAnchorPrices[sym] <= 0) {
       baseAnchorPrices[sym] = item.priceUsd;
@@ -744,8 +955,7 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const anchor = baseAnchorPrices[sym];
     const openInfo = openAnchorMap[sym];
 
-    // Persistent momentum random-walk + cyclical wave so candlesticks form organic swings/trends
-    // instead of vibrating rigidly around a static anchor
+    // Persistent momentum random-walk + cyclical wave for local-only pairs without an external feed
     const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
     const waveDrift = Math.sin(nowSec / 18 + symHash * 0.4) * 0.0009;
     const isSmallCap = item.priceUsd < 1;
@@ -754,7 +964,6 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const nextMom = prevMom * 0.68 + (Math.random() - 0.5) * 2 * impulseAmp + waveDrift;
     priceMomentumMap[sym] = Math.max(-0.009, Math.min(0.009, nextMom));
 
-    // Only apply a gentle guardrail if price drifts > ±22% away from its initial anchor
     const deviationRatio = (item.priceUsd - anchor) / anchor;
     const softGuard = Math.abs(deviationRatio) > 0.22 ? -Math.sign(deviationRatio) * 0.004 : -deviationRatio * 0.008;
 
@@ -766,7 +975,6 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const prevPrice = item.priceUsd;
     item.priceUsd = roundedPrice;
 
-    // Dynamically update 24h change percentage in strict sync with live price movement
     const sessionDeltaPct = ((roundedPrice - openInfo.openPrice) / openInfo.openPrice) * 100;
     item.change24h = Number((openInfo.baseChange24h + sessionDeltaPct).toFixed(2));
     item.direction = roundedPrice > prevPrice ? 'up' : roundedPrice < prevPrice ? 'down' : item.direction || 'neutral';
@@ -804,16 +1012,21 @@ export function syncExternalStockPricesToLiveMarket(
   Object.entries(quotes).forEach(([sym, q]) => {
     const upper = sym.toUpperCase().trim();
     if (!upper || !q || !Number.isFinite(q.priceUsd) || q.priceUsd <= 0) return;
-    if (lockedPrices[upper] || pairLockedPrices[upper]) return;
-    baseAnchorPrices[upper] = q.priceUsd;
-    currentLivePrices[upper] = {
+
+    const quoteObj: LivePriceData = {
       symbol: upper,
       priceUsd: q.priceUsd,
       change24h: Number((q.change24h || 0).toFixed(2)),
       high24h: q.high24h || currentLivePrices[upper]?.high24h || q.priceUsd * 1.02,
       low24h: q.low24h || currentLivePrices[upper]?.low24h || q.priceUsd * 0.98,
-      volume24h: q.volumeRawUsd || currentLivePrices[upper]?.volume24h || 100000000
+      volume24h: q.volumeRawUsd || currentLivePrices[upper]?.volume24h || 100000000,
+      lastUpdated: Date.now()
     };
+    lastGlobalLivePrices[upper] = quoteObj;
+
+    if (lockedPrices[upper] || pairLockedPrices[upper]) return;
+    baseAnchorPrices[upper] = q.priceUsd;
+    currentLivePrices[upper] = quoteObj;
     updated = true;
   });
   if (updated) {

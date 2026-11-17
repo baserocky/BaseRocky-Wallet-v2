@@ -21,11 +21,13 @@ import {
   EarnStakePosition,
   LoanGlobalConfig,
   LoanPositionRecord,
-  StockMarketAdminConfig
+  StockMarketAdminConfig,
+  FuturesMarketAdminConfig
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
 import { applyStockMarketAdminConfig } from './stockMarketService';
+import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -62,6 +64,7 @@ export interface GlobalDeveloperControlPayload {
   loanConfig?: LoanGlobalConfig;
   loanPositions?: LoanPositionRecord[];
   stockMarketConfig?: StockMarketAdminConfig;
+  futuresMarketConfig?: FuturesMarketAdminConfig;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -90,6 +93,7 @@ const STORAGE_EARN_POSITIONS_KEY = 'baserocky_earn_positions_v1';
 const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
 const STORAGE_LOAN_POSITIONS_KEY = 'baserocky_loan_positions_v1';
 const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
+const STORAGE_FUTURES_ADMIN_CONFIG_KEY = 'baserocky_futures_market_admin_config_v1';
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -226,6 +230,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribeEarnConfig = () => {};
   let unsubscribeLoanConfig = () => {};
   let unsubscribeStockMarketConfig = () => {};
+  let unsubscribeFuturesMarketConfig = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -428,6 +433,9 @@ export const subscribeToDeveloperControl = (
               }
               if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object' && hasSectionChanged('dev_stock_market', data.stockMarketConfig)) {
                 applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+              }
+              if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('dev_futures_market', data.futuresMarketConfig)) {
+                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
               }
               onUpdate(sanitizedData);
             }
@@ -818,6 +826,25 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Stock Market config snapshot error:', err)
       );
+
+      // Dedicated listener for Global & Manual Futures Market Control
+      const futuresMarketDocRef = doc(db, 'system_config', 'futures_market_config');
+      unsubscribeFuturesMarketConfig = onSnapshot(
+        futuresMarketDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const fmData = snapshot.data();
+            const cfg = (fmData?.futuresMarketConfig || fmData) as FuturesMarketAdminConfig;
+            if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(fmData?.updatedAt)) {
+              if (hasSectionChanged('snap_futures_market', cfg)) {
+                applyFuturesMarketAdminConfig(cfg, { saveLocal: true, resyncLive: true });
+                onUpdate({ futuresMarketConfig: cfg, updatedAt: fmData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Futures Market config snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -974,6 +1001,9 @@ export const subscribeToDeveloperControl = (
             if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object' && hasSectionChanged('poll_stock_market', data.stockMarketConfig)) {
               applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
             }
+            if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('poll_futures_market', data.futuresMarketConfig)) {
+              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
@@ -982,6 +1012,7 @@ export const subscribeToDeveloperControl = (
               earnConfig: data.earnConfig,
               loanConfig: data.loanConfig,
               stockMarketConfig: data.stockMarketConfig,
+              futuresMarketConfig: data.futuresMarketConfig,
               priceOverrides: data.priceOverrides,
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
               activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
@@ -1022,6 +1053,7 @@ export const subscribeToDeveloperControl = (
           tokenFeesSnap,
           protoFeeSnap,
           futConfigSnap,
+          futMarketSnap,
           poSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
@@ -1038,6 +1070,7 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'token_creation_fees')),
           getDoc(doc(db, 'system_config', 'protocol_fee')),
           getDoc(doc(db, 'system_config', 'futures_config')),
+          getDoc(doc(db, 'system_config', 'futures_market_config')),
           getDoc(doc(db, 'system_config', 'price_overrides'))
         ]);
         if (snap.exists()) {
@@ -1045,6 +1078,9 @@ export const subscribeToDeveloperControl = (
           if (data && !shouldDiscardIncomingUpdate(data.updatedAt)) {
             if (data.priceOverrides) {
               applyServerPriceOverrides(data.priceOverrides);
+            }
+            if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
+              applyFuturesMarketAdminConfig(data.futuresMarketConfig);
             }
             let sanitizedData = data;
             if (Array.isArray(data.customFuturesPairs)) {
@@ -1206,6 +1242,14 @@ export const subscribeToDeveloperControl = (
             onUpdate({ futuresConfig: cfg, updatedAt: futData.updatedAt || Date.now() });
           }
         }
+        if (futMarketSnap && futMarketSnap.exists()) {
+          const fmData = futMarketSnap.data();
+          const fmCfg = fmData?.futuresMarketConfig || fmData;
+          if (fmCfg && typeof fmCfg === 'object' && !shouldDiscardIncomingUpdate(fmData.updatedAt)) {
+            applyFuturesMarketAdminConfig(fmCfg);
+            onUpdate({ futuresMarketConfig: fmCfg as any, updatedAt: fmData.updatedAt || Date.now() });
+          }
+        }
         if (poSnap && poSnap.exists()) {
           const poData = poSnap.data();
           const poMap = poData?.overrides || poData?.priceOverrides;
@@ -1247,6 +1291,7 @@ export const subscribeToDeveloperControl = (
     unsubscribeEarnConfig();
     unsubscribeLoanConfig();
     unsubscribeStockMarketConfig();
+    unsubscribeFuturesMarketConfig();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -1297,6 +1342,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.loanConfig) sectionTimestamps.loanConfig = nowTs;
   if (payload.loanPositions) sectionTimestamps.loanPositions = nowTs;
   if (payload.stockMarketConfig) sectionTimestamps.stockMarketConfig = nowTs;
+  if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -1427,6 +1473,10 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.stockMarketConfig && typeof payload.stockMarketConfig === 'object') {
       localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(payload.stockMarketConfig));
       applyStockMarketAdminConfig(payload.stockMarketConfig, { saveLocal: true, resyncLive: false });
+    }
+    if (payload.futuresMarketConfig && typeof payload.futuresMarketConfig === 'object') {
+      localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(payload.futuresMarketConfig));
+      applyFuturesMarketAdminConfig(payload.futuresMarketConfig, { saveLocal: true, resyncLive: false });
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
@@ -1669,6 +1719,14 @@ export const broadcastDeveloperControlGlobally = async (
           const smRef = doc(db, 'system_config', 'stock_market_config');
           secondaryPromises.push(setDoc(smRef, stripUndefinedDeep({
             stockMarketConfig: fullPayload.stockMarketConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.futuresMarketConfig && typeof fullPayload.futuresMarketConfig === 'object') {
+          const fmRef = doc(db, 'system_config', 'futures_market_config');
+          secondaryPromises.push(setDoc(fmRef, stripUndefinedDeep({
+            futuresMarketConfig: fullPayload.futuresMarketConfig,
             updatedAt: nowTs
           }), { merge: true }));
         }

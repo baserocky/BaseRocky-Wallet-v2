@@ -22,10 +22,12 @@ import {
   Token,
   EarnGlobalConfig,
   LoanGlobalConfig,
-  StockMarketAdminConfig
+  StockMarketAdminConfig,
+  FuturesMarketAdminConfig
 } from '../types';
 import { GlobalDeveloperControlPayload } from './globalDeveloperSyncService';
 import { applyStockMarketAdminConfig } from './stockMarketService';
+import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
 
 // Initialize Firebase App & Firestore with explicit database ID
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -779,6 +781,9 @@ export async function atomicSaveDeveloperControl(
     if (cleanPayload.stockMarketConfig) {
       batch.set(doc(db, 'system_config', 'stock_market_config'), { stockMarketConfig: cleanPayload.stockMarketConfig, updatedAt: nowTs }, { merge: true });
     }
+    if (cleanPayload.futuresMarketConfig) {
+      batch.set(doc(db, 'system_config', 'futures_market_config'), { futuresMarketConfig: cleanPayload.futuresMarketConfig, updatedAt: nowTs }, { merge: true });
+    }
 
     await batch.commit();
     await syncServerAndLocal(cleanPayload, nowTs);
@@ -1190,6 +1195,37 @@ export async function atomicUpdateStockMarketConfig(
     await batch.commit();
 
     await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
+    return cleanCfg;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function atomicUpdateFuturesMarketConfig(
+  futuresMarketConfig: FuturesMarketAdminConfig
+): Promise<FuturesMarketAdminConfig> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/futures_market_config';
+  const cleanCfg = stripUndefinedDeep({ ...futuresMarketConfig, updatedAt: nowTs });
+
+  applyFuturesMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: cleanCfg.globalAutoSyncEnabled });
+
+  if (!db) {
+    await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
+    return cleanCfg;
+  }
+
+  try {
+    const fmRef = doc(db, 'system_config', 'futures_market_config');
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+
+    const batch = writeBatch(db);
+    batch.set(fmRef, { futuresMarketConfig: cleanCfg, updatedAt: nowTs }, { merge: true });
+    batch.set(devDocRef, { futuresMarketConfig: cleanCfg, sectionTimestamps: { futuresMarketConfig: nowTs }, updatedAt: nowTs }, { merge: true });
+    await batch.commit();
+
+    await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
     return cleanCfg;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);

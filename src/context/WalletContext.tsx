@@ -43,6 +43,7 @@ import {
   LoanTermDays
 } from '../types';
 import { applyStockMarketAdminConfig } from '../services/stockMarketService';
+import { applyFuturesMarketAdminConfig, initFuturesMarketControlService } from '../services/futuresMarketControlService';
 import {
   createNewMnemonicWallet,
   createSocialDerivedWallet,
@@ -1738,8 +1739,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent, resolveLiveAssetPrice, settings.notifications, showToast]);
 
   useEffect(() => {
-    // Initialize Stock 24x7 tick engine globally so both stock price alerts & stock futures work everywhere
+    // Initialize Stock 24x7 tick engine & Futures Global/Manual market engine globally
     initStockMarketService();
+    initFuturesMarketControlService();
 
     const triggerPriceAlertsEvaluation = (pricesMap: Record<string, LivePriceData>, stocksList: ReturnType<typeof getAllStocks>) => {
       evaluatePriceAlerts(pricesMap, stocksList, settings.notifications, (rule, curPrice) => {
@@ -2297,6 +2299,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if ((latest as any).stockMarketConfig) {
           applyStockMarketAdminConfig((latest as any).stockMarketConfig, { saveLocal: true, resyncLive: true });
         }
+        if ((latest as any).futuresMarketConfig) {
+          applyFuturesMarketAdminConfig((latest as any).futuresMarketConfig, { saveLocal: true, resyncLive: true });
+        }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides);
         }
@@ -2489,6 +2494,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
                   if (data.stockMarketConfig) {
                     applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+                  }
+                  if (data.futuresMarketConfig) {
+                    applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
                   }
                   if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                     applyServerPriceOverrides(data.priceOverrides);

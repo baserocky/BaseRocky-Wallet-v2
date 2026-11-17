@@ -298,6 +298,9 @@ export interface FuturesMarketPair {
   logoUrl?: string;
   isPriceLocked?: boolean;
   priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';
+  globalSource?: 'auto' | 'binance' | 'yahoo' | 'dexscreener' | 'coingecko';
+  globalSymbol?: string;
+  hidden?: boolean;
   // Coin Owner / Creator Fee Recipient (bagi hasil trading & likuidasi)
   creatorWalletAddress?: string;
   creatorFeeSharePercent?: number; // 0 - 100% (default 50%)
@@ -319,6 +322,9 @@ export interface CustomFuturesPairInput {
   logoUrl?: string;
   isPriceLocked?: boolean;
   priceMovementMode?: 'locked' | 'stable' | 'organic' | 'pump' | 'high_volatility';
+  globalSource?: 'auto' | 'binance' | 'yahoo' | 'dexscreener' | 'coingecko';
+  globalSymbol?: string;
+  hidden?: boolean;
   creatorWalletAddress?: string;
   creatorFeeSharePercent?: number;
   creatorEarningsUsd?: number;
@@ -560,6 +566,24 @@ export interface FuturesConfig {
   maintenanceMarginPercent: number; // 0.5%
   feeRecipientAddress: string;
   supportedPairs: string[];
+}
+
+export interface FuturesOverrideControl {
+  symbol: string; // Uppercase baseSymbol, e.g. 'BTC', 'ETH', 'WOJ', 'NVDA'
+  mode: 'live' | 'locked'; // 'live' = follow real Global market; 'locked' = fixed admin manual price
+  manualPriceUsd?: number;
+  change24h?: number;
+  globalSource?: 'auto' | 'binance' | 'yahoo' | 'dexscreener' | 'coingecko';
+  globalSymbol?: string;
+  isPopular?: boolean;
+  hidden?: boolean;
+  updatedAt?: number;
+}
+
+export interface FuturesMarketAdminConfig {
+  globalAutoSyncEnabled: boolean;
+  overrides: Record<string, FuturesOverrideControl>;
+  updatedAt?: number;
 }
 
 export interface TradeRevenueRecord {

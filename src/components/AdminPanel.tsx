@@ -9,20 +9,30 @@ import { EARN_SUPPORTED_ASSETS, normalizeEarnConfig, formatEarnAssetAmount, getE
 import { LOAN_BORROW_ASSETS, LOAN_COLLATERAL_ASSETS, normalizeLoanConfig, formatLoanAmount, calculateLiveLoanMetrics } from '../services/loanService';
 import { CryptoIcon } from './CryptoIcon';
 import { AdminStockMarketTab } from './AdminStockMarketTab';
+import { AdminFuturesMarketTab } from './AdminFuturesMarketTab';
 import { getStockMarketAdminConfig, getAllStocksForAdmin } from '../services/stockMarketService';
-import { atomicUpdateStockMarketConfig } from '../services/adminFirestoreAtomicService';
+import {
+  buildUpdatedFuturesPairModeConfig,
+  getFuturesGlobalFeedLabel,
+  getFuturesMarketAdminConfig,
+  resolveFuturesPairMode,
+  syncFuturesGlobalMarketNow
+} from '../services/futuresMarketControlService';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { p2pService } from '../services/p2pService';
 import { getCustomDApps, saveCustomDApps, getAllMergedDApps, BASE_DAPPS, deleteDApp, getDeletedDAppIds, restoreAllDefaultDApps } from '../services/dapps';
 import { contractMonitorService } from '../services/contractMonitor';
 import { fetchTokenMetadata } from '../services/tokens';
 import {
+  DEFAULT_PRICES,
+  LivePriceData,
   getCustomPriceOverrides,
   setCustomTokenPrice,
   removeCustomTokenPrice,
   adjustTokenPriceByPercent,
   setTokenPriceLock,
-  isTokenPriceLocked
+  isTokenPriceLocked,
+  subscribeToLivePrices
 } from '../services/liveMarket';
 import { globalDeveloperSyncService, broadcastDeveloperControlGlobally, saveQRISConfigGlobally, safeMergeWithdrawalOrders, safeMergeDepositOrders } from '../services/globalDeveloperSyncService';
 import { compressImageFile, compressBase64Image } from '../services/imageCompressor';
@@ -137,7 +147,9 @@ import {
   atomicSaveDApp,
   atomicUpdatePriceOverrides,
   atomicUpdateEarnConfig,
-  atomicUpdateLoanConfig
+  atomicUpdateLoanConfig,
+  atomicUpdateStockMarketConfig,
+  atomicUpdateFuturesMarketConfig
 } from '../services/adminFirestoreAtomicService';
 
 interface AdminPanelProps {
@@ -214,7 +226,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
   const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
   const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
   const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
@@ -1015,7 +1027,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   // Listing Pairs State
   const listingFileInputRef = useRef<HTMLInputElement>(null);
-  const [listedPairs, setListedPairs] = useState<FuturesMarketPair[]>(() => getAllFuturesPairs());
+  const [listedPairs, setListedPairs] = useState<FuturesMarketPair[]>(() => getAllFuturesPairs(true));
+  const [futuresMarketCfgState, setFuturesMarketCfgState] = useState(() => getFuturesMarketAdminConfig());
+  const [liveMarketPrices, setLiveMarketPrices] = useState<Record<string, LivePriceData>>({});
+  const [inlinePairPriceDrafts, setInlinePairPriceDrafts] = useState<Record<string, string>>({});
+  const [inlinePairChangeDrafts, setInlinePairChangeDrafts] = useState<Record<string, string>>({});
+  const [isSyncingFuturesGlobal, setIsSyncingFuturesGlobal] = useState<boolean>(false);
   const [isListingFormOpen, setIsListingFormOpen] = useState<boolean>(false);
   const [listingForm, setListingForm] = useState<CustomFuturesPairInput>({
     symbol: '',
@@ -1029,8 +1046,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     openInterestUsd: 250000,
     fundingRate: 0.00015,
     logoUrl: '',
-    isPriceLocked: true,
-    priceMovementMode: 'locked',
+    isPriceLocked: false,
+    priceMovementMode: 'organic',
+    globalSource: 'auto',
+    globalSymbol: '',
     creatorWalletAddress: '',
     creatorFeeSharePercent: 50
   });
@@ -1067,7 +1086,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   });
 
   useEffect(() => {
-    const handlePairs = () => setListedPairs(getAllFuturesPairs());
+    const unsubPrices = subscribeToLivePrices((snap) => setLiveMarketPrices(snap));
+    const handlePairs = () => {
+      setListedPairs(getAllFuturesPairs(true));
+      setFuturesMarketCfgState(getFuturesMarketAdminConfig());
+    };
     const handleBots = () => setChartBotsList(getChartBots());
     const handleFee = () => {
       const cfg = getBotDevFeeConfig();
@@ -1077,15 +1100,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     };
 
     window.addEventListener('futures-pairs-updated', handlePairs);
+    window.addEventListener('futures-market-config-updated', handlePairs);
     window.addEventListener('chart-bots-updated', handleBots);
     window.addEventListener('bot-dev-fee-updated', handleFee);
 
     // Initial server sync
-    syncFuturesPairsWithServer().then(() => setListedPairs(getAllFuturesPairs())).catch(() => {});
+    syncFuturesPairsWithServer().then(() => setListedPairs(getAllFuturesPairs(true))).catch(() => {});
     p2pService.syncWithServer().then(() => refreshActiveP2POffers()).catch(() => {});
 
     return () => {
+      unsubPrices();
       window.removeEventListener('futures-pairs-updated', handlePairs);
+      window.removeEventListener('futures-market-config-updated', handlePairs);
       window.removeEventListener('chart-bots-updated', handleBots);
       window.removeEventListener('bot-dev-fee-updated', handleFee);
     };
@@ -1164,6 +1190,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     const added = addCustomFuturesPair(pairPayload, { skipFirestoreBroadcast: true });
 
+    // Persist Live Global vs Manual override alongside custom pair
+    const initialMode: 'live' | 'locked' = pairPayload.isPriceLocked ? 'locked' : 'live';
+    const nextMarketCfg = buildUpdatedFuturesPairModeConfig(
+      cleanBase,
+      initialMode,
+      initialMode === 'locked' ? { priceUsd: pairPayload.initialPriceUsd, change24h: 0 } : undefined,
+      {
+        globalSource: pairPayload.globalSource || 'auto',
+        ...(pairPayload.globalSymbol?.trim() ? { globalSymbol: pairPayload.globalSymbol.trim().toUpperCase() } : {})
+      }
+    );
+    setFuturesMarketCfgState(nextMarketCfg);
+    atomicUpdateFuturesMarketConfig(nextMarketCfg).catch(() => {});
+
     // Single authoritative ACID transaction to Cloud Firestore (both futures_pairs & developer_control)
     const atomicPromise = atomicController
       ? atomicController.addFuturesPairAtomic(added)
@@ -1173,7 +1213,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
     });
 
-    setListedPairs(getAllFuturesPairs());
+    setListedPairs(getAllFuturesPairs(true));
     setIsListingFormOpen(false);
     setListingForm({
       symbol: '',
@@ -1187,13 +1227,106 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       openInterestUsd: 250000,
       fundingRate: 0.00015,
       logoUrl: '',
-      isPriceLocked: true,
-      priceMovementMode: 'locked',
+      isPriceLocked: false,
+      priceMovementMode: 'organic',
+      globalSource: 'auto',
+      globalSymbol: '',
       creatorWalletAddress: '',
       creatorFeeSharePercent: 50
     });
     confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
-    showToast?.(`Sukses me-listing koin ${added.symbol}! Sekarang aktif secara atomik di Cloud Firestore & seluruh pengguna.`, 'success');
+    showToast?.(
+      initialMode === 'live'
+        ? `Sukses me-listing ${added.symbol} (Live Global aktif)!`
+        : `Sukses me-listing ${added.symbol} (Harga Manual terkunci)!`,
+      'success'
+    );
+  };
+
+  const handleInlineFuturesPairMode = async (pair: FuturesMarketPair, mode: 'live' | 'locked') => {
+    NativeBridge.hapticFeedback('medium');
+    const base = pair.baseSymbol.toUpperCase();
+    const liveInfo = liveMarketPrices[base];
+    const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
+    const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
+
+    const draftP = parseFloat(inlinePairPriceDrafts[base] || '');
+    const draftC = parseFloat(inlinePairChangeDrafts[base] || '');
+
+    const nextCfg = buildUpdatedFuturesPairModeConfig(
+      base,
+      mode,
+      mode === 'locked'
+        ? {
+            priceUsd: Number.isFinite(draftP) && draftP > 0 ? draftP : curPrice,
+            change24h: Number.isFinite(draftC) ? draftC : curChange
+          }
+        : undefined
+    );
+    setFuturesMarketCfgState(nextCfg);
+    if (mode === 'live') {
+      setInlinePairPriceDrafts(prev => { const c = { ...prev }; delete c[base]; return c; });
+      setInlinePairChangeDrafts(prev => { const c = { ...prev }; delete c[base]; return c; });
+    }
+    await atomicUpdateFuturesMarketConfig(nextCfg).catch(() => {});
+    if (mode === 'live') {
+      await syncFuturesGlobalMarketNow();
+    }
+    setPriceOverridesMap({ ...getCustomPriceOverrides() });
+    setListedPairs(getAllFuturesPairs(true));
+    showToast?.(
+      mode === 'live'
+        ? `${pair.symbol} mengikuti Harga Global (${getFuturesGlobalFeedLabel(pair, nextCfg)}).`
+        : `${pair.symbol} dikunci ke Mode Manual Admin.`,
+      'success'
+    );
+  };
+
+  const handleInlineApplyPairPrice = async (pair: FuturesMarketPair) => {
+    NativeBridge.hapticFeedback('light');
+    const base = pair.baseSymbol.toUpperCase();
+    const liveInfo = liveMarketPrices[base];
+    const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
+    const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
+
+    const draftP = parseFloat(inlinePairPriceDrafts[base] ?? '');
+    const draftC = parseFloat(inlinePairChangeDrafts[base] ?? '');
+
+    const targetPrice = Number.isFinite(draftP) && draftP > 0 ? draftP : curPrice;
+    const targetChange = Number.isFinite(draftC) ? draftC : curChange;
+
+    const nextCfg = buildUpdatedFuturesPairModeConfig(base, 'locked', {
+      priceUsd: targetPrice,
+      change24h: targetChange
+    });
+    setFuturesMarketCfgState(nextCfg);
+    await atomicUpdateFuturesMarketConfig(nextCfg).catch(() => {});
+    setPriceOverridesMap({ ...getCustomPriceOverrides() });
+    setListedPairs(getAllFuturesPairs(true));
+    showToast?.(`Harga manual ${pair.symbol} diset ke $${targetPrice} (${targetChange >= 0 ? '+' : ''}${targetChange.toFixed(2)}%).`, 'success');
+  };
+
+  const handleInlineQuickAdjustPair = async (pair: FuturesMarketPair, deltaPct: number) => {
+    NativeBridge.hapticFeedback('light');
+    const base = pair.baseSymbol.toUpperCase();
+    const liveInfo = liveMarketPrices[base];
+    const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
+    const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
+    const precision = curPrice < 0.0001 ? 8 : curPrice < 0.01 ? 6 : curPrice < 1 ? 4 : 2;
+    const nextPrice = Number(Math.max(0.00000001, curPrice * (1 + deltaPct / 100)).toFixed(precision));
+    const nextChange = Number((curChange + deltaPct).toFixed(2));
+
+    setInlinePairPriceDrafts(prev => ({ ...prev, [base]: String(nextPrice) }));
+    setInlinePairChangeDrafts(prev => ({ ...prev, [base]: String(nextChange) }));
+
+    const nextCfg = buildUpdatedFuturesPairModeConfig(base, 'locked', {
+      priceUsd: nextPrice,
+      change24h: nextChange
+    });
+    setFuturesMarketCfgState(nextCfg);
+    await atomicUpdateFuturesMarketConfig(nextCfg).catch(() => {});
+    setPriceOverridesMap({ ...getCustomPriceOverrides() });
+    setListedPairs(getAllFuturesPairs(true));
   };
 
   const handleSavePairCreator = (symbol: string, newWallet: string, newPercent: number) => {
@@ -1207,7 +1340,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         console.warn('[AdminPanel] Atomic update pair creator fallback:', err);
         broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
       });
-      setListedPairs(getAllFuturesPairs());
+      setListedPairs(getAllFuturesPairs(true));
       setEditingPairCreator(null);
       showToast?.(`Wallet pemilik & bagi hasil fee untuk ${symbol} berhasil disimpan!`, 'success');
     }
@@ -1223,7 +1356,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       console.warn('[AdminPanel] Atomic delete futures pair fallback:', err);
       broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
     });
-    const updated = getAllFuturesPairs();
+    const updated = getAllFuturesPairs(true);
     setListedPairs(updated);
     showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing market future.`, 'success');
   };
@@ -3109,6 +3242,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
             <span>Market Saham (Global & IDX · {getAllStocksForAdmin().length})</span>
             {getStockMarketAdminConfig().globalAutoSyncEnabled && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('futures_market')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'futures_market'
+                ? 'bg-gradient-to-r from-[#00f0ff] to-cyan-400 text-black font-extrabold shadow-md shadow-[#00f0ff]/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5 text-[#00f0ff]" />
+            <span>Market Futures (Global & Manual · {listedPairs.length})</span>
+            {futuresMarketCfgState.globalAutoSyncEnabled && (
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             )}
           </button>
@@ -6882,58 +7030,71 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       </p>
                     </div>
 
-                    {/* Price Control & Stability Settings */}
+                    {/* Mode Harga: Live Global vs Manual */}
                     <div className="p-3 bg-[#0a0f18] border border-[#00f0ff]/30 rounded-xl space-y-2.5">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                          <ShieldCheck className="w-4 h-4 text-[#00f0ff]" />
-                          <span>Kontrol Kestabilan & Kenaikan Harga (Cegah Naik Otomatis)</span>
+                          <Globe className="w-4 h-4 text-[#00f0ff]" />
+                          <span>Mode Harga Listing (Ikuti Harga Global atau Manual Admin)</span>
                         </div>
-                        <span className="text-[10px] text-emerald-400 font-mono font-bold">
-                          {listingForm.isPriceLocked ? '🔒 TERKUNCI STATIS' : '🔓 BEBAS BERGERAK'}
+                        <span className={`text-[10px] font-mono font-bold ${listingForm.isPriceLocked ? 'text-amber-300' : 'text-emerald-400'}`}>
+                          {listingForm.isPriceLocked ? 'MANUAL LOCKED' : 'LIVE GLOBAL'}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="space-y-1">
-                          <label className="text-xs text-slate-300 font-semibold">Mode Pergerakan Harga Awal</label>
+                          <label className="text-xs text-slate-300 font-semibold">Mode Harga Awal</label>
+                          <div className="grid grid-cols-2 gap-1.5 bg-[#141b26] p-1 rounded-lg border border-[#212c3d]">
+                            <button
+                              type="button"
+                              onClick={() => setListingForm({ ...listingForm, isPriceLocked: false, priceMovementMode: 'organic' })}
+                              className={`py-1.5 rounded-md text-[11px] font-bold transition-colors ${
+                                !listingForm.isPriceLocked ? 'bg-emerald-400 text-black' : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Live Global
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setListingForm({ ...listingForm, isPriceLocked: true, priceMovementMode: 'locked' })}
+                              className={`py-1.5 rounded-md text-[11px] font-bold transition-colors ${
+                                listingForm.isPriceLocked ? 'bg-amber-400 text-black' : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Manual
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs text-slate-300 font-semibold">Sumber Harga Global</label>
                           <select
-                            value={listingForm.priceMovementMode || 'locked'}
-                            onChange={e => {
-                              const mode = e.target.value as any;
-                              setListingForm({
-                                ...listingForm,
-                                priceMovementMode: mode,
-                                isPriceLocked: mode === 'locked' ? true : listingForm.isPriceLocked
-                              });
-                            }}
+                            value={listingForm.globalSource || 'auto'}
+                            onChange={e => setListingForm({ ...listingForm, globalSource: e.target.value as any })}
                             className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                           >
-                            <option value="locked">🔒 Kunci Harga Tetap (Statis / Tidak Berubah Otomatis)</option>
-                            <option value="stable">🐢 Stabil (Fluktuasi Halus ±0.02%)</option>
-                            <option value="organic">⚖️ Organik Pasar (±0.1% - 0.3%)</option>
-                            <option value="pump">🚀 Bullish Bertahap (+0.1% per tick)</option>
-                            <option value="high_volatility">⚡ Volatilitas Tinggi</option>
+                            <option value="auto">Auto Global (Binance / Yahoo / DEX)</option>
+                            <option value="binance">Binance Spot / Perps</option>
+                            <option value="yahoo">Yahoo Finance (Stock Perps / ETF)</option>
+                            <option value="dexscreener">DexScreener (On-Chain Contract)</option>
+                            <option value="coingecko">CoinGecko Global</option>
                           </select>
                         </div>
 
                         <div className="space-y-1">
-                          <label className="text-xs text-slate-300 font-semibold">Kunci Harga Awal</label>
-                          <button
-                            type="button"
-                            onClick={() => setListingForm({ ...listingForm, isPriceLocked: !listingForm.isPriceLocked })}
-                            className={`w-full py-2 px-3 rounded-lg text-xs font-bold transition-all border flex items-center justify-center gap-1.5 ${
-                              listingForm.isPriceLocked
-                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                                : 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                            }`}
-                          >
-                            {listingForm.isPriceLocked ? '🔒 Harga Terkunci (Direkomendasikan)' : '🔓 Harga Berubah Bebas'}
-                          </button>
+                          <label className="text-xs text-slate-300 font-semibold">Simbol Feed Global (Opsional)</label>
+                          <input
+                            type="text"
+                            value={listingForm.globalSymbol || ''}
+                            onChange={e => setListingForm({ ...listingForm, globalSymbol: e.target.value.toUpperCase() })}
+                            placeholder="Misal: SUIUSDT atau NVDA"
+                            className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                          />
                         </div>
                       </div>
                       <p className="text-[10px] text-slate-400">
-                        Dengan mengunci harga, koin baru yang didaftarkan tidak akan melonjak naik dengan sendirinya. Anda dapat mengatur kenaikan/penurunan secara signifikan kapan saja lewat Developer Price Control.
+                        Pilih <strong className="text-emerald-300">Live Global</strong> agar harga otomatis mengikuti pasar global real-time, atau <strong className="text-amber-300">Manual</strong> untuk mengunci harga kontrol Developer. Anda dapat mengganti mode kapan saja.
                       </p>
                     </div>
 
@@ -7061,121 +7222,195 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 )}
 
                 {/* Daftar Koin Listing */}
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
+                <div className="space-y-2.5 max-h-[34rem] overflow-y-auto pr-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
                     <span>Daftar Koin Aktif ({listedPairs.length} Pasangan Tersedia)</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        restoreDefaultFuturesPairs();
-                        setListedPairs(getAllFuturesPairs());
-                        showToast?.('Semua koin bawaan berhasil dipulihkan.', 'success');
-                      }}
-                      className="text-[10px] text-[#00f0ff] hover:underline normal-case font-bold"
-                    >
-                      Pulihkan Koin Bawaan
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 normal-case">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (isSyncingFuturesGlobal) return;
+                          setIsSyncingFuturesGlobal(true);
+                          try {
+                            await syncFuturesGlobalMarketNow();
+                            setListedPairs(getAllFuturesPairs(true));
+                            showToast?.('Harga Live Global Futures berhasil diperbarui!', 'success');
+                          } finally {
+                            setIsSyncingFuturesGlobal(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#162233] hover:bg-[#1e2f47] border border-[#2a3f5e] text-[10px] text-cyan-300 font-bold flex items-center gap-1"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isSyncingFuturesGlobal ? 'animate-spin' : ''}`} />
+                        <span>{isSyncingFuturesGlobal ? 'Menarik...' : 'Sync Live Global'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('futures_market')}
+                        className="px-2.5 py-1 rounded-lg bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/35 text-[10px] text-[#00f0ff] font-bold"
+                      >
+                        Buka Kontrol Market Futures
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          restoreDefaultFuturesPairs();
+                          setListedPairs(getAllFuturesPairs(true));
+                          showToast?.('Semua koin bawaan berhasil dipulihkan.', 'success');
+                        }}
+                        className="text-[10px] text-[#00f0ff] hover:underline font-bold"
+                      >
+                        Pulihkan Koin Bawaan
+                      </button>
+                    </div>
                   </div>
-                  {listedPairs.map(pair => (
+                  {listedPairs.map(pair => {
+                    const base = pair.baseSymbol.toUpperCase();
+                    const mode = resolveFuturesPairMode(pair, futuresMarketCfgState);
+                    const isLocked = mode === 'locked';
+                    const liveInfo = liveMarketPrices[base];
+                    const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || (typeof pair.initialPriceUsd === 'number' && pair.initialPriceUsd > 0 ? pair.initialPriceUsd : DEFAULT_PRICES[base]?.priceUsd || 0.005);
+                    const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
+                    const draftPriceVal = inlinePairPriceDrafts[base] ?? String(curPrice);
+                    const draftChangeVal = inlinePairChangeDrafts[base] ?? String(Number(curChange).toFixed(2));
+                    const isPos = curChange >= 0;
+
+                    return (
                     <div
                       key={pair.symbol}
-                      className="p-3 bg-[#0d121a] border border-[#212c3d] hover:border-neutral-700 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono"
+                      className={`p-3 rounded-xl flex flex-col gap-2.5 text-xs font-mono border ${
+                        isLocked ? 'bg-[#121620] border-amber-500/35' : 'bg-[#0d121a] border-[#212c3d] hover:border-neutral-700'
+                      }`}
                     >
-                      <div className="flex items-center gap-2.5">
-                        <CryptoIcon
-                          symbol={pair.baseSymbol}
-                          logoUrl={pair.logoUrl}
-                          size={28}
-                          className="rounded-full shrink-0 shadow-sm"
-                        />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-white font-extrabold">{pair.symbol}</span>
-                            {(() => {
-                              const isWithin24h = pair.createdAt ? (Date.now() - pair.createdAt < 24 * 60 * 60 * 1000) : false;
-                              return (
-                                <>
-                                  {pair.isCustom && isWithin24h && (
-                                    <span className="px-1.5 py-0.2 text-[9px] bg-gradient-to-r from-amber-500/25 to-orange-500/25 text-amber-300 rounded font-sans font-bold border border-amber-500/40 shadow-sm flex items-center gap-0.5">
-                                      🔥 HOT (24j)
-                                    </span>
-                                  )}
-                                  {pair.isCustom ? (
-                                    <span className="px-1.5 py-0.2 text-[9px] bg-purple-500/20 text-purple-300 rounded font-sans font-bold border border-purple-500/30">
-                                      Listed by Dev
-                                    </span>
-                                  ) : (
-                                    <span className="px-1.5 py-0.2 text-[9px] bg-neutral-800 text-neutral-400 rounded font-sans">
-                                      Official Pair
-                                    </span>
-                                  )}
-                                </>
-                              );
-                            })()}
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <CryptoIcon
+                            symbol={pair.baseSymbol}
+                            logoUrl={pair.logoUrl}
+                            size={28}
+                            className="rounded-full shrink-0 shadow-sm"
+                          />
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-white font-extrabold">{pair.symbol}</span>
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded font-sans font-bold ${
+                                isLocked
+                                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                              }`}>
+                                {isLocked ? 'MANUAL' : 'LIVE GLOBAL'}
+                              </span>
+                              {pair.isCustom ? (
+                                <span className="px-1.5 py-0.5 text-[9px] bg-purple-500/20 text-purple-300 rounded font-sans font-bold border border-purple-500/30">
+                                  Listed by Dev
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 text-[9px] bg-neutral-800 text-neutral-400 rounded font-sans">
+                                  Official Pair
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-neutral-400 font-sans">
+                              {pair.name} · Max {pair.maxLeverage}x · {getFuturesGlobalFeedLabel(pair, futuresMarketCfgState)}
+                            </div>
                           </div>
-                          <div className="text-[10px] text-neutral-400 font-sans">{pair.name} • Max {pair.maxLeverage}x</div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+                          <div className="text-right tabular-nums">
+                            <div className="text-white font-bold">
+                              ${curPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+                            </div>
+                            <div className="text-[10px] text-slate-400 flex items-center justify-end gap-1.5">
+                              <span>Vol: {pair.volume24hUsd || '$1.2M'}</span>
+                              <span className={isPos ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                                {isPos ? '+' : ''}{Number(curChange).toFixed(2)}%
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Live Global vs Manual Switch */}
+                          <div className="flex items-center bg-[#070b10] p-0.5 rounded-lg border border-[#1f2c3f] gap-0.5 font-sans">
+                            <button
+                              type="button"
+                              onClick={() => handleInlineFuturesPairMode(pair, 'live')}
+                              className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
+                                !isLocked ? 'bg-emerald-400 text-black' : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Live Global
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleInlineFuturesPairMode(pair, 'locked')}
+                              className={`px-2 py-1 rounded text-[10px] font-bold transition-colors ${
+                                isLocked ? 'bg-amber-400 text-black' : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Manual
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePair(pair.symbol)}
+                            className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-all"
+                            title="Hapus / Delist Koin"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5">
-                        {/* Price & Lock Status */}
-                        <div className="text-right">
-                          <div className="text-white font-bold flex items-center justify-end gap-1.5">
-                            <span className="text-[#00f0ff]">
-                              ${(priceOverridesMap[pair.baseSymbol]?.priceUsd ?? (typeof pair.initialPriceUsd === 'number' && pair.initialPriceUsd > 0 ? pair.initialPriceUsd : 0.005)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
-                            </span>
-                            <span className={`text-[9px] px-1 py-0.2 rounded font-sans font-bold ${
-                              isTokenPriceLocked(pair.baseSymbol)
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                                : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                            }`}>
-                              {isTokenPriceLocked(pair.baseSymbol) ? '🔒 Terkunci' : '🔓 Fluktuasi'}
-                            </span>
+                      {/* Inline Manual USD Price + 24h % + Quick Adjusters */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-[#1a2332] font-sans">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex items-center bg-[#080c13] border border-[#223147] rounded-lg px-2 py-1 gap-1">
+                            <span className="text-[10px] font-mono text-slate-400 font-bold">$</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={draftPriceVal}
+                              onChange={(e) => setInlinePairPriceDrafts(prev => ({ ...prev, [base]: e.target.value }))}
+                              className="w-24 bg-transparent text-xs font-mono tabular-nums text-white focus:outline-none"
+                            />
                           </div>
-                          <div className="text-[10px] text-slate-400">Vol: {pair.volume24hUsd || '$1.2M'}</div>
+                          <div className="flex items-center bg-[#080c13] border border-[#223147] rounded-lg px-2 py-1 gap-1">
+                            <span className="text-[10px] text-slate-400 font-bold">24j:</span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={draftChangeVal}
+                              onChange={(e) => setInlinePairChangeDrafts(prev => ({ ...prev, [base]: e.target.value }))}
+                              className="w-14 bg-transparent text-xs font-mono tabular-nums text-white focus:outline-none"
+                            />
+                            <span className="text-[10px] text-slate-400">%</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleInlineApplyPairPrice(pair)}
+                            className="px-2.5 py-1 bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black border border-[#00f0ff]/35 rounded-lg text-[10px] font-extrabold transition-colors"
+                          >
+                            Set Harga
+                          </button>
                         </div>
 
-                        {/* Quick Price Lock Toggle */}
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePriceLock(pair.baseSymbol)}
-                          className={`p-1.5 rounded-lg border text-xs font-bold transition-all ${
-                            isTokenPriceLocked(pair.baseSymbol)
-                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
-                              : 'bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20'
-                          }`}
-                          title={isTokenPriceLocked(pair.baseSymbol) ? 'Buka kunci pergerakan harga' : 'Kunci harga statis (cegah naik otomatis)'}
-                        >
-                          {isTokenPriceLocked(pair.baseSymbol) ? '🔒' : '🔓'}
-                        </button>
-
-                        {/* Quick Adjust Price */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setQuickPriceSymbol(pair.baseSymbol);
-                            const cur = priceOverridesMap[pair.baseSymbol];
-                            if (cur) {
-                              setQuickPriceUsd(cur.priceUsd.toString());
-                              setQuickPriceChange(cur.change24h.toString());
-                            }
-                            setActiveTab('custom_tokens');
-                            showToast?.(`Mengatur harga token $${pair.baseSymbol}`, 'info');
-                          }}
-                          className="px-2 py-1 bg-[#212c3d] hover:bg-[#2e3d55] text-[#00f0ff] rounded-lg text-[10px] font-bold transition-all"
-                          title="Atur harga & kenaikan/penurunan di Developer Control"
-                        >
-                          Atur Harga
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePair(pair.symbol)}
-                          className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-all"
-                          title="Hapus / Delist Koin"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 font-mono tabular-nums">
+                          {[-5, -1, 1, 5].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => handleInlineQuickAdjustPair(pair, pct)}
+                              className={`px-2 py-1 rounded text-[10px] font-bold border transition-colors ${
+                                pct > 0
+                                  ? 'bg-emerald-500/10 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-300'
+                                  : 'bg-rose-500/10 hover:bg-rose-500/25 border-rose-500/30 text-rose-300'
+                              }`}
+                            >
+                              {pct > 0 ? `+${pct}%` : `${pct}%`}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       {/* Sub-card: Wallet Khusus Pemilik Koin & Bagi Hasil */}
@@ -7291,7 +7526,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         </div>
                       )}
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               </div>
 
@@ -12335,6 +12571,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
           {/* TAB: Market Saham Global US & Indonesia IDX */}
           {activeTab === 'stock_market' && (
             <AdminStockMarketTab onToast={showToast} />
+          )}
+
+          {/* TAB: Market Futures Global & Manual */}
+          {activeTab === 'futures_market' && (
+            <AdminFuturesMarketTab
+              futuresConfig={futuresConfig}
+              onUpdateFuturesConfig={updateFuturesConfig}
+              atomicController={atomicController}
+              onToast={showToast}
+            />
           )}
 
           {/* Modal Popup: Atur Harga Token Semau Developer / Admin */}

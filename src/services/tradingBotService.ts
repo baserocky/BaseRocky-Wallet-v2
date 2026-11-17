@@ -16,7 +16,15 @@ import {
 import { ethers } from 'ethers';
 import { SUPPORTED_NETWORKS, getProviderForNetwork, normalizeNetworkId } from './networks';
 import { DEX_ROUTERS } from './swapRouter';
-import { FUTURES_PAIRS_CATALOG, setCustomTokenPrice, getCachedPrice, isTokenPriceLocked, syncFuturesPairLocks } from './liveMarket';
+import {
+  FUTURES_PAIRS_CATALOG,
+  setCustomTokenPrice,
+  getCachedPrice,
+  isTokenPriceLocked,
+  syncFuturesPairLocks,
+  setTokenPriceLock,
+  fetchLiveCryptoPrices
+} from './liveMarket';
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 import { NotificationService } from './notificationService';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
@@ -311,6 +319,10 @@ export function addCustomFuturesPair(
     saveDeletedFuturesPairSymbols(deleted);
   }
 
+  const isLockedInitial = input.isPriceLocked !== undefined
+    ? Boolean(input.isPriceLocked)
+    : (input.priceMovementMode ? input.priceMovementMode === 'locked' : true);
+
   const rawPair: FuturesMarketPair = {
     symbol: cleanSymbol,
     baseSymbol: cleanBase,
@@ -324,8 +336,11 @@ export function addCustomFuturesPair(
     networkId: input.networkId,
     isCustom: true,
     createdAt: nowTs,
-    isPriceLocked: input.isPriceLocked !== undefined ? input.isPriceLocked : true,
-    priceMovementMode: input.priceMovementMode || 'locked',
+    isPriceLocked: isLockedInitial,
+    priceMovementMode: input.priceMovementMode || (isLockedInitial ? 'locked' : 'organic'),
+    ...(input.globalSource ? { globalSource: input.globalSource } : {}),
+    ...(input.globalSymbol?.trim() ? { globalSymbol: input.globalSymbol.trim().toUpperCase() } : {}),
+    ...(typeof input.hidden === 'boolean' ? { hidden: input.hidden } : {}),
     creatorFeeSharePercent: typeof input.creatorFeeSharePercent === 'number'
       ? Math.max(0, Math.min(100, input.creatorFeeSharePercent))
       : (input.creatorWalletAddress?.trim() ? 50 : 0),
@@ -347,17 +362,69 @@ export function addCustomFuturesPair(
     updatedAt: nowTs
   });
 
-  // Set initial price in live market if provided and lock it by default
-  if (input.initialPriceUsd > 0) {
-    setCustomTokenPrice(
-      cleanBase,
-      input.initialPriceUsd,
-      0.0,
-      input.isPriceLocked !== undefined ? input.isPriceLocked : true
-    );
+  if (isLockedInitial) {
+    if (input.initialPriceUsd > 0) {
+      setCustomTokenPrice(cleanBase, input.initialPriceUsd, 0.0, true);
+    }
+  } else {
+    if (input.initialPriceUsd > 0) {
+      setCustomTokenPrice(cleanBase, input.initialPriceUsd, 0.0, false);
+    }
+    setTokenPriceLock(cleanBase, false);
+    void fetchLiveCryptoPrices(true, [{
+      baseSymbol: cleanBase,
+      globalSource: newPair.globalSource || 'auto',
+      globalSymbol: newPair.globalSymbol || '',
+      contractAddress: newPair.contractAddress || ''
+    }]);
   }
 
   return newPair;
+}
+
+export function updateCustomFuturesPair(
+  symbol: string,
+  patch: Partial<FuturesMarketPair>,
+  options?: { skipFirestoreBroadcast?: boolean }
+): FuturesMarketPair | null {
+  const cleanSym = (symbol || '').toUpperCase().trim();
+  const cleanBase = cleanSym.replace('/USDT', '');
+  const current = getCustomFuturesPairs();
+  let updatedPair: FuturesMarketPair | null = null;
+
+  const next = current.map(p => {
+    const pSym = (p.symbol || '').toUpperCase().trim();
+    const pBase = (p.baseSymbol || '').toUpperCase().trim();
+    if (pSym === cleanSym || pBase === cleanBase || pSym === `${cleanBase}/USDT`) {
+      updatedPair = stripUndefinedDeep({
+        ...p,
+        ...patch
+      });
+      return updatedPair;
+    }
+    return p;
+  });
+
+  if (!updatedPair) {
+    const catalogMatch = FUTURES_PAIRS_CATALOG.find(p => {
+      const pSym = (p.symbol || '').toUpperCase().trim();
+      const pBase = (p.baseSymbol || '').toUpperCase().trim();
+      return pSym === cleanSym || pBase === cleanBase || pSym === `${cleanBase}/USDT`;
+    });
+    if (catalogMatch) {
+      updatedPair = stripUndefinedDeep({
+        ...catalogMatch,
+        ...patch,
+        isCustom: false
+      });
+      next.unshift(updatedPair);
+    }
+  }
+
+  if (updatedPair) {
+    saveCustomFuturesPairs(next, { skipFirestoreBroadcast: options?.skipFirestoreBroadcast });
+  }
+  return updatedPair;
 }
 
 export function updateCustomFuturesPairCreator(
@@ -491,10 +558,24 @@ export function restoreDefaultFuturesPairs(): FuturesMarketPair[] {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(STORAGE_DELETED_FUTURES_PAIRS);
   }
-  return getAllFuturesPairs();
+  return getAllFuturesPairs(true);
 }
 
-export function getAllFuturesPairs(): FuturesMarketPair[] {
+function readLocalFuturesMarketOverrides(): Record<string, any> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem('baserocky_futures_market_admin_config_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.overrides && typeof parsed.overrides === 'object') {
+        return parsed.overrides;
+      }
+    }
+  } catch {}
+  return {};
+}
+
+export function getAllFuturesPairs(includeHidden: boolean = false): FuturesMarketPair[] {
   const deleted = getDeletedFuturesPairSymbols();
   const isDeleted = (p: FuturesMarketPair) => {
     const sym = (p.symbol || '').toUpperCase().trim();
@@ -509,7 +590,25 @@ export function getAllFuturesPairs(): FuturesMarketPair[] {
   const customSymbols = new Set(custom.map(p => p.symbol.toUpperCase().trim()));
   const nonDuplicateDefaults = defaultPairs.filter(p => !customSymbols.has(p.symbol.toUpperCase().trim()));
 
-  return [...custom, ...nonDuplicateDefaults];
+  const adminOverrides = readLocalFuturesMarketOverrides();
+  const merged = [...custom, ...nonDuplicateDefaults].map(pair => {
+    const base = String(pair.baseSymbol || pair.symbol || '').toUpperCase().replace('/USDT', '').trim();
+    const ov = adminOverrides[base];
+    if (!ov || typeof ov !== 'object') return pair;
+
+    const isLockedMode = ov.mode === 'locked' ? true : ov.mode === 'live' ? false : pair.isPriceLocked;
+    const nextMovementMode: FuturesMarketPair['priceMovementMode'] = isLockedMode ? 'locked' : 'organic';
+    return {
+      ...pair,
+      ...(typeof ov.isPopular === 'boolean' ? { isPopular: ov.isPopular } : {}),
+      ...(typeof ov.hidden === 'boolean' ? { hidden: ov.hidden } : {}),
+      ...(ov.globalSource ? { globalSource: ov.globalSource } : {}),
+      ...(ov.globalSymbol ? { globalSymbol: ov.globalSymbol } : {}),
+      ...(ov.mode ? { isPriceLocked: isLockedMode, priceMovementMode: nextMovementMode } : {})
+    };
+  });
+
+  return includeHidden ? merged : merged.filter(p => !p.hidden);
 }
 
 /* =========================================================================

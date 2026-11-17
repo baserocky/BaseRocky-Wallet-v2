@@ -163,7 +163,8 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
   // Real-time DexScreener & GeckoTerminal Pool State
   const [dexPairInfo, setDexPairInfo] = useState<DexPairInfo | null>(null);
-  const [isLoadingDexTrades, setIsLoadingDexTrades] = useState<boolean>(false);
+  const [isLoadingDexTrades, setIsLoadingDexTrades] = useState<boolean>(() => Boolean(isOpen && token));
+  const [isIframeLoading, setIsIframeLoading] = useState<boolean>(true);
   const [customPairQuery, setCustomPairQuery] = useState<string>('');
   const [isSearchingCustomPair, setIsSearchingCustomPair] = useState<boolean>(false);
 
@@ -178,6 +179,38 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     }
     return `https://dexscreener.com/search?q=${encodeURIComponent(token.symbol)}&embed=1&theme=dark`;
   }, [dexPairInfo?.embedUrl, token]);
+
+  useEffect(() => {
+    if (chartDisplayMode !== 'dexscreener') return;
+    setIsIframeLoading(true);
+    const fallbackTimer = setTimeout(() => setIsIframeLoading(false), 3800);
+    return () => clearTimeout(fallbackTimer);
+  }, [chartDisplayMode, instantEmbedUrl]);
+
+  const isTickSyncing = isLoadingDexTrades || isSearchingCustomPair;
+
+  // Deterministic ghostly candlestick silhouette bars for zero-CLS chart skeleton
+  const chartSkeletonCandles = useMemo(
+    () => [
+      { top: 44, h: 18, wickTop: 34, wickH: 36, vol: 14, cyan: false },
+      { top: 38, h: 22, wickTop: 28, wickH: 40, vol: 20, cyan: true },
+      { top: 48, h: 14, wickTop: 38, wickH: 32, vol: 11, cyan: false },
+      { top: 34, h: 26, wickTop: 24, wickH: 44, vol: 24, cyan: true },
+      { top: 30, h: 19, wickTop: 22, wickH: 36, vol: 16, cyan: true },
+      { top: 40, h: 24, wickTop: 31, wickH: 41, vol: 22, cyan: false },
+      { top: 46, h: 17, wickTop: 36, wickH: 34, vol: 15, cyan: false },
+      { top: 33, h: 25, wickTop: 22, wickH: 45, vol: 28, cyan: true },
+      { top: 27, h: 21, wickTop: 18, wickH: 39, vol: 19, cyan: true },
+      { top: 35, h: 18, wickTop: 26, wickH: 37, vol: 14, cyan: false },
+      { top: 24, h: 27, wickTop: 15, wickH: 46, vol: 30, cyan: true },
+      { top: 31, h: 20, wickTop: 21, wickH: 38, vol: 17, cyan: false },
+      { top: 21, h: 24, wickTop: 12, wickH: 42, vol: 26, cyan: true },
+      { top: 26, h: 16, wickTop: 17, wickH: 34, vol: 18, cyan: true },
+      { top: 18, h: 23, wickTop: 10, wickH: 40, vol: 25, cyan: true },
+      { top: 22, h: 19, wickTop: 14, wickH: 35, vol: 21, cyan: false }
+    ],
+    []
+  );
 
   // Quick trade panel states
   const [tradeTab, setTradeTab] = useState<'BUY' | 'SELL'>('BUY');
@@ -266,9 +299,13 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     });
   }, [baseLiquidity, impliedSupply]);
 
-  // Synchronously update on render when token prop changes (ensures 0ms instant display)
+  // Synchronously update on render when token prop or open state changes (prevents layout flash before tick fetch completes)
   if (token && token.symbol !== prevTokenSymbol) {
     setPrevTokenSymbol(token.symbol);
+    setIsLoadingDexTrades(true);
+    setRpcBlockNumber(null);
+    setDexPairInfo(null);
+    setLiveTrades([]);
     if ((token.networkId || '').toLowerCase().includes('robinhood')) {
       setChartDisplayMode('dexscreener');
     }
@@ -1133,23 +1170,32 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-            {/* Live Ticking Price Box */}
-            <div className="text-right">
-              <div className={`text-sm sm:text-xl font-mono font-black transition-colors leading-tight ${
-                priceFlash === 'up'
-                  ? 'text-emerald-400 scale-105'
-                  : priceFlash === 'down'
-                  ? 'text-rose-400 scale-105'
-                  : 'text-white'
-              }`}>
-                {formatPrice(livePrice)}
-              </div>
-              <div className={`text-[10px] sm:text-xs font-bold flex items-center justify-end gap-0.5 ${
-                liveChange24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
-              }`}>
-                {liveChange24h >= 0 ? <TrendingUp className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> : <TrendingDown className="w-2.5 h-2.5 sm:w-3 sm:h-3" />}
-                <span>{liveChange24h >= 0 ? '+' : ''}{liveChange24h}%</span>
-              </div>
+            {/* Live Ticking Price Box (Fixed min-width reserves space to eliminate layout shift) */}
+            <div className="text-right min-w-[92px] sm:min-w-[122px] min-h-[34px] sm:min-h-[42px] flex flex-col justify-center items-end">
+              {isTickSyncing ? (
+                <div className="space-y-1.5 flex flex-col items-end w-full" aria-busy="true" aria-label="Loading live price">
+                  <div className="h-4 sm:h-5 w-20 sm:w-28 rounded-md skeleton-shimmer-cyan" />
+                  <div className="h-3 sm:h-3.5 w-12 sm:w-14 rounded skeleton-shimmer" />
+                </div>
+              ) : (
+                <>
+                  <div className={`text-sm sm:text-xl font-mono font-black transition-colors leading-tight ${
+                    priceFlash === 'up'
+                      ? 'text-emerald-400 scale-105'
+                      : priceFlash === 'down'
+                      ? 'text-rose-400 scale-105'
+                      : 'text-white'
+                  }`}>
+                    {formatPrice(livePrice)}
+                  </div>
+                  <div className={`text-[10px] sm:text-xs font-bold flex items-center justify-end gap-0.5 ${
+                    liveChange24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}>
+                    {liveChange24h >= 0 ? <TrendingUp className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> : <TrendingDown className="w-2.5 h-2.5 sm:w-3 sm:h-3" />}
+                    <span>{liveChange24h >= 0 ? '+' : ''}{liveChange24h}%</span>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Language Toggle ID / EN */}
@@ -1179,52 +1225,64 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         {/* ========================================================================= */}
         {/* FOMO METRICS BAR (Dynamic AMM Liquidity, Market Cap & Volume)             */}
         {/* ========================================================================= */}
-        <div className="px-2.5 sm:px-4 py-1.5 sm:py-2 bg-[#090c12] border-b border-neutral-800/80 flex sm:grid sm:grid-cols-5 gap-2 text-[10px] sm:text-xs font-mono shrink-0 overflow-x-auto custom-scrollbar">
-          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
-            <Droplet className={`w-3.5 h-3.5 transition-colors ${liqFlash === 'up' ? 'text-emerald-400' : liqFlash === 'down' ? 'text-rose-400' : 'text-cyan-400'}`} />
-            <div>
+        <div className="px-2.5 sm:px-4 py-1.5 sm:py-2 bg-[#090c12] border-b border-neutral-800/80 flex sm:grid sm:grid-cols-5 gap-2 text-[10px] sm:text-xs font-mono shrink-0 overflow-x-auto custom-scrollbar min-h-[54px] sm:min-h-[58px]">
+          <div className="flex items-center gap-1.5 shrink-0 min-w-[130px] sm:min-w-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
+            <Droplet className={`w-3.5 h-3.5 shrink-0 transition-colors ${liqFlash === 'up' ? 'text-emerald-400' : liqFlash === 'down' ? 'text-rose-400' : 'text-cyan-400'}`} />
+            <div className="min-w-0 flex-1">
               <span className="text-[9px] text-neutral-500 block leading-tight">{isId ? 'Likuiditas Pool AMM' : 'AMM Pool Liquidity'}</span>
-              <span className={`text-[11px] sm:text-xs font-extrabold transition-all duration-300 block ${
-                liqFlash === 'up'
-                  ? 'text-emerald-400 scale-105'
-                  : liqFlash === 'down'
-                  ? 'text-rose-400 scale-105'
-                  : 'text-white'
-              }`}>
-                ${liveLiquidity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
+              {isTickSyncing ? (
+                <div className="h-3.5 sm:h-4 w-20 sm:w-24 rounded skeleton-shimmer my-0.5" />
+              ) : (
+                <span className={`text-[11px] sm:text-xs font-extrabold transition-all duration-300 block ${
+                  liqFlash === 'up'
+                    ? 'text-emerald-400 scale-105'
+                    : liqFlash === 'down'
+                    ? 'text-rose-400 scale-105'
+                    : 'text-white'
+                }`}>
+                  ${liveLiquidity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              )}
               <span className="text-[8px] text-emerald-400 font-bold hidden sm:block">
                 {token.lpLockPercent ?? 100}% {isId ? 'Dikunci 🔒' : 'Locked 🔒'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
+          <div className="flex items-center gap-1.5 shrink-0 min-w-[126px] sm:min-w-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
             <DollarSign className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-            <div>
+            <div className="min-w-0 flex-1">
               <span className="text-[9px] text-neutral-500 block leading-tight">{isId ? 'Kapitalisasi Pasar (FDV)' : 'Market Cap (FDV)'}</span>
-              <span className={`text-[11px] sm:text-xs font-extrabold transition-all duration-300 block ${
-                mcapFlash === 'up'
-                  ? 'text-emerald-400'
-                  : mcapFlash === 'down'
-                  ? 'text-rose-400'
-                  : 'text-white'
-              }`}>
-                ${Math.round(liveMarketCap).toLocaleString()}
-              </span>
+              {isTickSyncing ? (
+                <div className="h-3.5 sm:h-4 w-20 sm:w-24 rounded skeleton-shimmer my-0.5" />
+              ) : (
+                <span className={`text-[11px] sm:text-xs font-extrabold transition-all duration-300 block ${
+                  mcapFlash === 'up'
+                    ? 'text-emerald-400'
+                    : mcapFlash === 'down'
+                    ? 'text-rose-400'
+                    : 'text-white'
+                }`}>
+                  ${Math.round(liveMarketCap).toLocaleString()}
+                </span>
+              )}
               <span className="text-[8px] text-neutral-400 hidden sm:block">{isId ? 'Permata On-Chain' : 'On-Chain Gem'}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
-            <Activity className={`w-3.5 h-3.5 transition-colors ${volFlash ? 'text-amber-300' : 'text-amber-400'}`} />
-            <div>
+          <div className="flex items-center gap-1.5 shrink-0 min-w-[122px] sm:min-w-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
+            <Activity className={`w-3.5 h-3.5 shrink-0 transition-colors ${volFlash ? 'text-amber-300' : 'text-amber-400'}`} />
+            <div className="min-w-0 flex-1">
               <span className="text-[9px] text-neutral-500 block leading-tight">{isId ? 'Volume 24 Jam' : '24h Volume'}</span>
-              <span className={`text-[11px] sm:text-xs font-extrabold transition-all duration-300 block ${
-                volFlash ? 'text-amber-300 scale-105' : 'text-white'
-              }`}>
-                ${liveVolume24h.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
+              {isTickSyncing ? (
+                <div className="h-3.5 sm:h-4 w-20 sm:w-24 rounded skeleton-shimmer my-0.5" />
+              ) : (
+                <span className={`text-[11px] sm:text-xs font-extrabold transition-all duration-300 block ${
+                  volFlash ? 'text-amber-300 scale-105' : 'text-white'
+                }`}>
+                  ${liveVolume24h.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              )}
             </div>
           </div>
 
@@ -1239,36 +1297,57 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
           {/* Buy vs Sell Pressure Bar */}
           <div className="min-w-[120px] sm:min-w-0 flex flex-col justify-center shrink-0 bg-[#0e131d] sm:bg-transparent px-2.5 py-1 sm:p-0 rounded-xl sm:rounded-none border border-neutral-800/80 sm:border-0">
-            <div className="flex items-center justify-between text-[9px] mb-0.5">
-              <span className="text-emerald-400 font-bold">{isId ? 'Beli' : 'Buy'} {buyRatio}%</span>
-              <span className="text-rose-400 font-bold">{isId ? 'Jual' : 'Sell'} {100 - buyRatio}%</span>
-            </div>
-            <div className="h-1.5 w-full bg-rose-500/40 rounded-full overflow-hidden flex">
-              <div
-                className="h-full bg-emerald-400 transition-all duration-500"
-                style={{ width: `${buyRatio}%` }}
-              />
-            </div>
+            {isTickSyncing ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                  <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                </div>
+                <div className="h-1.5 w-full rounded-full skeleton-shimmer-cyan" />
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-[9px] mb-0.5">
+                  <span className="text-emerald-400 font-bold">{isId ? 'Beli' : 'Buy'} {buyRatio}%</span>
+                  <span className="text-rose-400 font-bold">{isId ? 'Jual' : 'Sell'} {100 - buyRatio}%</span>
+                </div>
+                <div className="h-1.5 w-full bg-rose-500/40 rounded-full overflow-hidden flex">
+                  <div
+                    className="h-full bg-emerald-400 transition-all duration-500"
+                    style={{ width: `${buyRatio}%` }}
+                  />
+                </div>
+              </>
+            )}
           </div>
         </div>
 
         {/* ========================================================================= */}
         {/* ON-CHAIN RPC & POOL VERIFICATION STATUS BAR                               */}
         {/* ========================================================================= */}
-        <div className="px-2.5 sm:px-4 py-1.5 bg-[#070a10] border-b border-cyan-500/20 flex items-center justify-between gap-2 text-[10px] sm:text-xs font-mono shrink-0 overflow-x-auto custom-scrollbar">
+        <div className="px-2.5 sm:px-4 py-1.5 bg-[#070a10] border-b border-cyan-500/20 flex items-center justify-between gap-2 text-[10px] sm:text-xs font-mono shrink-0 overflow-x-auto custom-scrollbar min-h-[34px]">
           <div className="flex items-center gap-2 shrink-0">
             <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
               <span>{isId ? 'On-Chain RPC Aktif' : 'On-Chain RPC Live'}</span>
             </span>
             <span className="text-neutral-600">|</span>
-            <span className="text-neutral-300">
-              {token.networkId === 'solana' ? 'Slot' : (isId ? 'Blok' : 'Block')} #{rpcBlockNumber ? rpcBlockNumber.toLocaleString() : (token.networkId === 'solana' ? '294,821,030' : '24,198,421')}
+            <span className="text-neutral-300 flex items-center gap-1">
+              <span>{token.networkId === 'solana' ? 'Slot' : (isId ? 'Blok' : 'Block')} #</span>
+              {rpcBlockNumber ? (
+                <span>{rpcBlockNumber.toLocaleString()}</span>
+              ) : (
+                <span className="inline-block h-3 w-20 rounded skeleton-shimmer align-middle" />
+              )}
             </span>
             <span className="text-neutral-600">|</span>
             <span className="text-cyan-400 flex items-center gap-1">
               <Wifi className="w-3 h-3 text-cyan-400" />
-              <span>{rpcLatencyMs}ms</span>
+              {rpcBlockNumber ? (
+                <span>{rpcLatencyMs}ms</span>
+              ) : (
+                <span className="inline-block h-3 w-8 rounded skeleton-shimmer-cyan align-middle" />
+              )}
             </span>
             <span className="text-neutral-600 hidden md:inline">|</span>
             <span className="text-neutral-400 hidden md:inline">
@@ -1412,19 +1491,63 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         <div className="flex-1 overflow-y-auto custom-scrollbar p-2 sm:p-4 space-y-2 sm:space-y-3">
           {activeTabMode === 'chart' && (
             <div className="space-y-2 sm:space-y-3">
-              {/* Candlestick / Line Chart Container */}
+              {/* Candlestick / Line Chart Container with Zero-CLS Shimmer Skeleton Overlay */}
               <div className="rounded-2xl bg-[#0e131d] border border-neutral-800 p-1.5 sm:p-3 relative shadow-inner overflow-hidden">
                 {chartDisplayMode === 'dexscreener' && instantEmbedUrl ? (
-                  <div className="w-full relative rounded-xl overflow-hidden bg-black" style={{ height: `${responsiveChartHeight}px` }}>
+                  <div className="w-full relative rounded-xl overflow-hidden bg-[#06090f]" style={{ height: `${responsiveChartHeight}px` }}>
                     <iframe
                       src={instantEmbedUrl}
                       title={`DexScreener Live On-Chain Chart ${token.symbol}`}
+                      onLoad={() => setIsIframeLoading(false)}
                       className="w-full h-full border-0 rounded-xl"
                       loading="lazy"
                     />
+                    {(isIframeLoading || isTickSyncing) && (
+                      <div
+                        className="absolute inset-0 z-20 bg-[#06090f] flex flex-col justify-between p-3 pointer-events-none"
+                        aria-busy="true"
+                        aria-label="Loading DexScreener chart"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0d1422] border border-cyan-500/30 text-[10px] font-mono text-cyan-300">
+                            <Loader2 className="w-3 h-3 animate-spin text-cyan-400" />
+                            <span>{isId ? 'Memuat Chart & Tick On-Chain...' : 'Loading Live On-Chain Chart & Ticks...'}</span>
+                          </div>
+                          <div className="h-4 w-20 rounded skeleton-shimmer" />
+                        </div>
+
+                        <div className="flex-1 flex items-end gap-1.5 sm:gap-2 py-4 pr-16 relative">
+                          <div className="absolute inset-x-0 top-1/4 border-t border-dashed border-[#172233]" />
+                          <div className="absolute inset-x-0 top-2/4 border-t border-dashed border-[#172233]" />
+                          <div className="absolute inset-x-0 top-3/4 border-t border-dashed border-[#172233]" />
+                          {chartSkeletonCandles.map((c, idx) => (
+                            <div key={idx} className="flex-1 h-full relative">
+                              <div
+                                className="absolute left-1/2 -translate-x-1/2 w-[1.5px] skeleton-shimmer opacity-60"
+                                style={{ top: `${c.wickTop}%`, height: `${c.wickH}%` }}
+                              />
+                              <div
+                                className={`absolute left-[18%] right-[18%] rounded-sm ${c.cyan ? 'skeleton-shimmer-cyan' : 'skeleton-shimmer'}`}
+                                style={{ top: `${c.top}%`, height: `${c.h}%` }}
+                              />
+                              <div
+                                className="absolute bottom-0 left-[22%] right-[22%] rounded-t-sm skeleton-shimmer opacity-45"
+                                style={{ height: `${c.vol}%` }}
+                              />
+                            </div>
+                          ))}
+                          <div className="absolute top-0 bottom-0 right-0 w-14 border-l border-[#162030] pl-2 flex flex-col justify-between py-2">
+                            <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                            <div className="h-4 w-11 rounded skeleton-shimmer-cyan" />
+                            <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                            <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <>
+                  <div className="relative">
                     {/* Bot Target Overlays (TP / SL Markers) */}
                     <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex items-center gap-1.5 bg-[#0a0f17] px-2 py-0.5 rounded-lg border border-neutral-700 text-[9px] sm:text-[10px] font-mono pointer-events-none">
                       <span className="flex items-center gap-1 text-emerald-400 font-bold">
@@ -1459,27 +1582,101 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                       volume24hUsd={token.volume24hUsd}
                       isPumpToken={true}
                     />
-                  </>
+
+                    {/* Zero-CLS Chart Shimmer Skeleton Overlay during initial tick & pool synchronization */}
+                    {isTickSyncing && (
+                      <div
+                        className="absolute inset-0 z-30 rounded-2xl bg-[#06090f]/95 border border-[#151f2e] flex flex-col justify-between p-2.5 sm:p-3 transition-opacity duration-200"
+                        aria-busy="true"
+                        aria-label="Fetching real-time tick data"
+                      >
+                        {/* Top Toolbar Shimmer matching exact height */}
+                        <div className="flex items-center justify-between gap-2 pb-1">
+                          <div className="flex items-center gap-1.5">
+                            {[1, 2, 3, 4, 5].map(n => (
+                              <div key={n} className="h-5 w-7 rounded-lg skeleton-shimmer" />
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#0c1422] border border-cyan-500/35 text-[10px] font-mono text-cyan-300">
+                            <Loader2 className="w-3 h-3 animate-spin text-cyan-400" />
+                            <span>{isId ? 'Memproses Tick Live...' : 'Processing Live Ticks...'}</span>
+                          </div>
+                        </div>
+
+                        {/* Candlestick & Price Axis Skeleton Canvas matching exact chart height */}
+                        <div className="flex-1 flex items-end gap-1.5 sm:gap-2 py-3 pr-16 relative rounded-xl bg-[#05080d] border border-[#111927] px-2 overflow-hidden">
+                          <div className="absolute inset-x-0 top-[22%] border-t border-dashed border-[#172233]" />
+                          <div className="absolute inset-x-0 top-[50%] border-t border-dashed border-[#172233]" />
+                          <div className="absolute inset-x-0 top-[76%] border-t border-dashed border-[#172233]" />
+                          <div className="absolute inset-x-0 right-16 top-[42%] border-t border-dashed border-cyan-500/35" />
+
+                          {chartSkeletonCandles.map((c, idx) => (
+                            <div key={idx} className="flex-1 h-full relative">
+                              <div
+                                className="absolute left-1/2 -translate-x-1/2 w-[1.5px] skeleton-shimmer opacity-70"
+                                style={{ top: `${c.wickTop}%`, height: `${c.wickH}%` }}
+                              />
+                              <div
+                                className={`absolute left-[18%] right-[18%] rounded-sm ${c.cyan ? 'skeleton-shimmer-cyan' : 'skeleton-shimmer'}`}
+                                style={{ top: `${c.top}%`, height: `${c.h}%` }}
+                              />
+                              <div
+                                className="absolute bottom-0 left-[20%] right-[20%] rounded-t-sm skeleton-shimmer opacity-50"
+                                style={{ height: `${c.vol}%` }}
+                              />
+                            </div>
+                          ))}
+
+                          {/* Right Price Scale Skeleton */}
+                          <div className="absolute top-0 bottom-0 right-0 w-16 bg-[#070b12]/90 border-l border-[#162030] px-1.5 py-2.5 flex flex-col justify-between items-end">
+                            <div className="h-2.5 w-11 rounded skeleton-shimmer" />
+                            <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                            <div className="h-4 w-12 rounded skeleton-shimmer-cyan" />
+                            <div className="h-2.5 w-10 rounded skeleton-shimmer" />
+                            <div className="h-2.5 w-11 rounded skeleton-shimmer" />
+                          </div>
+                        </div>
+
+                        {/* Bottom Legend Shimmer Ribbon matching exact height */}
+                        <div className="flex items-center justify-between pt-1.5">
+                          <div className="flex items-center gap-3">
+                            <div className="h-3 w-20 rounded skeleton-shimmer" />
+                            <div className="h-3 w-20 rounded skeleton-shimmer" />
+                            <div className="h-3 w-20 rounded skeleton-shimmer hidden sm:block" />
+                          </div>
+                          <div className="h-3 w-16 rounded skeleton-shimmer-cyan" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {/* Bot Status & Target Summary (Compact 3-Cols) */}
+              {/* Bot Status & Target Summary (Compact 3-Cols with Fixed Height) */}
               <div className="grid grid-cols-3 gap-1 sm:gap-2 text-[10px] sm:text-xs font-mono">
-                <div className="p-1.5 sm:p-2.5 rounded-xl bg-[#121722] border border-neutral-800">
+                <div className="p-1.5 sm:p-2.5 rounded-xl bg-[#121722] border border-neutral-800 min-h-[46px] sm:min-h-[54px] flex flex-col justify-center">
                   <span className="text-neutral-400 block text-[9px] sm:text-[10px]">Target Profit:</span>
-                  <span className="text-emerald-400 font-black truncate block">
-                    {formatPrice(livePrice * (1 + (token.takeProfitPercent || 40) / 100))} (+{token.takeProfitPercent || 40}%)
-                  </span>
+                  {isTickSyncing ? (
+                    <div className="h-3.5 sm:h-4 w-20 sm:w-28 rounded skeleton-shimmer mt-1" />
+                  ) : (
+                    <span className="text-emerald-400 font-black truncate block">
+                      {formatPrice(livePrice * (1 + (token.takeProfitPercent || 40) / 100))} (+{token.takeProfitPercent || 40}%)
+                    </span>
+                  )}
                 </div>
 
-                <div className="p-1.5 sm:p-2.5 rounded-xl bg-[#121722] border border-neutral-800">
+                <div className="p-1.5 sm:p-2.5 rounded-xl bg-[#121722] border border-neutral-800 min-h-[46px] sm:min-h-[54px] flex flex-col justify-center">
                   <span className="text-neutral-400 block text-[9px] sm:text-[10px]">Stop Loss:</span>
-                  <span className="text-rose-400 font-black truncate block">
-                    {formatPrice(livePrice * (1 - (token.stopLossPercent || 15) / 100))} (-{token.stopLossPercent || 15}%)
-                  </span>
+                  {isTickSyncing ? (
+                    <div className="h-3.5 sm:h-4 w-20 sm:w-28 rounded skeleton-shimmer mt-1" />
+                  ) : (
+                    <span className="text-rose-400 font-black truncate block">
+                      {formatPrice(livePrice * (1 - (token.stopLossPercent || 15) / 100))} (-{token.stopLossPercent || 15}%)
+                    </span>
+                  )}
                 </div>
 
-                <div className="p-1.5 sm:p-2.5 rounded-xl bg-[#121722] border border-neutral-800">
+                <div className="p-1.5 sm:p-2.5 rounded-xl bg-[#121722] border border-neutral-800 min-h-[46px] sm:min-h-[54px] flex flex-col justify-center">
                   <span className="text-neutral-400 block text-[9px] sm:text-[10px]">DEX Router:</span>
                   <span className="text-cyan-400 font-bold truncate block">
                     {token.dexPlatform || 'Auto DEX'}
@@ -1576,10 +1773,26 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                   <span>{isId ? 'Dompet Trader / On-Chain TX' : 'Trader Wallet / On-Chain TX'}</span>
                 </div>
 
-                {isLoadingDexTrades && liveTrades.length === 0 ? (
-                  <div className="p-8 text-center space-y-2">
-                    <Loader2 className="w-6 h-6 text-cyan-400 animate-spin mx-auto" />
-                    <p className="text-xs text-neutral-400">{isId ? 'Menghubungkan ke Pool DEX On-Chain...' : 'Connecting to On-Chain DEX Pool...'}</p>
+                {isTickSyncing && liveTrades.length === 0 ? (
+                  <div className="space-y-1.5 h-80 overflow-hidden" aria-busy="true" aria-label="Loading live DEX trades">
+                    <div className="flex items-center justify-center gap-2 py-1 text-[11px] font-mono text-cyan-300">
+                      <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin" />
+                      <span>{isId ? 'Menghubungkan ke Pool DEX On-Chain...' : 'Connecting to On-Chain DEX Pool...'}</span>
+                    </div>
+                    {[1, 2, 3, 4, 5, 6, 7].map(row => (
+                      <div
+                        key={row}
+                        className="p-2 rounded-lg bg-[#141924] flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <div className="h-4 w-9 rounded skeleton-shimmer-cyan" />
+                          <div className="h-3 w-12 rounded skeleton-shimmer" />
+                        </div>
+                        <div className="h-3.5 w-16 rounded skeleton-shimmer" />
+                        <div className="h-3.5 w-16 rounded skeleton-shimmer" />
+                        <div className="h-4 w-20 rounded skeleton-shimmer" />
+                      </div>
+                    ))}
                   </div>
                 ) : liveTrades.length === 0 ? (
                   <div className="p-6 text-center space-y-2">
@@ -1701,25 +1914,37 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
                 {/* 3-Col Real Balances Grid */}
                 <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-800/80 text-[11px]">
-                  <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800">
+                  <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800 min-h-[50px]">
                     <span className="text-[9px] text-neutral-400 block">{isId ? `Gas Native (${netInfo.symbol}):` : `Native Gas (${netInfo.symbol}):`}</span>
-                    <span className="text-white font-bold truncate block">
-                      {liveNativeBalance} {netInfo.symbol}
-                    </span>
+                    {isSyncingBalances ? (
+                      <div className="h-3.5 w-16 rounded skeleton-shimmer mt-1" />
+                    ) : (
+                      <span className="text-white font-bold truncate block">
+                        {liveNativeBalance} {netInfo.symbol}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800">
+                  <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800 min-h-[50px]">
                     <span className="text-[9px] text-neutral-400 block">{isId ? (isSolana ? 'Saldo USDC:' : 'Saldo USDT:') : (isSolana ? 'USDC Balance:' : 'USDT Balance:')}</span>
-                    <span className="text-emerald-400 font-bold truncate block">
-                      {parseFloat(liveUsdtBalance) > 0 ? `$${liveUsdtBalance}` : '$0.00'}
-                    </span>
+                    {isSyncingBalances ? (
+                      <div className="h-3.5 w-14 rounded skeleton-shimmer mt-1" />
+                    ) : (
+                      <span className="text-emerald-400 font-bold truncate block">
+                        {parseFloat(liveUsdtBalance) > 0 ? `$${liveUsdtBalance}` : '$0.00'}
+                      </span>
+                    )}
                   </div>
 
-                  <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800">
+                  <div className="p-2 rounded-xl bg-[#131924] border border-neutral-800 min-h-[50px]">
                     <span className="text-[9px] text-neutral-400 block">{isId ? `Saldo $${token.symbol}:` : `$${token.symbol} Balance:`}</span>
-                    <span className={`font-bold truncate block ${userHoldingAmount > 0 ? 'text-cyan-300' : 'text-neutral-500'}`}>
-                      {userHoldingAmount.toLocaleString()} ${token.symbol}
-                    </span>
+                    {isSyncingBalances ? (
+                      <div className="h-3.5 w-16 rounded skeleton-shimmer-cyan mt-1" />
+                    ) : (
+                      <span className={`font-bold truncate block ${userHoldingAmount > 0 ? 'text-cyan-300' : 'text-neutral-500'}`}>
+                        {userHoldingAmount.toLocaleString()} ${token.symbol}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1847,8 +2072,8 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         {/* ========================================================================= */}
         <div className="p-2.5 sm:p-4 bg-[#0e131d] border-t border-neutral-800 space-y-2 sm:space-y-2.5 shrink-0">
           
-          {/* Real On-Chain User Wallet Balance Strip */}
-          <div className="px-3 py-1.5 rounded-xl bg-[#121824] border border-cyan-500/25 flex items-center justify-between text-xs font-mono">
+          {/* Real On-Chain User Wallet Balance Strip (Fixed height prevents footer layout shift) */}
+          <div className="px-3 py-1.5 rounded-xl bg-[#121824] border border-cyan-500/25 flex items-center justify-between text-xs font-mono min-h-[46px]">
             <div className="flex items-center gap-2 min-w-0">
               <div className="p-1 rounded-lg bg-cyan-500/10 text-cyan-400 shrink-0">
                 <Wallet className="w-3.5 h-3.5" />
@@ -1863,20 +2088,30 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                     {netInfo.name}
                   </span>
                 </div>
-                <div className="text-white font-extrabold text-[11px] sm:text-xs flex items-center gap-2">
-                  <span>{liveNativeBalance} {netInfo.symbol}</span>
-                  {parseFloat(liveUsdtBalance) > 0 && (
-                    <span className="text-emerald-400 font-bold">• ${liveUsdtBalance} {isSolana ? 'USDC' : 'USDT'}</span>
+                <div className="text-white font-extrabold text-[11px] sm:text-xs flex items-center gap-2 min-h-[16px]">
+                  {isSyncingBalances ? (
+                    <span className="inline-block h-3.5 w-24 rounded skeleton-shimmer" />
+                  ) : (
+                    <>
+                      <span>{liveNativeBalance} {netInfo.symbol}</span>
+                      {parseFloat(liveUsdtBalance) > 0 && (
+                        <span className="text-emerald-400 font-bold">• ${liveUsdtBalance} {isSolana ? 'USDC' : 'USDT'}</span>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
             </div>
 
-            <div className="text-right shrink-0">
+            <div className="text-right shrink-0 min-w-[72px]">
               <span className="text-[10px] text-neutral-400 block leading-tight">{isId ? 'Kepemilikan:' : 'Holdings:'}</span>
-              <span className={`text-[11px] sm:text-xs font-black ${userHoldingAmount > 0 ? 'text-cyan-300' : 'text-neutral-500'}`}>
-                {userHoldingAmount.toLocaleString()} ${token.symbol}
-              </span>
+              {isSyncingBalances ? (
+                <div className="h-3.5 w-16 rounded skeleton-shimmer-cyan ml-auto mt-0.5" />
+              ) : (
+                <span className={`text-[11px] sm:text-xs font-black ${userHoldingAmount > 0 ? 'text-cyan-300' : 'text-neutral-500'}`}>
+                  {userHoldingAmount.toLocaleString()} ${token.symbol}
+                </span>
+              )}
             </div>
           </div>
 

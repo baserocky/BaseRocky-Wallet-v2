@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { Token, NetworkId } from '../types';
-import { getProviderForNetwork } from './networks';
+import { executeWithRpcFallback } from './networks';
 
 export const DEFAULT_TOKENS: Record<string, Token[]> = {
   'base-mainnet': [
@@ -306,29 +306,30 @@ export async function fetchTokenMetadata(
   if (!trimmed || !ethers.isAddress(trimmed)) return null;
 
   try {
-    const provider = getProviderForNetwork(networkId);
-    const abi = [
-      'function name() external view returns (string)',
-      'function symbol() external view returns (string)',
-      'function decimals() external view returns (uint8)',
-      'function totalSupply() external view returns (uint256)'
-    ];
+    return await executeWithRpcFallback(networkId, async (provider) => {
+      const abi = [
+        'function name() external view returns (string)',
+        'function symbol() external view returns (string)',
+        'function decimals() external view returns (uint8)',
+        'function totalSupply() external view returns (uint256)'
+      ];
 
-    const contract = new ethers.Contract(trimmed, abi, provider);
-    const [name, symbol, decimals, totalSupply] = await Promise.all([
-      contract.name().catch(() => 'Custom Token'),
-      contract.symbol().catch(() => 'TOKEN'),
-      contract.decimals().catch(() => 18),
-      contract.totalSupply().then((ts: bigint) => ethers.formatUnits(ts, 18)).catch(() => '1000000000')
-    ]);
+      const contract = new ethers.Contract(trimmed, abi, provider);
+      const [name, symbol, decimals, totalSupply] = await Promise.all([
+        contract.name().catch(() => 'Custom Token'),
+        contract.symbol().catch(() => 'TOKEN'),
+        contract.decimals().catch(() => 18),
+        contract.totalSupply().then((ts: bigint) => ethers.formatUnits(ts, 18)).catch(() => '1000000000')
+      ]);
 
-    return {
-      name,
-      symbol,
-      decimals: Number(decimals) || 18,
-      totalSupply,
-      priceUsd: 0.0001
-    };
+      return {
+        name,
+        symbol,
+        decimals: Number(decimals) || 18,
+        totalSupply,
+        priceUsd: 0.0001
+      };
+    });
   } catch {
     return {
       name: 'Custom Token',
@@ -360,11 +361,12 @@ export async function fetchNativeBalance(
   if (!ethers.isAddress(trimmed)) return '0.00';
 
   try {
-    const provider = getProviderForNetwork(networkId);
-    const balanceWei = await provider.getBalance(trimmed);
-    const formatted = ethers.formatEther(balanceWei);
-    const num = parseFloat(formatted);
-    return isNaN(num) ? '0.00' : num.toFixed(6).replace(/\.?0+$/, '') || '0.00';
+    return await executeWithRpcFallback(networkId, async (provider) => {
+      const balanceWei = await provider.getBalance(trimmed);
+      const formatted = ethers.formatEther(balanceWei);
+      const num = parseFloat(formatted);
+      return isNaN(num) ? '0.00' : num.toFixed(6).replace(/\.?0+$/, '') || '0.00';
+    });
   } catch {
     return '0.00';
   }
@@ -399,25 +401,26 @@ export async function fetchTokenBalance(
   }
 
   try {
-    const provider = getProviderForNetwork(networkId);
-    const abi = [
-      'function balanceOf(address owner) external view returns (uint256)',
-      'function decimals() external view returns (uint8)',
-      'function symbol() external view returns (string)'
-    ];
-    const contract = new ethers.Contract(tokenTrimmed, abi, provider);
-    const [rawBal, decimals, symbol] = await Promise.all([
-      contract.balanceOf(walletTrimmed).catch(() => BigInt(0)),
-      contract.decimals().catch(() => 18),
-      contract.symbol().catch(() => 'TOKEN')
-    ]);
+    return await executeWithRpcFallback(networkId, async (provider) => {
+      const abi = [
+        'function balanceOf(address owner) external view returns (uint256)',
+        'function decimals() external view returns (uint8)',
+        'function symbol() external view returns (string)'
+      ];
+      const contract = new ethers.Contract(tokenTrimmed, abi, provider);
+      const [rawBal, decimals, symbol] = await Promise.all([
+        contract.balanceOf(walletTrimmed).catch(() => BigInt(0)),
+        contract.decimals().catch(() => 18),
+        contract.symbol().catch(() => 'TOKEN')
+      ]);
 
-    const formatted = ethers.formatUnits(rawBal, decimals);
-    return {
-      balance: formatted,
-      decimals: Number(decimals) || 18,
-      symbol
-    };
+      const formatted = ethers.formatUnits(rawBal, decimals);
+      return {
+        balance: formatted,
+        decimals: Number(decimals) || 18,
+        symbol
+      };
+    });
   } catch {
     return {
       balance: '0.00',

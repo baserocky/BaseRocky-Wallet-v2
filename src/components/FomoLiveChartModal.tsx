@@ -433,15 +433,21 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
         rpcUrl = 'https://api.mainnet-beta.solana.com';
         isSolana = true;
       } else if (net.includes('bsc') || net.includes('binance')) {
-        rpcUrl = 'https://binance.llamarpc.com';
+        rpcUrl = 'https://bsc-rpc.publicnode.com';
       } else if (net.includes('arbitrum') || net.includes('arb')) {
         rpcUrl = 'https://arb1.arbitrum.io/rpc';
       } else if (net.includes('polygon') || net.includes('matic')) {
-        rpcUrl = 'https://polygon-rpc.com';
+        rpcUrl = 'https://polygon-bor-rpc.publicnode.com';
+      } else if (net.includes('optimism') || net === 'op') {
+        rpcUrl = 'https://mainnet.optimism.io';
+      } else if (net.includes('avax') || net.includes('avalanche')) {
+        rpcUrl = 'https://api.avax.network/ext/bc/C/rpc';
       } else if (net.includes('robinhood')) {
         rpcUrl = 'https://robinhood.drpc.org';
+      } else if (net.includes('morph')) {
+        rpcUrl = 'https://rpc.morphl2.io';
       } else if (net.includes('eth')) {
-        rpcUrl = 'https://eth.llamarpc.com';
+        rpcUrl = 'https://ethereum-rpc.publicnode.com';
       }
 
       const start = performance.now();

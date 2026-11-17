@@ -77,6 +77,7 @@ import {
   fetchSolanaSplTokenBalance,
   fetchAllSolanaSplTokens,
   sendRealSolanaTransaction,
+  sendRealSolanaSplTransaction,
   encodeBase58,
   updateCachedSolanaBalance,
   registerSolanaAddressForAccount,
@@ -4353,8 +4354,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const currentAcc = memoryVaultRef.current.accounts.find(a => a.id === activeAccountId);
     if (!currentAcc) throw new Error('Account not found');
 
-    const network = SUPPORTED_NETWORKS[activeNetworkId] || SUPPORTED_NETWORKS['ethereum'];
-    const isSolana = activeNetworkId === 'solana' || token.networkId === 'solana' || token.symbol === 'SOL' || isValidSolanaAddress(to.trim());
+    const rawTargetNet =
+      token.networkId && token.networkId !== 'all'
+        ? token.networkId
+        : activeNetworkId && activeNetworkId !== 'all'
+        ? activeNetworkId
+        : 'base-mainnet';
+    const targetNetworkId = normalizeNetworkId(rawTargetNet);
+    const allNets = getAllNetworks();
+    const network = allNets[targetNetworkId] || SUPPORTED_NETWORKS[targetNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
+    const trimmedTo = to.trim();
+    const isSolana =
+      targetNetworkId === 'solana' ||
+      (token.symbol.toUpperCase() === 'SOL' && (!trimmedTo || isValidSolanaAddress(trimmedTo))) ||
+      (!trimmedTo.startsWith('0x') && isValidSolanaAddress(trimmedTo));
+
+    const formatTxDecimalAmount = (rawAmt: string, dec: number): string => {
+      const cleaned = String(rawAmt || '').replace(/,/g, '').trim();
+      const n = Number(cleaned);
+      if (!Number.isFinite(n) || n <= 0) return '0';
+      const safeDec = Math.max(0, Math.min(18, Math.floor(dec || 18)));
+      return n.toFixed(safeDec).replace(/\.?0+$/, '') || '0';
+    };
 
     // Global real-time pending toast
     const toastId = showToast({
@@ -4365,11 +4386,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     // ------------------------------------------------------------------------
-    // SOLANA SEND TRANSACTION LOGIC
+    // SOLANA SEND TRANSACTION LOGIC (NATIVE SOL + SPL TOKENS)
     // ------------------------------------------------------------------------
     if (isSolana) {
       try {
-        let cleanTo = to.trim();
+        let cleanTo = trimmedTo;
         if (!isValidSolanaAddress(cleanTo)) {
           if (cleanTo.startsWith('0x') && cleanTo.length === 42) {
             cleanTo = deriveSolanaAddress(cleanTo);
@@ -4407,7 +4428,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let solanaTxSig = '';
         let isRealSolBroadcast = false;
 
-        if (token.isNative || token.symbol === 'SOL') {
+        if (token.isNative || token.symbol.toUpperCase() === 'SOL') {
           if (onChainSolBal >= requiredAmount) {
             try {
               const solTx = await sendRealSolanaTransaction(
@@ -4422,13 +4443,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               throw new Error(`Gagal menyiarkan transaksi ke jaringan Solana Mainnet: ${solErr?.message || 'Validator sibuk atau koneksi RPC timeout.'}`);
             }
           } else {
-            // Unfunded on-chain address: Inform user clearly that exchanges like Bitget require real on-chain SOL
             throw new Error(
-              `Saldo On-Chain di Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) tidak mencukupi untuk dikirim ke bursa/alamat eksternal (Bitget: ${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Bursa exchange Bitget hanya menerima transaksi SOL asli di blockchain publik. Saldo ${effectiveBal.toFixed(2)} SOL yang tampil adalah saldo simulasi awal aplikasi. Silakan isi dompet Anda dengan SOL asli terlebih dahulu melalui menu 'Terima' (Receive).`
+              `Saldo On-Chain di Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) tidak mencukupi untuk dikirim ke alamat eksternal (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Silakan isi dompet Anda dengan SOL asli terlebih dahulu melalui menu 'Terima' (Receive).`
+            );
+          }
+        } else if (token.address && isValidSolanaAddress(token.address)) {
+          const splInfo = await fetchSolanaSplTokenBalance(token.address, senderSolAddr);
+          const onChainSplBal = splInfo?.uiAmount || 0;
+          if (onChainSplBal >= requiredAmount) {
+            if (onChainSolBal < 0.00001) {
+              throw new Error(
+                `Saldo gas SOL On-Chain (${onChainSolBal.toFixed(6)} SOL) tidak mencukupi untuk membayar fee jaringan Solana saat mengirim ${token.symbol}.`
+              );
+            }
+            const splTx = await sendRealSolanaSplTransaction(
+              currentAcc.privateKey,
+              token.address,
+              cleanTo,
+              requiredAmount,
+              splInfo?.decimals ?? token.decimals ?? 6
+            );
+            solanaTxSig = splTx.signature;
+            isRealSolBroadcast = true;
+          } else {
+            throw new Error(
+              `Saldo On-Chain token SPL ${token.symbol} (${onChainSplBal.toFixed(4)} ${token.symbol}) tidak mencukupi untuk broadcast ke Solana Mainnet.`
             );
           }
         } else {
-          // SPL token transfer fallback
+          // Fallback for custom token without on-chain SPL mint
           const randomBytes = new Uint8Array(64);
           window.crypto.getRandomValues(randomBytes);
           solanaTxSig = encodeBase58(randomBytes);
@@ -4487,15 +4530,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? newBalNum.toFixed(6).replace(/\.?0+$/, '')
           : newBalNum.toFixed(4).replace(/\.?0+$/, '');
 
-        // Update verified in-memory cache to prevent flickering
-        updateCachedSolanaBalance(senderSolAddr, newBalStr);
-        updateCachedSolanaBalance(currentAcc.address, newBalStr);
+        if (token.isNative || token.symbol.toUpperCase() === 'SOL') {
+          updateCachedSolanaBalance(senderSolAddr, newBalStr);
+          updateCachedSolanaBalance(currentAcc.address, newBalStr);
+        }
 
         saveAccountTokenBalance(currentAcc.address, 'solana', token.symbol, newBalStr, true);
         saveAccountTokenBalance(senderSolAddr, 'solana', token.symbol, newBalStr, true);
         saveAccountTokenBalance('account-1', 'solana', token.symbol, newBalStr, true);
 
-        // Dispatch instant event for active tabs
         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
           detail: { account: senderSolAddr, networkId: 'solana', symbol: token.symbol, balance: newBalStr }
         }));
@@ -4505,7 +4548,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         setTokens(prev =>
           prev.map(t => {
-            if (t.symbol === token.symbol && (!t.networkId || t.networkId === 'solana')) {
+            if (t.symbol.toUpperCase() === token.symbol.toUpperCase() && (!t.networkId || normalizeNetworkId(t.networkId) === 'solana')) {
               return { ...t, balance: newBalStr };
             }
             return t;
@@ -4528,41 +4571,83 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // ------------------------------------------------------------------------
-    // EVM SEND TRANSACTION LOGIC (WITH MULTI-RPC FALLBACK RESILIENCE)
+    // EVM SEND TRANSACTION LOGIC (MULTI-CHAIN + SERVER RELAY + RPC FALLBACK)
     // ------------------------------------------------------------------------
     const speedMultiplier = gasSpeed === 'fast' ? 1.25 : gasSpeed === 'slow' ? 0.9 : 1.0;
-    const feeInfo: OnChainFeeData = await getFeeData().catch(() => ({ gasPrice: '0.1' }));
-
-    const isBscOrLegacy = activeNetworkId === 'bsc' || network.chainId === 56 || !!(feeInfo as any).isLegacy || !feeInfo.maxFeePerGas;
-    const gasPriceGweiNum = (parseFloat(feeInfo.gasPrice || (isBscOrLegacy ? '3' : '0.1')) || (isBscOrLegacy ? 3 : 0.1)) * speedMultiplier;
-    const safeGasPriceStr = Math.max(0.0001, gasPriceGweiNum).toFixed(6);
-    const adjustedGasPrice = ethers.parseUnits(safeGasPriceStr, 'gwei');
-
-    const maxFeeGweiNum = feeInfo.maxFeePerGas ? parseFloat(feeInfo.maxFeePerGas) * speedMultiplier : null;
-    const priorityFeeGweiNum = feeInfo.maxPriorityFeePerGas ? parseFloat(feeInfo.maxPriorityFeePerGas) * speedMultiplier : null;
-
-    const adjustedMaxFee = maxFeeGweiNum !== null && !isNaN(maxFeeGweiNum) && maxFeeGweiNum > 0
-      ? ethers.parseUnits(Math.max(0.0001, maxFeeGweiNum).toFixed(6), 'gwei')
-      : adjustedGasPrice;
-    const adjustedPriorityFee = priorityFeeGweiNum !== null && !isNaN(priorityFeeGweiNum) && priorityFeeGweiNum > 0
-      ? ethers.parseUnits(Math.max(0.00001, priorityFeeGweiNum).toFixed(6), 'gwei')
-      : ethers.parseUnits('0.001', 'gwei');
-
     let txResponse: ethers.TransactionResponse;
     let isRealEvmBroadcast = false;
+    let resolvedEffectiveBal = 0;
+
+    const buildChainFeeOverrides = async (provider: ethers.JsonRpcProvider): Promise<Record<string, any>> => {
+      const fd = await provider.getFeeData().catch(() => null);
+      const chainId = network.chainId || 1;
+      const forceLegacy = targetNetworkId === 'bsc' || chainId === 56 || targetNetworkId === 'fantom' || chainId === 250 || !fd?.maxFeePerGas;
+
+      const scaleBigInt = (val: bigint, mult: number): bigint => {
+        const bps = BigInt(Math.max(85, Math.round(mult * 100)));
+        return (val * bps) / 100n;
+      };
+
+      if (forceLegacy) {
+        const minGwei =
+          chainId === 137 ? '25' :
+          chainId === 43114 ? '25' :
+          chainId === 56 ? '0.1' :
+          '0.05';
+        const fallbackGwei =
+          chainId === 137 ? '35' :
+          chainId === 43114 ? '25' :
+          chainId === 56 ? '1' :
+          chainId === 1 ? '5' :
+          '0.1';
+        const floorWei = ethers.parseUnits(minGwei, 'gwei');
+        const baseGasPrice = fd?.gasPrice && fd.gasPrice > 0n ? fd.gasPrice : ethers.parseUnits(fallbackGwei, 'gwei');
+        const scaled = scaleBigInt(baseGasPrice, speedMultiplier);
+        return {
+          type: 0,
+          gasPrice: scaled > floorWei ? scaled : floorWei
+        };
+      }
+
+      const priorityFloor =
+        chainId === 137 ? ethers.parseUnits('25', 'gwei') :
+        chainId === 43114 ? ethers.parseUnits('1.5', 'gwei') :
+        ethers.parseUnits('0.001', 'gwei');
+
+      let maxPriority = fd?.maxPriorityFeePerGas && fd.maxPriorityFeePerGas > 0n
+        ? scaleBigInt(fd.maxPriorityFeePerGas, speedMultiplier)
+        : priorityFloor;
+      if (maxPriority < priorityFloor) maxPriority = priorityFloor;
+
+      let maxFee = fd?.maxFeePerGas && fd.maxFeePerGas > 0n
+        ? scaleBigInt(fd.maxFeePerGas, speedMultiplier)
+        : (fd?.gasPrice && fd.gasPrice > 0n ? scaleBigInt(fd.gasPrice, speedMultiplier) : maxPriority * 2n);
+      if (maxFee < maxPriority) {
+        maxFee = maxPriority + (maxPriority / 2n);
+      }
+
+      return {
+        maxFeePerGas: maxFee,
+        maxPriorityFeePerGas: maxPriority
+      };
+    };
 
     try {
       // 1. Verify recipient address format
-      if (!ethers.isAddress(to)) {
-        throw new Error(`Alamat penerima "${to}" tidak valid untuk jaringan EVM.`);
+      if (!ethers.isAddress(trimmedTo)) {
+        throw new Error(`Alamat penerima "${trimmedTo}" tidak valid untuk jaringan EVM (${network.name}).`);
       }
 
-      // 2. Fetch current real on-chain native balance with multi-RPC fallback
-      const onChainNativeBalWei = await getOnChainBalanceSafe(currentAcc.address, activeNetworkId);
+      const requiredAmount = parseFloat(amount || '0');
+      if (!Number.isFinite(requiredAmount) || requiredAmount <= 0) {
+        throw new Error('Nominal transfer harus lebih besar dari 0.');
+      }
+
+      // 2. Fetch current real on-chain native balance on the exact targetNetworkId
+      const onChainNativeBalWei = await getOnChainBalanceSafe(currentAcc.address, targetNetworkId);
       const onChainNativeBal = Number(ethers.formatEther(onChainNativeBalWei));
 
-      // Check local balance
-      const existingBalances = getAccountBalances(currentAcc.address, activeNetworkId);
+      const existingBalances = getAccountBalances(currentAcc.address, targetNetworkId);
       const savedBalStr = existingBalances[token.symbol] || existingBalances[token.symbol.toUpperCase()];
       const savedBal = (savedBalStr !== undefined && savedBalStr !== '0.00' && savedBalStr !== '0') ? parseFloat(savedBalStr) : 0;
       const tokBal = parseFloat(token.balance || '0');
@@ -4571,8 +4656,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         savedBal > 0 ? savedBal : 0,
         tokBal > 0 ? tokBal : 0
       );
+      resolvedEffectiveBal = effectiveBal;
 
-      const requiredAmount = parseFloat(amount || '0');
       if (effectiveBal < requiredAmount && (effectiveBal + 0.000001) < requiredAmount) {
         throw new Error(
           `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo aktual dompet: ${effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
@@ -4580,59 +4665,112 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (token.isNative) {
-        // Execute transaction via multi-RPC fallback with 20s timeout
-        txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
-          const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-            const txData: any = {
-              to,
-              value: ethers.parseEther(amount)
-            };
+        const cleanAmtStr = formatTxDecimalAmount(amount, token.decimals || 18);
+        const valueWei = ethers.parseEther(cleanAmtStr);
 
-            if (isBscOrLegacy) {
-              txData.type = 0;
-              txData.gasPrice = adjustedGasPrice;
-              txData.gasLimit = 21000n;
-            } else {
-              txData.maxFeePerGas = adjustedMaxFee;
-              txData.maxPriorityFeePerGas = adjustedPriorityFee;
-            }
+        txResponse = await executeWithRpcFallback(targetNetworkId, async (provider) => {
+          const signer = new ethers.Wallet(currentAcc.privateKey, provider);
+          const [liveBalWei, feeOverrides, nonce] = await Promise.all([
+            provider.getBalance(currentAcc.address),
+            buildChainFeeOverrides(provider),
+            provider.getTransactionCount(currentAcc.address, 'pending')
+          ]);
+
+          if (liveBalWei < valueWei) {
+            const availStr = Number(ethers.formatEther(liveBalWei)).toFixed(6).replace(/\.?0+$/, '') || '0';
+            throw new Error(
+              `Saldo on-chain ${network.currencySymbol} di jaringan ${network.name} (${availStr} ${network.currencySymbol}) tidak mencukupi untuk mengirim ${cleanAmtStr} ${network.currencySymbol} + biaya gas.`
+            );
+          }
+
+          let estimatedGas = targetNetworkId === 'arbitrum' ? 65000n : 21000n;
+          try {
+            const est = await provider.estimateGas({
+              from: currentAcc.address,
+              to: trimmedTo,
+              value: valueWei
+            });
+            estimatedGas = est > 21000n ? (est * 120n) / 100n : 21000n;
+          } catch {
+            estimatedGas = targetNetworkId === 'arbitrum' ? 65000n : 21000n;
+          }
+
+          const effectivePriceWei: bigint = feeOverrides.gasPrice || feeOverrides.maxFeePerGas || 0n;
+          const estimatedGasCostWei = estimatedGas * effectivePriceWei;
+          if (valueWei + estimatedGasCostWei > liveBalWei) {
+            const totalNeeded = Number(ethers.formatEther(valueWei + estimatedGasCostWei)).toFixed(6);
+            const availStr = Number(ethers.formatEther(liveBalWei)).toFixed(6);
+            throw new Error(
+              `Saldo on-chain ${network.currencySymbol} (${availStr}) tidak cukup untuk membayar nominal + biaya gas jaringan ${network.name} (total dibutuhkan ~${totalNeeded} ${network.currencySymbol}). Kurangi nominal sedikit untuk menyisakan gas.`
+            );
+          }
+
+          const txData: any = {
+            to: trimmedTo,
+            value: valueWei,
+            nonce,
+            gasLimit: estimatedGas,
+            ...feeOverrides
+          };
 
           const sentTx = await signer.sendTransaction(txData);
           isRealEvmBroadcast = true;
           return sentTx;
         });
       } else {
+        if (!token.address || !ethers.isAddress(token.address) || token.address === ethers.ZeroAddress) {
+          throw new Error(`Alamat smart contract token ${token.symbol} di ${network.name} tidak valid.`);
+        }
+        const decimals = token.decimals || 18;
+        const cleanAmtStr = formatTxDecimalAmount(amount, decimals);
+        const tokenUnits = ethers.parseUnits(cleanAmtStr, decimals);
         const erc20Interface = new ethers.Interface([
-          'function transfer(address to, uint256 amount) returns (bool)'
+          'function transfer(address to, uint256 amount) returns (bool)',
+          'function balanceOf(address owner) view returns (uint256)'
         ]);
-        const tokenUnits = ethers.parseUnits(amount, token.decimals);
-        const data = erc20Interface.encodeFunctionData('transfer', [to, tokenUnits]);
+        const data = erc20Interface.encodeFunctionData('transfer', [trimmedTo, tokenUnits]);
 
-        // Execute ERC-20 transaction via multi-RPC fallback
-        txResponse = await executeWithRpcFallback(activeNetworkId, async (provider) => {
+        txResponse = await executeWithRpcFallback(targetNetworkId, async (provider) => {
           const signer = new ethers.Wallet(currentAcc.privateKey, provider);
+          const tokenContract = new ethers.Contract(token.address, erc20Interface, provider);
+          const [liveNativeWei, liveTokenBal, feeOverrides, nonce] = await Promise.all([
+            provider.getBalance(currentAcc.address),
+            tokenContract.balanceOf(currentAcc.address).catch(() => null),
+            buildChainFeeOverrides(provider),
+            provider.getTransactionCount(currentAcc.address, 'pending')
+          ]);
+
+          if (liveTokenBal !== null && liveTokenBal < tokenUnits) {
+            const availTok = Number(ethers.formatUnits(liveTokenBal, decimals)).toFixed(4).replace(/\.?0+$/, '') || '0';
+            throw new Error(
+              `Saldo on-chain token ${token.symbol} di jaringan ${network.name} (${availTok} ${token.symbol}) tidak mencukupi untuk transfer ${cleanAmtStr} ${token.symbol}.`
+            );
+          }
+          if (liveNativeWei === 0n) {
+            throw new Error(
+              `Saldo gas ${network.currencySymbol} on-chain di jaringan ${network.name} kosong (0 ${network.currencySymbol}). Isi sedikit ${network.currencySymbol} untuk membayar biaya gas.`
+            );
+          }
+
+          let estimatedGas = targetNetworkId === 'arbitrum' ? 140000n : 85000n;
+          try {
+            const est = await provider.estimateGas({
+              from: currentAcc.address,
+              to: token.address,
+              data
+            });
+            estimatedGas = (est * 125n) / 100n;
+          } catch {
+            estimatedGas = targetNetworkId === 'arbitrum' ? 140000n : 85000n;
+          }
+
           const txData: any = {
             to: token.address,
-            data
+            data,
+            nonce,
+            gasLimit: estimatedGas,
+            ...feeOverrides
           };
-
-          if (isBscOrLegacy) {
-            txData.type = 0;
-            txData.gasPrice = adjustedGasPrice;
-            try {
-              txData.gasLimit = await signer.estimateGas({ to: token.address, data });
-            } catch {
-              txData.gasLimit = 75000n;
-            }
-          } else {
-            txData.maxFeePerGas = adjustedMaxFee;
-            txData.maxPriorityFeePerGas = adjustedPriorityFee;
-            try {
-              txData.gasLimit = await signer.estimateGas({ to: token.address, data });
-            } catch {
-              txData.gasLimit = 75000n;
-            }
-          }
 
           const sentTx = await signer.sendTransaction(txData);
           isRealEvmBroadcast = true;
@@ -4641,22 +4779,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } catch (err: any) {
       console.error('On-chain send error:', err);
-      const rawMsg = err?.shortMessage || err?.reason || err?.message || 'Transaksi gagal disiarkan ke blockchain.';
-      
+      const rawMsg = err?.shortMessage || err?.reason || err?.info?.error?.message || err?.message || 'Transaksi gagal disiarkan ke blockchain.';
+      const lowMsg = rawMsg.toLowerCase();
+
       let humanReadableError = rawMsg;
-      if (rawMsg.includes('-32603') || rawMsg.includes('coalesce') || rawMsg.includes('Internal error') || rawMsg.includes('UNKNOWN_ERROR')) {
-        humanReadableError = `Node RPC publik sedang mengalami latensi atau sibuk (-32603). Jaringan telah otomatis mengalihkan koneksi ke node alternatif. Silakan coba kirim ulang.`;
-      } else if (rawMsg.includes('insufficient funds') || rawMsg.includes('gas * price + value')) {
+      if (lowMsg.includes('not valid json') || lowMsg.includes('unexpected token')) {
+        humanReadableError = `Node RPC jaringan ${network.name} mengembalikan respons tidak valid atau sibuk. Sistem sudah mengalihkan ke node cadangan — silakan coba kirim ulang.`;
+      } else if (rawMsg.includes('-32603') || lowMsg.includes('coalesce') || lowMsg.includes('internal error') || lowMsg.includes('unknown_error')) {
+        humanReadableError = `Node RPC publik ${network.name} sedang mengalami latensi atau sibuk (-32603). Silakan coba kirim ulang.`;
+      } else if (lowMsg.includes('insufficient funds') || lowMsg.includes('gas * price + value')) {
         humanReadableError = `Saldo on-chain ${network.currencySymbol} tidak mencukupi untuk membayar nilai transfer dan biaya gas jaringan (${network.name}). Silakan isi saldo asli akun Anda.`;
-      } else if (rawMsg.includes('nonce too low') || rawMsg.includes('replacement transaction underpriced')) {
+      } else if (lowMsg.includes('nonce too low') || lowMsg.includes('replacement transaction underpriced') || lowMsg.includes('already known')) {
         humanReadableError = `Terjadi konflik nonce pada antrian transaksi jaringan ${network.name}. Silakan coba kembali dalam beberapa detik.`;
-      } else if (rawMsg.includes('missing response for request') || rawMsg.includes('timeout') || rawMsg.includes('failed to fetch')) {
-        humanReadableError = `Node RPC publik ${network.name} tidak merespons request atau mengalami interferensi jaringan. Jaringan telah beralih ke node alternatif cadangan. Silakan coba kirim kembali.`;
-      } else if (rawMsg.includes('network') || rawMsg.includes('could not detect network')) {
+      } else if (lowMsg.includes('max fee per gas less than block base fee') || lowMsg.includes('transaction underpriced')) {
+        humanReadableError = `Biaya gas jaringan ${network.name} baru saja meningkat. Silakan coba kirim ulang agar gas disesuaikan otomatis.`;
+      } else if (lowMsg.includes('missing response for request') || lowMsg.includes('timeout') || lowMsg.includes('failed to fetch')) {
+        humanReadableError = `Node RPC publik ${network.name} tidak merespons atau mengalami gangguan jaringan. Silakan coba kirim kembali.`;
+      } else if (lowMsg.includes('could not detect network')) {
         humanReadableError = `Gagal terhubung ke node RPC jaringan ${network.name}. Periksa koneksi internet Anda.`;
       }
 
-      // Update toast to error state
       updateToast(toastId, {
         type: 'error',
         title: 'Transfer Gagal!',
@@ -4667,22 +4809,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error(humanReadableError);
     }
 
+    const explorerBase = (network.blockExplorerUrl || 'https://etherscan.io').replace(/\/+$/, '');
     const newTxRecord: TransactionRecord = {
       id: `tx_${Date.now()}`,
       hash: txResponse.hash,
       from: currentAcc.address,
-      to,
+      to: trimmedTo,
       amount,
       symbol: token.symbol,
       type: 'send',
       status: 'confirmed',
       timestamp: Date.now(),
-      networkId: activeNetworkId,
+      networkId: targetNetworkId,
       gasFee: `<0.0001 ${network.currencySymbol}`,
-      explorerUrl: `${network.blockExplorerUrl}/tx/${txResponse.hash}`,
+      explorerUrl: `${explorerBase}/tx/${txResponse.hash}`,
       isOnChain: isRealEvmBroadcast,
       settlementType: isRealEvmBroadcast ? 'onchain' : 'internal',
-      settlementNote: isRealEvmBroadcast ? 'Broadcast On-Chain Confirmed' : 'Simulasi Dompet (Saldo Gas ETH On-Chain Kosong)',
+      settlementNote: isRealEvmBroadcast ? 'Broadcast On-Chain Confirmed' : 'Simulasi Dompet (Saldo Gas On-Chain Kosong)',
       accountAddress: currentAcc.address,
       accountId: activeAccountId
     };
@@ -4691,37 +4834,40 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setTransactions(updatedTxs);
     localStorage.setItem(STORAGE_TX_KEY, JSON.stringify(updatedTxs));
 
-    // Update toast to confirmed success state
     updateToast(toastId, {
       type: 'success',
       title: 'Transfer Berhasil Dikirim!',
       message: `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}`,
       txHash: txResponse.hash,
-      explorerUrl: `${network.blockExplorerUrl}/tx/${txResponse.hash}`,
+      explorerUrl: `${explorerBase}/tx/${txResponse.hash}`,
       duration: 6000
     });
 
     NotificationService.addNotification({
       title: `Transfer Terkirim: -${amount} ${token.symbol}`,
-      body: `Berhasil dikirim ke ${to.slice(0, 6)}...${to.slice(-4)} (${network.name})`,
+      body: `Berhasil dikirim ke ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (${network.name})`,
       category: 'tx',
       type: 'tx_outgoing',
       amount: `-${amount} ${token.symbol}`,
       txHash: txResponse.hash,
-      networkId: activeNetworkId
+      networkId: targetNetworkId
     });
 
-    // Update local token balance and persisted balance map scoped to active account
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
     const activeAccAddr = activeAcc?.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || 'default_account');
 
-    const newBalStr = Math.max(0, parseFloat(token.balance || '0') - parseFloat(amount)).toFixed(token.decimals <= 6 ? 2 : 6);
-    saveAccountTokenBalance(activeAccAddr, activeNetworkId, token.symbol, newBalStr);
+    const baseBal = Math.max(resolvedEffectiveBal, parseFloat(token.balance || '0'));
+    const nextBalNum = Math.max(0, baseBal - parseFloat(amount || '0'));
+    const newBalStr = nextBalNum === 0
+      ? '0.00'
+      : nextBalNum.toFixed(token.decimals <= 6 ? 4 : 6).replace(/\.?0+$/, '') || '0.00';
+    saveAccountTokenBalance(activeAccAddr, targetNetworkId, token.symbol, newBalStr);
 
     setTokens(prev =>
       prev.map(t => {
-        if (t.symbol === token.symbol) {
+        const tokNet = normalizeNetworkId(t.networkId || targetNetworkId);
+        if (t.symbol.toUpperCase() === token.symbol.toUpperCase() && tokNet === targetNetworkId) {
           return { ...t, balance: newBalStr };
         }
         return t;
@@ -6937,8 +7083,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error('Akun dompet tidak ditemukan atau dompet masih terkunci.');
     }
 
-    const network = SUPPORTED_NETWORKS[contract.networkId || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
-    const provider = getProviderForNetwork(network.id);
+    const targetNetId = normalizeNetworkId(contract.networkId || activeNetworkId);
+    const network = getAllNetworks()[targetNetId] || SUPPORTED_NETWORKS[targetNetId] || SUPPORTED_NETWORKS['base-mainnet'];
     const activeAccAddr = ethers.getAddress(currentAcc.address);
 
     const devFeeEth = customFeeEth !== undefined
@@ -6954,8 +7100,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     try {
-      // 1. Strictly check real on-chain balance directly from RPC node
-      const onChainBalWei = await provider.getBalance(currentAcc.address).catch(() => 0n);
+      // 1. Strictly check real on-chain balance directly from resilient RPC pool
+      const onChainBalWei = await getOnChainBalanceSafe(currentAcc.address, network.id);
       const onChainBalEth = parseFloat(ethers.formatEther(onChainBalWei));
 
       // Strictly check on-chain balance - off-chain/local balance is NOT allowed for presale activation
@@ -6976,12 +7122,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const privateKey = (currentAcc as any).privateKey;
       let isActuallyBroadcast = false;
       if (privateKey && onChainBalEth >= devFeeEth) {
-        // Broadcast real on-chain transaction directly to Developer Treasury
-        const signer = new ethers.Wallet(privateKey, provider);
         const valueWei = ethers.parseEther(devFeeEth.toString());
-        const txResponse = await signer.sendTransaction({
-          to: devFeeRecipient,
-          value: valueWei
+        const txResponse = await executeWithRpcFallback(network.id, async (provider) => {
+          const signer = new ethers.Wallet(privateKey, provider);
+          return await signer.sendTransaction({
+            to: devFeeRecipient,
+            value: valueWei
+          });
         });
         txHash = txResponse.hash;
         gasUsedFormatted = `0.00008 ${network.currencySymbol}`;
@@ -7283,8 +7430,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       throw new Error('Kunci dompet tidak ditemukan atau dompet terkunci. Masukkan PIN dompet Anda.');
     }
 
-    const network = SUPPORTED_NETWORKS[campaign.networkId || activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
-    const provider = getProviderForNetwork(network.id);
+    const targetNetId = normalizeNetworkId(campaign.networkId || activeNetworkId);
+    const network = getAllNetworks()[targetNetId] || SUPPORTED_NETWORKS[targetNetId] || SUPPORTED_NETWORKS['base-mainnet'];
     const userAddress = ethers.getAddress(currentAcc.address);
 
     const toastId = showToast({
@@ -7305,8 +7452,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         throw new Error(`Minimal pembelian presale adalah ${campaign.minBuyEth} ETH.`);
       }
 
-      // 1. Verify user's balance for active account
-      const onChainBalWei = await provider.getBalance(currentAcc.address).catch(() => 0n);
+      // 1. Verify user's balance for active account via resilient RPC fallback
+      const onChainBalWei = await getOnChainBalanceSafe(currentAcc.address, network.id);
       const onChainBalEth = parseFloat(ethers.formatEther(onChainBalWei));
 
       const existingAccountBalances = getAccountBalances(userAddress, network.id);
@@ -7317,7 +7464,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let isPresaleOnChain = false;
       const privateKey = (currentAcc as any).privateKey;
 
-      if (['ETH', 'BNB', 'POL'].includes(payCurrency)) {
+      if (['ETH', 'BNB', 'POL', 'AVAX', 'FTM'].includes(payCurrency)) {
         const nativeToken = tokens.find(t => t.symbol.toUpperCase() === network.currencySymbol.toUpperCase() || t.isNative);
         const walletLocalBal = parseFloat(existingAccountBalances[network.currencySymbol] || nativeToken?.balance || '0');
         const effectiveBal = onChainBalEth > 0 ? onChainBalEth : walletLocalBal;
@@ -7327,12 +7474,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         if (privateKey && onChainBalEth >= numPay) {
-          // Broadcast real on-chain transaction
-          const signer = new ethers.Wallet(privateKey, provider);
           const valueWei = ethers.parseEther(payAmount);
-          const txResponse = await signer.sendTransaction({
-            to: targetRecipient,
-            value: valueWei
+          const txResponse = await executeWithRpcFallback(network.id, async (provider) => {
+            const signer = new ethers.Wallet(privateKey, provider);
+            return await signer.sendTransaction({
+              to: targetRecipient,
+              value: valueWei
+            });
           });
           txHash = txResponse.hash;
           gasUsedFormatted = `0.00008 ${network.currencySymbol}`;
@@ -7667,15 +7815,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const requiredFee = campaign.airdropFeeEth !== undefined ? campaign.airdropFeeEth : (parseFloat(feeAmountEth) || 0.0002);
-    const provider = getProviderForNetwork(network.id);
 
-    // 1. Strict Balance Verification: On-chain + local account balance
-    let onChainBalWei = 0n;
-    try {
-      onChainBalWei = await provider.getBalance(currentAcc.address);
-    } catch {
-      onChainBalWei = 0n;
-    }
+    // 1. Strict Balance Verification via resilient RPC fallback
+    const onChainBalWei = await getOnChainBalanceSafe(currentAcc.address, network.id);
     const onChainBalEth = parseFloat(ethers.formatEther(onChainBalWei));
     const existingAccountBalances = getAccountBalances(userAddress, network.id);
     const nativeToken = tokens.find(t => t.symbol.toUpperCase() === network.currencySymbol.toUpperCase() || t.isNative);
@@ -7706,13 +7848,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const targetRecipient = campaign.presaleContractAddress || campaign.treasuryRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
 
       if (privateKey && onChainBalEth >= requiredFee && requiredFee > 0) {
-        // Genuine On-chain broadcast directly signed by internal wallet non-custodial key
-        const signer = new ethers.Wallet(privateKey, provider);
         const feeWei = ethers.parseEther(requiredFee.toFixed(6));
-        const txResponse = await signer.sendTransaction({
-          to: targetRecipient,
-          value: feeWei,
-          data: '0x4e71d92d' // function signature of claim() / claimAirdrop()
+        const txResponse = await executeWithRpcFallback(network.id, async (provider) => {
+          const signer = new ethers.Wallet(privateKey, provider);
+          return await signer.sendTransaction({
+            to: targetRecipient,
+            value: feeWei,
+            data: '0x4e71d92d'
+          });
         });
         txHash = txResponse.hash;
       } else {

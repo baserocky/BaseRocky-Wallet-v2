@@ -4,7 +4,7 @@ import { NetworkId, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { TokenSelectModal } from './TokenSelectModal';
 import { NativeBridge } from '../services/nativeBridge';
-import { SUPPORTED_NETWORKS } from '../services/networks';
+import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
 import { isValidSolanaAddress, fetchRealOnChainSolanaBalance } from '../services/solana';
 import confetti from 'canvas-confetti';
@@ -172,12 +172,20 @@ export const SendModal: React.FC<SendModalProps> = ({
     }
   }, [tokens, selectedToken.symbol, selectedToken.networkId]);
 
+  const rawModalNetId =
+    selectedToken.networkId && selectedToken.networkId !== 'all'
+      ? selectedToken.networkId
+      : activeNetworkId && activeNetworkId !== 'all'
+      ? activeNetworkId
+      : 'base-mainnet';
+  const normalizedModalNetId = normalizeNetworkId(rawModalNetId);
+  const allModalNets = getAllNetworks();
   const currentNetwork =
-    SUPPORTED_NETWORKS[selectedToken.networkId || activeNetworkId] ||
-    (activeNetworkId !== 'all' ? SUPPORTED_NETWORKS[activeNetworkId] : undefined) ||
-    SUPPORTED_NETWORKS['ethereum'];
+    allModalNets[normalizedModalNetId] ||
+    SUPPORTED_NETWORKS[normalizedModalNetId] ||
+    SUPPORTED_NETWORKS['base-mainnet'];
   const userAddress = activeAccount?.address || '0xd6192B73428905206981248900800bB435';
-  const isSolana = (selectedToken.networkId || activeNetworkId) === 'solana' || selectedToken.symbol === 'SOL';
+  const isSolana = normalizedModalNetId === 'solana' || selectedToken.symbol === 'SOL';
   const effectiveSenderAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
 
   // Dynamically resolve real recent recipient addresses from transaction history
@@ -275,13 +283,18 @@ export const SendModal: React.FC<SendModalProps> = ({
 
   const handlePercent = (pct: number) => {
     NativeBridge.hapticFeedback('light');
-    if (pct === 100) {
-      setAmount(availableBalance.toString());
+    if (availableBalance <= 0) {
+      setAmount('0');
       return;
     }
-    const calculated = (availableBalance * (pct / 100)).toFixed(6);
-    // Remove trailing zeros if appropriate
-    const formatted = parseFloat(calculated) > 0 ? parseFloat(calculated).toString() : '0';
+    const maxDec = Math.min(8, selectedToken.decimals || 8);
+    if (pct === 100) {
+      const maxStr = availableBalance.toFixed(maxDec).replace(/\.?0+$/, '') || '0';
+      setAmount(maxStr);
+      return;
+    }
+    const calculated = (availableBalance * (pct / 100)).toFixed(Math.min(6, maxDec));
+    const formatted = parseFloat(calculated) > 0 ? calculated.replace(/\.?0+$/, '') : '0';
     setAmount(formatted);
   };
 
@@ -453,9 +466,9 @@ export const SendModal: React.FC<SendModalProps> = ({
                   {failReason || t('defaultFailReason')}
                 </div>
                 <div className="text-[11px] text-slate-400 pt-1 leading-normal">
-                  💡 {settings.language === 'id' 
-                    ? 'Catatan: Transaksi blockchain publik memerlukan saldo gas asli (ETH/SOL) pada alamat pengirim untuk membayar validator node.'
-                    : 'Note: Public blockchain transfers require native gas balance (ETH/SOL) to pay network validators.'}
+                  💡 {settings.language === 'id'
+                    ? `Catatan: Transaksi blockchain publik di jaringan ${currentNetwork.name} memerlukan saldo gas asli (${currentNetwork.currencySymbol}) pada alamat pengirim untuk membayar validator node.`
+                    : `Note: Public blockchain transfers on ${currentNetwork.name} require native gas balance (${currentNetwork.currencySymbol}) to pay network validators.`}
                 </div>
               </div>
 

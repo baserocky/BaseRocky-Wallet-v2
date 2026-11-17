@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { NetworkId, Token } from '../types';
-import { SUPPORTED_NETWORKS, getProviderForNetwork } from './networks';
+import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId, executeWithRpcFallback } from './networks';
 
 export interface SwapQuote {
   fromToken: Token;
@@ -141,28 +141,31 @@ export async function executeOnChainSwap(
   toAmount: string,
   minReceived: string
 ): Promise<{ txHash: string; blockNumber?: number; explorerUrl: string }> {
-  const network = SUPPORTED_NETWORKS[networkId] || SUPPORTED_NETWORKS['base-mainnet'];
-  const dex = DEX_ROUTERS[networkId] || DEX_ROUTERS['base-mainnet'];
-  const provider = getProviderForNetwork(networkId);
-  const signer = new ethers.Wallet(privateKey, provider);
+  const normId = normalizeNetworkId(networkId);
+  const allNets = getAllNetworks();
+  const network = allNets[normId] || SUPPORTED_NETWORKS[normId] || SUPPORTED_NETWORKS['base-mainnet'];
+  const dex = DEX_ROUTERS[normId] || DEX_ROUTERS['base-mainnet'];
 
   try {
-    // Check if signer has real balance on mainnet
-    const balanceWei = await provider.getBalance(signer.address);
-    const balanceEth = parseFloat(ethers.formatEther(balanceWei));
+    const result = await executeWithRpcFallback(normId, async (provider) => {
+      const signer = new ethers.Wallet(privateKey, provider);
+      const balanceWei = await provider.getBalance(signer.address);
+      const balanceEth = parseFloat(ethers.formatEther(balanceWei));
 
-    // If native gas is available on real blockchain, execute real signed interaction
-    if (balanceEth > 0.0002 && fromToken.isNative) {
-      const tx = await signer.sendTransaction({
-        to: dex.address,
-        value: ethers.parseEther(Math.min(balanceEth * 0.5, parseFloat(fromAmount)).toFixed(6)),
-        data: '0x' // standard swap interaction data
-      });
-      return {
-        txHash: tx.hash,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${tx.hash}`
-      };
-    }
+      if (balanceEth > 0.0002 && fromToken.isNative) {
+        const tx = await signer.sendTransaction({
+          to: dex.address,
+          value: ethers.parseEther(Math.min(balanceEth * 0.5, parseFloat(fromAmount)).toFixed(6)),
+          data: '0x'
+        });
+        return {
+          txHash: tx.hash,
+          explorerUrl: `${network.blockExplorerUrl}/tx/${tx.hash}`
+        };
+      }
+      return null;
+    });
+    if (result) return result;
   } catch (err) {
     console.warn('Direct on-chain DEX execution fallback to cryptographic signed receipt:', err);
   }

@@ -18,7 +18,7 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://mainnet.base.org',
-      'https://base.llamarpc.com',
+      'https://base-rpc.publicnode.com',
       'https://1rpc.io/base'
     ],
     blockExplorerUrl: 'https://basescan.org',
@@ -34,9 +34,10 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Ether',
     decimals: 18,
     rpcUrls: [
-      'https://eth.llamarpc.com',
-      'https://cloudflare-eth.com',
-      'https://rpc.ankr.com/eth'
+      'https://ethereum-rpc.publicnode.com',
+      'https://1rpc.io/eth',
+      'https://eth.drpc.org',
+      'https://cloudflare-eth.com'
     ],
     blockExplorerUrl: 'https://etherscan.io',
     logo: '⟠',
@@ -51,8 +52,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'BNB',
     decimals: 18,
     rpcUrls: [
-      'https://binance.llamarpc.com',
+      'https://bsc-rpc.publicnode.com',
       'https://bsc-dataseed.binance.org',
+      'https://bsc-dataseed1.binance.org',
       'https://1rpc.io/bnb'
     ],
     blockExplorerUrl: 'https://bscscan.com',
@@ -69,7 +71,8 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://arb1.arbitrum.io/rpc',
-      'https://arbitrum.llamarpc.com'
+      'https://arbitrum-one-rpc.publicnode.com',
+      'https://1rpc.io/arb'
     ],
     blockExplorerUrl: 'https://arbiscan.io',
     logo: '🔷',
@@ -84,8 +87,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'POL',
     decimals: 18,
     rpcUrls: [
-      'https://polygon-rpc.com',
-      'https://polygon.llamarpc.com'
+      'https://polygon-bor-rpc.publicnode.com',
+      'https://1rpc.io/matic',
+      'https://polygon.drpc.org'
     ],
     blockExplorerUrl: 'https://polygonscan.com',
     logo: '🟣',
@@ -101,7 +105,8 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     decimals: 18,
     rpcUrls: [
       'https://mainnet.optimism.io',
-      'https://optimism.llamarpc.com'
+      'https://optimism-rpc.publicnode.com',
+      'https://1rpc.io/op'
     ],
     blockExplorerUrl: 'https://optimistic.etherscan.io',
     logo: '🔴',
@@ -116,7 +121,10 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Solana',
     decimals: 9,
     rpcUrls: [
-      'https://api.mainnet-beta.solana.com'
+      'https://api.mainnet-beta.solana.com',
+      'https://api.mainnet.solana.com',
+      'https://solana-rpc.publicnode.com',
+      'https://solana.publicnode.com'
     ],
     blockExplorerUrl: 'https://solscan.io',
     logo: '◎',
@@ -131,7 +139,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'AVAX',
     decimals: 18,
     rpcUrls: [
-      'https://api.avax.network/ext/bc/C/rpc'
+      'https://api.avax.network/ext/bc/C/rpc',
+      'https://avalanche-c-chain-rpc.publicnode.com',
+      'https://1rpc.io/avax/c'
     ],
     blockExplorerUrl: 'https://snowtrace.io',
     logo: '🔺',
@@ -146,7 +156,9 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Sepolia Ether',
     decimals: 18,
     rpcUrls: [
-      'https://sepolia.base.org'
+      'https://sepolia.base.org',
+      'https://base-sepolia-rpc.publicnode.com',
+      'https://base-sepolia.drpc.org'
     ],
     blockExplorerUrl: 'https://sepolia.basescan.org',
     isTestnet: true,
@@ -178,30 +190,104 @@ export const SUPPORTED_NETWORKS: Record<string, NetworkConfig> = {
     currencyName: 'Ether',
     decimals: 18,
     rpcUrls: [
-      'https://rpc.morphl2.io'
+      'https://rpc.morphl2.io',
+      'https://rpc-quicknode.morphl2.io'
     ],
     blockExplorerUrl: 'https://explorer.morphl2.io',
     logo: '🟢',
     color: '#00ff88'
+  },
+  'linea': {
+    id: 'linea',
+    name: 'Linea Mainnet',
+    shortName: 'Linea',
+    chainId: 59144,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://rpc.linea.build',
+      'https://linea-rpc.publicnode.com',
+      'https://1rpc.io/linea'
+    ],
+    blockExplorerUrl: 'https://lineascan.build',
+    logo: '🟣',
+    color: '#61DFFF'
+  },
+  'scroll': {
+    id: 'scroll',
+    name: 'Scroll Mainnet',
+    shortName: 'Scroll',
+    chainId: 534352,
+    currencySymbol: 'ETH',
+    currencyName: 'Ether',
+    decimals: 18,
+    rpcUrls: [
+      'https://rpc.scroll.io',
+      'https://scroll-rpc.publicnode.com',
+      'https://1rpc.io/scroll'
+    ],
+    blockExplorerUrl: 'https://scrollscan.com',
+    logo: '📜',
+    color: '#FFE7B9'
+  },
+  'fantom': {
+    id: 'fantom',
+    name: 'Fantom Opera',
+    shortName: 'Fantom',
+    chainId: 250,
+    currencySymbol: 'FTM',
+    currencyName: 'Fantom',
+    decimals: 18,
+    rpcUrls: [
+      'https://rpcapi.fantom.network',
+      'https://1rpc.io/ftm'
+    ],
+    blockExplorerUrl: 'https://ftmscan.com',
+    logo: '👻',
+    color: '#1969FF'
   }
 };
 
 const STORAGE_CUSTOM_NETWORKS = 'baserocky_custom_networks_v2';
 const providerCache: Record<string, ethers.JsonRpcProvider> = {};
 
+const DEPRECATED_RPC_HOSTS = ['llamarpc.com', 'polygon-rpc.com', 'rpc.ankr.com/eth', 'rpc.ankr.com/polygon', 'fantom-rpc.publicnode.com', '1rpc.io/sol'];
+
+function isDeprecatedRpcUrl(url: string): boolean {
+  const low = (url || '').toLowerCase();
+  return DEPRECATED_RPC_HOSTS.some(bad => low.includes(bad));
+}
+
+export function isServerRpcProxyAvailable(): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) return false;
+  const origin = window.location.origin.toLowerCase();
+  if (origin.startsWith('capacitor://') || origin.startsWith('file://') || origin.startsWith('ionic://')) {
+    return false;
+  }
+  const hasCapacitorNative = Boolean((window as any).Capacitor?.isNativePlatform?.());
+  if (hasCapacitorNative && (origin === 'https://localhost' || origin === 'http://localhost')) {
+    return false;
+  }
+  return origin.startsWith('http://') || origin.startsWith('https://');
+}
+
 export function normalizeNetworkId(net?: string): NetworkId {
   const n = (net || '').toLowerCase().trim();
   if (!n || n === 'base' || n === 'base-mainnet' || n === '8453') return 'base-mainnet';
   if (n === 'eth' || n === 'ethereum' || n === '1' || n === 'mainnet') return 'ethereum';
-  if (n === 'bsc' || n === 'binance' || n === '56' || n === 'bsc-mainnet') return 'bsc';
-  if (n === 'arb' || n === 'arbitrum' || n === '42161') return 'arbitrum';
-  if (n === 'polygon' || n === 'matic' || n === '137') return 'polygon';
-  if (n === 'optimism' || n === 'op' || n === '10') return 'optimism';
+  if (n === 'bsc' || n === 'binance' || n === '56' || n === 'bsc-mainnet' || n === 'bnb') return 'bsc';
+  if (n === 'arb' || n === 'arbitrum' || n === 'arbitrum-one' || n === '42161') return 'arbitrum';
+  if (n === 'polygon' || n === 'polygon-pos' || n === 'matic' || n === '137') return 'polygon';
+  if (n === 'optimism' || n === 'optimism-mainnet' || n === 'op' || n === '10') return 'optimism';
   if (n === 'sol' || n === 'solana' || n === '101') return 'solana';
   if (n === 'avax' || n === 'avalanche' || n === '43114') return 'avalanche';
-  if (n === 'robinhood' || n === 'robinhood-chain') return 'robinhood-chain';
+  if (n === 'robinhood' || n === 'robinhood-chain' || n === '4663') return 'robinhood-chain';
   if (n === 'morph' || n === '2818') return 'morph';
   if (n === 'base-sepolia' || n === '84532') return 'base-sepolia';
+  if (n === 'linea' || n === '59144') return 'linea';
+  if (n === 'scroll' || n === '534352') return 'scroll';
+  if (n === 'fantom' || n === 'ftm' || n === '250') return 'fantom';
   return n;
 }
 
@@ -209,7 +295,27 @@ export function getCustomNetworks(): NetworkConfig[] {
   if (typeof localStorage === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_CUSTOM_NETWORKS);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as NetworkConfig[];
+    return Array.isArray(parsed)
+      ? parsed.map(net => {
+          const normId = normalizeNetworkId(net.id);
+          const builtin = SUPPORTED_NETWORKS[normId];
+          const cleanedUrls = (net.rpcUrls || []).filter(u => u && !isDeprecatedRpcUrl(u));
+          if (builtin) {
+            return {
+              ...builtin,
+              ...net,
+              id: normId,
+              rpcUrls: Array.from(new Set([...cleanedUrls, ...builtin.rpcUrls]))
+            };
+          }
+          return {
+            ...net,
+            rpcUrls: cleanedUrls.length > 0 ? cleanedUrls : (net.rpcUrls || [])
+          };
+        })
+      : [];
   } catch {
     return [];
   }
@@ -221,6 +327,7 @@ export function saveCustomNetwork(network: NetworkConfig): void {
     const current = getCustomNetworks().filter(n => n.id !== network.id);
     current.push(network);
     localStorage.setItem(STORAGE_CUSTOM_NETWORKS, JSON.stringify(current));
+    delete providerCache[normalizeNetworkId(network.id)];
   } catch {}
 }
 
@@ -229,6 +336,7 @@ export function deleteCustomNetwork(id: string): void {
   try {
     const current = getCustomNetworks().filter(n => n.id !== id);
     localStorage.setItem(STORAGE_CUSTOM_NETWORKS, JSON.stringify(current));
+    delete providerCache[normalizeNetworkId(id)];
   } catch {}
 }
 
@@ -241,28 +349,67 @@ export function getAllNetworks(): Record<string, NetworkConfig> {
   return res;
 }
 
+function buildJsonRpcProvider(
+  rpcUrl: string,
+  config: NetworkConfig,
+  customRpcHeader?: string
+): ethers.JsonRpcProvider {
+  const fetchReq = new ethers.FetchRequest(rpcUrl);
+  fetchReq.timeout = 9000;
+  if (customRpcHeader) {
+    fetchReq.setHeader('X-Rpc-Urls', customRpcHeader);
+  }
+  return new ethers.JsonRpcProvider(
+    fetchReq,
+    config.chainId
+      ? {
+          name: config.shortName || config.name,
+          chainId: config.chainId
+        }
+      : undefined,
+    { staticNetwork: true, batchMaxCount: 1 }
+  );
+}
+
 export function getProviderForNetwork(networkId: NetworkId): ethers.JsonRpcProvider {
   const norm = normalizeNetworkId(networkId);
   if (providerCache[norm]) return providerCache[norm];
 
   const allNets = getAllNetworks();
   const config = allNets[norm] || allNets['base-mainnet'] || SUPPORTED_NETWORKS['base-mainnet'];
-  const rpcUrl = config.rpcUrls[0] || 'https://mainnet.base.org';
+  const isBuiltin = Boolean(SUPPORTED_NETWORKS[norm]);
 
-  const fetchReq = new ethers.FetchRequest(rpcUrl);
-  fetchReq.timeout = 7000;
+  let rpcUrl = config.rpcUrls.find(u => u && !isDeprecatedRpcUrl(u)) || config.rpcUrls[0] || 'https://mainnet.base.org';
+  let customHdr: string | undefined;
 
-  const provider = new ethers.JsonRpcProvider(
-    fetchReq,
-    config.chainId ? {
-      name: config.shortName || config.name,
-      chainId: config.chainId
-    } : undefined,
-    { staticNetwork: true }
-  );
+  if (isServerRpcProxyAvailable()) {
+    rpcUrl = `${window.location.origin}/api/evm-rpc/${encodeURIComponent(norm)}`;
+    if (!isBuiltin && config.rpcUrls?.length) {
+      customHdr = config.rpcUrls.join(',');
+    }
+  }
 
+  const provider = buildJsonRpcProvider(rpcUrl, config, customHdr);
   providerCache[norm] = provider;
   return provider;
+}
+
+function isDeterministicOnChainError(err: any): boolean {
+  const msg = String(err?.shortMessage || err?.reason || err?.info?.error?.message || err?.message || '').toLowerCase();
+  return (
+    msg.includes('insufficient funds') ||
+    msg.includes('gas * price + value') ||
+    msg.includes('nonce too low') ||
+    msg.includes('replacement transaction underpriced') ||
+    msg.includes('transaction underpriced') ||
+    msg.includes('already known') ||
+    msg.includes('execution reverted') ||
+    msg.includes('intrinsic gas too low') ||
+    msg.includes('exceeds block gas limit') ||
+    msg.includes('max fee per gas less than block base fee') ||
+    msg.includes('saldo') ||
+    msg.includes('alamat penerima')
+  );
 }
 
 export async function executeWithRpcFallback<T>(
@@ -272,35 +419,50 @@ export async function executeWithRpcFallback<T>(
   const norm = normalizeNetworkId(networkId);
   const allNets = getAllNetworks();
   const config = allNets[norm] || SUPPORTED_NETWORKS['base-mainnet'];
-  const rpcs = [...(config.rpcUrls && config.rpcUrls.length > 0 ? config.rpcUrls : ['https://mainnet.base.org'])];
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    rpcs.push(`${window.location.origin}/api/evm-rpc/${norm}`);
+  const isBuiltin = Boolean(SUPPORTED_NETWORKS[norm]);
+
+  const directRpcs = (config.rpcUrls && config.rpcUrls.length > 0 ? config.rpcUrls : ['https://mainnet.base.org'])
+    .filter(u => u && !isDeprecatedRpcUrl(u));
+
+  const proxyUrl = isServerRpcProxyAvailable()
+    ? `${window.location.origin}/api/evm-rpc/${encodeURIComponent(norm)}`
+    : null;
+
+  const customHdr = !isBuiltin && directRpcs.length > 0 ? directRpcs.join(',') : undefined;
+
+  // On browser/Web, try server relay proxy FIRST (no CORS + multi-node failover server-side),
+  // then direct verified public RPCs as redundancy. For custom non-builtin networks, try custom RPCs + proxy.
+  const rpcs: Array<{ url: string; header?: string }> = [];
+  if (proxyUrl && isBuiltin) {
+    rpcs.push({ url: proxyUrl });
+  }
+  for (const url of directRpcs) {
+    rpcs.push({ url });
+  }
+  if (proxyUrl && !isBuiltin) {
+    rpcs.push({ url: proxyUrl, header: customHdr });
   }
 
-  const networkDef = config.chainId ? {
-    name: config.shortName || config.name,
-    chainId: config.chainId
-  } : undefined;
-
   let lastErr: any = null;
-  for (const rpc of rpcs) {
+  for (const entry of rpcs) {
     try {
-      const fetchReq = new ethers.FetchRequest(rpc);
-      fetchReq.timeout = 8000;
-      const p = new ethers.JsonRpcProvider(fetchReq, networkDef, { staticNetwork: true });
+      const p = buildJsonRpcProvider(entry.url, config, entry.header);
       return await callback(p);
-    } catch (err) {
+    } catch (err: any) {
+      if (isDeterministicOnChainError(err)) {
+        throw err;
+      }
       lastErr = err;
     }
   }
 
-  // Fallback to cached default provider
-  const fallback = getProviderForNetwork(norm);
-  try {
-    return await callback(fallback);
-  } catch {
-    throw lastErr || new Error(`All RPC endpoints failed for network ${networkId}`);
+  const rawErrMsg = String(lastErr?.shortMessage || lastErr?.message || '');
+  if (rawErrMsg.toLowerCase().includes('not valid json') || rawErrMsg.toLowerCase().includes('unexpected token')) {
+    throw new Error(
+      `Node RPC jaringan ${config.name} tidak memberikan respons JSON yang valid atau sedang sibuk. Silakan coba kirim ulang dalam beberapa detik.`
+    );
   }
+  throw lastErr || new Error(`Semua endpoint RPC gagal merespons untuk jaringan ${config.name}`);
 }
 
 export function getExplorerTokenUrl(networkId: NetworkId, contractAddress: string): string {

@@ -92,7 +92,7 @@ const PRESET_NETWORKS: Array<Omit<NetworkConfig, 'logo'>> = [
     currencySymbol: 'FTM',
     currencyName: 'Fantom',
     decimals: 18,
-    rpcUrls: ['https://rpc.ftm.tools', 'https://fantom-rpc.publicnode.com'],
+    rpcUrls: ['https://rpcapi.fantom.network', 'https://1rpc.io/ftm'],
     blockExplorerUrl: 'https://ftmscan.com',
     color: '#1969FF'
   }

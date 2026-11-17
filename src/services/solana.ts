@@ -241,22 +241,6 @@ export const TOP_SOLANA_NODES: SolanaNodeInfo[] = [
     tier: 'Multi-Region CDN',
     badge: 'Cepat',
     description: 'Load balancer global berlatensi rendah untuk keandalan 99.9%'
-  },
-  {
-    id: 'ankr-solana',
-    name: 'Ankr Multi-Region Solana',
-    url: 'https://rpc.ankr.com/solana',
-    tier: 'Global Web3 Mesh',
-    badge: 'Ankr Network',
-    description: 'Jaringan node desentralisasi Ankr tersebar global'
-  },
-  {
-    id: '1rpc-automata',
-    name: '1RPC Privacy Preserving (Automata)',
-    url: 'https://1rpc.io/sol',
-    tier: 'Privacy Anti-Tracking',
-    badge: 'Zero-Telemetry',
-    description: 'Proteksi privasi bebas pelacakan IP dan proteksi MEV'
   }
 ];
 
@@ -309,14 +293,38 @@ export function getAllSolanaNodes(): SolanaNodeInfo[] {
 /**
  * High-Performance Resilient Solana RPC Endpoints Pool
  */
+function isSolanaProxyAvailable(): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) return false;
+  const origin = window.location.origin.toLowerCase();
+  if (origin.startsWith('capacitor://') || origin.startsWith('file://') || origin.startsWith('ionic://')) {
+    return false;
+  }
+  const hasCapacitorNative = Boolean((window as any).Capacitor?.isNativePlatform?.());
+  if (hasCapacitorNative && (origin === 'https://localhost' || origin === 'http://localhost')) {
+    return false;
+  }
+  return origin.startsWith('http://') || origin.startsWith('https://');
+}
+
 export const SOLANA_RPC_ENDPOINTS = [
   'https://api.mainnet-beta.solana.com',
   'https://api.mainnet.solana.com',
   'https://solana-rpc.publicnode.com',
-  'https://solana.publicnode.com',
-  'https://rpc.ankr.com/solana',
-  'https://1rpc.io/sol'
+  'https://solana.publicnode.com'
 ];
+
+function buildSolanaRpcPool(): string[] {
+  const activeNode = getActiveSolanaNode();
+  const safeActive = activeNode && !activeNode.includes('1rpc.io/sol') ? activeNode : 'https://api.mainnet-beta.solana.com';
+  const proxyUrl = isSolanaProxyAvailable() ? `${window.location.origin}/api/solana-rpc` : null;
+  return Array.from(
+    new Set([
+      ...(proxyUrl ? [proxyUrl] : []),
+      safeActive,
+      ...SOLANA_RPC_ENDPOINTS
+    ])
+  );
+}
 
 /**
  * Generic Solana JSON-RPC invoker with multi-endpoint fallback
@@ -324,14 +332,9 @@ export const SOLANA_RPC_ENDPOINTS = [
 export async function callSolanaRpc<T = any>(
   method: string,
   params: any[] = [],
-  timeoutMs: number = 4000
+  timeoutMs: number = 6000
 ): Promise<T | null> {
-  const activeNode = getActiveSolanaNode();
-  const pool = [
-    activeNode,
-    ...(typeof window !== 'undefined' ? ['/api/solana-rpc'] : []),
-    ...SOLANA_RPC_ENDPOINTS.filter(u => u !== activeNode)
-  ];
+  const pool = buildSolanaRpcPool();
 
   for (const endpoint of pool) {
     try {
@@ -341,7 +344,8 @@ export async function callSolanaRpc<T = any>(
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -355,7 +359,8 @@ export async function callSolanaRpc<T = any>(
       clearTimeout(timeoutId);
 
       if (response.ok) {
-        const json = await response.json();
+        const text = await response.text();
+        const json = JSON.parse(text);
         if (json && json.result !== undefined) {
           return json.result as T;
         }
@@ -686,8 +691,57 @@ export async function testSolanaRpcLatency(rpcUrl: string): Promise<number | nul
 }
 
 
+function makeSafeSolanaConnection(endpoint: string, timeoutMs: number = 9000): Connection {
+  return new Connection(endpoint, {
+    commitment: 'confirmed',
+    fetch: async (url, options) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        const rawText = await res.text();
+        let validJson = false;
+        try {
+          JSON.parse(rawText);
+          validJson = true;
+        } catch {
+          validJson = false;
+        }
+        if (!validJson) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              error: { code: -32603, message: `Node RPC Solana mengembalikan respons non-JSON (HTTP ${res.status})` }
+            }),
+            { status: 502, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(rawText, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  });
+}
+
+function isDeterministicSolanaError(err: any): boolean {
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('insufficient lamports') ||
+    msg.includes('insufficient funds') ||
+    msg.includes('attempt to debit an account') ||
+    msg.includes('custom program error') ||
+    msg.includes('accountnotfound')
+  );
+}
+
 /**
- * Broadcasts a real on-chain transaction on the Solana network via public RPCs
+ * Broadcasts a real on-chain transaction on the Solana network via redundant RPCs + server relay
  */
 export async function sendRealSolanaTransaction(
   senderPrivateKeyHex: string,
@@ -698,23 +752,15 @@ export async function sendRealSolanaTransaction(
   const keypair = getSolanaKeypairFromPrivateKey(senderPrivateKeyHex);
   const toPubkey = new PublicKey(cleanTo);
   const lamports = Math.round(amountSol * LAMPORTS_PER_SOL);
+  if (!Number.isFinite(lamports) || lamports <= 0) {
+    throw new Error('Nominal lamports SOL tidak valid.');
+  }
 
   let lastErr: any = null;
-  const activeNode = getActiveSolanaNode();
-  const broadcastPool = [
-    activeNode,
-    ...SOLANA_RPC_ENDPOINTS.filter(u => u !== activeNode)
-  ];
+  const broadcastPool = buildSolanaRpcPool();
   for (const endpoint of broadcastPool) {
     try {
-      const connection = new Connection(endpoint, {
-        commitment: 'confirmed',
-        fetch: (url, options) => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 6000);
-          return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
-        }
-      });
+      const connection = makeSafeSolanaConnection(endpoint, 9000);
       const { blockhash } = await connection.getLatestBlockhash('confirmed');
       const transaction = new Transaction({
         recentBlockhash: blockhash,
@@ -737,11 +783,120 @@ export async function sendRealSolanaTransaction(
         explorerUrl: `https://solscan.io/tx/${signature}`
       };
     } catch (err: any) {
+      if (isDeterministicSolanaError(err)) {
+        throw err;
+      }
       lastErr = err;
       continue;
     }
   }
-  throw lastErr || new Error('Gagal menyiarkan transaksi ke RPC Solana.');
+  throw lastErr || new Error('Gagal menyiarkan transaksi ke RPC Solana Mainnet.');
+}
+
+/**
+ * Broadcasts a real on-chain SPL Token transfer on Solana Mainnet (with idempotent ATA creation if needed)
+ */
+export async function sendRealSolanaSplTransaction(
+  senderPrivateKeyHex: string,
+  mintAddress: string,
+  toSolanaAddress: string,
+  amountUi: number,
+  decimals: number = 6
+): Promise<{ signature: string; explorerUrl: string }> {
+  const keypair = getSolanaKeypairFromPrivateKey(senderPrivateKeyHex);
+  const mintPubkey = new PublicKey(mintAddress.trim());
+  const toPubkey = new PublicKey(toSolanaAddress.trim());
+
+  const [fromAta] = PublicKey.findProgramAddressSync(
+    [keypair.publicKey.toBytes(), SPL_TOKEN_PROGRAM_ID.toBytes(), mintPubkey.toBytes()],
+    SPL_ASSOCIATED_TOKEN_PROGRAM_ID
+  );
+  const [toAta] = PublicKey.findProgramAddressSync(
+    [toPubkey.toBytes(), SPL_TOKEN_PROGRAM_ID.toBytes(), mintPubkey.toBytes()],
+    SPL_ASSOCIATED_TOKEN_PROGRAM_ID
+  );
+
+  const safeDec = Math.max(0, Math.min(9, Math.floor(decimals)));
+  const rawAmount = BigInt(Math.round(amountUi * Math.pow(10, safeDec)));
+  if (rawAmount <= 0n) {
+    throw new Error('Nominal token SPL tidak valid.');
+  }
+
+  // SPL Token TransferChecked instruction: discriminator = 12, amount u64 LE, decimals u8
+  const transferData = new Uint8Array(10);
+  transferData[0] = 12;
+  transferData.set(writeUint64LE(rawAmount), 1);
+  transferData[9] = safeDec & 0xff;
+
+  const SYSTEM_RENT_SYSVAR = new PublicKey('SysvarRent111111111111111111111111111111111');
+  const broadcastPool = buildSolanaRpcPool();
+  let lastErr: any = null;
+
+  for (const endpoint of broadcastPool) {
+    try {
+      const connection = makeSafeSolanaConnection(endpoint, 10000);
+      const [toAtaInfo, blockhashRes] = await Promise.all([
+        connection.getAccountInfo(toAta, 'confirmed'),
+        connection.getLatestBlockhash('confirmed')
+      ]);
+
+      const tx = new Transaction({
+        recentBlockhash: blockhashRes.blockhash,
+        feePayer: keypair.publicKey
+      });
+
+      if (!toAtaInfo) {
+        // Create Associated Token Account idempotently (instruction discriminator = 1)
+        tx.add(
+          new TransactionInstruction({
+            keys: [
+              { pubkey: keypair.publicKey, isSigner: true, isWritable: true },
+              { pubkey: toAta, isSigner: false, isWritable: true },
+              { pubkey: toPubkey, isSigner: false, isWritable: false },
+              { pubkey: mintPubkey, isSigner: false, isWritable: false },
+              { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+              { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+              { pubkey: SYSTEM_RENT_SYSVAR, isSigner: false, isWritable: false }
+            ],
+            programId: SPL_ASSOCIATED_TOKEN_PROGRAM_ID,
+            data: new Uint8Array([1]) as any
+          })
+        );
+      }
+
+      tx.add(
+        new TransactionInstruction({
+          keys: [
+            { pubkey: fromAta, isSigner: false, isWritable: true },
+            { pubkey: mintPubkey, isSigner: false, isWritable: false },
+            { pubkey: toAta, isSigner: false, isWritable: true },
+            { pubkey: keypair.publicKey, isSigner: true, isWritable: false }
+          ],
+          programId: SPL_TOKEN_PROGRAM_ID,
+          data: transferData as any
+        })
+      );
+
+      tx.sign(keypair);
+      const rawTx = tx.serialize();
+      const signature = await connection.sendRawTransaction(rawTx, {
+        skipPreflight: false,
+        preflightCommitment: 'confirmed'
+      });
+      return {
+        signature,
+        explorerUrl: `https://solscan.io/tx/${signature}`
+      };
+    } catch (err: any) {
+      if (isDeterministicSolanaError(err)) {
+        throw err;
+      }
+      lastErr = err;
+      continue;
+    }
+  }
+
+  throw lastErr || new Error('Gagal menyiarkan transaksi SPL Token ke RPC Solana Mainnet.');
 }
 
 const SPL_TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');

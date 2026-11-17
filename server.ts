@@ -1218,26 +1218,82 @@ const DEX_ROUTERS: Record<string, {
   }
 };
 
-// RPC Nodes for Server-side Contract Introspection & High-Speed Solana Failover
+// RPC Nodes for Server-side Contract Introspection & Multi-Chain Broadcast Failover
 const SERVER_RPC_ENDPOINTS: Record<string, string[]> = {
   'solana': [
     'https://api.mainnet-beta.solana.com',
     'https://api.mainnet.solana.com',
     'https://solana-rpc.publicnode.com',
-    'https://solana.publicnode.com',
-    'https://rpc.ankr.com/solana',
-    'https://1rpc.io/sol'
+    'https://solana.publicnode.com'
   ],
-  'base-mainnet': ['https://mainnet.base.org', 'https://base-rpc.publicnode.com', 'https://1rpc.io/base'],
-  'bsc': ['https://bsc-dataseed.binance.org', 'https://bsc-dataseed1.binance.org', 'https://1rpc.io/bnb', 'https://bsc-rpc.publicnode.com'],
-  'ethereum': ['https://ethereum-rpc.publicnode.com', 'https://1rpc.io/eth', 'https://rpc.ankr.com/eth', 'https://cloudflare-eth.com'],
-  'arbitrum': ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com', 'https://1rpc.io/arb'],
-  'polygon': ['https://polygon-bor-rpc.publicnode.com', 'https://1rpc.io/matic', 'https://rpc.ankr.com/polygon'],
-  'optimism': ['https://mainnet.optimism.io', 'https://optimism-rpc.publicnode.com', 'https://1rpc.io/op'],
-  'morph': ['https://rpc.morphl2.io', 'https://rpc-quicknode.morphl2.io'],
-  'robinhood-chain': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org'],
-  'robinhood': ['https://rpc.mainnet.chain.robinhood.com', 'https://robinhood.drpc.org'],
-  'avalanche': ['https://api.avax.network/ext/bc/C/rpc', 'https://avalanche.public-rpc.com', 'https://1rpc.io/avax/c']
+  'base-mainnet': [
+    'https://mainnet.base.org',
+    'https://base-rpc.publicnode.com',
+    'https://1rpc.io/base'
+  ],
+  'bsc': [
+    'https://bsc-rpc.publicnode.com',
+    'https://bsc-dataseed.binance.org',
+    'https://bsc-dataseed1.binance.org',
+    'https://1rpc.io/bnb'
+  ],
+  'ethereum': [
+    'https://ethereum-rpc.publicnode.com',
+    'https://1rpc.io/eth',
+    'https://eth.drpc.org',
+    'https://cloudflare-eth.com'
+  ],
+  'arbitrum': [
+    'https://arb1.arbitrum.io/rpc',
+    'https://arbitrum-one-rpc.publicnode.com',
+    'https://1rpc.io/arb'
+  ],
+  'polygon': [
+    'https://polygon-bor-rpc.publicnode.com',
+    'https://1rpc.io/matic',
+    'https://polygon.drpc.org'
+  ],
+  'optimism': [
+    'https://mainnet.optimism.io',
+    'https://optimism-rpc.publicnode.com',
+    'https://1rpc.io/op'
+  ],
+  'avalanche': [
+    'https://api.avax.network/ext/bc/C/rpc',
+    'https://avalanche-c-chain-rpc.publicnode.com',
+    'https://1rpc.io/avax/c'
+  ],
+  'morph': [
+    'https://rpc.morphl2.io',
+    'https://rpc-quicknode.morphl2.io'
+  ],
+  'robinhood-chain': [
+    'https://rpc.mainnet.chain.robinhood.com',
+    'https://robinhood.drpc.org'
+  ],
+  'robinhood': [
+    'https://rpc.mainnet.chain.robinhood.com',
+    'https://robinhood.drpc.org'
+  ],
+  'base-sepolia': [
+    'https://sepolia.base.org',
+    'https://base-sepolia-rpc.publicnode.com',
+    'https://base-sepolia.drpc.org'
+  ],
+  'linea': [
+    'https://rpc.linea.build',
+    'https://linea-rpc.publicnode.com',
+    'https://1rpc.io/linea'
+  ],
+  'scroll': [
+    'https://rpc.scroll.io',
+    'https://scroll-rpc.publicnode.com',
+    'https://1rpc.io/scroll'
+  ],
+  'fantom': [
+    'https://rpcapi.fantom.network',
+    'https://1rpc.io/ftm'
+  ]
 };
 
 interface ServerLiquidityPool {
@@ -4650,11 +4706,9 @@ async function startServer() {
   app.get('/api/solana/nodes', async (_req, res) => {
     const solanaNodes = [
       { id: 'solana-labs-beta', name: 'Solana Labs Official Beta', url: 'https://api.mainnet-beta.solana.com', tier: 'Primary Core Validator', badge: 'Official', description: 'Validator RPC utama dari tim inti Solana Labs' },
-      { id: 'solana-official-global', name: 'Solana Mainnet Global', url: 'https://api.mainnet.solana.com', tier: 'Primary Validator Edge', badge: 'Official', description: 'Kluster global terdistribusi untuk query saldo & slot cepat' },
       { id: 'publicnode-allnodes', name: 'PublicNode High-Speed (Allnodes)', url: 'https://solana-rpc.publicnode.com', tier: 'Enterprise No Rate-Limit', badge: 'Rekomendasi', description: 'Infrastruktur Allnodes tanpa batas rate-limit' },
       { id: 'publicnode-edge', name: 'PublicNode Global Load-Balancer', url: 'https://solana.publicnode.com', tier: 'Multi-Region CDN', badge: 'Cepat', description: 'Load balancer global berlatensi rendah 99.9% uptime' },
-      { id: 'ankr-solana', name: 'Ankr Multi-Region Solana', url: 'https://rpc.ankr.com/solana', tier: 'Global Web3 Mesh', badge: 'Ankr Network', description: 'Jaringan node desentralisasi Ankr tersebar global' },
-      { id: '1rpc-automata', name: '1RPC Privacy Preserving (Automata)', url: 'https://1rpc.io/sol', tier: 'Privacy Anti-Tracking', badge: 'Zero-Telemetry', description: 'Proteksi privasi bebas pelacakan IP & proteksi MEV' }
+      { id: 'solana-official-global', name: 'Solana Mainnet Global Edge', url: 'https://api.mainnet.solana.com', tier: 'Primary Validator Edge', badge: 'Official', description: 'Kluster global terdistribusi untuk query saldo & slot cepat' }
     ];
 
     const results = await Promise.all(solanaNodes.map(async (node) => {
@@ -4691,8 +4745,44 @@ async function startServer() {
     });
   });
 
+  const isSafeExternalRpcUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.endsWith('.local') ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const setRpcCorsHeaders = (res: any) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Rpc-Urls');
+  };
+
+  app.options(['/api/solana-rpc', '/api/solana/rpc', '/api/evm-rpc', '/api/evm-rpc/:networkId'], (_req, res) => {
+    setRpcCorsHeaders(res);
+    res.status(204).end();
+  });
+
   app.post(['/api/solana-rpc', '/api/solana/rpc'], async (req, res) => {
-    const { jsonrpc = '2.0', id = Date.now(), method, params = [] } = req.body;
+    setRpcCorsHeaders(res);
+    const { jsonrpc = '2.0', id = Date.now(), method, params = [] } = req.body || {};
     if (!method) {
       return res.status(400).json({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request: method is required' } });
     }
@@ -4704,21 +4794,34 @@ async function startServer() {
       'https://solana.publicnode.com'
     ];
 
+    let lastErr = '';
     for (const nodeUrl of solanaNodes) {
       try {
         const response = await fetch(nodeUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ jsonrpc, id, method, params }),
-          signal: AbortSignal.timeout(4000)
+          signal: AbortSignal.timeout(7000)
         });
-        if (response.ok) {
-          const json = await response.json();
-          if (json && (json.result !== undefined || json.error !== undefined)) {
-            return res.json(json);
-          }
+        const rawText = await response.text();
+        let json: any = null;
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          lastErr = `Non-JSON HTTP ${response.status} from Solana RPC`;
+          continue;
         }
-      } catch {
+        if (response.ok && json && (json.result !== undefined || json.error !== undefined)) {
+          const errMsg = String(json?.error?.message || '').toLowerCase();
+          if (response.status === 429 || errMsg.includes('rate limit') || errMsg.includes('too many requests')) {
+            lastErr = json?.error?.message || 'Rate limited';
+            continue;
+          }
+          return res.json(json);
+        }
+        lastErr = json?.error?.message || `HTTP ${response.status}`;
+      } catch (err: any) {
+        lastErr = err?.message || 'timeout';
         continue;
       }
     }
@@ -4726,61 +4829,140 @@ async function startServer() {
     return res.status(502).json({
       jsonrpc: '2.0',
       id,
-      error: { code: -32603, message: 'Semua node RPC Solana mengalami timeout atau sibuk. Coba lagi dalam beberapa saat.' }
+      error: { code: -32603, message: `Semua node RPC Solana mengalami timeout atau sibuk (${lastErr || 'timeout'}). Coba lagi dalam beberapa saat.` }
     });
   });
 
   // EVM JSON-RPC Relay Proxy (eliminates browser/APK CORS errors & provides multi-node failover for deployment)
   app.post(['/api/evm-rpc', '/api/evm-rpc/:networkId'], async (req, res) => {
+    setRpcCorsHeaders(res);
     const netParam = String(req.params.networkId || req.query.networkId || 'base-mainnet').toLowerCase().trim();
     const normMap: Record<string, string> = {
       base: 'base-mainnet',
       'base-mainnet': 'base-mainnet',
+      '8453': 'base-mainnet',
       eth: 'ethereum',
       ethereum: 'ethereum',
       mainnet: 'ethereum',
+      '1': 'ethereum',
       bnb: 'bsc',
       bsc: 'bsc',
+      'bsc-mainnet': 'bsc',
+      binance: 'bsc',
+      '56': 'bsc',
       arb: 'arbitrum',
       arbitrum: 'arbitrum',
+      'arbitrum-one': 'arbitrum',
+      '42161': 'arbitrum',
       matic: 'polygon',
       polygon: 'polygon',
+      'polygon-pos': 'polygon',
+      '137': 'polygon',
       op: 'optimism',
       optimism: 'optimism',
+      'optimism-mainnet': 'optimism',
+      '10': 'optimism',
       morph: 'morph',
+      '2818': 'morph',
       robinhood: 'robinhood-chain',
       'robinhood-chain': 'robinhood-chain',
+      '4663': 'robinhood-chain',
       avax: 'avalanche',
-      avalanche: 'avalanche'
+      avalanche: 'avalanche',
+      '43114': 'avalanche',
+      'base-sepolia': 'base-sepolia',
+      '84532': 'base-sepolia',
+      linea: 'linea',
+      '59144': 'linea',
+      scroll: 'scroll',
+      '534352': 'scroll',
+      fantom: 'fantom',
+      ftm: 'fantom',
+      '250': 'fantom'
     };
     const netKey = normMap[netParam] || netParam;
-    const rpcNodes = SERVER_RPC_ENDPOINTS[netKey] || SERVER_RPC_ENDPOINTS['base-mainnet'];
-    const payload = req.body;
 
+    const customHdr = typeof req.headers['x-rpc-urls'] === 'string' ? req.headers['x-rpc-urls'] : '';
+    const customQ = typeof req.query.rpcUrl === 'string' ? req.query.rpcUrl : '';
+    const customNodes = [
+      ...customHdr.split(','),
+      customQ
+    ]
+      .map(u => u.trim())
+      .filter(u => u && isSafeExternalRpcUrl(u));
+
+    const rpcNodes = Array.from(
+      new Set([
+        ...customNodes,
+        ...(SERVER_RPC_ENDPOINTS[netKey] || SERVER_RPC_ENDPOINTS['base-mainnet'])
+      ])
+    );
+
+    const payload = req.body;
     if (!payload || (typeof payload !== 'object')) {
       return res.status(400).json({ error: { code: -32600, message: 'Invalid JSON-RPC payload' } });
     }
+
+    const isRetryableRpcError = (errObj: any): boolean => {
+      if (!errObj) return false;
+      const code = Number(errObj.code);
+      const msg = String(errObj.message || '').toLowerCase();
+      // Never swallow deterministic user/tx execution errors — return them right away
+      if (
+        msg.includes('insufficient funds') ||
+        msg.includes('nonce too low') ||
+        msg.includes('already known') ||
+        msg.includes('replacement transaction underpriced') ||
+        msg.includes('transaction underpriced') ||
+        msg.includes('intrinsic gas') ||
+        msg.includes('execution reverted') ||
+        msg.includes('max fee per gas less than block base fee')
+      ) {
+        return false;
+      }
+      if (code === -32005 || code === 429 || code === -32603) return true;
+      if (msg.includes('rate limit') || msg.includes('too many requests') || msg.includes('header not found') || msg.includes('missing trie node') || msg.includes('timeout')) {
+        return true;
+      }
+      return false;
+    };
 
     let lastError: any = null;
     for (const rpcUrl of rpcNodes) {
       try {
         const rpcRes = await fetch(rpcUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify(payload),
           signal: AbortSignal.timeout(9000)
         });
-        if (!rpcRes.ok) {
-          lastError = `HTTP ${rpcRes.status}`;
+        const rawText = await rpcRes.text();
+        let json: any = null;
+        try {
+          json = JSON.parse(rawText);
+        } catch {
+          lastError = `Non-JSON HTTP ${rpcRes.status} from ${rpcUrl}`;
           continue;
         }
-        const json: any = await rpcRes.json();
+        if (!rpcRes.ok) {
+          // If node returned a structured non-retryable EVM JSON-RPC error, return it cleanly
+          if (json && json.error && !isRetryableRpcError(json.error) && rpcRes.status === 400) {
+            return res.status(200).json(json);
+          }
+          lastError = json?.error?.message || `HTTP ${rpcRes.status}`;
+          continue;
+        }
         if (json !== undefined && json !== null) {
-          // If node returned a transient internal/rate-limit error on read calls, try next node;
-          // otherwise forward valid result or deterministic revert/nonce error back to signer.
-          const errCode = json?.error?.code;
-          if (errCode === -32005 || errCode === 429) {
-            lastError = json.error;
+          if (Array.isArray(json)) {
+            const firstRetryable = json.find((item: any) => item?.error && isRetryableRpcError(item.error));
+            if (firstRetryable) {
+              lastError = firstRetryable.error?.message || firstRetryable.error;
+              continue;
+            }
+            return res.json(json);
+          }
+          if (json.error && isRetryableRpcError(json.error)) {
+            lastError = json.error?.message || json.error;
             continue;
           }
           return res.json(json);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   BarChart2,
   LineChart as LineChartIcon,
@@ -14,8 +14,7 @@ import {
   generateDeterministicPriceSeries,
   enrichWithIndicators,
   getTimeframeDurationMs,
-  ALL_CHART_TIMEFRAMES,
-  DEFAULT_CUSTOM_TIMEFRAMES
+  ALL_CHART_TIMEFRAMES
 } from '../services/chartData';
 import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { NativeBridge } from '../services/nativeBridge';
@@ -43,6 +42,7 @@ export interface PriceChartProps {
   // DEX On-Chain integration props
   pairAddress?: string;
   networkId?: string;
+  networkName?: string;
   contractAddress?: string;
   dexEmbedUrl?: string;
   // Binary options live visualizer overlay
@@ -60,6 +60,52 @@ export interface PriceChartProps {
   bondingCurvePercent?: number;
   isPumpToken?: boolean;
   volume24hUsd?: number;
+}
+
+function fillRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.arcTo(x + width, y, x + width, y + r, r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+  ctx.lineTo(x + r, y + height);
+  ctx.arcTo(x, y + height, x, y + height - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function strokeRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.arcTo(x + width, y, x + width, y + r, r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+  ctx.lineTo(x + r, y + height);
+  ctx.arcTo(x, y + height, x, y + height - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+  ctx.stroke();
 }
 
 const PriceChartBase: React.FC<PriceChartProps> = ({
@@ -85,10 +131,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   botStopLossPrice = null,
   botEntryPrice = null,
   futuresLiquidationPrice = null,
-  marketCapUsd: externalMarketCap,
-  bondingCurvePercent: externalBondingCurve,
-  isPumpToken = true,
-  volume24hUsd
+  marketCapUsd: externalMarketCap
 }) => {
   const [internalTimeframe, setInternalTimeframe] = useState<ChartTimeframe>('5m');
   const activeTimeframe = externalTimeframe || internalTimeframe;
@@ -99,55 +142,115 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const setChartType = setInternalChartType;
   const [priceMode] = useState<'price' | 'mcap'>('price');
   const [showVolume] = useState<boolean>(true);
-  const [showBubbles, setShowBubbles] = useState<boolean>(true); // Pump.fun signature Buy/Sell bubbles
+  const [showBubbles, setShowBubbles] = useState<boolean>(true);
   const [activeIndicator, setActiveIndicator] = useState<'none' | 'MA' | 'EMA' | 'BOLL' | 'RSI'>('MA');
   const [showDexEmbed, setShowDexEmbed] = useState<boolean>(false);
   const [isFullscreen] = useState<boolean>(false);
-  
+
   // Interactive scrubber state
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // True responsive CSS pixel width of container (prevents SVG viewBox stretching/WebView tile clipping)
+  const [measuredWidth, setMeasuredWidth] = useState<number>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth > 0) {
+      return Math.min(680, Math.max(280, window.innerWidth - 16));
+    }
+    return 390;
+  });
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const w = Math.floor(el.getBoundingClientRect().width || el.clientWidth);
+      if (w > 40) {
+        setMeasuredWidth(prev => (Math.abs(prev - w) >= 1 ? w : prev));
+      }
+    };
+
+    updateWidth();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(entries => {
+        for (const entry of entries) {
+          const w = Math.floor(entry.contentRect?.width || el.clientWidth);
+          if (w > 40) {
+            setMeasuredWidth(prev => (Math.abs(prev - w) >= 1 ? w : prev));
+          }
+        }
+      });
+      ro.observe(el);
+    }
+
+    window.addEventListener('resize', updateWidth);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateWidth);
+    };
+  }, [showDexEmbed]);
 
   // Standard token price fallback
-  const currentTokenPrice = (currentPrice && currentPrice > 0) ? currentPrice : 0.00001;
-  const computedMarketCap = externalMarketCap && externalMarketCap > 0 
-    ? externalMarketCap 
-    : currentTokenPrice * 1_000_000_000;
+  const currentTokenPrice = currentPrice && currentPrice > 0 ? currentPrice : 0.00001;
+  const computedMarketCap =
+    externalMarketCap && externalMarketCap > 0
+      ? externalMarketCap
+      : currentTokenPrice * 1_000_000_000;
 
-  const mcapMultiplier = computedMarketCap > 0 && currentTokenPrice > 0 
-    ? computedMarketCap / currentTokenPrice 
-    : 1_000_000_000;
+  const mcapMultiplier =
+    computedMarketCap > 0 && currentTokenPrice > 0
+      ? computedMarketCap / currentTokenPrice
+      : 1_000_000_000;
 
   // Initialize with immediate deterministic candles
-  const [candles, setCandles] = useState<ChartCandle[]>(() => 
+  const [candles, setCandles] = useState<ChartCandle[]>(() =>
     generateDeterministicPriceSeries(symbol || 'TOKEN', currentTokenPrice, change24h || 0, activeTimeframe)
   );
 
   // Load candles when symbol, timeframe, or pairAddress changes
   useEffect(() => {
     let isMounted = true;
-    const fallback = generateDeterministicPriceSeries(symbol || 'TOKEN', currentTokenPrice, change24h || 0, activeTimeframe);
+    const fallback = generateDeterministicPriceSeries(
+      symbol || 'TOKEN',
+      currentTokenPrice,
+      change24h || 0,
+      activeTimeframe
+    );
     setCandles(fallback);
-    
-    fetchTokenKlineData(symbol, currentTokenPrice, change24h, activeTimeframe, pairAddress, networkId, contractAddress).then(data => {
-      if (isMounted && data && data.length > 0) {
-        setCandles(data);
-      }
-    }).catch(() => {
-      // fallback already set
-    });
+
+    fetchTokenKlineData(
+      symbol,
+      currentTokenPrice,
+      change24h,
+      activeTimeframe,
+      pairAddress,
+      networkId,
+      contractAddress
+    )
+      .then(data => {
+        if (isMounted && data && data.length > 0) {
+          setCandles(data);
+        }
+      })
+      .catch(() => {
+        // fallback already set
+      });
 
     return () => {
       isMounted = false;
     };
   }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
 
-  // Timeframe interval tracking & candle rollover ("mengikuti waktu yang dipilih")
+  // Timeframe interval tracking & candle rollover
   const intervalMs = useMemo(() => getTimeframeDurationMs(activeTimeframe), [activeTimeframe]);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(() => {
     const now = Date.now();
-    const curPeriod = Math.floor(now / getTimeframeDurationMs(activeTimeframe)) * getTimeframeDurationMs(activeTimeframe);
-    return Math.ceil(Math.max(0, getTimeframeDurationMs(activeTimeframe) - (now - curPeriod)) / 1000);
+    const dur = getTimeframeDurationMs(activeTimeframe);
+    const curPeriod = Math.floor(now / dur) * dur;
+    return Math.ceil(Math.max(0, dur - (now - curPeriod)) / 1000);
   });
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
 
@@ -161,7 +264,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     }
   }, [candles]);
 
-  // Update active live candle strictly on discrete price ticks (no 60fps RAF churn)
+  // Update active live candle strictly on discrete price ticks
   useEffect(() => {
     if (!currentTokenPrice || currentTokenPrice <= 0) return;
     setCandles(prev => {
@@ -169,8 +272,10 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - currentTokenPrice) < 0.0000000001) return prev;
 
-      // Proportionally rescale historical series only if scale diverges sharply (> 25%)
-      if (last.close > 0 && Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.25) {
+      if (
+        last.close > 0 &&
+        Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.25
+      ) {
         const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({
           ...c,
@@ -182,7 +287,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         return enrichWithIndicators(rescaled);
       }
 
-      // Bound high and low to avoid spurious spike artifacts across coin transitions
       const maxAllowedHigh = Math.max(last.high, last.open * 1.05);
       const minAllowedLow = Math.min(last.low, last.open * 0.95);
       const safeHigh = Math.min(maxAllowedHigh, Math.max(last.high, currentTokenPrice));
@@ -193,7 +297,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         close: currentTokenPrice,
         high: safeHigh,
         low: safeLow,
-        volume: last.volume + Math.round(Math.abs(currentTokenPrice - last.close) * (last.volume > 0 ? 50 : 10))
+        volume:
+          last.volume +
+          Math.round(Math.abs(currentTokenPrice - last.close) * (last.volume > 0 ? 50 : 10))
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
@@ -278,6 +384,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     safeCandles.forEach((c, idx) => {
       const highVal = toDisplayValue(c.high);
       const lowVal = toDisplayValue(c.low);
+      if (!Number.isFinite(highVal) || !Number.isFinite(lowVal)) return;
 
       if (lowVal < min) {
         min = lowVal;
@@ -288,14 +395,19 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         highIdx = idx;
       }
 
-      if (c.bollinger) {
+      if (c.bollinger && activeIndicator === 'BOLL') {
         const bbLow = toDisplayValue(c.bollinger.lower);
         const bbHigh = toDisplayValue(c.bollinger.upper);
-        if (bbLow < min) min = bbLow;
-        if (bbHigh > max) max = bbHigh;
+        if (Number.isFinite(bbLow) && bbLow < min) min = bbLow;
+        if (Number.isFinite(bbHigh) && bbHigh > max) max = bbHigh;
       }
-      if (c.volume > maxVol) maxVol = c.volume;
+      if (Number.isFinite(c.volume) && c.volume > maxVol) maxVol = c.volume;
     });
+
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      min = currentVal * 0.98;
+      max = currentVal * 1.02;
+    }
 
     // Guarantee that current live price is strictly within [min, max]
     if (currentVal < min) min = currentVal;
@@ -311,10 +423,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const endVal = toDisplayValue(safeCandles[safeCandles.length - 1]?.close || currentTokenPrice);
     const pChange = startVal > 0 ? ((endVal - startVal) / startVal) * 100 : change24h;
 
-    // Tightly padded bounds so candles expand and utilize the entire vertical space
-    const range = max - min || (currentVal * 0.05);
-    const paddedMin = Math.max(0, min - range * 0.04);
-    const paddedMax = max + range * 0.04;
+    const range = max - min || currentVal * 0.05 || 0.0001;
+    const paddedMin = Math.max(0, min - range * 0.06);
+    const paddedMax = max + range * 0.06;
 
     return {
       minPrice: paddedMin,
@@ -324,10 +435,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       periodChange: parseFloat(pChange.toFixed(2)),
       maxVolume: maxVol || 100
     };
-  }, [candles, currentTokenPrice, change24h, binaryStrikePrice, priceMode, mcapMultiplier]);
+  }, [candles, currentTokenPrice, change24h, binaryStrikePrice, priceMode, mcapMultiplier, activeIndicator]);
 
   const isPositive = (hoverIndex !== null ? periodChange : change24h) >= 0;
-  // Authentic Pump.fun Neon Color Palette
   const neonGreen = '#00ffa3';
   const neonRed = '#ff3b69';
   const strokeColor = isPositive ? neonGreen : neonRed;
@@ -341,12 +451,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     return safeCandles[safeCandles.length - 1] || null;
   }, [hoverIndex, candles]);
 
-  const activeDisplayPrice = activeCandle ? activeCandle.close : currentTokenPrice;
-  const activeDisplayValue = toDisplayValue(activeDisplayPrice);
-
-  // Format price helper (Handles standard price and Pump.fun Market Cap format)
+  // Format price helper
   const formatPrice = (val: number) => {
-    if (!val || val <= 0) return '$0.00';
+    if (!val || val <= 0 || !Number.isFinite(val)) return '$0.00';
     if (priceMode === 'mcap') {
       if (val >= 1_000_000_000) return '$' + (val / 1_000_000_000).toFixed(2) + 'B';
       if (val >= 1_000_000) return '$' + (val / 1_000_000).toFixed(2) + 'M';
@@ -360,33 +467,34 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     return '$' + val.toFixed(8);
   };
 
-  // Dimensions & Scale (Dedicated 65px right scale so candles NEVER hit or overlap price numbers)
-  const svgWidth = 650;
-  const rightAxisWidth = 65;
-  const chartAreaWidth = svgWidth - rightAxisWidth;
+  // True 1:1 CSS Pixel Dimensions (eliminates preserveAspectRatio="none" distortion & overflow clipping)
+  const canvasWidth = Math.max(260, measuredWidth);
+  const rightAxisWidth = canvasWidth < 440 ? 68 : 74;
+  const chartAreaWidth = Math.max(160, canvasWidth - rightAxisWidth);
   const chartActualHeight = isFullscreen ? Math.max(height * 1.6, 420) : height;
-  const svgHeight = chartActualHeight;
-  
+  const canvasHeight = chartActualHeight;
+
   const showRsiPanel = activeIndicator === 'RSI';
   const rsiHeight = showRsiPanel ? 45 : 0;
-  const topPadding = 12;
-  const bottomPadding = 14;
-  
-  const availableHeight = svgHeight - rsiHeight - topPadding - bottomPadding;
-  const chartHeight = availableHeight; // Candles use full available height!
-  const volHeight = availableHeight * 0.22; // Volume bars overlay at bottom 22%
+  const topPadding = 16;
+  const bottomPadding = 16;
 
-  // Map coordinates
+  const availableHeight = Math.max(60, canvasHeight - rsiHeight - topPadding - bottomPadding);
+  const chartHeight = availableHeight;
+  const volHeight = availableHeight * 0.22;
+
+  // Map coordinates in exact CSS pixel space
   const points = useMemo(() => {
     const safeCandles = candles || [];
     if (!safeCandles.length) return [];
     const count = safeCandles.length;
     const priceRange = maxPrice - minPrice || 1;
+    const horizontalPad = 8;
+    const usableWidth = Math.max(40, chartAreaWidth - horizontalPad * 2);
 
     return safeCandles.map((c, i) => {
-      // Position within chartAreaWidth (leaving right 65px purely for axis)
-      const x = count > 1 ? (i / (count - 1)) * (chartAreaWidth - 12) + 6 : chartAreaWidth / 2;
-      
+      const x = count > 1 ? (i / (count - 1)) * usableWidth + horizontalPad : chartAreaWidth / 2;
+
       const cClose = toDisplayValue(c.close);
       const cOpen = toDisplayValue(c.open);
       const cHigh = toDisplayValue(c.high);
@@ -397,25 +505,35 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const highY = topPadding + chartHeight - ((cHigh - minPrice) / priceRange) * chartHeight;
       const lowY = topPadding + chartHeight - ((cLow - minPrice) / priceRange) * chartHeight;
 
-      // Moving Averages Y
-      const ma7Y = c.ma7 ? topPadding + chartHeight - ((toDisplayValue(c.ma7) - minPrice) / priceRange) * chartHeight : null;
-      const ma25Y = c.ma25 ? topPadding + chartHeight - ((toDisplayValue(c.ma25) - minPrice) / priceRange) * chartHeight : null;
-      const ma99Y = c.ma99 ? topPadding + chartHeight - ((toDisplayValue(c.ma99) - minPrice) / priceRange) * chartHeight : null;
-      const emaY = c.ema ? topPadding + chartHeight - ((toDisplayValue(c.ema) - minPrice) / priceRange) * chartHeight : null;
+      const ma7Y = c.ma7
+        ? topPadding + chartHeight - ((toDisplayValue(c.ma7) - minPrice) / priceRange) * chartHeight
+        : null;
+      const ma25Y = c.ma25
+        ? topPadding + chartHeight - ((toDisplayValue(c.ma25) - minPrice) / priceRange) * chartHeight
+        : null;
+      const ma99Y = c.ma99
+        ? topPadding + chartHeight - ((toDisplayValue(c.ma99) - minPrice) / priceRange) * chartHeight
+        : null;
+      const emaY = c.ema
+        ? topPadding + chartHeight - ((toDisplayValue(c.ema) - minPrice) / priceRange) * chartHeight
+        : null;
 
-      // Bollinger Bands Y
-      const bbUpperY = c.bollinger ? topPadding + chartHeight - ((toDisplayValue(c.bollinger.upper) - minPrice) / priceRange) * chartHeight : null;
-      const bbMidY = c.bollinger ? topPadding + chartHeight - ((toDisplayValue(c.bollinger.middle) - minPrice) / priceRange) * chartHeight : null;
-      const bbLowerY = c.bollinger ? topPadding + chartHeight - ((toDisplayValue(c.bollinger.lower) - minPrice) / priceRange) * chartHeight : null;
+      const bbUpperY = c.bollinger
+        ? topPadding + chartHeight - ((toDisplayValue(c.bollinger.upper) - minPrice) / priceRange) * chartHeight
+        : null;
+      const bbMidY = c.bollinger
+        ? topPadding + chartHeight - ((toDisplayValue(c.bollinger.middle) - minPrice) / priceRange) * chartHeight
+        : null;
+      const bbLowerY = c.bollinger
+        ? topPadding + chartHeight - ((toDisplayValue(c.bollinger.lower) - minPrice) / priceRange) * chartHeight
+        : null;
 
-      // RSI Y
       const rsiVal = c.rsi ?? 50;
-      const rsiPanelTop = svgHeight - rsiHeight + 4;
+      const rsiPanelTop = canvasHeight - rsiHeight + 4;
       const rsiY = rsiPanelTop + (rsiHeight - 8) - (rsiVal / 100) * (rsiHeight - 8);
 
-      // Volume bar height (overlay at bottom)
       const volBarH = (c.volume / maxVolume) * volHeight;
-      const volY = (topPadding + availableHeight) - volBarH;
+      const volY = topPadding + availableHeight - volBarH;
 
       return {
         x,
@@ -438,9 +556,23 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         candle: c
       };
     });
-  }, [candles, minPrice, maxPrice, chartHeight, svgHeight, maxVolume, volHeight, rsiHeight, chartAreaWidth, priceMode, mcapMultiplier, topPadding, availableHeight]);
+  }, [
+    candles,
+    minPrice,
+    maxPrice,
+    chartHeight,
+    canvasHeight,
+    maxVolume,
+    volHeight,
+    rsiHeight,
+    chartAreaWidth,
+    priceMode,
+    mcapMultiplier,
+    topPadding,
+    availableHeight
+  ]);
 
-  // Pump.fun Signature Buy/Sell Bubbles
+  // Pump.fun Signature Buy/Sell Bubbles (clamped accurately within chartAreaWidth)
   const bubbles = useMemo(() => {
     if (!showBubbles || !points.length) return [];
     const sampleIndices = [
@@ -454,148 +586,563 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const pt = points[idx];
       if (!pt) return;
       const isBuy = i % 2 === 0;
-      const solAmount = (0.2 + (idx * 0.17) % 3.5).toFixed(2);
+      const solAmount = (0.2 + ((idx * 0.17) % 3.5)).toFixed(2);
       results.push({
         id: `bubble-${idx}-${i}`,
         candleIndex: idx,
         type: isBuy ? 'buy' : 'sell',
         amount: `${isBuy ? '+' : '-'}${solAmount} SOL`,
         x: pt.x,
-        y: isBuy ? Math.max(12, pt.highY - 18) : Math.min(topPadding + availableHeight - 20, pt.lowY + 18)
+        y: isBuy
+          ? Math.max(14, pt.highY - 22)
+          : Math.min(topPadding + availableHeight - 22, pt.lowY + 8)
       });
     });
     return results;
   }, [points, showBubbles, topPadding, availableHeight]);
 
-  // Current Live Price Y Line coordinate
+  // Current Live Price Y Coordinate
   const currentLiveY = useMemo(() => {
     if (!points.length) return null;
     const priceRange = maxPrice - minPrice || 1;
     const currentVal = toDisplayValue(currentTokenPrice);
-    return topPadding + chartHeight - ((currentVal - minPrice) / priceRange) * chartHeight;
+    const raw = topPadding + chartHeight - ((currentVal - minPrice) / priceRange) * chartHeight;
+    return Math.max(topPadding, Math.min(topPadding + chartHeight, raw));
   }, [currentTokenPrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
-
-  // Generate SVG Paths for Indicators
-  const { linePath, areaPath, ma7Path, ma25Path, ma99Path, emaPath, bbUpperPath, bbLowerPath, bbAreaPath, rsiPath } = useMemo(() => {
-    if (!points.length) {
-      return { linePath: '', areaPath: '', ma7Path: '', ma25Path: '', ma99Path: '', emaPath: '', bbUpperPath: '', bbLowerPath: '', bbAreaPath: '', rsiPath: '' };
-    }
-
-    let lPath = `M ${points[0].x} ${points[0].y}`;
-    for (let i = 1; i < points.length; i++) {
-      const prev = points[i - 1];
-      const cur = points[i];
-      const cx = (prev.x + cur.x) / 2;
-      lPath += ` C ${cx} ${prev.y}, ${cx} ${cur.y}, ${cur.x} ${cur.y}`;
-    }
-
-    const baselineY = topPadding + chartHeight;
-    const aPath = `${lPath} L ${points[points.length - 1].x} ${baselineY} L ${points[0].x} ${baselineY} Z`;
-
-    const buildPath = (key: 'ma7Y' | 'ma25Y' | 'ma99Y' | 'emaY' | 'bbUpperY' | 'bbLowerY' | 'rsiY') => {
-      const pts = points.filter(p => p[key] !== null);
-      if (!pts.length) return '';
-      let str = `M ${pts[0].x} ${pts[0][key]}`;
-      for (let i = 1; i < pts.length; i++) {
-        str += ` L ${pts[i].x} ${pts[i][key]}`;
-      }
-      return str;
-    };
-
-    const m7 = buildPath('ma7Y');
-    const m25 = buildPath('ma25Y');
-    const m99 = buildPath('ma99Y');
-    const ema = buildPath('emaY');
-    const bbU = buildPath('bbUpperY');
-    const bbL = buildPath('bbLowerY');
-    const rsi = buildPath('rsiY');
-
-    // Bollinger Band fill area
-    let bbArea = '';
-    const bbPts = points.filter(p => p.bbUpperY !== null && p.bbLowerY !== null);
-    if (bbPts.length > 1) {
-      bbArea = `M ${bbPts[0].x} ${bbPts[0].bbUpperY}`;
-      for (let i = 1; i < bbPts.length; i++) {
-        bbArea += ` L ${bbPts[i].x} ${bbPts[i].bbUpperY}`;
-      }
-      for (let i = bbPts.length - 1; i >= 0; i--) {
-        bbArea += ` L ${bbPts[i].x} ${bbPts[i].bbLowerY}`;
-      }
-      bbArea += ' Z';
-    }
-
-    return {
-      linePath: lPath,
-      areaPath: aPath,
-      ma7Path: m7,
-      ma25Path: m25,
-      ma99Path: m99,
-      emaPath: ema,
-      bbUpperPath: bbU,
-      bbLowerPath: bbL,
-      bbAreaPath: bbArea,
-      rsiPath: rsi
-    };
-  }, [points, chartHeight, topPadding]);
 
   // Binary Strike Price Y coordinate
   const binaryStrikeY = useMemo(() => {
     if (!binaryStrikePrice) return null;
     const strikeVal = toDisplayValue(binaryStrikePrice);
     const priceRange = maxPrice - minPrice || 1;
-    return topPadding + chartHeight - ((strikeVal - minPrice) / priceRange) * chartHeight;
+    const raw = topPadding + chartHeight - ((strikeVal - minPrice) / priceRange) * chartHeight;
+    return Math.max(topPadding, Math.min(topPadding + chartHeight, raw));
   }, [binaryStrikePrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
 
-  // Binary in-the-money status
   const isBinaryWinning = useMemo(() => {
     if (!binaryStrikePrice || !binaryPredictionSide) return false;
-    return binaryPredictionSide === 'call' 
-      ? currentTokenPrice >= binaryStrikePrice 
+    return binaryPredictionSide === 'call'
+      ? currentTokenPrice >= binaryStrikePrice
       : currentTokenPrice <= binaryStrikePrice;
   }, [binaryStrikePrice, binaryPredictionSide, currentTokenPrice]);
 
-  // Memecoin Bot Take Profit, Stop Loss & Entry Price Y coordinates
-  const botTpY = useMemo(() => {
-    if (!botTakeProfitPrice || botTakeProfitPrice <= 0) return null;
-    const val = toDisplayValue(botTakeProfitPrice);
+  // Target / Position Overlay Y coordinates
+  const mapClampedPriceY = (priceVal: number | null) => {
+    if (!priceVal || priceVal <= 0) return null;
+    const val = toDisplayValue(priceVal);
     const priceRange = maxPrice - minPrice || 1;
     const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
     return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
-  }, [botTakeProfitPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+  };
 
-  const botSlY = useMemo(() => {
-    if (!botStopLossPrice || botStopLossPrice <= 0) return null;
-    const val = toDisplayValue(botStopLossPrice);
-    const priceRange = maxPrice - minPrice || 1;
-    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
-    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
-  }, [botStopLossPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+  const botTpY = useMemo(
+    () => mapClampedPriceY(botTakeProfitPrice),
+    [botTakeProfitPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]
+  );
+  const botSlY = useMemo(
+    () => mapClampedPriceY(botStopLossPrice),
+    [botStopLossPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]
+  );
+  const botEntryY = useMemo(
+    () => mapClampedPriceY(botEntryPrice),
+    [botEntryPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]
+  );
+  const futuresLiqY = useMemo(
+    () => mapClampedPriceY(futuresLiquidationPrice),
+    [futuresLiquidationPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]
+  );
 
-  const botEntryY = useMemo(() => {
-    if (!botEntryPrice || botEntryPrice <= 0) return null;
-    const val = toDisplayValue(botEntryPrice);
-    const priceRange = maxPrice - minPrice || 1;
-    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
-    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
-  }, [botEntryPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+  // High-DPI Canvas2D Render Pipeline (immune to Android WebView SVG tile/compositor clipping)
+  useLayoutEffect(() => {
+    if (showDexEmbed) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-  const futuresLiqY = useMemo(() => {
-    if (!futuresLiquidationPrice || futuresLiquidationPrice <= 0) return null;
-    const val = toDisplayValue(futuresLiquidationPrice);
-    const priceRange = maxPrice - minPrice || 1;
-    const y = topPadding + chartHeight - ((val - minPrice) / priceRange) * chartHeight;
-    return Math.max(topPadding, Math.min(topPadding + chartHeight, y));
-  }, [futuresLiquidationPrice, minPrice, maxPrice, chartHeight, topPadding, priceMode, mcapMultiplier]);
+    const dpr = typeof window !== 'undefined' ? Math.min(3, Math.max(1, window.devicePixelRatio || 1)) : 1;
+    const targetW = Math.round(canvasWidth * dpr);
+    const targetH = Math.round(canvasHeight * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
 
-  // Handle touch and mouse scrubbing
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+
+    // 1. Solid dark chart background
+    ctx.fillStyle = '#06090f';
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+    // 2. Matrix dot grid across chartArea
+    ctx.fillStyle = 'rgba(37, 52, 77, 0.35)';
+    for (let gx = 12; gx < chartAreaWidth; gx += 24) {
+      for (let gy = 12; gy < canvasHeight; gy += 24) {
+        ctx.fillRect(gx, gy, 1.25, 1.25);
+      }
+    }
+
+    // 3. Token watermark clipped strictly to chartAreaWidth
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, chartAreaWidth, canvasHeight);
+    ctx.clip();
+    const wmLabel = (symbol || 'TOKEN').toUpperCase();
+    const wmFontSize = Math.min(54, Math.max(30, Math.round(chartAreaWidth * 0.12)));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${wmFontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.fillText(wmLabel, chartAreaWidth / 2, canvasHeight * 0.48);
+    ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.05)';
+    ctx.fillText(`${wmLabel} / USD`, chartAreaWidth / 2, canvasHeight * 0.48 + wmFontSize * 0.62);
+    ctx.restore();
+
+    // 4. Right axis background & crisp vertical separator
+    ctx.fillStyle = 'rgba(7, 11, 18, 0.92)';
+    ctx.fillRect(chartAreaWidth, 0, rightAxisWidth, canvasHeight);
+    ctx.strokeStyle = '#162030';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(chartAreaWidth + 0.5, 0);
+    ctx.lineTo(chartAreaWidth + 0.5, canvasHeight);
+    ctx.stroke();
+
+    // 5. Horizontal guide lines & aligned right-axis price labels
+    const guideYs = [
+      { y: topPadding, val: maxPrice, dashed: true, alpha: 0.6 },
+      { y: topPadding + chartHeight * 0.33, val: (maxPrice * 2 + minPrice) / 3, dashed: true, alpha: 0.6 },
+      { y: topPadding + chartHeight * 0.66, val: (maxPrice + minPrice * 2) / 3, dashed: true, alpha: 0.6 },
+      { y: topPadding + chartHeight, val: minPrice, dashed: false, alpha: 0.85 }
+    ];
+
+    ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+
+    guideYs.forEach(g => {
+      ctx.save();
+      ctx.strokeStyle = `rgba(23, 34, 51, ${g.alpha})`;
+      ctx.lineWidth = 1;
+      ctx.setLineDash(g.dashed ? [3, 3] : []);
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(g.y) + 0.5);
+      ctx.lineTo(chartAreaWidth, Math.round(g.y) + 0.5);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(formatPrice(g.val), canvasWidth - 4, g.y);
+    });
+
+    // Clip dynamic series to chartAreaWidth so candles/curves never bleed into price axis
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, chartAreaWidth, canvasHeight);
+    ctx.clip();
+
+    // 6. Bollinger Bands Shaded Cloud
+    if (activeIndicator === 'BOLL' && points.length > 1) {
+      const bbPts = points.filter(p => p.bbUpperY !== null && p.bbLowerY !== null);
+      if (bbPts.length > 1) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(bbPts[0].x, bbPts[0].bbUpperY!);
+        for (let i = 1; i < bbPts.length; i++) {
+          ctx.lineTo(bbPts[i].x, bbPts[i].bbUpperY!);
+        }
+        for (let i = bbPts.length - 1; i >= 0; i--) {
+          ctx.lineTo(bbPts[i].x, bbPts[i].bbLowerY!);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 7. Volume Histogram Bars (bottom 22% of chartArea)
+    if (showVolume && points.length > 0) {
+      const barWidth = Math.max(2, Math.min(8, (chartAreaWidth / points.length) * 0.65));
+      points.forEach(p => {
+        const barH = Math.max(1.5, p.volBarH);
+        const topY = p.volY;
+        const botY = topY + barH;
+        const grad = ctx.createLinearGradient(0, topY, 0, botY);
+        if (p.isUp) {
+          grad.addColorStop(0, 'rgba(0, 255, 163, 0.50)');
+          grad.addColorStop(1, 'rgba(0, 255, 163, 0.10)');
+        } else {
+          grad.addColorStop(0, 'rgba(255, 59, 105, 0.50)');
+          grad.addColorStop(1, 'rgba(255, 59, 105, 0.10)');
+        }
+        ctx.fillStyle = grad;
+        fillRoundedRect(ctx, p.x - barWidth / 2, topY, barWidth, barH, 1);
+      });
+    }
+
+    // 8. Line Chart Mode
+    if (chartType === 'line' && points.length > 0) {
+      const baselineY = topPadding + chartHeight;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        const prev = points[i - 1];
+        const cur = points[i];
+        const cx = (prev.x + cur.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, cur.y, cur.x, cur.y);
+      }
+
+      // Area gradient fill
+      ctx.save();
+      ctx.lineTo(points[points.length - 1].x, baselineY);
+      ctx.lineTo(points[0].x, baselineY);
+      ctx.closePath();
+      const areaGrad = ctx.createLinearGradient(0, topPadding, 0, baselineY);
+      if (isPositive) {
+        areaGrad.addColorStop(0, 'rgba(0, 255, 163, 0.30)');
+        areaGrad.addColorStop(0.7, 'rgba(0, 255, 163, 0.06)');
+        areaGrad.addColorStop(1, 'rgba(0, 255, 163, 0.0)');
+      } else {
+        areaGrad.addColorStop(0, 'rgba(255, 59, 105, 0.30)');
+        areaGrad.addColorStop(0.7, 'rgba(255, 59, 105, 0.06)');
+        areaGrad.addColorStop(1, 'rgba(255, 59, 105, 0.0)');
+      }
+      ctx.fillStyle = areaGrad;
+      ctx.fill();
+      ctx.restore();
+
+      // Main line stroke
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        const prev = points[i - 1];
+        const cur = points[i];
+        const cx = (prev.x + cur.x) / 2;
+        ctx.bezierCurveTo(cx, prev.y, cx, cur.y, cur.x, cur.y);
+      }
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 9. Candlestick Mode
+    if (chartType === 'candle' && points.length > 0) {
+      const spacing = points.length > 1 ? (chartAreaWidth - 16) / (points.length - 1) : 10;
+      const candleW = Math.max(2.6, Math.min(9.5, spacing * 0.72));
+
+      points.forEach((p, idx) => {
+        const topY = Math.min(p.openY, p.y);
+        const botY = Math.max(p.openY, p.y);
+        const bodyHeight = Math.max(2, botY - topY);
+        const candleColor = p.isUp ? '#00ffa3' : '#ff3b69';
+        const isLiveCandle = idx === points.length - 1;
+
+        // Wick line
+        ctx.save();
+        ctx.strokeStyle = candleColor;
+        ctx.lineWidth = isLiveCandle ? 1.8 : 1.3;
+        ctx.lineCap = 'round';
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.highY);
+        ctx.lineTo(p.x, p.lowY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Candle body
+        ctx.fillStyle = candleColor;
+        fillRoundedRect(ctx, p.x - candleW / 2, topY, candleW, bodyHeight, 1);
+
+        // Live candle beacon
+        if (isLiveCandle) {
+          ctx.save();
+          ctx.fillStyle = p.isUp ? 'rgba(0, 255, 163, 0.28)' : 'rgba(255, 59, 105, 0.28)';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      });
+    }
+
+    // 10. Technical Indicator Polyline Helper
+    const drawIndicatorSeries = (
+      key: 'ma7Y' | 'ma25Y' | 'ma99Y' | 'emaY' | 'bbUpperY' | 'bbLowerY' | 'rsiY',
+      color: string,
+      width: number,
+      dash: number[] = []
+    ) => {
+      const pts = points.filter(p => p[key] !== null && Number.isFinite(p[key]!));
+      if (pts.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0][key]!);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i][key]!);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    if (showIndicators !== false) {
+      if (activeIndicator === 'MA') {
+        drawIndicatorSeries('ma7Y', 'rgba(251, 191, 36, 0.95)', 1.4);
+        drawIndicatorSeries('ma25Y', 'rgba(56, 189, 248, 0.9)', 1.4);
+        drawIndicatorSeries('ma99Y', 'rgba(192, 132, 252, 0.78)', 1.4, [3, 3]);
+      } else if (activeIndicator === 'EMA') {
+        drawIndicatorSeries('emaY', 'rgba(14, 165, 233, 0.95)', 1.8);
+      } else if (activeIndicator === 'BOLL') {
+        drawIndicatorSeries('bbUpperY', 'rgba(56, 189, 248, 0.85)', 1.2);
+        drawIndicatorSeries('ma25Y', 'rgba(251, 191, 36, 0.9)', 1.2, [3, 3]);
+        drawIndicatorSeries('bbLowerY', 'rgba(56, 189, 248, 0.85)', 1.2);
+      }
+    }
+
+    // 11. RSI Subpanel
+    if (showRsiPanel) {
+      const rsiTop = canvasHeight - rsiHeight;
+      ctx.save();
+      ctx.strokeStyle = '#1b2536';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(0, rsiTop);
+      ctx.lineTo(chartAreaWidth, rsiTop);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 59, 105, 0.4)';
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      const obY = rsiTop + 4 + (rsiHeight - 8) * 0.3;
+      ctx.moveTo(0, obY);
+      ctx.lineTo(chartAreaWidth, obY);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(0, 255, 163, 0.4)';
+      ctx.beginPath();
+      const osY = rsiTop + 4 + (rsiHeight - 8) * 0.7;
+      ctx.moveTo(0, osY);
+      ctx.lineTo(chartAreaWidth, osY);
+      ctx.stroke();
+      ctx.restore();
+
+      drawIndicatorSeries('rsiY', '#f59e0b', 1.6);
+    }
+
+    // 12. Binary Strike Line inside chart area
+    if (binaryStrikeY !== null) {
+      ctx.save();
+      ctx.strokeStyle = binaryPredictionSide === 'call' ? '#10b981' : '#f43f5e';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 2]);
+      ctx.beginPath();
+      ctx.moveTo(0, binaryStrikeY);
+      ctx.lineTo(chartAreaWidth, binaryStrikeY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore(); // End chartAreaWidth clip so right-axis pills draw crisply over right axis!
+
+    // Helper for target horizontal dashed lines + right-axis pill badges
+    const drawTargetOverlay = (
+      y: number | null,
+      lineColor: string,
+      dash: number[],
+      pillBg: string,
+      pillTextColor: string,
+      label: string,
+      pillHeight: number = 15,
+      fontSize: number = 8.5
+    ) => {
+      if (y === null || !Number.isFinite(y)) return;
+      ctx.save();
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(chartAreaWidth, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const pillY = Math.max(2, Math.min(canvasHeight - pillHeight - 2, y - pillHeight / 2));
+      ctx.fillStyle = pillBg;
+      fillRoundedRect(ctx, chartAreaWidth + 1, pillY, rightAxisWidth - 2, pillHeight, 3);
+
+      ctx.fillStyle = pillTextColor;
+      ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, chartAreaWidth + rightAxisWidth / 2, pillY + pillHeight / 2 + 0.5, rightAxisWidth - 6);
+      ctx.restore();
+    };
+
+    // Draw Position Targets (Futures / Bot)
+    if (futuresLiqY !== null) {
+      drawTargetOverlay(futuresLiqY, 'rgba(250, 52, 129, 0.85)', [2, 3], '#681236', '#fda4af', 'LIQ', 14, 8);
+    }
+    if (botEntryY !== null) {
+      drawTargetOverlay(botEntryY, 'rgba(0, 240, 255, 0.8)', [3, 3], '#0e374e', '#38bdf8', 'ENTRY', 14, 8);
+    }
+    if (botSlY !== null && botStopLossPrice) {
+      drawTargetOverlay(
+        botSlY,
+        'rgba(244, 63, 94, 0.9)',
+        [4, 2],
+        '#881337',
+        '#fb7185',
+        `SL ${formatPrice(toDisplayValue(botStopLossPrice))}`,
+        15,
+        8
+      );
+    }
+    if (botTpY !== null && botTakeProfitPrice) {
+      drawTargetOverlay(
+        botTpY,
+        'rgba(16, 185, 129, 0.9)',
+        [4, 2],
+        '#065f46',
+        '#34d399',
+        `TP ${formatPrice(toDisplayValue(botTakeProfitPrice))}`,
+        15,
+        8
+      );
+    }
+
+    // Current Live Price Dashed Line + Right-Axis Highlight Pill (always painted above static axis labels)
+    if (currentLiveY !== null) {
+      drawTargetOverlay(
+        currentLiveY,
+        isPositive ? 'rgba(0, 255, 163, 0.92)' : 'rgba(255, 59, 105, 0.92)',
+        [4, 3],
+        isPositive ? '#00ffa3' : '#ff3b69',
+        isPositive ? '#000000' : '#ffffff',
+        formatPrice(toDisplayValue(currentTokenPrice)),
+        18,
+        9.5
+      );
+    }
+
+    // Crosshair Cursor on Hover
+    const activePt = hoverIndex !== null && points[hoverIndex] ? points[hoverIndex] : null;
+    if (activePt) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+
+      ctx.beginPath();
+      ctx.moveTo(activePt.x, 0);
+      ctx.lineTo(activePt.x, canvasHeight);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+      ctx.beginPath();
+      ctx.moveTo(0, activePt.y);
+      ctx.lineTo(chartAreaWidth, activePt.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Intersection glow dot
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.3)';
+      ctx.beginPath();
+      ctx.arc(activePt.x, activePt.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(activePt.x, activePt.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#06090f';
+      ctx.beginPath();
+      ctx.arc(activePt.x, activePt.y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Right-axis hover pill
+      const hPillH = 16;
+      const hPillY = Math.max(2, Math.min(canvasHeight - hPillH - 2, activePt.y - hPillH / 2));
+      ctx.fillStyle = '#0284c7';
+      fillRoundedRect(ctx, chartAreaWidth + 1, hPillY, rightAxisWidth - 2, hPillH, 3);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 0.8;
+      strokeRoundedRect(ctx, chartAreaWidth + 1, hPillY, rightAxisWidth - 2, hPillH, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 9px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        formatPrice(toDisplayValue(activePt.candle.close)),
+        chartAreaWidth + rightAxisWidth / 2,
+        hPillY + hPillH / 2 + 0.5,
+        rightAxisWidth - 6
+      );
+      ctx.restore();
+    }
+  }, [
+    showDexEmbed,
+    canvasWidth,
+    canvasHeight,
+    chartAreaWidth,
+    rightAxisWidth,
+    points,
+    symbol,
+    chartType,
+    activeIndicator,
+    showIndicators,
+    showVolume,
+    showRsiPanel,
+    rsiHeight,
+    topPadding,
+    chartHeight,
+    minPrice,
+    maxPrice,
+    isPositive,
+    strokeColor,
+    currentLiveY,
+    currentTokenPrice,
+    binaryStrikeY,
+    binaryPredictionSide,
+    botTpY,
+    botSlY,
+    botEntryY,
+    futuresLiqY,
+    botTakeProfitPrice,
+    botStopLossPrice,
+    hoverIndex,
+    priceMode,
+    mcapMultiplier
+  ]);
+
+  // Handle touch and mouse scrubbing in exact CSS pixel coordinates
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const safeCandles = candles || [];
     if (!containerRef.current || !safeCandles.length) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const clientX = e.clientX;
-    const relX = Math.max(0, Math.min(chartAreaWidth, (clientX - rect.left) * (svgWidth / rect.width)));
-    const fraction = relX / chartAreaWidth;
-    const idx = Math.min(safeCandles.length - 1, Math.max(0, Math.round(fraction * (safeCandles.length - 1))));
+    const relX = Math.max(0, Math.min(chartAreaWidth, e.clientX - rect.left));
+    const fraction = chartAreaWidth > 0 ? relX / chartAreaWidth : 0;
+    const idx = Math.min(
+      safeCandles.length - 1,
+      Math.max(0, Math.round(fraction * (safeCandles.length - 1)))
+    );
     setHoverIndex(idx);
   };
 
@@ -603,23 +1150,22 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     setHoverIndex(null);
   };
 
-  const activePoint = (points && points.length > 0)
-    ? (hoverIndex !== null && points[hoverIndex] ? points[hoverIndex] : points[points.length - 1])
-    : null;
-
-  const safeGradientId = useMemo(
-    () => `chart-grad-${(symbol || 'TOKEN').replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-    [symbol]
-  );
+  const activePoint =
+    points && points.length > 0
+      ? hoverIndex !== null && points[hoverIndex]
+        ? points[hoverIndex]
+        : points[points.length - 1]
+      : null;
 
   return (
-    <div className={`w-full select-none relative font-sans ${
-      compact 
-        ? 'bg-transparent p-0 space-y-1.5' 
-        : 'bg-[#080c14] border border-[#1a2333] rounded-2xl p-2 sm:p-2.5 space-y-2 shadow-lg'
-    }`}>
-      
-      {/* Sleek Toolbar (Timeframes & Controls) - Only when showControls is true */}
+    <div
+      className={`w-full select-none relative font-sans ${
+        compact
+          ? 'bg-transparent p-0 space-y-1.5'
+          : 'bg-[#080c14] border border-[#1a2333] rounded-2xl p-2 sm:p-2.5 space-y-2 shadow-lg'
+      }`}
+    >
+      {/* Toolbar (Timeframes & Controls) - Only when showControls is true */}
       {showControls && (
         <div className="flex items-center justify-between gap-2 overflow-x-auto custom-scrollbar pb-0.5">
           <div className="flex items-center gap-1 shrink-0">
@@ -684,7 +1230,11 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
               }`}
               title="Ganti tipe grafik: Candle vs Line"
             >
-              {chartType === 'candle' ? <BarChart2 className="w-3.5 h-3.5" /> : <LineChartIcon className="w-3.5 h-3.5" />}
+              {chartType === 'candle' ? (
+                <BarChart2 className="w-3.5 h-3.5" />
+              ) : (
+                <LineChartIcon className="w-3.5 h-3.5" />
+              )}
               <span>{chartType === 'candle' ? 'Candles' : 'Line'}</span>
             </button>
 
@@ -709,7 +1259,17 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
               type="button"
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
-                setActiveIndicator(prev => (prev === 'MA' ? 'EMA' : prev === 'EMA' ? 'BOLL' : prev === 'BOLL' ? 'RSI' : prev === 'RSI' ? 'none' : 'MA'));
+                setActiveIndicator(prev =>
+                  prev === 'MA'
+                    ? 'EMA'
+                    : prev === 'EMA'
+                    ? 'BOLL'
+                    : prev === 'BOLL'
+                    ? 'RSI'
+                    : prev === 'RSI'
+                    ? 'none'
+                    : 'MA'
+                );
               }}
               className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
                 activeIndicator !== 'none'
@@ -725,20 +1285,28 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         </div>
       )}
 
-      {/* 4. Binary Live Prediction Overlay (if active) */}
+      {/* Binary Live Prediction Overlay */}
       {binaryStrikePrice && binaryPredictionSide && (
-        <div className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors font-mono text-xs ${
-          isBinaryWinning 
-            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' 
-            : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-        }`}>
+        <div
+          className={`p-2.5 rounded-xl border flex items-center justify-between transition-colors font-mono text-xs ${
+            isBinaryWinning
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
-              binaryPredictionSide === 'call' ? 'bg-emerald-500 text-black' : 'bg-rose-500 text-white'
-            }`}>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                binaryPredictionSide === 'call'
+                  ? 'bg-emerald-500 text-black'
+                  : 'bg-rose-500 text-white'
+              }`}
+            >
               {binaryPredictionSide === 'call' ? '▲ CALL' : '▼ PUT'}
             </span>
-            <span>Target: <strong>${binaryStrikePrice.toLocaleString()}</strong></span>
+            <span>
+              Target: <strong>${binaryStrikePrice.toLocaleString()}</strong>
+            </span>
           </div>
 
           <div className="flex items-center gap-3">
@@ -748,7 +1316,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         </div>
       )}
 
-      {/* 5. Main Chart Canvas or Official DexScreener Embed */}
+      {/* Main Chart Surface or Official DexScreener Embed */}
       {showDexEmbed && dexEmbedUrl ? (
         <div
           className="relative w-full rounded-2xl overflow-hidden border border-[#1e2a3c] bg-[#070b12] shadow-inner"
@@ -769,38 +1337,34 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           className="relative w-full cursor-crosshair touch-none select-none rounded-2xl bg-[#06090f] border border-[#151f2e] overflow-hidden"
           style={{ height: `${chartActualHeight}px` }}
         >
-          {/* Subtle Cyberpunk Matrix Background Grid */}
-          <div className="absolute inset-0 pointer-events-none opacity-20">
-            <div className="w-full h-full" style={{
-              backgroundImage: 'radial-gradient(#25344d 1px, transparent 1px)',
-              backgroundSize: '24px 24px'
-            }} />
-          </div>
+          {/* DPR-Scaled Hardware Canvas Chart */}
+          <canvas
+            ref={canvasRef}
+            className="block w-full h-full pointer-events-none"
+            style={{ width: '100%', height: `${chartActualHeight}px` }}
+          />
 
-          {/* Large Stylized Token Watermark */}
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.035] select-none">
-            <div className="text-center font-black font-mono">
-              <div className="text-5xl sm:text-7xl uppercase tracking-widest text-white">{symbol || 'TOKEN'}</div>
-              <div className="text-xs uppercase tracking-widest text-cyan-400 mt-1">{symbol} / USD</div>
-            </div>
-          </div>
-
-          {/* Real-time Candle Interval Countdown Badge ("mengikuti waktu yang dipilih") */}
-          <div className="absolute top-2 right-2 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13] border border-neutral-800 text-[10px] font-mono shadow-sm">
+          {/* Real-time Candle Interval Countdown Badge */}
+          <div
+            className="absolute top-2 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/95 border border-neutral-800 text-[10px] font-mono shadow-sm"
+            style={{ right: `${rightAxisWidth + 6}px` }}
+          >
             <Clock className="w-3 h-3 text-[#00e5ff]" />
             <span className="text-neutral-400 font-medium">{activeTimeframe}:</span>
             <span className="text-[#00e5ff] font-bold tabular-nums">
-              {countdownSeconds < 60 ? `${countdownSeconds}s` : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
+              {countdownSeconds < 60
+                ? `${countdownSeconds}s`
+                : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
             </span>
           </div>
 
-          {/* High / Low Badges in visible range */}
-          {points[highestIndex] && (
+          {/* High / Low Badges in exact CSS pixel coordinates */}
+          {points[highestIndex] && candles[highestIndex] && (
             <div
-              className="absolute pointer-events-none text-[9px] font-mono font-bold text-emerald-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-emerald-500/30 shadow-sm flex items-center gap-0.5 z-10"
+              className="absolute pointer-events-none text-[9px] font-mono font-bold text-emerald-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-emerald-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
               style={{
-                left: `${Math.min(chartAreaWidth - 80, Math.max(8, points[highestIndex].x - 22))}px`,
-                top: `${Math.max(4, Math.min(chartActualHeight - 32, points[highestIndex].highY - 18))}px`
+                left: `${Math.max(6, Math.min(chartAreaWidth - 96, points[highestIndex].x - 36))}px`,
+                top: `${Math.max(4, Math.min(chartActualHeight - 36, points[highestIndex].highY - 20))}px`
               }}
             >
               <span>▲ H:</span>
@@ -808,12 +1372,16 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             </div>
           )}
 
-          {points[lowestIndex] && (
+          {points[lowestIndex] && candles[lowestIndex] && (
             <div
-              className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/90 px-1.5 py-0.5 rounded border border-rose-500/30 shadow-sm flex items-center gap-0.5 z-10"
+              className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-rose-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
               style={{
-                left: `${Math.min(chartAreaWidth - 80, Math.max(8, points[lowestIndex].x - 22))}px`,
-                top: `${points[lowestIndex].lowY > chartActualHeight - 55 ? Math.max(4, points[lowestIndex].lowY - 20) : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)}px`
+                left: `${Math.max(6, Math.min(chartAreaWidth - 96, points[lowestIndex].x - 36))}px`,
+                top: `${
+                  points[lowestIndex].lowY > chartActualHeight - 48
+                    ? Math.max(4, points[lowestIndex].lowY - 22)
+                    : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)
+                }px`
               }}
             >
               <span>▼ L:</span>
@@ -823,429 +1391,58 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           {/* Interactive HUD / Crosshair Tooltip Box */}
           {activePoint && hoverIndex !== null && (
-            <div className="absolute top-2 left-2 pointer-events-none z-30 bg-[#0a101b] border border-[#1f2b3e] p-2 rounded-xl text-[10px] font-mono text-slate-300 shadow-2xl space-y-1">
+            <div className="absolute top-2 left-2 pointer-events-none z-30 bg-[#0a101b]/95 border border-[#1f2b3e] p-2 rounded-xl text-[10px] font-mono text-slate-300 shadow-2xl space-y-1">
               <div className="flex items-center gap-2 border-b border-[#182333] pb-1">
-                <span className="text-white font-bold">{activePoint.candle.timeLabel}</span>
-                <span className={`font-black ${activePoint.isUp ? 'text-emerald-400' : 'text-rose-400'}`}>
+                <span className="text-white font-bold">{activePoint.candle.timeLabel || activeTimeframe}</span>
+                <span
+                  className={`font-black ${
+                    activePoint.isUp ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
                   {activePoint.isUp ? '▲ BULL' : '▼ BEAR'}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[9px]">
-                <div>O: <span className="text-white font-bold">{formatPrice(toDisplayValue(activePoint.candle.open))}</span></div>
-                <div>H: <span className="text-emerald-400 font-bold">{formatPrice(toDisplayValue(activePoint.candle.high))}</span></div>
-                <div>L: <span className="text-rose-400 font-bold">{formatPrice(toDisplayValue(activePoint.candle.low))}</span></div>
-                <div>C: <span className="text-cyan-300 font-bold">{formatPrice(toDisplayValue(activePoint.candle.close))}</span></div>
+                <div>
+                  O:{' '}
+                  <span className="text-white font-bold">
+                    {formatPrice(toDisplayValue(activePoint.candle.open))}
+                  </span>
+                </div>
+                <div>
+                  H:{' '}
+                  <span className="text-emerald-400 font-bold">
+                    {formatPrice(toDisplayValue(activePoint.candle.high))}
+                  </span>
+                </div>
+                <div>
+                  L:{' '}
+                  <span className="text-rose-400 font-bold">
+                    {formatPrice(toDisplayValue(activePoint.candle.low))}
+                  </span>
+                </div>
+                <div>
+                  C:{' '}
+                  <span className="text-cyan-300 font-bold">
+                    {formatPrice(toDisplayValue(activePoint.candle.close))}
+                  </span>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Main SVG Render Engine */}
-          <svg
-            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-            preserveAspectRatio="none"
-            className="w-full h-full overflow-visible"
-          >
-            <defs>
-              {/* Neon Green Area Gradient */}
-              <linearGradient id={safeGradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={strokeColor} stopOpacity="0.32" />
-                <stop offset="70%" stopColor={strokeColor} stopOpacity="0.06" />
-                <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
-              </linearGradient>
-
-              {/* Volume Gradients */}
-              <linearGradient id="vol-grad-green" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#00ffa3" stopOpacity="0.55" />
-                <stop offset="100%" stopColor="#00ffa3" stopOpacity="0.12" />
-              </linearGradient>
-              <linearGradient id="vol-grad-red" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ff3b69" stopOpacity="0.55" />
-                <stop offset="100%" stopColor="#ff3b69" stopOpacity="0.12" />
-              </linearGradient>
-            </defs>
-
-            {/* Right Axis Background & Separator */}
-            <rect x={chartAreaWidth} y={0} width={rightAxisWidth} height={svgHeight} fill="#070b12" fillOpacity="0.85" />
-            <line x1={chartAreaWidth} y1={0} x2={chartAreaWidth} y2={svgHeight} stroke="#162030" strokeWidth="1" />
-
-            {/* Subtle Horizontal Guide Lines Across Chart Area */}
-            <line x1={0} y1={topPadding} x2={chartAreaWidth} y2={topPadding} stroke="#172233" strokeDasharray="3 3" opacity="0.6" />
-            <line x1={0} y1={topPadding + chartHeight * 0.33} x2={chartAreaWidth} y2={topPadding + chartHeight * 0.33} stroke="#172233" strokeDasharray="3 3" opacity="0.6" />
-            <line x1={0} y1={topPadding + chartHeight * 0.66} x2={chartAreaWidth} y2={topPadding + chartHeight * 0.66} stroke="#172233" strokeDasharray="3 3" opacity="0.6" />
-            <line x1={0} y1={topPadding + chartHeight} x2={chartAreaWidth} y2={topPadding + chartHeight} stroke="#172233" opacity="0.8" />
-
-            {/* Aligned Right-Side Price Axis Scale Labels */}
-            <text x={svgWidth - 4} y={topPadding + 4} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
-              {formatPrice(maxPrice)}
-            </text>
-            <text x={svgWidth - 4} y={topPadding + chartHeight * 0.33 + 3.5} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
-              {formatPrice((maxPrice * 2 + minPrice) / 3)}
-            </text>
-            <text x={svgWidth - 4} y={topPadding + chartHeight * 0.66 + 3.5} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
-              {formatPrice((maxPrice + minPrice * 2) / 3)}
-            </text>
-            <text x={svgWidth - 4} y={topPadding + chartHeight + 1} fill="#64748b" fontSize="10" fontFamily="monospace" textAnchor="end">
-              {formatPrice(minPrice)}
-            </text>
-
-            {/* Horizontal Live Price Line & Synchronized Price Axis Badge */}
-            {currentLiveY !== null && (
-              <g>
-                <line
-                  x1={0}
-                  y1={currentLiveY}
-                  x2={chartAreaWidth}
-                  y2={currentLiveY}
-                  stroke={isPositive ? '#00ffa3' : '#ff3b69'}
-                  strokeWidth="1.2"
-                  strokeDasharray="4 3"
-                  opacity="0.9"
-                />
-                <rect
-                  x={chartAreaWidth}
-                  y={currentLiveY - 9}
-                  width={rightAxisWidth}
-                  height="18"
-                  fill={isPositive ? '#00ffa3' : '#ff3b69'}
-                  rx="3"
-                />
-                <text
-                  x={chartAreaWidth + rightAxisWidth / 2}
-                  y={currentLiveY + 3.5}
-                  fill={isPositive ? '#000000' : '#ffffff'}
-                  fontSize="10"
-                  fontWeight="900"
-                  fontFamily="monospace"
-                  textAnchor="middle"
-                >
-                  {formatPrice(toDisplayValue(currentTokenPrice))}
-                </text>
-              </g>
-            )}
-
-            {/* Bollinger Bands Shaded Cloud */}
-            {activeIndicator === 'BOLL' && bbAreaPath && (
-              <path d={bbAreaPath} fill="rgba(56, 189, 248, 0.08)" />
-            )}
-
-            {/* Volume Histogram Bars */}
-            {showVolume &&
-              points.map((p, idx) => {
-                const barWidth = Math.max(2.5, (chartAreaWidth / points.length) * 0.68);
-                return (
-                  <rect
-                    key={`vol-${idx}`}
-                    x={p.x - barWidth / 2}
-                    y={p.volY}
-                    width={barWidth}
-                    height={Math.max(1, p.volBarH)}
-                    fill={p.isUp ? 'url(#vol-grad-green)' : 'url(#vol-grad-red)'}
-                    rx="1"
-                  />
-                );
-              })}
-
-            {/* LINE CHART MODE */}
-            {chartType === 'line' && (
-              <>
-                <path d={areaPath} fill={`url(#${safeGradientId})`} />
-                <path
-                  d={linePath}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </>
-            )}
-
-            {/* CANDLESTICK MODE */}
-            {chartType === 'candle' &&
-              points.map((p, idx) => {
-                const spacing = points.length > 1 ? (chartAreaWidth - 16) / (points.length - 1) : 10;
-                const candleW = Math.max(3.5, Math.min(10.5, spacing * 0.74));
-                const topY = Math.min(p.openY, p.y);
-                const botY = Math.max(p.openY, p.y);
-                const bodyHeight = Math.max(2, botY - topY);
-                const candleColor = p.isUp ? '#00ffa3' : '#ff3b69';
-                const isLiveCandle = idx === points.length - 1;
-
-                return (
-                  <g key={`candle-${idx}`}>
-                    {/* Wick Line */}
-                    <line
-                      x1={p.x}
-                      y1={p.highY}
-                      x2={p.x}
-                      y2={p.lowY}
-                      stroke={candleColor}
-                      strokeWidth={isLiveCandle ? "2" : "1.5"}
-                      strokeLinecap="round"
-                    />
-                    {/* Candle Body */}
-                    <rect
-                      x={p.x - candleW / 2}
-                      y={topY}
-                      width={candleW}
-                      height={bodyHeight}
-                      fill={candleColor}
-                      stroke={candleColor}
-                      strokeWidth={isLiveCandle ? "1" : "0.5"}
-                      rx="1"
-                    />
-                    {/* Active Live Candle Beacon */}
-                    {isLiveCandle && (
-                      <g>
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r="6"
-                          fill={candleColor}
-                          opacity="0.25"
-                        />
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r="2.5"
-                          fill="#ffffff"
-                        />
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
-
-            {/* Technical Indicators: MA(7), MA(25), MA(99), EMA(12) */}
-            {activeIndicator === 'MA' && (
-              <>
-                {ma7Path && <path d={ma7Path} fill="none" stroke="#fbbf24" strokeWidth="1.5" opacity="0.95" />}
-                {ma25Path && <path d={ma25Path} fill="none" stroke="#38bdf8" strokeWidth="1.5" opacity="0.9" />}
-                {ma99Path && <path d={ma99Path} fill="none" stroke="#c084fc" strokeWidth="1.5" strokeDasharray="3 3" opacity="0.75" />}
-              </>
-            )}
-
-            {activeIndicator === 'EMA' && emaPath && (
-              <path d={emaPath} fill="none" stroke="#0ea5e9" strokeWidth="2" opacity="0.95" />
-            )}
-
-            {activeIndicator === 'BOLL' && (
-              <>
-                {bbUpperPath && <path d={bbUpperPath} fill="none" stroke="#38bdf8" strokeWidth="1.2" opacity="0.8" />}
-                {ma25Path && <path d={ma25Path} fill="none" stroke="#fbbf24" strokeWidth="1.2" strokeDasharray="3 3" />}
-                {bbLowerPath && <path d={bbLowerPath} fill="none" stroke="#38bdf8" strokeWidth="1.2" opacity="0.8" />}
-              </>
-            )}
-
-            {/* RSI Subpanel */}
-            {showRsiPanel && (
-              <g>
-                <line x1={0} y1={svgHeight - rsiHeight} x2={chartAreaWidth} y2={svgHeight - rsiHeight} stroke="#1b2536" strokeWidth="1" />
-                <line x1={0} y1={svgHeight - rsiHeight + 4 + (rsiHeight - 8) * 0.3} x2={chartAreaWidth} y2={svgHeight - rsiHeight + 4 + (rsiHeight - 8) * 0.3} stroke="#ff3b69" strokeWidth="1" strokeDasharray="2 2" opacity="0.4" />
-                <line x1={0} y1={svgHeight - rsiHeight + 4 + (rsiHeight - 8) * 0.7} x2={chartAreaWidth} y2={svgHeight - rsiHeight + 4 + (rsiHeight - 8) * 0.7} stroke="#00ffa3" strokeWidth="1" strokeDasharray="2 2" opacity="0.4" />
-                {rsiPath && <path d={rsiPath} fill="none" stroke="#f59e0b" strokeWidth="1.8" />}
-              </g>
-            )}
-
-            {/* Binary Strike Price Target Line (if active) */}
-            {binaryStrikeY !== null && (
-              <g>
-                <line
-                  x1={0}
-                  y1={binaryStrikeY}
-                  x2={chartAreaWidth}
-                  y2={binaryStrikeY}
-                  stroke={binaryPredictionSide === 'call' ? '#10b981' : '#f43f5e'}
-                  strokeWidth="2"
-                  strokeDasharray="4 2"
-                />
-              </g>
-            )}
-
-            {/* Memecoin Bot Take Profit Line & Badge */}
-            {botTpY !== null && (
-              <g>
-                <line
-                  x1={0}
-                  y1={botTpY}
-                  x2={chartAreaWidth}
-                  y2={botTpY}
-                  stroke="#10b981"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 2"
-                  opacity="0.9"
-                />
-                <rect
-                  x={chartAreaWidth}
-                  y={botTpY - 8}
-                  width={rightAxisWidth}
-                  height="16"
-                  fill="#065f46"
-                  rx="3"
-                />
-                <text
-                  x={chartAreaWidth + rightAxisWidth / 2}
-                  y={botTpY + 3.5}
-                  fill="#34d399"
-                  fontSize="8.5"
-                  fontWeight="900"
-                  fontFamily="monospace"
-                  textAnchor="middle"
-                >
-                  TP: {formatPrice(toDisplayValue(botTakeProfitPrice!))}
-                </text>
-              </g>
-            )}
-
-            {/* Memecoin Bot Stop Loss Line & Badge */}
-            {botSlY !== null && (
-              <g>
-                <line
-                  x1={0}
-                  y1={botSlY}
-                  x2={chartAreaWidth}
-                  y2={botSlY}
-                  stroke="#f43f5e"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 2"
-                  opacity="0.9"
-                />
-                <rect
-                  x={chartAreaWidth}
-                  y={botSlY - 8}
-                  width={rightAxisWidth}
-                  height="16"
-                  fill="#881337"
-                  rx="3"
-                />
-                <text
-                  x={chartAreaWidth + rightAxisWidth / 2}
-                  y={botSlY + 3.5}
-                  fill="#fb7185"
-                  fontSize="8.5"
-                  fontWeight="900"
-                  fontFamily="monospace"
-                  textAnchor="middle"
-                >
-                  SL: {formatPrice(toDisplayValue(botStopLossPrice!))}
-                </text>
-              </g>
-            )}
-
-            {/* Memecoin Bot / Futures Entry Price Line */}
-            {botEntryY !== null && (
-              <g>
-                <line
-                  x1={0}
-                  y1={botEntryY}
-                  x2={chartAreaWidth}
-                  y2={botEntryY}
-                  stroke="#00f0ff"
-                  strokeWidth="1.2"
-                  strokeDasharray="3 3"
-                  opacity="0.8"
-                />
-                <rect
-                  x={chartAreaWidth}
-                  y={botEntryY - 7}
-                  width={rightAxisWidth}
-                  height="14"
-                  fill="#0e374e"
-                  rx="3"
-                />
-                <text
-                  x={chartAreaWidth + rightAxisWidth / 2}
-                  y={botEntryY + 3}
-                  fill="#38bdf8"
-                  fontSize="8"
-                  fontWeight="800"
-                  fontFamily="monospace"
-                  textAnchor="middle"
-                >
-                  ENTRY
-                </text>
-              </g>
-            )}
-
-            {/* Futures Liquidation Price Line */}
-            {futuresLiqY !== null && (
-              <g>
-                <line
-                  x1={0}
-                  y1={futuresLiqY}
-                  x2={chartAreaWidth}
-                  y2={futuresLiqY}
-                  stroke="#fa3481"
-                  strokeWidth="1.3"
-                  strokeDasharray="2 3"
-                  opacity="0.85"
-                />
-                <rect
-                  x={chartAreaWidth}
-                  y={futuresLiqY - 7}
-                  width={rightAxisWidth}
-                  height="14"
-                  fill="#681236"
-                  rx="3"
-                />
-                <text
-                  x={chartAreaWidth + rightAxisWidth / 2}
-                  y={futuresLiqY + 3}
-                  fill="#fda4af"
-                  fontSize="8"
-                  fontWeight="800"
-                  fontFamily="monospace"
-                  textAnchor="middle"
-                >
-                  LIQ
-                </text>
-              </g>
-            )}
-
-            {/* Crosshair Cursor on Hover */}
-            {activePoint && hoverIndex !== null && (
-              <g>
-                {/* Vertical Crosshair Line */}
-                <line
-                  x1={activePoint.x}
-                  y1={0}
-                  x2={activePoint.x}
-                  y2={svgHeight}
-                  stroke="#38bdf8"
-                  strokeWidth="1"
-                  strokeDasharray="3 3"
-                  opacity="0.8"
-                />
-                {/* Horizontal Crosshair Line */}
-                <line
-                  x1={0}
-                  y1={activePoint.y}
-                  x2={chartAreaWidth}
-                  y2={activePoint.y}
-                  stroke="#38bdf8"
-                  strokeWidth="1"
-                  strokeDasharray="3 3"
-                  opacity="0.5"
-                />
-                {/* Glowing Dot on Intersection */}
-                <circle cx={activePoint.x} cy={activePoint.y} r="5" fill="#38bdf8" className="filter drop-shadow-[0_0_8px_#38bdf8]" />
-                <circle cx={activePoint.x} cy={activePoint.y} r="2" fill="#06090f" />
-              </g>
-            )}
-          </svg>
-
-          {/* Pump.fun Signature Floating Buy/Sell Bubbles */}
+          {/* Floating Buy/Sell Bubbles */}
           {bubbles.map(b => (
             <div
               key={b.id}
-              className={`absolute pointer-events-none px-2 py-0.5 rounded-full text-[9px] font-mono font-black border shadow-lg flex items-center gap-1 z-20 ${
+              className={`absolute pointer-events-none px-1.5 py-0.5 rounded-full text-[9px] font-mono font-black border shadow-lg flex items-center gap-1 z-20 whitespace-nowrap ${
                 b.type === 'buy'
                   ? 'bg-emerald-500 text-black border-emerald-300 shadow-emerald-500/20'
                   : 'bg-rose-500 text-white border-rose-300 shadow-rose-500/20'
               }`}
               style={{
-                left: `${Math.min(chartAreaWidth - 65, Math.max(10, b.x - 28))}px`,
-                top: `${b.y}px`
+                left: `${Math.max(6, Math.min(chartAreaWidth - 82, b.x - 32))}px`,
+                top: `${Math.max(6, Math.min(chartActualHeight - 24, b.y))}px`
               }}
             >
               <span>{b.type === 'buy' ? '🟢' : '🔴'}</span>
@@ -1255,22 +1452,37 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         </div>
       )}
 
-      {/* 6. Technical Indicator Legend & Stats Ribbon */}
+      {/* Technical Indicator Legend & Stats Ribbon */}
       <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 flex-wrap gap-2">
         <div className="flex items-center gap-3 flex-wrap">
           {activeIndicator === 'MA' && (
             <>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-amber-400 rounded-full" />
-                <span>MA(7): <strong className="text-amber-300">{activeCandle?.ma7 ? formatPrice(toDisplayValue(activeCandle.ma7)) : '—'}</strong></span>
+                <span>
+                  MA(7):{' '}
+                  <strong className="text-amber-300">
+                    {activeCandle?.ma7 ? formatPrice(toDisplayValue(activeCandle.ma7)) : '—'}
+                  </strong>
+                </span>
               </div>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-sky-400 rounded-full" />
-                <span>MA(25): <strong className="text-sky-300">{activeCandle?.ma25 ? formatPrice(toDisplayValue(activeCandle.ma25)) : '—'}</strong></span>
+                <span>
+                  MA(25):{' '}
+                  <strong className="text-sky-300">
+                    {activeCandle?.ma25 ? formatPrice(toDisplayValue(activeCandle.ma25)) : '—'}
+                  </strong>
+                </span>
               </div>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-purple-400 rounded-full" />
-                <span>MA(99): <strong className="text-purple-300">{activeCandle?.ma99 ? formatPrice(toDisplayValue(activeCandle.ma99)) : '—'}</strong></span>
+                <span>
+                  MA(99):{' '}
+                  <strong className="text-purple-300">
+                    {activeCandle?.ma99 ? formatPrice(toDisplayValue(activeCandle.ma99)) : '—'}
+                  </strong>
+                </span>
               </div>
             </>
           )}
@@ -1278,7 +1490,12 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           {activeIndicator === 'EMA' && (
             <div className="flex items-center gap-1">
               <span className="w-2 h-0.5 bg-sky-400 rounded-full" />
-              <span>EMA(12): <strong className="text-sky-300">{activeCandle?.ema ? formatPrice(toDisplayValue(activeCandle.ema)) : '—'}</strong></span>
+              <span>
+                EMA(12):{' '}
+                <strong className="text-sky-300">
+                  {activeCandle?.ema ? formatPrice(toDisplayValue(activeCandle.ema)) : '—'}
+                </strong>
+              </span>
             </div>
           )}
 
@@ -1286,15 +1503,30 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             <>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-sky-400 rounded-full" />
-                <span>Upper: <strong className="text-sky-300">{formatPrice(toDisplayValue(activeCandle.bollinger.upper))}</strong></span>
+                <span>
+                  Upper:{' '}
+                  <strong className="text-sky-300">
+                    {formatPrice(toDisplayValue(activeCandle.bollinger.upper))}
+                  </strong>
+                </span>
               </div>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-amber-400 rounded-full" />
-                <span>Mid: <strong className="text-amber-300">{formatPrice(toDisplayValue(activeCandle.bollinger.middle))}</strong></span>
+                <span>
+                  Mid:{' '}
+                  <strong className="text-amber-300">
+                    {formatPrice(toDisplayValue(activeCandle.bollinger.middle))}
+                  </strong>
+                </span>
               </div>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-sky-400 rounded-full" />
-                <span>Lower: <strong className="text-sky-300">{formatPrice(toDisplayValue(activeCandle.bollinger.lower))}</strong></span>
+                <span>
+                  Lower:{' '}
+                  <strong className="text-sky-300">
+                    {formatPrice(toDisplayValue(activeCandle.bollinger.lower))}
+                  </strong>
+                </span>
               </div>
             </>
           )}
@@ -1302,15 +1534,31 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           {activeIndicator === 'RSI' && (
             <div className="flex items-center gap-1">
               <span className="w-2 h-0.5 bg-amber-500 rounded-full" />
-              <span>RSI(14): <strong className={
-                (activeCandle?.rsi || 50) > 70 ? 'text-rose-400' : (activeCandle?.rsi || 50) < 30 ? 'text-emerald-400' : 'text-amber-300'
-              }>{activeCandle?.rsi ?? 50}</strong></span>
-              <span className="text-slate-500">({(activeCandle?.rsi || 50) > 70 ? 'Overbought' : (activeCandle?.rsi || 50) < 30 ? 'Oversold' : 'Neutral'})</span>
+              <span>
+                RSI(14):{' '}
+                <strong
+                  className={
+                    (activeCandle?.rsi || 50) > 70
+                      ? 'text-rose-400'
+                      : (activeCandle?.rsi || 50) < 30
+                      ? 'text-emerald-400'
+                      : 'text-amber-300'
+                  }
+                >
+                  {activeCandle?.rsi ?? 50}
+                </strong>
+              </span>
+              <span className="text-slate-500">
+                ({(activeCandle?.rsi || 50) > 70
+                  ? 'Overbought'
+                  : (activeCandle?.rsi || 50) < 30
+                  ? 'Oversold'
+                  : 'Neutral'})
+              </span>
             </div>
           )}
         </div>
 
-        {/* Live update status */}
         <div className="flex items-center gap-1.5 text-slate-500">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           <span>Live Ticker</span>

@@ -131,7 +131,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   botStopLossPrice = null,
   botEntryPrice = null,
   futuresLiquidationPrice = null,
-  marketCapUsd: externalMarketCap
+  marketCapUsd: externalMarketCap,
+  isPumpToken = true
 }) => {
   const [internalTimeframe, setInternalTimeframe] = useState<ChartTimeframe>('5m');
   const activeTimeframe = externalTimeframe || internalTimeframe;
@@ -572,9 +573,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     availableHeight
   ]);
 
-  // Pump.fun Signature Buy/Sell Bubbles (clamped accurately within chartAreaWidth)
+  // Pump.fun Signature Buy/Sell Bubbles (only shown on memecoin/pump charts, not stocks)
   const bubbles = useMemo(() => {
-    if (!showBubbles || !points.length) return [];
+    if (!isPumpToken || !showBubbles || !points.length) return [];
     const sampleIndices = [
       Math.max(0, points.length - 2),
       Math.max(0, points.length - 7),
@@ -599,7 +600,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       });
     });
     return results;
-  }, [points, showBubbles, topPadding, availableHeight]);
+  }, [points, showBubbles, isPumpToken, topPadding, availableHeight]);
 
   // Current Live Price Y Coordinate
   const currentLiveY = useMemo(() => {

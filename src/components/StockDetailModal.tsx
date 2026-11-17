@@ -18,14 +18,22 @@ import {
   ShieldCheck,
   DollarSign,
   AlertCircle,
-  BellRing
+  BellRing,
+  RefreshCw,
+  Activity
 } from 'lucide-react';
 import { StockAsset } from '../types';
 import { StockLogo } from './StockLogo';
 import { PriceChart } from './PriceChart';
+import { StockOrderBook } from './StockOrderBook';
 import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { ChartTimeframe } from '../services/chartData';
-import { isStockFavorite, toggleStockFavorite, updateStockPrice, getStockMarketUsdIdrRate } from '../services/stockMarketService';
+import {
+  isStockFavorite,
+  toggleStockFavorite,
+  getStockMarketUsdIdrRate,
+  syncStocksFromMarketApi
+} from '../services/stockMarketService';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { PriceAlertModal } from './PriceAlertModal';
@@ -81,6 +89,10 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
   const [isPriceAlertOpen, setIsPriceAlertOpen] = useState(false);
   const [stockAlertCount, setStockAlertCount] = useState<number>(() => getActiveAlertsCount(initialStock.symbol, 'stock'));
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date>(() => new Date());
+  const [isRefreshingQuote, setIsRefreshingQuote] = useState(false);
+  const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
+  const prevPriceRef = React.useRef<number>(initialStock.priceUsd);
 
   useEffect(() => {
     const syncCount = () => setStockAlertCount(getActiveAlertsCount(currentStock.symbol, 'stock'));
@@ -93,25 +105,61 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
   useEffect(() => {
     setCurrentStock(initialStock);
     setIsFav(isStockFavorite(initialStock.symbol));
+    prevPriceRef.current = initialStock.priceUsd;
+    setLastSyncedAt(new Date());
   }, [initialStock]);
+
+  // Fast 5-second live polling while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    void syncStocksFromMarketApi(true);
+    const interval = setInterval(() => {
+      void syncStocksFromMarketApi(true);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [isOpen, currentStock.symbol]);
 
   // Listen to live background price ticks
   useEffect(() => {
+    let flashTimer: ReturnType<typeof setTimeout> | null = null;
     const handleUpdate = (e: any) => {
       const list: StockAsset[] = e?.detail;
       if (Array.isArray(list)) {
         const found = list.find(s => s.symbol.toUpperCase() === currentStock.symbol.toUpperCase());
         if (found) {
+          if (found.priceUsd !== prevPriceRef.current) {
+            setPriceFlash(found.priceUsd > prevPriceRef.current ? 'up' : 'down');
+            prevPriceRef.current = found.priceUsd;
+            if (flashTimer) clearTimeout(flashTimer);
+            flashTimer = setTimeout(() => setPriceFlash(null), 850);
+          }
           setCurrentStock(found);
+          setLastSyncedAt(new Date());
         }
       }
     };
     window.addEventListener('stocks-updated', handleUpdate);
-    return () => window.removeEventListener('stocks-updated', handleUpdate);
+    return () => {
+      window.removeEventListener('stocks-updated', handleUpdate);
+      if (flashTimer) clearTimeout(flashTimer);
+    };
   }, [currentStock.symbol]);
+
+  const handleManualRefresh = async () => {
+    if (isRefreshingQuote) return;
+    NativeBridge.hapticFeedback('light');
+    setIsRefreshingQuote(true);
+    try {
+      await syncStocksFromMarketApi(true);
+      setLastSyncedAt(new Date());
+    } finally {
+      setIsRefreshingQuote(false);
+    }
+  };
 
   if (!isOpen) return null;
 
+  const isIdxStock = currentStock.region === 'indonesia' || currentStock.exchange === 'IDX';
   const rateIdr = getStockMarketUsdIdrRate() || qrisConfig?.exchangeRateIdrPerUsd || 18250;
   const computedIdr = currentStock.priceIdr || (currentStock.priceUsd * rateIdr);
   const idrPrice = computedIdr.toLocaleString('id-ID', { maximumFractionDigits: computedIdr >= 100 ? 0 : 2 });
@@ -120,6 +168,31 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     ? currentStock.changeUsd
     : currentStock.priceUsd * (currentStock.change24h / 100);
   const absChangeUsdStr = Math.abs(rawChangeUsd).toFixed(currentStock.priceUsd < 1 ? 4 : 2);
+  const absChangeIdrStr = Math.round(Math.abs(rawChangeUsd) * rateIdr).toLocaleString('id-ID');
+
+  const formatDualPrimary = (usdVal: number) => {
+    if (isIdxStock) {
+      const idrVal = Math.max(1, Math.round(usdVal * rateIdr));
+      return `Rp${idrVal.toLocaleString('id-ID')}`;
+    }
+    return `$${formatStockUsd(usdVal)}`;
+  };
+
+  const formatDualSecondary = (usdVal: number) => {
+    if (isIdxStock) {
+      return `$${formatStockUsd(usdVal)}`;
+    }
+    const idrVal = Math.max(1, Math.round(usdVal * rateIdr));
+    return `Rp${idrVal.toLocaleString('id-ID')}`;
+  };
+
+  const range24hPct = currentStock.high24h > currentStock.low24h
+    ? Math.max(2, Math.min(98, ((currentStock.priceUsd - currentStock.low24h) / (currentStock.high24h - currentStock.low24h)) * 100))
+    : 50;
+  const range52wPct = currentStock.week52High > currentStock.week52Low
+    ? Math.max(2, Math.min(98, ((currentStock.priceUsd - currentStock.week52Low) / (currentStock.week52High - currentStock.week52Low)) * 100))
+    : 50;
+  const syncedTimeStr = lastSyncedAt.toTimeString().slice(0, 8);
 
   // Available USDT or USD collateral in user wallet
   const usdtToken = tokens.find(t => t.symbol.toUpperCase() === 'USDT') || tokens[0];
@@ -302,41 +375,55 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         <div className="px-4 pt-4 pb-2 space-y-1.5">
           <div className="flex items-baseline justify-between flex-wrap gap-2">
             <div>
-              <div className="text-3xl sm:text-4xl font-extrabold font-mono tracking-tight text-white flex items-center gap-2">
+              <div
+                className={`text-3xl sm:text-4xl font-extrabold font-mono tracking-tight flex items-center gap-2 transition-colors duration-300 ${
+                  priceFlash === 'up'
+                    ? 'text-[#00d182]'
+                    : priceFlash === 'down'
+                      ? 'text-[#ff3b69]'
+                      : 'text-white'
+                }`}
+              >
                 <span>
-                  {currentStock.region === 'indonesia'
-                    ? `Rp${idrPrice}`
-                    : `$${formatStockUsd(currentStock.priceUsd)}`}
+                  {isIdxStock ? `Rp${idrPrice}` : `$${formatStockUsd(currentStock.priceUsd)}`}
                 </span>
               </div>
               <div className="text-xs font-mono text-slate-400 mt-0.5 flex items-center gap-2">
                 <span>
-                  {currentStock.region === 'indonesia'
+                  {isIdxStock
                     ? `$${formatStockUsd(currentStock.priceUsd)} · IDX`
                     : `Rp${idrPrice}`}
                 </span>
                 <span className={`font-bold ${isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                  {rawChangeUsd >= 0 ? '+' : '-'}${absChangeUsdStr} ({isPositive ? '+' : ''}{currentStock.change24h.toFixed(2)}%)
+                  {isIdxStock
+                    ? `${rawChangeUsd >= 0 ? '+' : '-'}Rp${absChangeIdrStr} (${isPositive ? '+' : ''}${currentStock.change24h.toFixed(2)}%)`
+                    : `${rawChangeUsd >= 0 ? '+' : '-'}$${absChangeUsdStr} (${isPositive ? '+' : ''}${currentStock.change24h.toFixed(2)}%)`}
                 </span>
               </div>
             </div>
 
-            {/* Session Badge (Screenshot 2: 🌙 Semalam or 🟢 Buka 24x7) */}
-            <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#121c2a] border border-[#1f2e42] text-[11px] font-mono text-cyan-300">
-              <span className="w-2 h-2 rounded-full bg-[#00f0ff]" />
-              <span>{currentStock.is24x7 ? (isId ? 'Buka 24x7' : '24x7 Market') : (isId ? 'Sesi Reguler' : 'Regular Session')}</span>
+            {/* Session Badge */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#121c2a] border border-[#1f2e42] text-[11px] font-mono text-cyan-300">
+              <span className="w-2 h-2 rounded-full bg-[#00f0ff] animate-pulse" />
+              <span>
+                {isIdxStock
+                  ? (isId ? 'IDX · BEI 24x7' : 'IDX · 24x7')
+                  : currentStock.is24x7
+                    ? (isId ? 'Buka 24x7' : '24x7 Market')
+                    : (isId ? 'Sesi Reguler' : 'Regular Session')}
+              </span>
             </div>
           </div>
 
-          {/* Daily High, Low & Volume Ribbon (Screenshot 2) */}
+          {/* Daily High, Low & Volume Ribbon */}
           <div className="grid grid-cols-3 gap-2 pt-2 text-xs font-mono border-t border-[#141d2a]/80">
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Tertinggi harian' : '24h High'}</div>
-              <div className="font-bold text-slate-200">${formatStockUsd(currentStock.high24h)}</div>
+              <div className="font-bold text-slate-200">{formatDualPrimary(currentStock.high24h)}</div>
             </div>
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Terendah hari ini' : '24h Low'}</div>
-              <div className="font-bold text-slate-200">${formatStockUsd(currentStock.low24h)}</div>
+              <div className="font-bold text-slate-200">{formatDualPrimary(currentStock.low24h)}</div>
             </div>
             <div>
               <div className="text-[10px] text-slate-400">{isId ? 'Perputaran' : 'Turnover'}</div>
@@ -398,95 +485,201 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
             symbol={currentStock.symbol}
             currentPrice={currentStock.priceUsd}
             change24h={currentStock.change24h}
-            height={280}
+            height={270}
             timeframe={chartTimeframe}
             chartType={chartType}
             showControls={false}
             showIndicators={true}
             compact={true}
+            isPumpToken={false}
           />
         </div>
 
-        {/* 5. "RINGKASAN DATA" DRAWER (Exact Match to Screenshot 2) */}
-        <div className="mt-4 px-4 py-4 bg-[#0d1420] border-t border-[#162233] rounded-t-3xl space-y-4 shadow-xl">
+        {/* 5. REALTIME ORDER BOOK & RINGKASAN DATA DRAWER */}
+        <div className="mt-3 px-4 py-4 bg-[#0d1420] border-t border-[#19273c] rounded-t-3xl space-y-5 shadow-2xl">
           {/* Drawer Handle */}
-          <div className="w-10 h-1 bg-neutral-700 rounded-full mx-auto -mt-1 mb-2" />
+          <div className="w-10 h-1 bg-neutral-700 rounded-full mx-auto -mt-1" />
 
-          <h3 className="text-xl font-extrabold text-white tracking-tight">
-            {isId ? 'Ringkasan data' : 'Data summary'}
-          </h3>
+          {/* Drawer Live Status Header */}
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-extrabold text-white tracking-tight">
+                  {isId ? 'Ringkasan data & Order Book' : 'Realtime Market & Order Book'}
+                </h3>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#00d182]/15 border border-[#00d182]/30 text-[10px] font-black font-mono text-[#00d182]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#00d182] animate-pulse" />
+                  LIVE
+                </span>
+              </div>
+              <p className="text-[10px] font-mono text-slate-400 mt-0.5">
+                {isIdxStock ? 'IDX / Bursa Efek Indonesia' : `${currentStock.exchange || 'NASDAQ / NYSE'} · Global`} · Sync {syncedTimeStr}
+              </p>
+            </div>
 
-          {/* Section: Pasar */}
-          <div className="space-y-2.5">
-            <h4 className="text-sm font-bold text-white font-sans">
-              {isId ? 'Pasar' : 'Market'}
-            </h4>
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={isRefreshingQuote}
+              className="p-2 rounded-xl bg-[#131d2d] hover:bg-[#1a283d] border border-[#22324a] text-slate-300 hover:text-[#00f0ff] transition-colors cursor-pointer"
+              title={isId ? 'Sinkronkan Harga Realtime' : 'Sync Realtime Quote'}
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshingQuote ? 'animate-spin text-[#00f0ff]' : ''}`} />
+            </button>
+          </div>
 
-            <div className="grid grid-cols-2 gap-y-3 gap-x-4 font-mono text-xs pt-1">
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Tertinggi harian' : '24h High'}</div>
-                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.high24h)}</div>
+          {/* 5A. REALTIME ORDER BOOK & RUNNING TRADE (IDX & GLOBAL) */}
+          <StockOrderBook
+            stock={currentStock}
+            usdIdrRate={rateIdr}
+            isId={isId}
+            onSelectPrice={(_, side) => {
+              setTradeSide(side);
+              setIsTradeDrawerOpen(true);
+            }}
+          />
+
+          {/* 5B. SECTION: PASAR (REALTIME) */}
+          <div className="space-y-3 pt-2 border-t border-[#182638]">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Activity className="w-4 h-4 text-[#00f0ff]" />
+                <h4 className="text-sm font-extrabold text-white font-sans">
+                  {isId ? 'Pasar (Realtime)' : 'Market (Realtime)'}
+                </h4>
+              </div>
+              <span className="text-[10px] font-mono text-slate-400 bg-[#111a28] border border-[#1d2c42] px-2 py-0.5 rounded-lg">
+                1 USD = Rp{rateIdr.toLocaleString('id-ID')}
+              </span>
+            </div>
+
+            {/* Visual Intraday 24h Range & 52-Week Range Progress Bars */}
+            <div className="grid grid-cols-1 gap-2.5">
+              {/* 24h Range */}
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400 font-sans font-semibold">
+                    {isId ? 'Rentang Harga Harian (24j)' : '24h Price Range'}
+                  </span>
+                  <span className="text-[#00f0ff] font-bold">{range24hPct.toFixed(0)}%</span>
+                </div>
+                <div className="relative h-2 bg-[#1a2537] rounded-full overflow-visible">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#ff3b69] via-amber-400 to-[#00d182]"
+                    style={{ width: `${range24hPct}%` }}
+                  />
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#00f0ff] shadow-[0_0_8px_rgba(0,240,255,0.8)] transition-all duration-500"
+                    style={{ left: `${range24hPct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-mono text-slate-300">
+                  <span>L: {formatDualPrimary(currentStock.low24h)}</span>
+                  <span className="text-slate-500">Now: {formatDualPrimary(currentStock.priceUsd)}</span>
+                  <span>H: {formatDualPrimary(currentStock.high24h)}</span>
+                </div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Terendah hari ini' : '24h Low'}</div>
-                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.low24h)}</div>
+              {/* 52-Week Range */}
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400 font-sans font-semibold">
+                    {isId ? 'Rentang 52 Minggu' : '52-Week Range'}
+                  </span>
+                  <span className="text-emerald-400 font-bold">{range52wPct.toFixed(0)}%</span>
+                </div>
+                <div className="relative h-2 bg-[#1a2537] rounded-full overflow-visible">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-rose-500 via-sky-400 to-emerald-400"
+                    style={{ width: `${range52wPct}%` }}
+                  />
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#00d182] shadow-[0_0_8px_rgba(0,209,130,0.8)] transition-all duration-500"
+                    style={{ left: `${range52wPct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-mono text-slate-300">
+                  <span>52W L: {formatDualPrimary(currentStock.week52Low)}</span>
+                  <span>52W H: {formatDualPrimary(currentStock.week52High)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Market KPI Grid */}
+            <div className="grid grid-cols-2 gap-2.5 font-mono text-xs">
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Tertinggi harian' : '24h High'}</div>
+                <div className="text-sm font-extrabold text-[#00d182] mt-0.5">{formatDualPrimary(currentStock.high24h)}</div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{formatDualSecondary(currentStock.high24h)}</div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Perputaran' : 'Turnover'}</div>
-                <div className="text-sm font-bold text-white">{currentStock.volume24h}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Terendah hari ini' : '24h Low'}</div>
+                <div className="text-sm font-extrabold text-[#ff3b69] mt-0.5">{formatDualPrimary(currentStock.low24h)}</div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{formatDualSecondary(currentStock.low24h)}</div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Tertinggi 52 minggu' : '52-week High'}</div>
-                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.week52High)}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Perputaran 24j' : '24h Turnover'}</div>
+                <div className="text-sm font-extrabold text-white mt-0.5">{currentStock.volume24h}</div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  ≈ Rp{Math.round(((currentStock.volumeRawUsd || 0) * rateIdr) / 1_000_000_000).toLocaleString('id-ID')} M
+                </div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Terendah 52 minggu' : '52-week Low'}</div>
-                <div className="text-sm font-bold text-white">${formatStockUsd(currentStock.week52Low)}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Bursa & Sesi' : 'Exchange & Session'}</div>
+                <div className="text-sm font-extrabold text-[#00f0ff] mt-0.5">
+                  {currentStock.exchange || (isIdxStock ? 'IDX (BEI)' : 'US Market')}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {isIdxStock ? (isId ? 'Saham Indonesia · 100 Lbr/Lot' : 'Indonesia · 100 Shs/Lot') : (isId ? 'Saham Global · Fraksional' : 'Global · Fractional')}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Section: Fundamental */}
-          <div className="space-y-2.5 pt-3 border-t border-[#182638]">
-            <h4 className="text-sm font-bold text-white font-sans">
+          {/* 5C. SECTION: FUNDAMENTAL */}
+          <div className="space-y-3 pt-3 border-t border-[#182638]">
+            <h4 className="text-sm font-extrabold text-white font-sans">
               {isId ? 'Fundamental' : 'Fundamentals'}
             </h4>
 
-            <div className="grid grid-cols-2 gap-y-3 gap-x-4 font-mono text-xs pt-1">
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Kap. pasar' : 'Market Cap'}</div>
-                <div className="text-sm font-bold text-white">{currentStock.marketCap}</div>
+            <div className="grid grid-cols-2 gap-2.5 font-mono text-xs">
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Kap. pasar' : 'Market Cap'}</div>
+                <div className="text-sm font-extrabold text-white mt-0.5">{currentStock.marketCap}</div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Saham yang beredar' : 'Shares Outstanding'}</div>
-                <div className="text-sm font-bold text-white">{currentStock.sharesOutstanding}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Saham yang beredar' : 'Shares Outstanding'}</div>
+                <div className="text-sm font-extrabold text-white mt-0.5">{currentStock.sharesOutstanding}</div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Rasio P/E (TTM)' : 'P/E Ratio (TTM)'}</div>
-                <div className="text-sm font-bold text-white">{currentStock.peRatio ? currentStock.peRatio.toFixed(2) : '—'}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Rasio P/E (TTM)' : 'P/E Ratio (TTM)'}</div>
+                <div className="text-sm font-extrabold text-amber-300 mt-0.5">{currentStock.peRatio ? currentStock.peRatio.toFixed(2) : '—'}</div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">EPS (TTM)</div>
-                <div className="text-sm font-bold text-white">
-                  {currentStock.eps ? `$${currentStock.eps.toFixed(currentStock.eps < 0.1 ? 3 : 2)}` : '—'}
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">EPS (TTM)</div>
+                <div className="text-sm font-extrabold text-white mt-0.5">
+                  {currentStock.eps
+                    ? (isIdxStock
+                        ? `Rp${Math.round(currentStock.eps * rateIdr).toLocaleString('id-ID')}`
+                        : `$${currentStock.eps.toFixed(currentStock.eps < 0.1 ? 3 : 2)}`)
+                    : '—'}
                 </div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">{isId ? 'Hasil Dividen' : 'Dividend Yield'}</div>
-                <div className="text-sm font-bold text-white">{currentStock.dividendYield || '0.00%'}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">{isId ? 'Hasil Dividen' : 'Dividend Yield'}</div>
+                <div className="text-sm font-extrabold text-[#00d182] mt-0.5">{currentStock.dividendYield || '0.00%'}</div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-slate-400 font-sans">Beta (5Y)</div>
-                <div className="text-sm font-bold text-white">{currentStock.beta ? currentStock.beta.toFixed(2) : '1.00'}</div>
+              <div className="p-3 bg-[#111a28] border border-[#1c2a3f] rounded-2xl">
+                <div className="text-[10px] text-slate-400 font-sans">Beta (5Y)</div>
+                <div className="text-sm font-extrabold text-cyan-300 mt-0.5">{currentStock.beta ? currentStock.beta.toFixed(2) : '1.00'}</div>
               </div>
             </div>
           </div>

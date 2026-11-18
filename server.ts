@@ -3655,6 +3655,16 @@ async function startServer() {
     if (!pos) {
       return res.json({ success: true, position: null, feeCollectedUsd: 0, note: 'Position already closed or offline-only' });
     }
+    if (pos.status === 'closed' || pos.status === 'liquidated') {
+      return res.json({
+        success: true,
+        alreadyClosed: true,
+        position: pos,
+        feeCollectedUsd: pos.closeFeeUsd || 0,
+        treasuryAddress: serverConfig.futuresConfig.feeRecipientAddress,
+        stats: serverFuturesStats
+      });
+    }
 
     const notional = Number(pos.notionalSizeUsd) || (Number(pos.marginUsd || 0) * Number(pos.leverage || 1));
     const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
@@ -3697,23 +3707,67 @@ async function startServer() {
 
   // Admin: Force close user position from Admin Panel
   app.post('/api/admin/futures/close-position', (req, res) => {
-    const { positionId } = req.body;
-    const pos = serverFuturesPositions.find(p => p.id === positionId);
+    const { positionId, closePrice: reqClosePrice, realizedPnlUsd: reqPnlUsd, position: fallbackPos } = req.body || {};
+    if (!positionId || typeof positionId !== 'string') {
+      return res.status(400).json({ success: false, message: 'ID posisi tidak valid.' });
+    }
+
+    let pos = serverFuturesPositions.find(p => p.id === positionId);
+    if (!pos && fallbackPos && typeof fallbackPos === 'object') {
+      pos = {
+        ...fallbackPos,
+        id: positionId
+      };
+      serverFuturesPositions.unshift(pos);
+    }
+
     if (!pos) {
       return res.status(404).json({ success: false, message: 'Posisi tidak ditemukan di server.' });
     }
 
+    if (pos.status === 'closed' || pos.status === 'liquidated') {
+      return res.json({
+        success: true,
+        alreadyClosed: true,
+        message: `Posisi ${pos.symbol} sudah berstatus ${pos.status}.`,
+        position: pos,
+        stats: serverFuturesStats
+      });
+    }
+
+    const marginUsd = Number(pos.marginUsd) || 0;
+    const leverage = Math.max(1, Number(pos.leverage) || 1);
+    const notional = Number(pos.notionalSizeUsd) || (marginUsd * leverage);
     const feeRate = (serverConfig.futuresConfig?.tradingFeePercent ?? 0.08) / 100;
-    const closeFeeUsd = Number((pos.notionalSizeUsd * feeRate).toFixed(4));
+    const closeFeeUsd = Number((notional * feeRate).toFixed(4));
+
+    const entryPrice = Number(pos.entryPrice) || 0;
+    const resolvedClosePrice =
+      Number(reqClosePrice) > 0
+        ? Number(reqClosePrice)
+        : (Number(pos.markPrice) > 0 ? Number(pos.markPrice) : entryPrice);
+
+    const qty = Number(pos.contractQuantity) > 0
+      ? Number(pos.contractQuantity)
+      : (entryPrice > 0 ? notional / entryPrice : 0);
+    const computedPnl = qty > 0 && entryPrice > 0
+      ? Number(((pos.side === 'short' ? entryPrice - resolvedClosePrice : resolvedClosePrice - entryPrice) * qty).toFixed(2))
+      : Number(pos.pnlUsd || 0);
+    const finalPnl = (reqPnlUsd !== undefined && Number.isFinite(Number(reqPnlUsd)))
+      ? Number(reqPnlUsd)
+      : (Number.isFinite(computedPnl) ? computedPnl : Number(pos.pnlUsd || 0));
 
     pos.status = 'closed';
     pos.closedAt = Date.now();
-    pos.closePrice = pos.markPrice;
-    pos.realizedPnlUsd = pos.pnlUsd;
+    pos.closePrice = resolvedClosePrice;
+    pos.markPrice = resolvedClosePrice;
+    pos.realizedPnlUsd = finalPnl;
+    pos.pnlUsd = finalPnl;
+    pos.pnlPercent = marginUsd > 0 ? Number(((finalPnl / marginUsd) * 100).toFixed(2)) : 0;
     pos.closeFeeUsd = closeFeeUsd;
 
     serverFuturesStats.totalDevFeesUsd += closeFeeUsd;
-    serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - pos.notionalSizeUsd);
+    serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - notional);
 
     saveDatabase(true, true);
     res.json({
@@ -3727,6 +3781,11 @@ async function startServer() {
   // Admin: Delete position from server
   app.delete('/api/admin/futures/position/:id', (req, res) => {
     const { id } = req.params;
+    const existing = serverFuturesPositions.find(p => p.id === id);
+    if (existing && existing.status === 'open') {
+      const notional = Number(existing.notionalSizeUsd) || (Number(existing.marginUsd || 0) * Number(existing.leverage || 1));
+      serverFuturesStats.totalOpenInterestUsd = Math.max(0, serverFuturesStats.totalOpenInterestUsd - notional);
+    }
     serverFuturesPositions = serverFuturesPositions.filter(p => p.id !== id);
     saveDatabase(true, true);
     res.json({ success: true, message: 'Posisi berhasil dihapus dari server.', stats: serverFuturesStats });

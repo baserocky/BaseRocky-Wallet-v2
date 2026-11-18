@@ -581,6 +581,12 @@ interface WalletContextType {
     customClosePrice?: number,
     forceLiquidation?: boolean
   ) => Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }>;
+  adminForceCloseFuturesPosition: (
+    position: FuturesPosition
+  ) => Promise<{ success: boolean; message: string; position?: FuturesPosition }>;
+  adminDeleteFuturesPosition: (
+    positionId: string
+  ) => Promise<{ success: boolean; message: string }>;
   updatePositionTpSl: (positionId: string, takeProfitPrice?: number, stopLossPrice?: number) => Promise<void>;
   fetchServerFuturesPositions: () => Promise<void>;
   claimDemoFuturesFunds: (amountUsd?: number) => boolean;
@@ -9239,11 +9245,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return true;
   };
 
+  const safeParseJsonText = (rawText: string): any | null => {
+    if (!rawText || typeof rawText !== 'string') return null;
+    const trimmed = rawText.trim();
+    if (!trimmed || trimmed.startsWith('<')) return null;
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  };
+
   const fetchServerFuturesPositions = async () => {
     try {
-      const res = await fetch('/api/futures/positions');
-      const data = await res.json();
-      if (data.success && Array.isArray(data.positions)) {
+      const res = await fetch('/api/futures/positions', { cache: 'no-store' });
+      const rawText = await res.text();
+      const data = safeParseJsonText(rawText);
+      if (data?.success && Array.isArray(data.positions)) {
         setFuturesPositions(prev => {
           const merged = safeMergeFuturesPositions(data.positions, prev, futuresConfig.maintenanceMarginPercent);
           localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(merged));
@@ -9251,6 +9269,165 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
     } catch {}
+  };
+
+  const adminForceCloseFuturesPosition = async (
+    targetPos: FuturesPosition
+  ): Promise<{ success: boolean; message: string; position?: FuturesPosition }> => {
+    if (!targetPos || !targetPos.id) {
+      return { success: false, message: 'Data posisi tidak valid.' };
+    }
+
+    const positionId = targetPos.id;
+    const resolvedMark = resolveLiveAssetPrice(targetPos.baseSymbol, livePricesRef.current);
+    const closePrice =
+      resolvedMark > 0
+        ? resolvedMark
+        : (Number(targetPos.markPrice) > 0 ? Number(targetPos.markPrice) : (Number(targetPos.entryPrice) || 1));
+
+    const safeEntry = Number(targetPos.entryPrice) > 0 ? Number(targetPos.entryPrice) : closePrice;
+    const safeMargin = Number(targetPos.marginUsd) > 0 ? Number(targetPos.marginUsd) : 0;
+    const safeLev = Math.max(1, Number(targetPos.leverage) || 1);
+    const safeNotional = Number(targetPos.notionalSizeUsd) > 0 ? Number(targetPos.notionalSizeUsd) : (safeMargin * safeLev);
+    const safeQty = Number(targetPos.contractQuantity) > 0
+      ? Number(targetPos.contractQuantity)
+      : (safeEntry > 0 ? safeNotional / safeEntry : 0);
+
+    const priceDiff = targetPos.side === 'short' ? (safeEntry - closePrice) : (closePrice - safeEntry);
+    const realizedPnlUsd = Number((priceDiff * safeQty).toFixed(2));
+    const feeRate = (futuresConfig.tradingFeePercent || 0.08) / 100;
+    const closeFeeUsd = Number((safeNotional * feeRate).toFixed(4));
+    const pnlPct = safeMargin > 0 ? Number(((realizedPnlUsd / safeMargin) * 100).toFixed(2)) : 0;
+
+    const closedSnapshot: FuturesPosition = {
+      ...targetPos,
+      status: 'closed',
+      closedAt: Date.now(),
+      closePrice,
+      markPrice: closePrice,
+      realizedPnlUsd,
+      closeFeeUsd,
+      pnlUsd: realizedPnlUsd,
+      pnlPercent: pnlPct
+    };
+
+    // 1. Try syncing with backend Express API cleanly (never throw on HTML / <!doctype fallback)
+    let serverData: any = null;
+    try {
+      const res = await fetch('/api/admin/futures/close-position', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positionId,
+          closePrice,
+          realizedPnlUsd,
+          position: targetPos
+        })
+      });
+      const rawText = await res.text();
+      serverData = safeParseJsonText(rawText);
+    } catch {}
+
+    // 2. Determine whether this position lives in local wallet state (matching wallet or offline/APK)
+    const existsLocally = futuresPositionsRef.current.some(p => p.id === positionId);
+    const accounts = encryptedVault?.accounts || [];
+    const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
+    const activeAddrLower = (activeAcc?.address || activeAccountId || '').toLowerCase();
+    const posAddrLower = (targetPos.userAddress || '').toLowerCase();
+    const isLocalOwner = !posAddrLower || !activeAddrLower || posAddrLower === activeAddrLower;
+
+    if (existsLocally && isLocalOwner && targetPos.status === 'open') {
+      try {
+        const localClosed = await closeFuturesPosition(positionId, closePrice, false);
+        return {
+          success: true,
+          message: serverData?.message || `Posisi ${targetPos.symbol} berhasil ditutup oleh admin.`,
+          position: localClosed.position
+        };
+      } catch {}
+    }
+
+    // 3. Fallback / remote-user position: update local admin view + localStorage cleanly without touching unrelated active wallet balance
+    const finalClosedPos: FuturesPosition = serverData?.position
+      ? sanitizeFuturesPosition({ ...closedSnapshot, ...serverData.position, status: 'closed' }, futuresConfig.maintenanceMarginPercent)
+      : closedSnapshot;
+
+    setFuturesPositions(prev => {
+      const hasPos = prev.some(p => p.id === positionId);
+      const updated = hasPos
+        ? prev.map(p => (p.id === positionId ? finalClosedPos : p))
+        : [finalClosedPos, ...prev];
+      try {
+        localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    // If position belongs to a local account other than activeAcc, credit their saved balance safely
+    if (posAddrLower && !targetPos.isDemo && posAddrLower !== activeAddrLower) {
+      const returnedMarginUsd = Math.max(0, Number((safeMargin + realizedPnlUsd - closeFeeUsd).toFixed(4)));
+      if (returnedMarginUsd > 0) {
+        try {
+          const collateralSym = (targetPos.collateralTokenSymbol || 'USDT').toUpperCase();
+          const accBals = getAccountBalances(targetPos.userAddress || posAddrLower, activeNetworkId);
+          const prevBal = parseFloat(accBals[collateralSym] || '0') || 0;
+          saveAccountTokenBalance(targetPos.userAddress || posAddrLower, activeNetworkId, collateralSym, (prevBal + returnedMarginUsd).toFixed(2));
+        } catch {}
+      }
+    }
+
+    // Also notify /api/futures/close silently in case server had static mirror or needs upsert
+    if (!serverData?.success) {
+      fetch('/api/futures/close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          positionId,
+          closePrice: finalClosedPos.closePrice,
+          realizedPnlUsd: finalClosedPos.realizedPnlUsd,
+          status: 'closed',
+          position: finalClosedPos
+        })
+      }).catch(() => {});
+    }
+
+    return {
+      success: true,
+      message: serverData?.message || `Posisi ${targetPos.symbol} milik ${targetPos.userAddress || 'user'} berhasil ditutup.`,
+      position: finalClosedPos
+    };
+  };
+
+  const adminDeleteFuturesPosition = async (
+    positionId: string
+  ): Promise<{ success: boolean; message: string }> => {
+    if (!positionId) {
+      return { success: false, message: 'ID posisi tidak valid.' };
+    }
+
+    let serverMessage = '';
+    try {
+      const res = await fetch(`/api/admin/futures/position/${encodeURIComponent(positionId)}`, {
+        method: 'DELETE'
+      });
+      const rawText = await res.text();
+      const parsed = safeParseJsonText(rawText);
+      if (parsed?.message) serverMessage = parsed.message;
+    } catch {}
+
+    setFuturesPositions(prev => {
+      const updated = prev.filter(p => p.id !== positionId);
+      try {
+        localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    return {
+      success: true,
+      message: serverMessage || 'Riwayat posisi berhasil dihapus.'
+    };
   };
 
   const claimDemoFuturesFunds = (amountUsd: number = 1000): boolean => {
@@ -11215,6 +11392,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createFuturesLimitOrder,
         cancelFuturesLimitOrder,
         closeFuturesPosition,
+        adminForceCloseFuturesPosition,
+        adminDeleteFuturesPosition,
         updatePositionTpSl,
         fetchServerFuturesPositions,
         claimDemoFuturesFunds,

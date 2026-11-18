@@ -200,6 +200,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     tradeRevenues,
     totalRevenueEarnedUsd,
     futuresPositions,
+    adminForceCloseFuturesPosition,
+    adminDeleteFuturesPosition,
     fetchServerFuturesPositions,
     futuresConfig,
     updateFuturesConfig,
@@ -254,6 +256,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [adminFuturesSearch, setAdminFuturesSearch] = useState<string>('');
   const [isRefreshingFutures, setIsRefreshingFutures] = useState<boolean>(false);
   const [isClosingPositionId, setIsClosingPositionId] = useState<string | null>(null);
+  const [confirmClosePosId, setConfirmClosePosId] = useState<string | null>(null);
+  const [confirmDeletePosId, setConfirmDeletePosId] = useState<string | null>(null);
 
   // Sync positions when futures, earn_staking, or pinjaman_loan tab is opened
   useEffect(() => {
@@ -942,7 +946,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const syncCustomTokensFromApi = async () => {
     try {
       const res = await fetch('/api/custom-tokens');
-      const data = await res.json();
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+      const data = trimmed && !trimmed.startsWith('<') ? JSON.parse(trimmed) : null;
       if (data?.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
         setPanelCustomTokens(prev => {
           const tokenMap = new Map<string, Token>();
@@ -1687,7 +1693,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       // Pull latest protocol fee and token fees directly from server for instant parity across all devices
       const configUrl = '/api/config';
       fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
-        .then(r => r.json())
+        .then(async (r) => {
+          const txt = (await r.text()).trim();
+          return txt && !txt.startsWith('<') ? JSON.parse(txt) : {};
+        })
         .then(data => {
           const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
           const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
@@ -6699,53 +6708,91 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                               <div className="bg-[#121822] p-2 rounded-lg border border-[#1b2533] flex items-center justify-end">
                                 {isPosOpen ? (
-                                  <button
-                                    type="button"
-                                    disabled={isClosing}
-                                    onClick={async () => {
-                                      if (!confirm(`Konfirmasi penutupan paksa posisi ${pos.symbol} milik ${pos.userAddress || 'user'}?`)) return;
-                                      setIsClosingPositionId(pos.id);
-                                      try {
-                                        const res = await fetch('/api/admin/futures/close-position', {
-                                          method: 'POST',
-                                          headers: { 'Content-Type': 'application/json' },
-                                          body: JSON.stringify({ positionId: pos.id })
-                                        });
-                                        const data = await res.json();
-                                        if (data.success) {
-                                          showToast({
-                                            type: 'success',
-                                            title: 'Posisi Ditutup oleh Admin',
-                                            message: data.message || `Posisi ${pos.symbol} telah ditutup.`
-                                          });
-                                          await fetchServerFuturesPositions?.();
-                                        } else {
-                                          showToast({ type: 'error', title: 'Gagal Menutup Posisi', message: data.message || 'Error server.' });
-                                        }
-                                      } catch (err: any) {
-                                        showToast({ type: 'error', title: 'Error', message: err?.message || 'Gagal menghubungi server.' });
-                                      } finally {
-                                        setIsClosingPositionId(null);
-                                      }
-                                    }}
-                                    className="w-full py-1.5 px-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg font-bold text-[10px] transition-all disabled:opacity-50 text-center"
-                                  >
-                                    {isClosing ? 'Menutup...' : 'Tutup Posisi (Force)'}
-                                  </button>
+                                  confirmClosePosId === pos.id ? (
+                                    <div className="w-full flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={isClosing}
+                                        onClick={async () => {
+                                          setConfirmClosePosId(null);
+                                          setIsClosingPositionId(pos.id);
+                                          try {
+                                            const result = await adminForceCloseFuturesPosition(pos);
+                                            if (result.success) {
+                                              showToast({
+                                                type: 'success',
+                                                title: 'Posisi Ditutup oleh Admin',
+                                                message: result.message || `Posisi ${pos.symbol} telah ditutup.`
+                                              });
+                                            } else {
+                                              showToast({
+                                                type: 'error',
+                                                title: 'Gagal Menutup Posisi',
+                                                message: result.message || 'Gagal menutup posisi.'
+                                              });
+                                            }
+                                          } catch (err: any) {
+                                            showToast({
+                                              type: 'error',
+                                              title: 'Error',
+                                              message: err?.message || 'Gagal menutup posisi.'
+                                            });
+                                          } finally {
+                                            setIsClosingPositionId(null);
+                                          }
+                                        }}
+                                        className="flex-1 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-bold text-[10px] transition-all disabled:opacity-50 text-center"
+                                      >
+                                        {isClosing ? 'Menutup...' : 'Ya, Tutup'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isClosing}
+                                        onClick={() => setConfirmClosePosId(null)}
+                                        className="py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[10px] transition-all"
+                                      >
+                                        Batal
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isClosing}
+                                      onClick={() => setConfirmClosePosId(pos.id)}
+                                      className="w-full py-1.5 px-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-lg font-bold text-[10px] transition-all disabled:opacity-50 text-center"
+                                    >
+                                      {isClosing ? 'Menutup...' : 'Tutup Posisi (Force)'}
+                                    </button>
+                                  )
+                                ) : confirmDeletePosId === pos.id ? (
+                                  <div className="w-full flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        setConfirmDeletePosId(null);
+                                        try {
+                                          const result = await adminDeleteFuturesPosition(pos.id);
+                                          if (result.success) {
+                                            showToast({ type: 'success', title: 'Posisi Dihapus', message: result.message || 'Riwayat posisi berhasil dihapus.' });
+                                          }
+                                        } catch {}
+                                      }}
+                                      className="flex-1 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg font-bold text-[10px] transition-all text-center"
+                                    >
+                                      Ya, Hapus
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeletePosId(null)}
+                                      className="py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-bold text-[10px] transition-all"
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={async () => {
-                                      if (!confirm(`Hapus riwayat posisi #${pos.id} dari server?`)) return;
-                                      try {
-                                        const res = await fetch(`/api/admin/futures/position/${pos.id}`, { method: 'DELETE' });
-                                        const data = await res.json();
-                                        if (data.success) {
-                                          showToast({ type: 'success', title: 'Posisi Dihapus', message: 'Riwayat posisi berhasil dihapus.' });
-                                          await fetchServerFuturesPositions?.();
-                                        }
-                                      } catch {}
-                                    }}
+                                    onClick={() => setConfirmDeletePosId(pos.id)}
                                     className="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg font-bold text-[10px] transition-all text-center flex items-center justify-center gap-1"
                                   >
                                     <Trash2 className="w-3 h-3" />

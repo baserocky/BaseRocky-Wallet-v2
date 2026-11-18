@@ -108,59 +108,59 @@
   ],
   "priceOverrides": {
     "TRON": {
-      "updatedAt": 1794728597064,
-      "change24h": 0,
-      "isLocked": false,
       "isPriceLocked": false,
-      "priceUsd": 0.31
+      "updatedAt": 1794728597064,
+      "priceUsd": 0.31,
+      "isLocked": false,
+      "change24h": 0
+    },
+    "KONG": {
+      "change24h": 8.5,
+      "isLocked": false,
+      "priceUsd": 0.00005,
+      "updatedAt": 1794728597064,
+      "isPriceLocked": false
+    },
+    "WOJ": {
+      "isPriceLocked": false,
+      "updatedAt": 1794728597064,
+      "change24h": 3.49,
+      "priceUsd": 0.10018457062726446,
+      "isLocked": false
+    },
+    "FROGG": {
+      "isPriceLocked": false,
+      "change24h": -10,
+      "updatedAt": 1794728597064,
+      "isLocked": false,
+      "priceUsd": 0.039
+    },
+    "SEGO": {
+      "change24h": -89.77,
+      "isPriceLocked": false,
+      "isLocked": false,
+      "priceUsd": 0.0000010593922867238993,
+      "updatedAt": 1794728597064
     },
     "BROCK": {
       "isPriceLocked": false,
       "change24h": 19,
       "priceUsd": 0.000057676909757283,
-      "updatedAt": 1794728597064,
-      "isLocked": false
-    },
-    "WOJ": {
-      "isPriceLocked": false,
       "isLocked": false,
-      "updatedAt": 1794728597064,
-      "priceUsd": 0.10018457062726446,
-      "change24h": 3.49
-    },
-    "SG": {
-      "updatedAt": 1794728597064,
-      "priceUsd": 0.005,
-      "change24h": 0,
-      "isLocked": false,
-      "isPriceLocked": false
-    },
-    "FROGG": {
-      "priceUsd": 0.039,
-      "isPriceLocked": false,
-      "updatedAt": 1794728597064,
-      "isLocked": false,
-      "change24h": -10
-    },
-    "KONG": {
-      "updatedAt": 1794728597064,
-      "isPriceLocked": false,
-      "change24h": 8.5,
-      "isLocked": false,
-      "priceUsd": 0.00005
-    },
-    "SEGO": {
-      "priceUsd": 0.0000010593922867238993,
-      "isLocked": false,
-      "change24h": -89.77,
-      "isPriceLocked": false,
       "updatedAt": 1794728597064
     },
     "HASH": {
       "change24h": 5.2,
-      "isLocked": false,
       "priceUsd": 0.00005,
+      "isLocked": false,
       "updatedAt": 1794728597064,
+      "isPriceLocked": false
+    },
+    "SG": {
+      "updatedAt": 1794728597064,
+      "priceUsd": 0.005,
+      "isLocked": false,
+      "change24h": 0,
       "isPriceLocked": false
     }
   },
@@ -748,6 +748,75 @@
   ],
   "userLiquidityPositions": [],
   "botTrades": [
+    {
+      "id": "bot-swap-1795015477364",
+      "timestamp": 1795015477364,
+      "networkId": "solana",
+      "tokenIn": "SOL",
+      "tokenOut": "USDC",
+      "tokenSymbol": "USDC",
+      "amountIn": 1,
+      "amountOut": "168.5",
+      "priceUsd": 0.0001044,
+      "executionMode": "ONCHAIN_LIVE",
+      "status": "CONFIRMED_ONCHAIN",
+      "txHash": "tJr3ttZZm2TDjvUYrFjzPnirH497YVwjFmXyhDiVCmE8WaB1sKMvXDpVsDWGjKJgcahFLMZiWw3bTpJVjUrJfRVg",
+      "routerAddress": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+      "dexName": "Jupiter Aggregator v6 / Raydium CPMM",
+      "userAddress": "48jb9c8x456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefg",
+      "gasUsedGwei": 0.000005,
+      "gasUsedUsd": 0.002,
+      "calldata": "jup_v6_route_swap",
+      "to": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+      "value": "0",
+      "explorerUrl": "https://solscan.io/tx/tJr3ttZZm2TDjvUYrFjzPnirH497YVwjFmXyhDiVCmE8WaB1sKMvXDpVsDWGjKJgcahFLMZiWw3bTpJVjUrJfRVg"
+    },
+    {
+      "id": "bot-swap-1795015477324",
+      "timestamp": 1795015477324,
+      "networkId": "ethereum",
+      "tokenIn": "ETH",
+      "tokenOut": "BROCK",
+      "tokenSymbol": "BROCK",
+      "amountIn": 0.01,
+      "amountOut": "10000",
+      "priceUsd": 1.407e-8,
+      "executionMode": "ONCHAIN_LIVE",
+      "status": "CONFIRMED_ONCHAIN",
+      "txHash": "0x5c417ffdb859f30fbb77ea6733fc16036c499db009c1ab32f00e25eb622cbcc5",
+      "routerAddress": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "dexName": "Uniswap v3 SwapRouter02",
+      "userAddress": "0x1111111111111111111111111111111111111111",
+      "gasUsedGwei": 12,
+      "gasUsedUsd": 1.5,
+      "calldata": "0x04e45aaf000000000000000000000000111111111111111111111111111111111111111100000000000000000000000068b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "to": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "value": "0",
+      "explorerUrl": "https://etherscan.io/tx/0x5c417ffdb859f30fbb77ea6733fc16036c499db009c1ab32f00e25eb622cbcc5"
+    },
+    {
+      "id": "bot-swap-1795015273577",
+      "timestamp": 1795015273577,
+      "networkId": "ethereum",
+      "tokenIn": "USDC",
+      "tokenOut": "ROBINMOON",
+      "tokenSymbol": "ROBINMOON",
+      "amountIn": 0.01,
+      "amountOut": "10000",
+      "priceUsd": 0.0001188,
+      "executionMode": "ONCHAIN_LIVE",
+      "status": "CONFIRMED_ONCHAIN",
+      "txHash": "0xa8af72b32fd15b896df0122ccc5217923cf5664055c86908675c497ffac89cff",
+      "routerAddress": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "dexName": "Uniswap v3 SwapRouter02",
+      "userAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
+      "gasUsedGwei": 12,
+      "gasUsedUsd": 1.5,
+      "calldata": "0x04e45aaf000000000000000000000000395b00F298F2fA982C944c688c2227d8961726aA00000000000000000000000068b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "to": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "value": "0",
+      "explorerUrl": "https://etherscan.io/tx/0xa8af72b32fd15b896df0122ccc5217923cf5664055c86908675c497ffac89cff"
+    },
     {
       "id": "bot-swap-1794999392213",
       "timestamp": 1794999392213,

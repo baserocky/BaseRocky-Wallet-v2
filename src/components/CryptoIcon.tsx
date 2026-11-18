@@ -1,5 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { BaseRockyLogo } from './BaseRockyLogo';
+import {
+  getSmartLogoCandidateUrls,
+  isNonNativeContractAddress,
+  resolveTokenLogoFromContract,
+  markLogoUrlAsFailed,
+  markLogoUrlAsValid
+} from '../services/smartLogoService';
+import { normalizeNetworkId } from '../services/networks';
 
 const failedImageUrls = new Set<string>();
 const customLogoCache = new Map<string, string | undefined>();
@@ -43,6 +51,8 @@ interface CryptoIconProps {
   chainBadge?: string;
   className?: string;
   logoUrl?: string;
+  address?: string;
+  networkId?: string;
   alt?: string;
 }
 
@@ -52,6 +62,8 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
   chainBadge,
   className = '',
   logoUrl,
+  address,
+  networkId,
   alt
 }) => {
   const uid = React.useId().replace(/:/g, '');
@@ -69,10 +81,55 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
     rawSym = rawSym.replace(/USDC$/, '');
   }
   const sym = rawSym;
+  const normNet = useMemo(() => (networkId ? normalizeNetworkId(networkId) : ''), [networkId]);
+  const hasRealContract = isNonNativeContractAddress(address);
 
-  const effectiveLogoUrl = logoUrl || getStoredCustomLogo(sym);
+  const [contractResolvedUrl, setContractResolvedUrl] = useState<string | null>(null);
+  const [candidateIdx, setCandidateIdx] = useState<number>(0);
+
+  const candidateUrls = useMemo(() => {
+    const baseList: string[] = [];
+    const storedCustom = getStoredCustomLogo(sym);
+    if (logoUrl && logoUrl.trim()) baseList.push(logoUrl.trim());
+    if (contractResolvedUrl && !baseList.includes(contractResolvedUrl)) baseList.push(contractResolvedUrl);
+    if (storedCustom && !baseList.includes(storedCustom)) baseList.push(storedCustom);
+    if (hasRealContract) {
+      const smartCandidates = getSmartLogoCandidateUrls({
+        symbol: sym,
+        address,
+        networkId: normNet || undefined,
+        initialLogoUrl: logoUrl
+      });
+      for (const u of smartCandidates) {
+        if (!baseList.includes(u)) baseList.push(u);
+      }
+    }
+    return baseList.filter(u => !failedImageUrls.has(u));
+  }, [logoUrl, contractResolvedUrl, sym, hasRealContract, address, normNet]);
+
+  const effectiveLogoUrl = candidateUrls[candidateIdx];
   const isUrlFailed = effectiveLogoUrl ? failedImageUrls.has(effectiveLogoUrl) : false;
   const [imageError, setImageError] = useState<boolean>(isUrlFailed);
+
+  useEffect(() => {
+    setContractResolvedUrl(null);
+    setCandidateIdx(0);
+    setImageError(false);
+  }, [logoUrl, address, normNet, sym]);
+
+  useEffect(() => {
+    let active = true;
+    if (!hasRealContract) return;
+    resolveTokenLogoFromContract(address, normNet || undefined, sym)
+      .then((resolved) => {
+        if (!active || !resolved) return;
+        setContractResolvedUrl(resolved);
+        setCandidateIdx(0);
+        setImageError(false);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [hasRealContract, address, normNet, sym]);
 
   useEffect(() => {
     if (effectiveLogoUrl) {
@@ -159,17 +216,28 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
       );
     }
 
-    // 2. If a valid custom logo URL is provided and has not errored out, render cleanly
+    // 2. If a valid custom/contract logo URL is provided and has not errored out, render cleanly
     if (effectiveLogoUrl && !imageError && !isUrlFailed && effectiveLogoUrl.trim() !== '') {
       return (
         <div className="relative w-full h-full rounded-full overflow-hidden border border-[#00f0ff]/40 bg-[#0d141e] shadow-sm flex items-center justify-center">
           <img
             src={effectiveLogoUrl}
-            alt=""
+            alt={alt || sym}
             className="w-full h-full object-cover"
+            onLoad={() => {
+              if (address) {
+                markLogoUrlAsValid(`${normNet}:${address.toLowerCase()}`, effectiveLogoUrl);
+              }
+            }}
             onError={() => {
               failedImageUrls.add(effectiveLogoUrl);
-              setImageError(true);
+              markLogoUrlAsFailed(effectiveLogoUrl);
+              if (candidateIdx + 1 < candidateUrls.length) {
+                setCandidateIdx(prev => prev + 1);
+                setImageError(false);
+              } else {
+                setImageError(true);
+              }
             }}
             referrerPolicy="no-referrer"
           />

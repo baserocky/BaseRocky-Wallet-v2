@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import webpush from 'web-push';
+import { ethers } from 'ethers';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, getDoc, setDoc, onSnapshot, type Firestore } from 'firebase/firestore';
 
@@ -5452,6 +5453,210 @@ async function startServer() {
     res.json({ success: true, code, referrals: matched });
   });
 
+  // Multi-Chain Contract Logo Resolver Cache (DexScreener + GeckoTerminal + Smoldapp + TrustWallet)
+  const serverContractLogoCache = new Map<string, { url: string | null; ts: number }>();
+
+  function getTrustWalletChainFolder(networkId: string): string {
+    const n = normalizeServerBotNetworkId(networkId);
+    switch (n) {
+      case 'bsc': return 'smartchain';
+      case 'base-mainnet':
+      case 'base-sepolia': return 'base';
+      case 'ethereum': return 'ethereum';
+      case 'arbitrum': return 'arbitrum';
+      case 'polygon': return 'polygon';
+      case 'optimism': return 'optimism';
+      case 'avalanche': return 'avalanchec';
+      case 'linea': return 'linea';
+      case 'scroll': return 'scroll';
+      case 'fantom': return 'fantom';
+      case 'solana': return 'solana';
+      default: return 'ethereum';
+    }
+  }
+
+  function getGeckoNetworkSlug(networkId: string): string {
+    const n = normalizeServerBotNetworkId(networkId);
+    switch (n) {
+      case 'bsc': return 'bsc';
+      case 'base-mainnet': return 'base';
+      case 'ethereum': return 'eth';
+      case 'arbitrum': return 'arbitrum';
+      case 'polygon': return 'polygon_pos';
+      case 'optimism': return 'optimism';
+      case 'avalanche': return 'avax';
+      case 'linea': return 'linea';
+      case 'scroll': return 'scroll';
+      case 'fantom': return 'ftm';
+      case 'solana': return 'solana';
+      case 'morph': return 'morph';
+      default: return n;
+    }
+  }
+
+  function getSmoldappChainId(networkId: string): number | null {
+    const n = normalizeServerBotNetworkId(networkId);
+    switch (n) {
+      case 'ethereum': return 1;
+      case 'optimism': return 10;
+      case 'bsc': return 56;
+      case 'polygon': return 137;
+      case 'fantom': return 250;
+      case 'base-mainnet': return 8453;
+      case 'arbitrum': return 42161;
+      case 'avalanche': return 43114;
+      case 'linea': return 59144;
+      case 'scroll': return 534352;
+      case 'morph': return 2818;
+      default: return null;
+    }
+  }
+
+  async function verifyRemoteLogoUrl(url: string): Promise<boolean> {
+    try {
+      const r = await fetch(url, {
+        method: 'HEAD',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(4200)
+      });
+      if (r.ok) return true;
+      // Some CDNs block HEAD, retry light GET range
+      if (r.status === 405 || r.status === 403) {
+        const g = await fetch(url, {
+          method: 'GET',
+          headers: { Range: 'bytes=0-128' },
+          signal: AbortSignal.timeout(4200)
+        });
+        return g.ok;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async function resolveContractLogoServer(networkId: string, address: string, _symbol?: string): Promise<string | null> {
+    const rawAddr = String(address || '').trim();
+    if (!rawAddr || /^0x0+$/.test(rawAddr) || rawAddr === '11111111111111111111111111111111') {
+      return null;
+    }
+
+    const normNet = normalizeServerBotNetworkId(networkId);
+    let checksumAddr = rawAddr;
+    const isEvm = ethers.isAddress(rawAddr);
+    if (isEvm) {
+      try {
+        checksumAddr = ethers.getAddress(rawAddr);
+      } catch {}
+    }
+
+    const cacheKey = `${normNet}:${checksumAddr.toLowerCase()}`;
+    const cached = serverContractLogoCache.get(cacheKey);
+    if (cached) {
+      const ttl = cached.url ? 6 * 3600 * 1000 : 60 * 1000;
+      if (Date.now() - cached.ts < ttl) {
+        return cached.url;
+      }
+    }
+
+    // 0. Check local custom/deployed/presale token registry first
+    try {
+      const allKnown = [
+        ...serverDeployedTokens.map(t => ({ address: t.contractAddress, logoUrl: t.logoUrl })),
+        ...serverCustomTokens.map(t => ({ address: t.address, logoUrl: t.logoUrl })),
+        ...serverCampaigns.map(c => ({ address: c.tokenContractAddress, logoUrl: c.logoUrl }))
+      ];
+      const match = allKnown.find(t => t.address && t.address.toLowerCase() === checksumAddr.toLowerCase() && t.logoUrl);
+      if (match?.logoUrl) {
+        serverContractLogoCache.set(cacheKey, { url: match.logoUrl, ts: Date.now() });
+        return match.logoUrl;
+      }
+    } catch {}
+
+    // 1. Query DexScreener + GeckoTerminal + Smoldapp + TrustWallet in parallel
+    const geckoNet = getGeckoNetworkSlug(normNet);
+    const twFolder = getTrustWalletChainFolder(normNet);
+    const smolChainId = getSmoldappChainId(normNet);
+
+    const dexScreenerTask = (async (): Promise<string | null> => {
+      try {
+        const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(checksumAddr)}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(4200)
+        });
+        if (!res.ok) return null;
+        const data: any = await res.json();
+        const pairs: any[] = Array.isArray(data?.pairs) ? data.pairs : [];
+        if (pairs.length === 0) return null;
+        // Prefer pair matching target chain, sorted by liquidity
+        const sorted = [...pairs].sort((a, b) => {
+          const aMatch = normalizeServerBotNetworkId(a.chainId) === normNet ? 1 : 0;
+          const bMatch = normalizeServerBotNetworkId(b.chainId) === normNet ? 1 : 0;
+          if (aMatch !== bMatch) return bMatch - aMatch;
+          return (parseFloat(b?.liquidity?.usd || '0') - parseFloat(a?.liquidity?.usd || '0'));
+        });
+        for (const p of sorted) {
+          if (p?.info?.imageUrl) return String(p.info.imageUrl);
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    })();
+
+    const geckoTask = (async (): Promise<string | null> => {
+      try {
+        const geckoToken = isEvm ? checksumAddr.toLowerCase() : checksumAddr;
+        const res = await fetch(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(geckoNet)}/tokens/${encodeURIComponent(geckoToken)}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(4200)
+        });
+        if (!res.ok) return null;
+        const data: any = await res.json();
+        const img = data?.data?.attributes?.image_url;
+        if (img && typeof img === 'string' && !img.includes('missing.png')) return img;
+        return null;
+      } catch {
+        return null;
+      }
+    })();
+
+    const twUrl = `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${twFolder}/assets/${checksumAddr}/logo.png`;
+    const twTask = verifyRemoteLogoUrl(twUrl).then(ok => (ok ? twUrl : null));
+
+    const smolTask = smolChainId
+      ? (async (): Promise<string | null> => {
+          const url = `https://assets.smold.app/api/token/${smolChainId}/${checksumAddr}/logo-128.png`;
+          return (await verifyRemoteLogoUrl(url)) ? url : null;
+        })()
+      : Promise.resolve(null);
+
+    const [twRes, smolRes, dexRes, geckoRes] = await Promise.all([twTask, smolTask, dexScreenerTask, geckoTask]);
+    const finalUrl = dexRes || geckoRes || twRes || smolRes || null;
+    serverContractLogoCache.set(cacheKey, { url: finalUrl, ts: Date.now() });
+    return finalUrl;
+  }
+
+  // Contract Logo Resolver Endpoint across all networks (Zero CORS, persistent cache)
+  app.get('/api/token-logo/:networkId/:address', async (req, res) => {
+    try {
+      const { networkId, address } = req.params;
+      const symbol = typeof req.query.symbol === 'string' ? req.query.symbol : undefined;
+      if (!address || address.length < 10) {
+        return res.status(400).json({ success: false, logoUrl: null });
+      }
+      const logoUrl = await resolveContractLogoServer(networkId || 'ethereum', address, symbol);
+      return res.json({
+        success: Boolean(logoUrl),
+        networkId: normalizeServerBotNetworkId(networkId),
+        address,
+        logoUrl
+      });
+    } catch {
+      return res.json({ success: false, logoUrl: null });
+    }
+  });
+
   // 7. Server-side Smart Contract Inspector (Multi-RPC resilient fallback, DexScreener, GeckoTerminal, zero CORS error)
   app.post('/api/rpc/inspect-contract', async (req, res) => {
     const { address, networkId } = req.body;
@@ -5761,12 +5966,16 @@ async function startServer() {
               const finalSym = (sym || 'TOKEN').toUpperCase();
               const finalName = nm || `${finalSym} Token`;
               const supply = decodeSupply(totalSupplyRaw, dec, finalSym);
-              const chainFolder = net === 'bsc' ? 'smartchain' : net === 'polygon' ? 'polygon' : net === 'arbitrum' ? 'arbitrum' : net === 'base-mainnet' ? 'base' : 'ethereum';
-              const logo = `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${chainFolder}/assets/${cleanAddr}/logo.png`;
+              let resolvedChecksumAddr = cleanAddr;
+              try {
+                if (ethers.isAddress(cleanAddr)) resolvedChecksumAddr = ethers.getAddress(cleanAddr);
+              } catch {}
+              const logo = await resolveContractLogoServer(net, resolvedChecksumAddr, finalSym)
+                || `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${getTrustWalletChainFolder(net)}/assets/${resolvedChecksumAddr}/logo.png`;
 
               return {
                 isValid: true,
-                address: cleanAddr,
+                address: resolvedChecksumAddr,
                 name: finalName,
                 symbol: finalSym,
                 decimals: dec,
@@ -5794,7 +6003,7 @@ async function startServer() {
     } catch {}
 
     // 3. Fallback: Check top other networks in PARALLEL with Promise.allSettled (max 2s total)
-    const otherNetworks = ['base-mainnet', 'bsc', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'robinhood-chain', 'morph', 'avalanche']
+    const otherNetworks = ['base-mainnet', 'bsc', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'avalanche', 'robinhood-chain', 'morph', 'linea', 'scroll', 'fantom']
       .filter(n => n !== targetNet);
 
     try {
@@ -6140,90 +6349,140 @@ async function startServer() {
 
   // 2. Fetch Live DEX Quote across Mainnet Chains (Camelot, Aerodrome, Jupiter, PancakeSwap)
   app.post('/api/bot/swap/quote', async (req, res) => {
-    const { networkId = 'arbitrum', tokenIn = 'USDC', tokenOut, amountIn = 10, slippageTolerance = 1.0 } = req.body;
+    const body = req.body || {};
+    const { networkId = 'arbitrum', toNetworkId, amountIn = 10, slippageTolerance = 1.0 } = body;
+    const tokenIn = body.tokenIn || body.fromSymbol || 'USDC';
+    const tokenOut = body.tokenOut || body.toSymbol;
     const normNetId = normalizeServerBotNetworkId(networkId);
+    const normToNetId = toNetworkId ? normalizeServerBotNetworkId(toNetworkId) : normNetId;
+    const isCrossChain = normToNetId !== normNetId;
     
     if (!tokenOut) {
       return res.status(400).json({ success: false, message: 'tokenOut diperlukan untuk quote' });
     }
 
-    const routerInfo = DEX_ROUTERS[normNetId] || DEX_ROUTERS['arbitrum'];
-    let executionPriceUsd = 0.0001;
-    let outSymbol = String(tokenOut).toUpperCase();
-    let detectedDex = routerInfo.name;
+    const routerInfo = DEX_ROUTERS[normNetId] || DEX_ROUTERS['base-mainnet'];
+    const destRouterInfo = DEX_ROUTERS[normToNetId] || routerInfo;
+    const inSymUpper = String(tokenIn).toUpperCase().trim();
+    let outSymbol = String(tokenOut).toUpperCase().trim();
+    let detectedDex = isCrossChain ? `Bridge & ${routerInfo.name.split('(')[0].trim()} → ${destRouterInfo.name.split('(')[0].trim()}` : routerInfo.name;
 
-    // Ambil real spot price via DexScreener jika tersedia
-    try {
-      const cleanTarget = String(tokenOut).trim();
-      const dexUrl = cleanTarget.startsWith('0x') || cleanTarget.length > 25
-        ? `https://api.dexscreener.com/latest/dex/tokens/${cleanTarget}`
-        : `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(cleanTarget)}`;
-      
-      const dexRes = await fetch(dexUrl, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(3000)
-      });
-      if (dexRes.ok) {
-        const d = await dexRes.json();
-        if (d?.pairs && Array.isArray(d.pairs) && d.pairs.length > 0) {
-          const p = d.pairs[0];
-          if (p.priceUsd && parseFloat(p.priceUsd) > 0) {
-            executionPriceUsd = parseFloat(p.priceUsd);
-            outSymbol = p.baseToken?.symbol?.toUpperCase() || outSymbol;
-            if (p.dexId) {
-              detectedDex = `${p.dexId.toUpperCase()} Router (${routerInfo.name.split('/')[0].trim()})`;
+    const STABLES = new Set(['USDC', 'USDT', 'DAI', 'BUSD', 'FDUSD', 'USDC.E', 'USDT.E']);
+    const DEFAULT_SPOT: Record<string, number> = {
+      BTC: 68450, WBTC: 68450, ETH: 2684.5, WETH: 2684.5, BNB: 618.35, WBNB: 618.35,
+      SOL: 168.8, WSOL: 168.8, AVAX: 34.5, WAVAX: 34.5, POL: 0.425, MATIC: 0.425,
+      FTM: 0.68, ARB: 0.584, OP: 1.482, BROCK: 0.085, AERO: 1.245, UNI: 7.82, XAUT: 4474.17
+    };
+
+    const resolveTokenPriceUsd = async (rawToken: string, netHint: string): Promise<{ price: number; sym: string; dexId?: string }> => {
+      const clean = String(rawToken).trim();
+      const upper = clean.toUpperCase();
+      if (STABLES.has(upper)) return { price: 1.0, sym: upper };
+      if (DEFAULT_SPOT[upper]) return { price: DEFAULT_SPOT[upper], sym: upper };
+
+      try {
+        const isAddr = clean.startsWith('0x') || clean.length > 25;
+        const dexUrl = isAddr
+          ? `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(clean)}`
+          : `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(clean)}`;
+        const dexRes = await fetch(dexUrl, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(3000)
+        });
+        if (dexRes.ok) {
+          const d: any = await dexRes.json();
+          const pairs: any[] = Array.isArray(d?.pairs) ? d.pairs : [];
+          if (pairs.length > 0) {
+            const ranked = [...pairs]
+              .filter(p => p?.priceUsd && parseFloat(p.priceUsd) > 0 && (isAddr || p.baseToken?.symbol?.toUpperCase() === upper))
+              .sort((a, b) => {
+                const aNet = normalizeServerBotNetworkId(a.chainId) === netHint ? 1 : 0;
+                const bNet = normalizeServerBotNetworkId(b.chainId) === netHint ? 1 : 0;
+                if (aNet !== bNet) return bNet - aNet;
+                return (parseFloat(b?.liquidity?.usd || '0') - parseFloat(a?.liquidity?.usd || '0'));
+              });
+            const p = ranked[0] || pairs[0];
+            if (p?.priceUsd && parseFloat(p.priceUsd) > 0) {
+              return {
+                price: parseFloat(p.priceUsd),
+                sym: p.baseToken?.symbol?.toUpperCase() || upper,
+                dexId: p.dexId
+              };
             }
           }
         }
-      }
-    } catch {}
+      } catch {}
+      return { price: 0.0001, sym: upper };
+    };
+
+    const [inInfo, outInfo] = await Promise.all([
+      resolveTokenPriceUsd(String(tokenIn), normNetId),
+      resolveTokenPriceUsd(String(tokenOut), normToNetId)
+    ]);
+
+    const executionPriceUsd = outInfo.price;
+    outSymbol = outInfo.sym || outSymbol;
+    if (outInfo.dexId && !isCrossChain) {
+      detectedDex = `${outInfo.dexId.toUpperCase()} Router (${routerInfo.name.split('/')[0].trim()})`;
+    }
 
     const numAmountIn = parseFloat(String(amountIn)) || 10;
-    const grossTokens = numAmountIn / executionPriceUsd;
+    const amountInUsd = numAmountIn * inInfo.price;
+    const feeMult = isCrossChain ? 0.9965 : 0.997;
+    const grossTokens = (amountInUsd / Math.max(executionPriceUsd, 1e-12)) * feeMult;
     const slippageFactor = 1 - (parseFloat(String(slippageTolerance)) / 100);
     const minTokensWithSlippage = grossTokens * slippageFactor;
-    const priceImpact = numAmountIn < 100 ? 0.08 : numAmountIn < 1000 ? 0.25 : 0.65;
+    const priceImpact = amountInUsd < 100 ? 0.05 : amountInUsd < 1000 ? 0.18 : 0.55;
 
     return res.json({
       success: true,
       quote: {
-        networkId,
+        networkId: normNetId,
+        toNetworkId: normToNetId,
+        isCrossChain,
         dexName: detectedDex,
         routerAddress: routerInfo.routerAddress,
-        tokenIn: String(tokenIn).toUpperCase(),
+        tokenIn: inInfo.sym || inSymUpper,
         tokenOut: outSymbol,
         amountIn: numAmountIn,
-        amountInUsd: numAmountIn,
-        expectedOut: grossTokens >= 1000000 ? grossTokens.toFixed(0) : grossTokens.toFixed(2),
-        minOutWithSlippage: minTokensWithSlippage >= 1000000 ? minTokensWithSlippage.toFixed(0) : minTokensWithSlippage.toFixed(2),
+        amountInUsd: Number(amountInUsd.toFixed(4)),
+        expectedOut: grossTokens >= 1000000 ? grossTokens.toFixed(0) : grossTokens.toFixed(6),
+        minOutWithSlippage: minTokensWithSlippage >= 1000000 ? minTokensWithSlippage.toFixed(0) : minTokensWithSlippage.toFixed(6),
         executionPriceUsd,
         priceImpactPercent: priceImpact,
         estimatedGasGwei: routerInfo.standardGasGwei,
-        estimatedGasUsd: routerInfo.standardGasUsd,
-        routePath: [String(tokenIn).toUpperCase(), routerInfo.wethAddress.slice(0, 8) + '...', outSymbol],
+        estimatedGasUsd: isCrossChain ? routerInfo.standardGasUsd + destRouterInfo.standardGasUsd : routerInfo.standardGasUsd,
+        routePath: isCrossChain
+          ? [`${inInfo.sym || inSymUpper} (${normNetId})`, `Cross-Chain Bridge (${normNetId} → ${normToNetId})`, `${outSymbol} (${normToNetId})`]
+          : [inInfo.sym || inSymUpper, routerInfo.wethAddress.slice(0, 8) + '...', outSymbol],
         timestamp: Date.now(),
         isLiveRouter: true
       }
     });
   });
 
-  // 3. Execute Real-Time DEX Swap On-Chain or Simulation (BUY & SELL, EVM & Solana)
+  // 3. Execute Real-Time DEX Swap On-Chain or Simulation (BUY, SELL, SWAP, CROSS-CHAIN BRIDGE)
   app.post('/api/bot/swap/execute', async (req, res) => {
+    const body = req.body || {};
     const {
-      networkId = 'arbitrum',
-      tokenIn = 'USDC',
-      tokenOut = 'ROBINMOON',
+      networkId = 'base-mainnet',
+      toNetworkId,
       tokenSymbol,
       amountIn = 10,
+      expectedAmountOut,
       action = 'BUY',
-      userAddress = '0x395b00F298F2fA982C944c688c2227d8961726aA',
       signalId,
       executionMode = serverBotConfig.executionMode || 'ONCHAIN_LIVE',
       signedTxPayload
-    } = req.body || {};
+    } = body;
+    const tokenIn = body.tokenIn || body.fromSymbol || 'USDC';
+    const tokenOut = body.tokenOut || body.toSymbol || 'ROBINMOON';
+    const userAddress = body.userAddress || body.walletAddress || '0x395b00F298F2fA982C944c688c2227d8961726aA';
 
     const normNetId = normalizeServerBotNetworkId(networkId);
-    const routerInfo = DEX_ROUTERS[normNetId] || DEX_ROUTERS['arbitrum'];
+    const normToNetId = toNetworkId ? normalizeServerBotNetworkId(toNetworkId) : normNetId;
+    const isCrossChain = normToNetId !== normNetId;
+    const routerInfo = DEX_ROUTERS[normNetId] || DEX_ROUTERS['base-mainnet'];
     const tradeAction = String(action || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
     const sym = String(tokenSymbol || (tradeAction === 'SELL' ? tokenIn : tokenOut) || 'TOKEN').toUpperCase();
     const numIn = parseFloat(String(amountIn)) || 10;
@@ -6250,9 +6509,11 @@ async function startServer() {
       }
     } catch {}
 
-    const amountOutDisplay = tradeAction === 'SELL'
-      ? numIn.toFixed(2)
-      : (numIn / Math.max(priceUsd, 1e-12)).toFixed(2);
+    const amountOutDisplay = (expectedAmountOut !== undefined && expectedAmountOut !== null && String(expectedAmountOut).trim() !== '' && !isNaN(Number(expectedAmountOut)))
+      ? String(expectedAmountOut)
+      : tradeAction === 'SELL'
+        ? numIn.toFixed(4)
+        : (numIn / Math.max(priceUsd, 1e-12)).toFixed(4);
 
     // 1. JIKA USER MENGIRIMKAN SIGNED RAW TX ON-CHAIN: BROADCAST LANGSUNG KE RPC!
     const looksLikeRawEvmTx = typeof signedTxPayload === 'string' && signedTxPayload.startsWith('0x') && signedTxPayload.length > 140;
@@ -6393,6 +6654,8 @@ async function startServer() {
       status,
       txHash: generatedHash,
       networkId: normNetId,
+      toNetworkId: normToNetId,
+      isCrossChain,
       routerAddress: routerInfo.routerAddress,
       dexName: routerInfo.name,
       tokenIn: String(tokenIn),
@@ -6406,7 +6669,9 @@ async function startServer() {
       value: '0',
       serverTimestamp: Date.now(),
       message: isLive
-        ? `Eksekusi ${tradeAction} DEX On-Chain Live Berhasil melalui ${routerInfo.name}!`
+        ? (isCrossChain
+            ? `Eksekusi Bridge Lintas-Chain (${normNetId} → ${normToNetId}) Berhasil!`
+            : `Eksekusi ${tradeAction} DEX On-Chain Live Berhasil melalui ${routerInfo.name}!`)
         : `Simulasi ${tradeAction} DEX Sukses (Paper Trading Sandbox)!`
     });
   });

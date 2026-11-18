@@ -5,8 +5,11 @@ import {
   markLogoUrlAsFailed,
   markLogoUrlAsValid,
   getDeterministicGradient,
-  getChainSlug
+  getChainSlug,
+  isNonNativeContractAddress,
+  resolveTokenLogoFromContract
 } from '../services/smartLogoService';
+import { normalizeNetworkId } from '../services/networks';
 
 export interface SmartTokenLogoProps {
   symbol?: string;
@@ -38,7 +41,8 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
   rounded = 'full'
 }) => {
   const cleanSym = (symbol || '').toUpperCase().trim();
-  const cacheKey = `${cleanSym}-${address || ''}-${networkId || ''}`;
+  const normNet = normalizeNetworkId(networkId || '');
+  const cacheKey = `${normNet}:${(address || '').toLowerCase()}`;
 
   // Dimension mapping
   const dimensionPx = useMemo(() => {
@@ -64,26 +68,77 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
     }
   }, [rounded]);
 
-  // Candidates list
-  const candidates = useMemo(() => {
+  // Async contract-resolved logo URL (from server / DexScreener / GeckoTerminal)
+  const [contractResolvedUrl, setContractResolvedUrl] = useState<string | null>(null);
+  const [isResolvingContract, setIsResolvingContract] = useState<boolean>(false);
+
+  // Synchronous + async candidate URLs
+  const baseCandidates = useMemo(() => {
     return getSmartLogoCandidateUrls({
       symbol: cleanSym,
       address,
-      networkId,
+      networkId: normNet,
       initialLogoUrl: logoUrl
     });
-  }, [cleanSym, address, networkId, logoUrl]);
+  }, [cleanSym, address, normNet, logoUrl]);
+
+  const candidates = useMemo(() => {
+    if (contractResolvedUrl && !baseCandidates.includes(contractResolvedUrl)) {
+      return [contractResolvedUrl, ...baseCandidates];
+    }
+    return baseCandidates;
+  }, [baseCandidates, contractResolvedUrl]);
 
   const [candidateIndex, setCandidateIndex] = useState<number>(0);
   const [hasLoaded, setHasLoaded] = useState<boolean>(false);
   const [allFailed, setAllFailed] = useState<boolean>(candidates.length === 0);
 
-  // Reset states if inputs change
+  // Reset states when base inputs change
   useEffect(() => {
+    setContractResolvedUrl(null);
     setCandidateIndex(0);
     setHasLoaded(false);
-    setAllFailed(candidates.length === 0);
-  }, [candidates]);
+    setAllFailed(false);
+  }, [cleanSym, address, normNet, logoUrl]);
+
+  // Keep allFailed in sync when candidates list grows (e.g. contractResolvedUrl arrives)
+  useEffect(() => {
+    if (candidates.length > 0 && candidateIndex < candidates.length) {
+      setAllFailed(false);
+    } else if (candidates.length === 0 && !isResolvingContract) {
+      setAllFailed(true);
+    }
+  }, [candidates, candidateIndex, isResolvingContract]);
+
+  // Background contract lookup when address is a real token contract across any chain
+  useEffect(() => {
+    let active = true;
+    if (!isNonNativeContractAddress(address)) {
+      setIsResolvingContract(false);
+      return;
+    }
+
+    // If caller didn't pass an explicit valid logoUrl or all static candidates failed, fetch from contract
+    setIsResolvingContract(true);
+    resolveTokenLogoFromContract(address, normNet, cleanSym)
+      .then((resolved) => {
+        if (!active) return;
+        if (resolved && resolved !== logoUrl) {
+          setContractResolvedUrl(resolved);
+          setCandidateIndex(0);
+          setHasLoaded(false);
+          setAllFailed(false);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsResolvingContract(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [address, normNet, cleanSym, logoUrl]);
 
   const currentUrl = candidates[candidateIndex];
 
@@ -93,6 +148,7 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
     }
     if (candidateIndex + 1 < candidates.length) {
       setCandidateIndex(prev => prev + 1);
+      setHasLoaded(false);
     } else {
       setAllFailed(true);
     }
@@ -100,45 +156,59 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
 
   const handleImageLoad = () => {
     setHasLoaded(true);
+    setAllFailed(false);
     if (currentUrl) {
       markLogoUrlAsValid(cacheKey, currentUrl);
+      markLogoUrlAsValid(`${cleanSym}-${(address || '').toLowerCase()}-${normNet}`, currentUrl);
     }
   };
+
+  const chainSlug = getChainSlug(normNet);
+  const chainInfo = useMemo(() => {
+    switch (chainSlug) {
+      case 'base': return { name: 'Base', short: 'B', badgeColor: '#0052FF' };
+      case 'ethereum': return { name: 'Ethereum', short: 'Ξ', badgeColor: '#627EEA' };
+      case 'bsc': return { name: 'BSC', short: 'BNB', badgeColor: '#F3BA2F' };
+      case 'arbitrum': return { name: 'Arbitrum', short: 'A', badgeColor: '#28A0F0' };
+      case 'polygon': return { name: 'Polygon', short: 'P', badgeColor: '#8247E5' };
+      case 'optimism': return { name: 'Optimism', short: 'OP', badgeColor: '#FF0420' };
+      case 'solana': return { name: 'Solana', short: 'S', badgeColor: '#14F195' };
+      case 'avalanche': return { name: 'Avalanche', short: 'AV', badgeColor: '#E84142' };
+      case 'robinhood': return { name: 'Robinhood', short: 'RH', badgeColor: '#00C805' };
+      case 'morph': return { name: 'Morph', short: 'M', badgeColor: '#00D563' };
+      case 'linea': return { name: 'Linea', short: 'LN', badgeColor: '#61DFFF' };
+      case 'scroll': return { name: 'Scroll', short: 'SC', badgeColor: '#D4A55B' };
+      case 'fantom': return { name: 'Fantom', short: 'FTM', badgeColor: '#1969FF' };
+      default: return { name: normNet || 'Chain', short: (normNet || 'C').slice(0, 2).toUpperCase(), badgeColor: '#627EEA' };
+    }
+  }, [chainSlug, normNet]);
 
   // BaseRocky native vector handling
   if (cleanSym === 'BROCK' || cleanSym === 'ROCKY' || cleanSym === 'BASEROCKY') {
     return (
       <div
         style={{ width: `${dimensionPx}px`, height: `${dimensionPx}px` }}
-        className={`relative inline-flex items-center justify-center shrink-0 ${roundedClass} overflow-hidden shadow-sm ${className}`}
+        className={`relative inline-flex items-center justify-center shrink-0 ${roundedClass} overflow-visible shadow-sm ${className}`}
       >
-        <BaseRockyLogo size="100%" />
+        <div className={`w-full h-full ${roundedClass} overflow-hidden`}>
+          <BaseRockyLogo size="100%" />
+        </div>
         {showNetworkBadge && (
           <span
-            className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-blue-600 border border-black flex items-center justify-center text-[7px] text-white font-black shadow"
-            title="Base Network"
+            className="absolute -bottom-0.5 -right-0.5 rounded-full bg-[#0052FF] border border-black flex items-center justify-center text-[7px] text-white font-black shadow z-10"
+            style={{
+              width: Math.max(12, Math.round(dimensionPx * 0.36)),
+              height: Math.max(12, Math.round(dimensionPx * 0.36))
+            }}
+            title={chainInfo.name}
           >
-            B
+            {chainInfo.short}
           </span>
         )}
       </div>
     );
   }
 
-  const chainSlug = getChainSlug(networkId);
-  const chainInfo = useMemo(() => {
-    switch (chainSlug) {
-      case 'base': return { name: 'Base', badgeColor: '#0052FF' };
-      case 'ethereum': return { name: 'Ethereum', badgeColor: '#627EEA' };
-      case 'bsc': return { name: 'BSC', badgeColor: '#F3BA2F' };
-      case 'arbitrum': return { name: 'Arbitrum', badgeColor: '#28A0F0' };
-      case 'polygon': return { name: 'Polygon', badgeColor: '#8247E5' };
-      case 'optimism': return { name: 'Optimism', badgeColor: '#FF0420' };
-      case 'solana': return { name: 'Solana', badgeColor: '#14F195' };
-      case 'avalanche': return { name: 'Avalanche', badgeColor: '#E84142' };
-      default: return { name: 'Ethereum', badgeColor: '#627EEA' };
-    }
-  }, [chainSlug]);
   const gradient = getDeterministicGradient(cleanSym || name || 'COIN');
   const initials = cleanSym.slice(0, 3) || 'TOK';
 
@@ -165,6 +235,7 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
               </div>
             )}
             <img
+              key={currentUrl}
               src={currentUrl}
               alt={alt || cleanSym}
               loading="lazy"
@@ -180,7 +251,9 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
           /* Deterministic Vector Monogram Fallback (never broken) */
           <div
             style={{ background: gradient }}
-            className="w-full h-full flex items-center justify-center text-white font-black tracking-wider text-center shadow-inner relative overflow-hidden"
+            className={`w-full h-full flex items-center justify-center text-white font-black tracking-wider text-center shadow-inner relative overflow-hidden ${
+              isResolvingContract ? 'animate-pulse' : ''
+            }`}
           >
             <div className="absolute inset-0 bg-white/10 backdrop-brightness-110 pointer-events-none" />
             <span
@@ -203,27 +276,18 @@ export const SmartTokenLogo: React.FC<SmartTokenLogoProps> = ({
             backgroundColor: chainInfo.badgeColor,
             width: Math.max(12, Math.round(dimensionPx * 0.36)),
             height: Math.max(12, Math.round(dimensionPx * 0.36)),
-            fontSize: Math.max(7, Math.round(dimensionPx * 0.22))
+            fontSize: Math.max(6, Math.round(dimensionPx * 0.2))
           }}
           className="absolute -bottom-0.5 -right-0.5 rounded-full border border-black/80 flex items-center justify-center text-white font-extrabold shadow-md z-10 shrink-0 pointer-events-none"
         >
           {networkBadgeOverride ? (
             <span>{networkBadgeOverride}</span>
           ) : chainInfo.name === 'Robinhood' ? (
-            /* Robinhood Feather / Leaf Icon */
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="w-2.5 h-2.5 text-white">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 2L9 9l-7 3 7 3 3 7 3-7 7-3-7-3-3-7z" />
             </svg>
-          ) : chainInfo.name === 'Solana' ? (
-            <span>S</span>
-          ) : chainInfo.name === 'Base' ? (
-            <span>B</span>
-          ) : chainInfo.name === 'BSC' ? (
-            <span>BNB</span>
-          ) : chainInfo.name === 'Arbitrum' ? (
-            <span>A</span>
           ) : (
-            <span>Ξ</span>
+            <span>{chainInfo.short}</span>
           )}
         </div>
       )}

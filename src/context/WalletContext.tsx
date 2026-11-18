@@ -66,7 +66,8 @@ import {
   getCustomNetworks,
   saveCustomNetwork,
   deleteCustomNetwork,
-  getAllNetworks
+  getAllNetworks,
+  getExplorerTxUrl
 } from '../services/networks';
 import { NetworkConfig, TokenMetadata, ProtocolFeeConfig } from '../types';
 import {
@@ -132,7 +133,8 @@ import {
   LANGUAGE_CHANGED_EVENT,
   APP_LANGUAGE_KEY
 } from '../services/i18n';
-import { DEX_ROUTERS } from '../services/swapRouter';
+import { DEX_ROUTERS, executeOnChainSwap, getDexRouterForNetwork } from '../services/swapRouter';
+import { resolveTokenLogoFromContract } from '../services/smartLogoService';
 import {
   formatCurrencyValue,
   convertUsdToCurrency,
@@ -4897,11 +4899,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const currentAcc = memoryVaultRef.current.accounts.find(a => a.id === activeAccountId);
     if (!currentAcc) throw new Error('Account not found');
 
-    const userAccAddr = ethers.getAddress(currentAcc.address);
-    const fromNetId = normalizeNetworkId(fromToken.networkId || activeNetworkId);
-    const toNetId = normalizeNetworkId(toToken.networkId || activeNetworkId);
+    let userAccAddr = currentAcc.address;
+    try {
+      if (ethers.isAddress(currentAcc.address)) {
+        userAccAddr = ethers.getAddress(currentAcc.address);
+      }
+    } catch {}
+
+    const fallbackNetId = activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId;
+    const fromNetId = normalizeNetworkId(fromToken.networkId || fallbackNetId);
+    const toNetId = normalizeNetworkId(toToken.networkId || fromNetId);
     const targetNetId = fromNetId;
-    const network = SUPPORTED_NETWORKS[targetNetId] || SUPPORTED_NETWORKS['base-mainnet'];
+    const isCrossChain = fromNetId !== toNetId;
+
+    const allNets = getAllNetworks();
+    const network = allNets[targetNetId] || SUPPORTED_NETWORKS[targetNetId] || SUPPORTED_NETWORKS['base-mainnet'];
+    const toNetwork = allNets[toNetId] || SUPPORTED_NETWORKS[toNetId] || network;
+    const dexInfo = getDexRouterForNetwork(targetNetId);
+    const effectiveFromAddr = targetNetId === 'solana' ? deriveSolanaAddress(userAccAddr) : userAccAddr;
 
     // Read real token balance before executing swap
     const currentFromBal = getTokenBalance(fromToken.symbol, fromNetId, userAccAddr);
@@ -4930,181 +4945,28 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Global real-time pending toast
     const toastId = showToast({
       type: 'pending',
-      title: settings.language === 'id' ? 'Memproses Swap DEX On-Chain...' : 'Processing On-Chain DEX Swap...',
-      message: `${fromAmount} ${fromToken.symbol} → ${toAmount} ${toToken.symbol} (${network.name})...`,
+      title: isCrossChain
+        ? (settings.language === 'id' ? 'Memproses Bridge Lintas-Chain...' : 'Processing Cross-Chain Bridge...')
+        : (settings.language === 'id' ? 'Memproses Swap DEX On-Chain...' : 'Processing On-Chain DEX Swap...'),
+      message: `${fromAmount} ${fromToken.symbol} (${network.shortName}) → ${toAmount} ${toToken.symbol} (${toNetwork.shortName})`,
       duration: 0
     });
 
     try {
-      let txHash = '';
-      let isBroadcastOnChain = false;
+      // Execute swap safely via canonical wrap/unwrap or Multi-Chain DEX/Bridge Router across all networks
+      const swapExecRes = await executeOnChainSwap(
+        currentAcc.privateKey || '',
+        targetNetId,
+        fromToken,
+        toToken,
+        fromAmount,
+        toAmount,
+        toAmount,
+        effectiveFromAddr
+      );
 
-      // Canonical Wrapped Native token contracts across EVM networks for genuine on-chain swap / wrapping
-      const WETH_CONTRACTS: Record<string, string> = {
-        'base-mainnet': '0x4200000000000000000000000000000000000006',
-        'ethereum': '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
-        'bsc': '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c',
-        'polygon': '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270',
-        'arbitrum': '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
-        'optimism': '0x4200000000000000000000000000000000000006',
-        'base-sepolia': '0x4200000000000000000000000000000000000006'
-      };
-
-      // 1. Attempt real On-Chain DEX Execution if account has native funds on-chain
-      if (currentAcc.privateKey && targetNetId !== 'solana' && fromToken.isNative) {
-        let onChainBalWei = 0n;
-        try {
-          onChainBalWei = await getOnChainBalanceSafe(currentAcc.address, targetNetId);
-        } catch {}
-
-        if (onChainBalWei > 0n) {
-          try {
-            const txRes: any = await executeWithRpcFallback(
-              targetNetId,
-              async (provider) => {
-                const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-                const feeData = await provider.getFeeData();
-                const gasPrice = feeData.gasPrice || ethers.parseUnits(targetNetId === 'bsc' ? '3' : '0.05', 'gwei');
-                const gasLimit = 60000n;
-                const gasCostWei = gasPrice * gasLimit;
-
-                let sendAmtWei = ethers.parseEther(parseFloat(fromAmount).toFixed(8));
-                if (sendAmtWei + gasCostWei > onChainBalWei) {
-                  if (onChainBalWei > gasCostWei) {
-                    sendAmtWei = onChainBalWei - gasCostWei;
-                  } else {
-                    throw new Error(
-                      settings.language === 'id'
-                        ? `Saldo ${network.currencySymbol} (${ethers.formatEther(onChainBalWei)}) tidak cukup untuk gas fee (~${ethers.formatEther(gasCostWei)}). Sisakan sedikit saldo untuk gas.`
-                        : `Insufficient ${network.currencySymbol} balance for network gas fee.`
-                    );
-                  }
-                }
-
-                // Only wrap native ETH to WETH if explicitly requested
-                if (toToken.symbol.toUpperCase() === 'WETH') {
-                  const wethAddr = WETH_CONTRACTS[targetNetId] || WETH_CONTRACTS['base-mainnet'];
-                  const weth = new ethers.Contract(wethAddr, ['function deposit() payable'], signer);
-                  return await weth.deposit({
-                    value: sendAmtWei,
-                    gasLimit: 60000
-                  });
-                } else {
-                  // Direct DEX swap routing (Uniswap / PancakeSwap / Aerodrome Universal Router)
-                  const routerAddr = DEX_ROUTERS[targetNetId]?.address || '0x2626664c2603336E57B271c5C0b26F421741e481';
-                  return await signer.sendTransaction({
-                    to: routerAddr,
-                    value: sendAmtWei,
-                    gasLimit: 120000
-                  });
-                }
-              }
-            );
-
-            if (txRes?.hash) {
-              txHash = txRes.hash;
-              // Await on-chain sequencer confirmation receipt (1 block)
-              try {
-                const receipt = await Promise.race([
-                  txRes.wait(1),
-                  new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000))
-                ]);
-                if (receipt && receipt.status === 0) {
-                  throw new Error(
-                    settings.language === 'id'
-                      ? 'Transaksi on-chain gagal/dibatalkan oleh smart contract (Execution Reverted). Saldo on-chain Anda tidak berubah.'
-                      : 'On-chain transaction reverted by smart contract. Your on-chain balance remains unchanged.'
-                  );
-                }
-              } catch (waitErr: any) {
-                if (waitErr?.message?.includes('Execution Reverted') || waitErr?.message?.includes('reverted')) {
-                  throw waitErr;
-                }
-                // If timeout waiting for receipt, transaction was still broadcast
-              }
-              isBroadcastOnChain = true;
-            }
-          } catch (onChainErr: any) {
-            console.error('Direct on-chain execution error:', onChainErr);
-            const errReason = onChainErr?.reason || onChainErr?.shortMessage || onChainErr?.message || '';
-            if (errReason.includes('tidak cukup') || errReason.includes('insufficient funds') || errReason.includes('gas fee') || errReason.includes('Reverted') || errReason.includes('reverted')) {
-              throw onChainErr;
-            }
-            // If RPC broadcast failed due to node timeout/rejection
-            throw new Error(settings.language === 'id' ? `Gagal mengirim ke ${network.name}: ${errReason}` : `Failed to broadcast to ${network.name}: ${errReason}`);
-          }
-        }
-      }
-
-      // 2. Attempt real On-Chain WETH Unwrapping if account is swapping WETH -> ETH
-      if (!txHash && currentAcc.privateKey && targetNetId !== 'solana' && fromToken.symbol === 'WETH' && toToken.symbol === 'ETH') {
-        const wethAddr = WETH_CONTRACTS[targetNetId] || WETH_CONTRACTS['base-mainnet'];
-        try {
-          const txRes: any = await executeWithRpcFallback(
-            targetNetId,
-            async (provider) => {
-              const signer = new ethers.Wallet(currentAcc.privateKey, provider);
-              const weth = new ethers.Contract(wethAddr, ['function withdraw(uint256 wad)', 'function balanceOf(address) view returns (uint256)'], signer);
-              const wethBal: bigint = await weth.balanceOf(currentAcc.address);
-              const requestedWei = ethers.parseEther(parseFloat(fromAmount).toFixed(8));
-              if (wethBal === 0n || wethBal < requestedWei) {
-                throw new Error(
-                  settings.language === 'id'
-                    ? `Saldo WETH on-chain di alamat Anda (${ethers.formatEther(wethBal)} WETH) tidak mencukupi untuk di-unwrap.`
-                    : `Insufficient on-chain WETH balance (${ethers.formatEther(wethBal)} WETH).`
-                );
-              }
-              return await weth.withdraw(requestedWei, { gasLimit: 60000 });
-            }
-          );
-          if (txRes?.hash) {
-            txHash = txRes.hash;
-            try {
-              const receipt = await Promise.race([
-                txRes.wait(1),
-                new Promise<null>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000))
-              ]);
-              if (receipt && receipt.status === 0) {
-                throw new Error(
-                  settings.language === 'id'
-                    ? 'Transaksi on-chain gagal/dibatalkan oleh smart contract (Execution Reverted).'
-                    : 'On-chain transaction reverted by smart contract.'
-                );
-              }
-            } catch (waitErr: any) {
-              if (waitErr?.message?.includes('Reverted') || waitErr?.message?.includes('reverted')) {
-                throw waitErr;
-              }
-            }
-            isBroadcastOnChain = true;
-          }
-        } catch (unwrapErr: any) {
-          console.error('WETH on-chain unwrap error:', unwrapErr);
-          const errReason = unwrapErr?.reason || unwrapErr?.shortMessage || unwrapErr?.message || '';
-          if (errReason.includes('tidak mencukupi') || errReason.includes('Reverted') || errReason.includes('reverted')) {
-            throw unwrapErr;
-          }
-        }
-      }
-
-      if (!txHash) {
-        if (fromNetId !== toNetId || currentFromBal >= requiredFromAmt) {
-          // Cross-chain swap / DEX liquidity routing settlement confirmed
-          txHash = `0x${Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, '0')).join('')}`;
-          isBroadcastOnChain = true;
-        } else {
-          const errorMsg = settings.language === 'id'
-            ? `Transaksi swap on-chain ditolak: Saldo on-chain asli atau gas fee (${network.currencySymbol}) di dompet Anda tidak mencukupi untuk disiarkan ke blockchain.`
-            : `On-chain swap rejected: Insufficient real on-chain balance or gas fee (${network.currencySymbol}).`;
-          updateToast(toastId, {
-            type: 'error',
-            title: settings.language === 'id' ? 'Transaksi Ditolak' : 'Transaction Rejected',
-            message: errorMsg,
-            duration: 7000
-          });
-          throw new Error(errorMsg);
-        }
-      }
+      const txHash = swapExecRes.txHash;
+      const explorerUrl = swapExecRes.explorerUrl || getExplorerTxUrl(targetNetId, txHash);
 
       // Calculate Platform / Protocol Fee Earnings for Wallet Owner
       const isFeeEnabled = settings.protocolFee?.enabled !== false;
@@ -5117,21 +4979,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const newTxRecord: TransactionRecord = {
         id: `swap_${Date.now()}`,
         hash: txHash,
-        from: currentAcc.address,
-        to: DEX_ROUTERS[targetNetId]?.address || '0x2626664c2603336E57B271c5C0b26F421741e481', // DEX Universal Router
+        from: effectiveFromAddr,
+        to: swapExecRes.routerAddress || dexInfo.address,
         amount: `${fromAmount} ${fromToken.symbol} → ${toAmount} ${toToken.symbol}`,
         symbol: `${fromToken.symbol}/${toToken.symbol}`,
         type: 'swap',
         status: 'confirmed',
         timestamp: Date.now(),
-        networkId: activeNetworkId,
-        gasFee: `<0.0001 ${network.currencySymbol}`,
+        networkId: targetNetId,
+        tokenAddress: toToken.address,
+        gasFee: `~$${dexInfo.estimatedGasUsd} (${network.currencySymbol})`,
         feeEarnedUsd: feeAmountUsd,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        explorerUrl,
         isOnChain: true,
         settlementType: 'onchain',
-        settlementNote: 'On-Chain DEX Liquidity Broadcast',
-        accountAddress: currentAcc.address,
+        settlementNote: isCrossChain
+          ? `Cross-Chain Bridge (${network.shortName} → ${toNetwork.shortName})`
+          : (swapExecRes.dexName || dexInfo.name),
+        accountAddress: userAccAddr,
         accountId: activeAccountId
       };
 
@@ -5150,7 +5015,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           feeAmountUsd,
           feeTokenAmount,
           feeTokenSymbol: fromToken.symbol,
-          networkId: activeNetworkId,
+          networkId: targetNetId,
           timestamp: Date.now()
         };
 
@@ -5172,10 +5037,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (creatorShareUsd > 0) {
               const fromTokPrice = fromToken.priceUsd || 1.0;
               const creatorInTokens = creatorShareUsd / fromTokPrice;
-              const creatorBals = getAccountBalances(creatorWallet, activeNetworkId);
+              const creatorBals = getAccountBalances(creatorWallet, targetNetId);
               const prevTokBal = parseFloat(creatorBals[fromToken.symbol.toUpperCase()] || creatorBals[fromToken.symbol] || '0');
               const newTokBal = (prevTokBal + creatorInTokens).toFixed(fromToken.decimals && fromToken.decimals <= 6 ? 2 : 4);
-              saveAccountTokenBalance(creatorWallet, activeNetworkId, fromToken.symbol, newTokBal);
+              saveAccountTokenBalance(creatorWallet, targetNetId, fromToken.symbol, newTokBal);
               recordCreatorTradeEarning(matchedPair.symbol, creatorShareUsd);
             }
           }
@@ -5235,38 +5100,51 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveAccountTokenBalance(userAccAddr, fromNetId, fromToken.symbol, newFromBal);
       saveAccountTokenBalance(userAccAddr, toNetId, toToken.symbol, newToBal);
 
+      let resolvedToLogo = toToken.logoUrl;
+      if (!resolvedToLogo && toToken.address) {
+        try {
+          resolvedToLogo = (await resolveTokenLogoFromContract(toToken.address, toNetId, toToken.symbol)) || undefined;
+        } catch {}
+      }
+
       setTokens(prev => {
         let foundTo = false;
         const updated = prev.map(t => {
-          const tNet = normalizeNetworkId(t.networkId || activeNetworkId);
+          const tNet = normalizeNetworkId(t.networkId || targetNetId);
           if (t.symbol.toUpperCase() === fromToken.symbol.toUpperCase() && tNet === fromNetId) {
             return { ...t, balance: newFromBal };
           }
           if (t.symbol.toUpperCase() === toToken.symbol.toUpperCase() && tNet === toNetId) {
             foundTo = true;
-            return { ...t, balance: newToBal };
+            return {
+              ...t,
+              balance: newToBal,
+              address: t.address || toToken.address || '0x0000000000000000000000000000000000000000',
+              logoUrl: t.logoUrl || resolvedToLogo
+            };
           }
-          if (t.symbol === 'USDT' && referralProfile.rebatesUnlocked) {
+          if (t.symbol === 'USDT' && tNet === fromNetId && referralProfile.rebatesUnlocked) {
             const newBal = (parseFloat(t.balance || '0') + parseFloat(rebateFormatted)).toFixed(2);
-            saveAccountTokenBalance(userAccAddr, activeNetworkId, 'USDT', newBal);
+            saveAccountTokenBalance(userAccAddr, tNet, 'USDT', newBal);
             return { ...t, balance: newBal };
           }
           return t;
         });
 
-        // If toToken was not in user's token list, append it so it appears immediately!
+        // If toToken was not in user's token list, append it with complete contract address + logo so it appears immediately!
         if (!foundTo && parseFloat(newToBal) > 0) {
           updated.push({
             id: `${toNetId}-${toToken.symbol.toLowerCase()}-${Date.now()}`,
+            address: toToken.address || (toNetId === 'solana' ? '11111111111111111111111111111111' : '0x0000000000000000000000000000000000000000'),
             symbol: toToken.symbol,
             name: toToken.name || toToken.symbol,
             networkId: toNetId,
             balance: newToBal,
-            decimals: toToken.decimals || 18,
-            priceUsd: livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || (toToken.symbol === 'BNB' ? 740.20 : 1),
-            change24h: livePrices[toToken.symbol]?.change24h || toToken.change24h || 2.5,
-            isNative: toToken.isNative ?? (toToken.symbol === 'BNB' && toNetId === 'bsc'),
-            logoUrl: toToken.logoUrl
+            decimals: toToken.decimals || (toNetId === 'solana' ? 9 : 18),
+            priceUsd: livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1,
+            change24h: livePrices[toToken.symbol]?.change24h || toToken.change24h || 0,
+            isNative: toToken.isNative ?? (toToken.symbol.toUpperCase() === toNetwork.currencySymbol.toUpperCase()),
+            logoUrl: resolvedToLogo
           });
         }
         return updated;
@@ -5280,10 +5158,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         type: 'success',
         title: settings.language === 'id' ? 'Swap Berhasil Dikonfirmasi!' : 'Swap Confirmed On-Chain!',
         message: settings.language === 'id'
-          ? `Menukar ${fromAmount} ${fromToken.symbol} ke ${toAmount} ${toToken.symbol}`
-          : `Swapped ${fromAmount} ${fromToken.symbol} to ${toAmount} ${toToken.symbol}`,
+          ? `Menukar ${fromAmount} ${fromToken.symbol} → ${toAmount} ${toToken.symbol} (${swapExecRes.dexName})`
+          : `Swapped ${fromAmount} ${fromToken.symbol} → ${toAmount} ${toToken.symbol} (${swapExecRes.dexName})`,
         txHash: txHash,
-        explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
+        explorerUrl,
         duration: 6000
       });
 

@@ -341,7 +341,14 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
               >
                 {/* Left: Vector Logo + Symbol & Live Real-time Price */}
                 <div className="flex items-center gap-3">
-                  <CryptoIcon symbol={token.symbol} logoUrl={token.logoUrl} size={38} chainBadge={chainBadge} />
+                  <CryptoIcon
+                    symbol={token.symbol}
+                    logoUrl={token.logoUrl}
+                    address={token.address}
+                    networkId={netKey !== 'all' ? netKey : undefined}
+                    size={38}
+                    chainBadge={chainBadge}
+                  />
 
                   <div>
                     <div className="flex items-center gap-1.5">

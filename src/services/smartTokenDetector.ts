@@ -29,6 +29,7 @@ export function normalizeChainIdToNetwork(chainId: string): NetworkId {
   const low = (chainId || '').toLowerCase().trim();
   if (low === 'robinhood' || low.includes('robinhood')) return 'robinhood-chain';
   if (low === 'solana' || low === 'sol') return 'solana';
+  if (low === 'base-sepolia' || low.includes('sepolia')) return 'base-sepolia';
   if (low === 'base' || low.includes('base')) return 'base-mainnet';
   if (low === 'bsc' || low.includes('binance') || low === 'bnb') return 'bsc';
   if (low === 'arbitrum' || low === 'arb') return 'arbitrum';
@@ -36,6 +37,9 @@ export function normalizeChainIdToNetwork(chainId: string): NetworkId {
   if (low === 'avalanche' || low === 'avax') return 'avalanche';
   if (low === 'optimism' || low === 'op') return 'optimism';
   if (low === 'morph') return 'morph';
+  if (low === 'linea') return 'linea';
+  if (low === 'scroll') return 'scroll';
+  if (low === 'fantom' || low === 'ftm') return 'fantom';
   if (low === 'ethereum' || low === 'eth') return 'ethereum';
   return 'base-mainnet';
 }
@@ -96,7 +100,21 @@ export async function detectTokenSmart(query: string, preferredNetworkId?: strin
 
       // If address not on DexScreener but is EVM address, attempt direct RPC multi-chain detection
       if (isEvmAddr) {
-        const chainsToTest: NetworkId[] = ['robinhood-chain', 'base-mainnet', 'arbitrum', 'bsc', 'ethereum', 'polygon', 'optimism'];
+        const chainsToTest: NetworkId[] = [
+          ...(preferredNetworkId ? [normalizeChainIdToNetwork(preferredNetworkId)] : []),
+          'base-mainnet',
+          'ethereum',
+          'bsc',
+          'arbitrum',
+          'polygon',
+          'optimism',
+          'avalanche',
+          'robinhood-chain',
+          'linea',
+          'scroll',
+          'fantom',
+          'morph'
+        ];
         const erc20Abi = [
           'function name() view returns (string)',
           'function symbol() view returns (string)',

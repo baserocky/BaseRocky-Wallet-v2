@@ -196,7 +196,7 @@ export const TOKEN_METADATA_CATALOG: Record<string, TokenMetadata> = {
     name: 'Aerodrome Finance',
     description: 'Aerodrome Finance adalah Automated Market Maker (AMM) dan hub likuiditas terbesar di Base Network yang mengadopsi model tokenomik ve(3,3).',
     standard: 'ERC-20 (Base Mainnet)',
-    contractAddress: '0x940181a94A35A4569E4529A3CDfB74e43FE99180',
+    contractAddress: '0x940181a94A35A4569E4529A3CDfB74e38FD98631',
     decimals: 18,
     totalSupply: '1,120,000,000 AERO',
     circulatingSupply: '640,000,000 AERO',
@@ -214,7 +214,7 @@ export const TOKEN_METADATA_CATALOG: Record<string, TokenMetadata> = {
     twitterUrl: 'https://x.com/AerodromeFi',
     githubUrl: 'https://github.com/aerodrome-finance',
     coingeckoId: 'aerodrome-finance',
-    dexScreenerUrl: 'https://dexscreener.com/base/0x940181a94a35a4569e4529a3cdfb74e43fe99180',
+    dexScreenerUrl: 'https://dexscreener.com/base/0x940181a94a35a4569e4529a3cdfb74e38fd98631',
     verified: true,
     securityAudit: 'Audited by Velodrome / Code4rena',
     tags: ['Base Ecosystem', 'DEX', 'AMM', 've(3,3)', 'Yield Farming']

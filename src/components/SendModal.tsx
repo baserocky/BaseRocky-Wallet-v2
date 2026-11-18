@@ -874,7 +874,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] hover:border-[#00f0ff]/40 rounded-full shadow-md transition-all group"
               >
-                <CryptoIcon symbol={selectedToken.symbol} logoUrl={selectedToken.logoUrl} size={20} chainBadge={selectedToken.symbol === 'BNB' ? 'BSC' : undefined} />
+                <CryptoIcon symbol={selectedToken.symbol} logoUrl={selectedToken.logoUrl} address={selectedToken.address} networkId={selectedToken.networkId} size={20} chainBadge={selectedToken.symbol === 'BNB' ? 'BSC' : undefined} />
                 <span className="text-xs font-bold text-white group-hover:text-[#00f0ff] transition-colors">{selectedToken.symbol}:</span>
                 <span className="text-xs text-[#00f0ff] font-mono font-bold">
                   {availableBalance < 0.0001 && availableBalance > 0 ? availableBalance.toFixed(6) : (selectedToken.balance || availableBalance.toFixed(2))}
@@ -1015,6 +1015,8 @@ export const SendModal: React.FC<SendModalProps> = ({
                 <CryptoIcon
                   symbol={selectedToken.symbol}
                   logoUrl={selectedToken.logoUrl}
+                  address={selectedToken.address}
+                  networkId={selectedToken.networkId}
                   size={56}
                   chainBadge={selectedToken.symbol === 'BNB' ? 'BSC' : undefined}
                 />

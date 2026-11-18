@@ -4,7 +4,7 @@ import { NetworkId, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { SmartTokenLogo } from './SmartTokenLogo';
 import { NativeBridge } from '../services/nativeBridge';
-import { SUPPORTED_NETWORKS } from '../services/networks';
+import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
 import {
   X,
   Search,
@@ -201,7 +201,7 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'BASE'
   },
   {
-    address: '0x940181a94A35A4569E4529A3CDfB74e43FE99180',
+    address: '0x940181a94A35A4569E4529A3CDfB74e38FD98631',
     symbol: 'AERO',
     name: 'Aerodrome Finance',
     decimals: 18,
@@ -213,9 +213,9 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Base',
     chainBadge: 'BASE'
   },
-  // Solana / Wrapped
+  // Solana / SPL
   {
-    address: '0x0000000000000000000000000000000000000000',
+    address: '11111111111111111111111111111111',
     symbol: 'SOL',
     name: 'Solana Native',
     decimals: 9,
@@ -223,9 +223,48 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     priceUsd: 168.80,
     change24h: 4.25,
     isNative: true,
-    networkId: 'ethereum',
+    networkId: 'solana',
     chainName: 'Solana',
     chainBadge: 'SOL'
+  },
+  {
+    address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    symbol: 'USDC',
+    name: 'USD Coin (Solana)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'solana',
+    chainName: 'Solana',
+    chainBadge: 'SPL'
+  },
+  {
+    address: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+    symbol: 'JUP',
+    name: 'Jupiter',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 0.92,
+    change24h: 5.4,
+    isNative: false,
+    networkId: 'solana',
+    chainName: 'Solana',
+    chainBadge: 'SPL'
+  },
+  {
+    address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+    symbol: 'BONK',
+    name: 'Bonk',
+    decimals: 5,
+    balance: '0.00',
+    priceUsd: 0.000028,
+    change24h: 8.9,
+    isNative: false,
+    networkId: 'solana',
+    chainName: 'Solana',
+    chainBadge: 'SPL'
   },
   // Arbitrum One
   {
@@ -254,6 +293,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Arbitrum One',
     chainBadge: 'ARB'
   },
+  {
+    address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    symbol: 'USDC',
+    name: 'USD Coin (Arbitrum)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'arbitrum',
+    chainName: 'Arbitrum One',
+    chainBadge: 'ARB'
+  },
   // Polygon
   {
     address: '0x0000000000000000000000000000000000000000',
@@ -268,7 +320,33 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Polygon',
     chainBadge: 'POL'
   },
+  {
+    address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+    symbol: 'USDC',
+    name: 'USD Coin (Polygon)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'polygon',
+    chainName: 'Polygon',
+    chainBadge: 'POL'
+  },
   // Optimism
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Optimism ETH',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'optimism',
+    chainName: 'Optimism',
+    chainBadge: 'OP'
+  },
   {
     address: '0x4200000000000000000000000000000000000042',
     symbol: 'OP',
@@ -281,6 +359,89 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     networkId: 'optimism',
     chainName: 'Optimism',
     chainBadge: 'OP'
+  },
+  // Avalanche C-Chain
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'AVAX',
+    name: 'Avalanche C-Chain',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 34.50,
+    change24h: 2.8,
+    isNative: true,
+    networkId: 'avalanche',
+    chainName: 'Avalanche',
+    chainBadge: 'AVAX'
+  },
+  {
+    address: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E',
+    symbol: 'USDC',
+    name: 'USD Coin (Avalanche)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'avalanche',
+    chainName: 'Avalanche',
+    chainBadge: 'AVAX'
+  },
+  // Linea
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Linea ETH',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'linea',
+    chainName: 'Linea',
+    chainBadge: 'LINEA'
+  },
+  // Scroll
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Scroll ETH',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'scroll',
+    chainName: 'Scroll',
+    chainBadge: 'SCROLL'
+  },
+  // Fantom
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'FTM',
+    name: 'Fantom Opera',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 0.68,
+    change24h: 1.9,
+    isNative: true,
+    networkId: 'fantom',
+    chainName: 'Fantom',
+    chainBadge: 'FTM'
+  },
+  // Morph L2
+  {
+    address: '0x0000000000000000000000000000000000000000',
+    symbol: 'ETH',
+    name: 'Morph ETH',
+    decimals: 18,
+    balance: '0.00',
+    priceUsd: 2684.50,
+    change24h: 3.82,
+    isNative: true,
+    networkId: 'morph',
+    chainName: 'Morph',
+    chainBadge: 'MORPH'
   },
   // Robinhood Chain
   {
@@ -379,18 +540,36 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
   const [detectedTokens, setDetectedTokens] = useState<DetectedTokenResult[]>([]);
   const [isDetecting, setIsDetecting] = useState<boolean>(false);
 
-  // Network tabs
-  const networkFilters = [
-    { id: 'all', label: isId ? 'Semua Jaringan' : 'All Chains' },
-    { id: 'robinhood-chain', label: 'Robinhood' },
-    { id: 'solana', label: 'Solana' },
-    { id: 'base-mainnet', label: 'Base' },
-    { id: 'ethereum', label: 'Ethereum' },
-    { id: 'bsc', label: 'BNB Chain' },
-    { id: 'arbitrum', label: 'Arbitrum' },
-    { id: 'polygon', label: 'Polygon' },
-    { id: 'optimism', label: 'Optimism' }
-  ];
+  const allNetworksMap = useMemo(() => getAllNetworks(), []);
+
+  // Network tabs (all built-in + custom chains)
+  const networkFilters = useMemo(() => {
+    const base = [
+      { id: 'all', label: isId ? 'Semua Jaringan' : 'All Chains' },
+      { id: 'base-mainnet', label: 'Base' },
+      { id: 'ethereum', label: 'Ethereum' },
+      { id: 'bsc', label: 'BNB Chain' },
+      { id: 'solana', label: 'Solana' },
+      { id: 'arbitrum', label: 'Arbitrum' },
+      { id: 'polygon', label: 'Polygon' },
+      { id: 'optimism', label: 'Optimism' },
+      { id: 'avalanche', label: 'Avalanche' },
+      { id: 'robinhood-chain', label: 'Robinhood' },
+      { id: 'linea', label: 'Linea' },
+      { id: 'scroll', label: 'Scroll' },
+      { id: 'fantom', label: 'Fantom' },
+      { id: 'morph', label: 'Morph' },
+      { id: 'base-sepolia', label: 'Base Sepolia' }
+    ];
+    const seen = new Set(base.map(b => b.id));
+    (Object.values(allNetworksMap) as Array<{ id?: string; shortName?: string; name?: string }>).forEach(net => {
+      if (net?.id && !seen.has(net.id)) {
+        seen.add(net.id);
+        base.push({ id: net.id, label: net.shortName || net.name || net.id });
+      }
+    });
+    return base;
+  }, [isId, allNetworksMap]);
 
   // Smart auto-detection query debouncer
   useEffect(() => {
@@ -425,27 +604,31 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
   const enrichedUserTokens = useMemo(() => {
     return userTokens.map(tok => {
       const liveP = livePrices[tok.symbol];
+      const normNet = normalizeNetworkId(tok.networkId || activeNetworkId || 'base-mainnet');
       return {
         ...tok,
+        networkId: normNet,
         priceUsd: liveP ? liveP.priceUsd : tok.priceUsd,
         change24h: liveP ? liveP.change24h : tok.change24h,
-        chainName: SUPPORTED_NETWORKS[tok.networkId]?.name || 'Ethereum',
-        chainBadge: tok.symbol === 'BNB' ? 'BSC' : tok.symbol === 'POL' ? 'POL' : 'MAIN'
+        chainName: allNetworksMap[normNet]?.name || SUPPORTED_NETWORKS[normNet]?.name || 'Ethereum',
+        chainBadge: allNetworksMap[normNet]?.shortName || tok.symbol
       };
     });
-  }, [userTokens, livePrices]);
+  }, [userTokens, livePrices, allNetworksMap, activeNetworkId]);
 
   // Combine user tokens + global supported tokens (avoid exact duplicate symbol on same network)
   const combinedTokensList = useMemo(() => {
     const list = [...enrichedUserTokens];
-    const userKeys = new Set(userTokens.map(u => `${u.symbol}_${u.networkId}`));
+    const userKeys = new Set(enrichedUserTokens.map(u => `${(u.symbol || '').toUpperCase()}_${normalizeNetworkId(u.networkId)}`));
 
     ALL_SUPPORTED_MULTI_TOKENS.forEach(globalTok => {
-      const key = `${globalTok.symbol}_${globalTok.networkId}`;
+      const gNet = normalizeNetworkId(globalTok.networkId);
+      const key = `${(globalTok.symbol || '').toUpperCase()}_${gNet}`;
       if (!userKeys.has(key)) {
         const liveP = livePrices[globalTok.symbol];
         list.push({
           ...globalTok,
+          networkId: gNet,
           priceUsd: liveP ? liveP.priceUsd : globalTok.priceUsd,
           change24h: liveP ? liveP.change24h : globalTok.change24h
         });
@@ -453,7 +636,7 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
     });
 
     return list;
-  }, [enrichedUserTokens, userTokens, livePrices]);
+  }, [enrichedUserTokens, livePrices]);
 
   // Filtering
   const filteredTokens = useMemo(() => {
@@ -465,7 +648,7 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
         (t.address || '').toLowerCase().includes(q);
 
       const matchNet =
-        selectedNetworkFilter === 'all' || t.networkId === selectedNetworkFilter;
+        selectedNetworkFilter === 'all' || normalizeNetworkId(t.networkId) === normalizeNetworkId(selectedNetworkFilter);
 
       return matchSearch && matchNet;
     });
@@ -560,7 +743,15 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
                     className="p-2 rounded-xl bg-[#141d2b] border border-neutral-800 flex items-center justify-between hover:border-cyan-500/50 transition-all"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-base">{dt.networkLogo}</span>
+                      <SmartTokenLogo
+                        symbol={dt.symbol}
+                        name={dt.name}
+                        address={dt.address}
+                        networkId={dt.networkId}
+                        logoUrl={dt.logoUrl}
+                        size="sm"
+                        showNetworkBadge={true}
+                      />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-bold text-white truncate">${dt.symbol}</span>
@@ -646,7 +837,7 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
                           {tok.symbol}
                         </span>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#212835] text-slate-400 font-mono">
-                          {tok.chainName || SUPPORTED_NETWORKS[tok.networkId]?.name || 'Mainnet'}
+                          {tok.chainName || allNetworksMap[tok.networkId]?.name || SUPPORTED_NETWORKS[tok.networkId]?.name || 'Mainnet'}
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 font-medium truncate max-w-[150px]">

@@ -679,59 +679,59 @@
   ],
   "priceOverrides": {
     "TRON": {
-      "updatedAt": 1794728597064,
-      "change24h": 0,
-      "isLocked": false,
       "isPriceLocked": false,
-      "priceUsd": 0.31
+      "updatedAt": 1794728597064,
+      "priceUsd": 0.31,
+      "isLocked": false,
+      "change24h": 0
+    },
+    "KONG": {
+      "change24h": 8.5,
+      "isLocked": false,
+      "priceUsd": 0.00005,
+      "updatedAt": 1794728597064,
+      "isPriceLocked": false
+    },
+    "WOJ": {
+      "isPriceLocked": false,
+      "updatedAt": 1794728597064,
+      "change24h": 3.49,
+      "priceUsd": 0.10018457062726446,
+      "isLocked": false
+    },
+    "FROGG": {
+      "isPriceLocked": false,
+      "change24h": -10,
+      "updatedAt": 1794728597064,
+      "isLocked": false,
+      "priceUsd": 0.039
+    },
+    "SEGO": {
+      "change24h": -89.77,
+      "isPriceLocked": false,
+      "isLocked": false,
+      "priceUsd": 0.0000010593922867238993,
+      "updatedAt": 1794728597064
     },
     "BROCK": {
       "isPriceLocked": false,
       "change24h": 19,
       "priceUsd": 0.000057676909757283,
-      "updatedAt": 1794728597064,
-      "isLocked": false
-    },
-    "WOJ": {
-      "isPriceLocked": false,
       "isLocked": false,
-      "updatedAt": 1794728597064,
-      "priceUsd": 0.10018457062726446,
-      "change24h": 3.49
-    },
-    "SG": {
-      "updatedAt": 1794728597064,
-      "priceUsd": 0.005,
-      "change24h": 0,
-      "isLocked": false,
-      "isPriceLocked": false
-    },
-    "FROGG": {
-      "priceUsd": 0.039,
-      "isPriceLocked": false,
-      "updatedAt": 1794728597064,
-      "isLocked": false,
-      "change24h": -10
-    },
-    "KONG": {
-      "updatedAt": 1794728597064,
-      "isPriceLocked": false,
-      "change24h": 8.5,
-      "isLocked": false,
-      "priceUsd": 0.00005
-    },
-    "SEGO": {
-      "priceUsd": 0.0000010593922867238993,
-      "isLocked": false,
-      "change24h": -89.77,
-      "isPriceLocked": false,
       "updatedAt": 1794728597064
     },
     "HASH": {
       "change24h": 5.2,
-      "isLocked": false,
       "priceUsd": 0.00005,
+      "isLocked": false,
       "updatedAt": 1794728597064,
+      "isPriceLocked": false
+    },
+    "SG": {
+      "updatedAt": 1794728597064,
+      "priceUsd": 0.005,
+      "isLocked": false,
+      "change24h": 0,
       "isPriceLocked": false
     }
   },

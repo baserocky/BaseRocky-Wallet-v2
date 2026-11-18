@@ -162,6 +162,8 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
             <CryptoIcon
               symbol={token.symbol}
               logoUrl={token.logoUrl || token.metadata?.logo}
+              address={token.address}
+              networkId={token.networkId}
               size={28}
               chainBadge={token.symbol === 'BNB' ? 'BSC' : network?.shortName}
             />

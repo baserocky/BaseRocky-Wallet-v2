@@ -3,7 +3,8 @@ import { useWallet } from '../context/WalletContext';
 import { NetworkId, Token, LiquidityPool, UserLiquidityPosition } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
-import { SUPPORTED_NETWORKS } from '../services/networks';
+import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId, getExplorerTxUrl } from '../services/networks';
+import { calculateSwapQuote, SwapQuote } from '../services/swapRouter';
 import { TokenSelectModal } from './TokenSelectModal';
 import { RevenueDashboardModal } from './RevenueDashboardModal';
 import { OwnerAuthModal } from './OwnerAuthModal';
@@ -120,8 +121,8 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     return () => window.removeEventListener('baserocky_balances_updated', handleUpdate);
   }, []);
 
-  // Active top tab: 'swap' | 'liquidity'
-  const [activeTab, setActiveTab] = useState<'swap' | 'liquidity'>('swap');
+  // Active top tab: 'swap' | 'liquidity' | 'pro'
+  const [activeTab, setActiveTab] = useState<'swap' | 'liquidity' | 'pro'>('swap');
 
   // --- SWAP STATE ---
   const [fromToken, setFromToken] = useState<Token>(initialToken || {
@@ -155,7 +156,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   const [loading, setLoading] = useState<boolean>(false);
   const [swapStep, setSwapStep] = useState<number>(1);
   const [swapStepText, setSwapStepText] = useState<string>('');
-  const [successTx, setSuccessTx] = useState<string | null>(null);
+  const [successTx, setSuccessTx] = useState<{ hash: string; explorerUrl: string; networkName: string } | null>(null);
   const [isCrossChain, setIsCrossChain] = useState<boolean>(false);
   const [showOwnerAuthModal, setShowOwnerAuthModal] = useState<boolean>(false);
   const [showRevenueDashboard, setShowRevenueDashboard] = useState<boolean>(false);
@@ -198,20 +199,35 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     });
   };
 
-  // Recalculate cross chain
+  // Recalculate cross chain using normalized network IDs
   useEffect(() => {
-    setIsCrossChain(fromToken.networkId !== toToken.networkId);
+    const fNet = normalizeNetworkId(fromToken.networkId || 'base-mainnet');
+    const tNet = normalizeNetworkId(toToken.networkId || fNet);
+    setIsCrossChain(fNet !== tNet);
   }, [fromToken.networkId, toToken.networkId]);
 
-  // Helper to format output amount with smart precision
-  const formatSmartOutput = (val: number, decimals: number = 18): string => {
-    if (!val || isNaN(val) || val <= 0) return '';
-    if (val < 0.000001) return val.toFixed(8);
-    if (val < 0.001) return val.toFixed(6);
-    if (val < 1) return val.toFixed(6);
-    if (val > 1000000) return val.toFixed(2);
-    return val.toFixed(decimals <= 6 ? 4 : 6);
-  };
+  // Live DEX / Cross-Chain Router Quote across all networks
+  const liveQuote: SwapQuote | null = React.useMemo(() => {
+    return calculateSwapQuote(
+      fromToken,
+      toToken,
+      fromAmount,
+      livePrices,
+      normalizeNetworkId(fromToken.networkId || activeNetworkId),
+      slippage
+    );
+  }, [fromToken, toToken, fromAmount, livePrices, activeNetworkId, slippage]);
+
+  // Sync toAmount dynamically when liveQuote updates (tokens, slippage, or prices change)
+  useEffect(() => {
+    if (!fromAmount || isNaN(Number(fromAmount)) || Number(fromAmount) <= 0) {
+      setToAmount('');
+      return;
+    }
+    if (liveQuote?.toAmount) {
+      setToAmount(liveQuote.toAmount);
+    }
+  }, [fromAmount, liveQuote]);
 
   // Calculate swap amounts
   const handleFromAmountChange = (val: string) => {
@@ -221,32 +237,39 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
       setToAmount('');
       return;
     }
-    const num = parseFloat(val);
-    const pFrom = livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1;
-    const pTo = livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1;
-    const totalUsd = num * pFrom;
-    const estimatedOut = totalUsd / pTo;
-    setToAmount(formatSmartOutput(estimatedOut, toToken.decimals || 18));
+    const q = calculateSwapQuote(
+      fromToken,
+      toToken,
+      val,
+      livePrices,
+      normalizeNetworkId(fromToken.networkId || activeNetworkId),
+      slippage
+    );
+    if (q) {
+      setToAmount(q.toAmount);
+    }
   };
 
   const handleFlipTokens = () => {
     NativeBridge.hapticFeedback('selection');
+    const prevToAmount = toAmount;
     const temp = fromToken;
     setFromToken(toToken);
     setToToken(temp);
-    setFromAmount(toAmount);
-    setToAmount(fromAmount);
+    setFromAmount(prevToAmount);
     setSuccessTx(null);
   };
 
-  const handleSelectTokenCallback = (token: Token) => {
+  const handleSelectTokenCallback = (token: Token, pickedNetId?: NetworkId) => {
+    const resolvedNet = normalizeNetworkId(pickedNetId || token.networkId || activeNetworkId);
+    const normalizedToken = { ...token, networkId: resolvedNet };
     if (selectingFor === 'from') {
-      setFromToken(token);
-      if (token.networkId && token.networkId !== activeNetworkId) {
-        switchNetwork(token.networkId);
+      setFromToken(normalizedToken);
+      if (resolvedNet && resolvedNet !== activeNetworkId && activeNetworkId !== 'all') {
+        switchNetwork(resolvedNet);
       }
     } else if (selectingFor === 'to') {
-      setToToken(token);
+      setToToken(normalizedToken);
     }
     setSelectingFor(null);
     setFromAmount('');
@@ -300,13 +323,19 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     try {
       const txRes = await swapTokens(fromToken, toToken, fromAmount, toAmount);
       const hashStr = typeof txRes === 'string' ? txRes : (txRes as any)?.hash || '';
+      const resolvedFromNet = normalizeNetworkId(fromToken.networkId || activeNetworkId);
+      const resolvedExplorer = (txRes as any)?.explorerUrl || getExplorerTxUrl(resolvedFromNet, hashStr);
 
       clearTimeout(stepTimer1);
       clearTimeout(stepTimer2);
       setSwapStep(4);
       setSwapStepText(isId ? '4/4 Swap Sukses! Saldo Berhasil Diperbarui.' : '4/4 Swap Confirmed! Balances Updated.');
 
-      setSuccessTx(hashStr);
+      setSuccessTx({
+        hash: hashStr,
+        explorerUrl: resolvedExplorer,
+        networkName: fromNetDef.name
+      });
       setFromAmount('');
       setToAmount('');
 
@@ -438,9 +467,13 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     }
   };
 
-  const fromNetDef = SUPPORTED_NETWORKS[fromToken.networkId || 'ethereum'] || SUPPORTED_NETWORKS['ethereum'];
-  const toNetDef = SUPPORTED_NETWORKS[toToken.networkId || 'base-mainnet'] || SUPPORTED_NETWORKS['base-mainnet'];
-  const currentNetwork = SUPPORTED_NETWORKS[activeNetworkId] || SUPPORTED_NETWORKS['base-mainnet'];
+  const allNetsMap = getAllNetworks();
+  const normFromNet = normalizeNetworkId(fromToken.networkId || 'ethereum');
+  const normToNet = normalizeNetworkId(toToken.networkId || 'base-mainnet');
+  const normActiveNet = normalizeNetworkId(activeNetworkId === 'all' ? normFromNet : activeNetworkId);
+  const fromNetDef = allNetsMap[normFromNet] || SUPPORTED_NETWORKS[normFromNet] || SUPPORTED_NETWORKS['ethereum'];
+  const toNetDef = allNetsMap[normToNet] || SUPPORTED_NETWORKS[normToNet] || SUPPORTED_NETWORKS['base-mainnet'];
+  const currentNetwork = allNetsMap[normActiveNet] || SUPPORTED_NETWORKS[normActiveNet] || SUPPORTED_NETWORKS['base-mainnet'];
   const hasAmount = Number(fromAmount) > 0;
 
   return (
@@ -647,7 +680,15 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                       className="p-2 rounded-xl bg-[#141d2b] border border-neutral-800 flex items-center justify-between hover:border-cyan-500/50 transition-all"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-base">{dt.networkLogo}</span>
+                        <SmartTokenLogo
+                          symbol={dt.symbol}
+                          name={dt.name}
+                          address={dt.address}
+                          networkId={dt.networkId}
+                          logoUrl={dt.logoUrl}
+                          size="sm"
+                          showNetworkBadge={true}
+                        />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-xs font-bold text-white truncate">${dt.symbol}</span>
@@ -937,8 +978,16 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                           NativeBridge.hapticFeedback('selection');
                           let targetAmt: number;
                           if (fraction === 1.0 && fromToken.isNative) {
-                            // Reserve small gas buffer for native tokens
-                            const gasBuffer = fromToken.networkId === 'base-mainnet' ? 0.000008 : (fromToken.networkId === 'bsc' ? 0.0003 : (fromToken.networkId === 'ethereum' ? 0.001 : 0.0001));
+                            // Reserve small gas buffer for native tokens across all chains
+                            const nId = normalizeNetworkId(fromToken.networkId);
+                            const gasBuffer =
+                              nId === 'ethereum' ? 0.001 :
+                              nId === 'bsc' ? 0.0003 :
+                              nId === 'solana' ? 0.002 :
+                              nId === 'avalanche' ? 0.002 :
+                              nId === 'polygon' ? 0.02 :
+                              nId === 'fantom' ? 0.02 :
+                              0.00001;
                             targetAmt = Math.max(0, currentBal > gasBuffer ? currentBal - gasBuffer : currentBal * 0.85);
                           } else {
                             targetAmt = currentBal * fraction;
@@ -1012,15 +1061,43 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
             </div>
           </div>
 
-          {/* TRADE DETAILS SUMMARY */}
+          {/* TRADE DETAILS SUMMARY (Multi-Chain DEX Router Quote) */}
           {hasAmount && (
             <div className="p-3.5 bg-[#161c24] border border-[#212835] rounded-2xl space-y-1.5 text-xs">
               <div className="flex justify-between text-slate-400">
                 <span>{t('exchangeRate')}:</span>
                 <span className="font-mono text-white">
-                  1 {fromToken.symbol} ≈ {((livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) / (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1)).toFixed(6)} {toToken.symbol}
+                  1 {fromToken.symbol} ≈ {(liveQuote?.rate || ((livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) / (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1))).toFixed(6)} {toToken.symbol}
                 </span>
               </div>
+              {liveQuote && (
+                <>
+                  <div className="flex justify-between text-slate-400">
+                    <span>Router DEX:</span>
+                    <span className="font-semibold text-[#00f0ff] truncate max-w-[210px]" title={liveQuote.routerAddress}>
+                      {liveQuote.dexName}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-400">
+                    <span>{isId ? 'Jalur Rute:' : 'Route Path:'}</span>
+                    <span className="font-mono text-slate-200 text-[11px] truncate max-w-[220px]">
+                      {liveQuote.route.join(' → ')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-400">
+                    <span>{isId ? `Min. Diterima (${slippage}%):` : `Min. Received (${slippage}%):`}</span>
+                    <span className="font-mono text-white">
+                      {liveQuote.minimumReceived} {toToken.symbol}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-400">
+                    <span>{isId ? 'Dampak Harga / Gas:' : 'Price Impact / Gas:'}</span>
+                    <span className="font-mono text-slate-300">
+                      {liveQuote.priceImpact}% • ~${liveQuote.estimatedGasUsd.toFixed(3)}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between text-slate-400">
                 <span>{t('protocolFee')} (0.35%):</span>
                 <span className="font-mono text-emerald-400 font-semibold">
@@ -1043,12 +1120,12 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 <span>{t('swapTxSuccessOnChain')}</span>
               </div>
               <a
-                href={`${currentNetwork.blockExplorerUrl}/tx/${successTx}`}
+                href={successTx.explorerUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-xs text-[#00f0ff] hover:underline font-mono"
               >
-                <span>{t('viewOnExplorer')}</span>
+                <span>{t('viewOnExplorer')} ({successTx.networkName})</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
@@ -1089,6 +1166,12 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
             );
           })()}
         </div>
+      ) : activeTab === 'pro' ? (
+        <SmartTradingTerminal
+          initialToken={toToken}
+          onClose={() => setActiveTab('swap')}
+          onOpenDeposit={onOpenDeposit}
+        />
       ) : (
         /* --- LIQUIDITY POOLS TAB --- */
         <div className="space-y-4">
@@ -1570,7 +1653,14 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
             {/* Token Exchange Visualizer Card */}
             <div className="p-3.5 bg-[#141b26] border border-[#212835] rounded-2xl flex items-center justify-between gap-3 text-left">
               <div className="flex items-center gap-2.5 min-w-0">
-                <CryptoIcon symbol={fromToken.symbol} logoUrl={fromToken.logoUrl} size={32} />
+                <SmartTokenLogo
+                  symbol={fromToken.symbol}
+                  address={fromToken.address}
+                  networkId={fromToken.networkId}
+                  logoUrl={fromToken.logoUrl}
+                  size={32}
+                  showNetworkBadge={true}
+                />
                 <div className="truncate">
                   <span className="text-[10px] text-slate-400 block">{isId ? 'Bayar' : 'Pay'}</span>
                   <span className="text-xs font-mono font-bold text-white block truncate">
@@ -1590,7 +1680,14 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                     ~{toAmount || '0'} {toToken.symbol}
                   </span>
                 </div>
-                <CryptoIcon symbol={toToken.symbol} logoUrl={toToken.logoUrl} size={32} />
+                <SmartTokenLogo
+                  symbol={toToken.symbol}
+                  address={toToken.address}
+                  networkId={toToken.networkId}
+                  logoUrl={toToken.logoUrl}
+                  size={32}
+                  showNetworkBadge={true}
+                />
               </div>
             </div>
 

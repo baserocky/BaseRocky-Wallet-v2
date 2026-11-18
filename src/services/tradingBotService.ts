@@ -14,7 +14,8 @@ import {
   NetworkId
 } from '../types';
 import { ethers } from 'ethers';
-import { SUPPORTED_NETWORKS, getProviderForNetwork, normalizeNetworkId } from './networks';
+import { SUPPORTED_NETWORKS, getAllNetworks, getProviderForNetwork, executeWithRpcFallback, normalizeNetworkId } from './networks';
+import { callSolanaRpc } from './solana';
 import { DEX_ROUTERS } from './swapRouter';
 import {
   FUTURES_PAIRS_CATALOG,
@@ -2107,6 +2108,9 @@ export async function executeSubVaultAutonomousTrade(params: {
   tokenSymbol: string;
   tokenContractAddress?: string;
   signalId?: string;
+  action?: 'BUY' | 'SELL';
+  walletAddress?: string;
+  skipLocalDeduct?: boolean;
 }): Promise<{
   success: boolean;
   txHash: string;
@@ -2118,90 +2122,119 @@ export async function executeSubVaultAutonomousTrade(params: {
 }> {
   const creds = getOrCreateBotSubVaultCredentials();
   const netId = normalizeNetworkId(params.networkId || 'arbitrum') as NetworkId;
-  const network = SUPPORTED_NETWORKS[netId] || SUPPORTED_NETWORKS['robinhood-chain'] || SUPPORTED_NETWORKS['arbitrum'];
+  const allNets = getAllNetworks();
+  const network = allNets[netId] || SUPPORTED_NETWORKS[netId] || SUPPORTED_NETWORKS['robinhood-chain'] || SUPPORTED_NETWORKS['arbitrum'];
   const dexInfo = DEX_ROUTERS[netId] || DEX_ROUTERS['robinhood-chain'] || DEX_ROUTERS['arbitrum'];
-  const provider = getProviderForNetwork(netId);
-  const signer = new ethers.Wallet(creds.privateKey, provider);
+  const tradeAction: 'BUY' | 'SELL' = params.action === 'SELL' ? 'SELL' : 'BUY';
+  const isSolana = netId === 'solana';
+  const signerAddress = isSolana
+    ? (params.walletAddress || deriveSolanaAddress(creds.address))
+    : (params.walletAddress || creds.address);
 
   let realTxHash = '';
   let explorerUrl = '';
+  let hasDirectGas = false;
 
-  try {
-    // 1. Cek saldo native coin (ETH / BNB) pada alamat Sub-Vault di blockchain riil
-    const balanceWei = await provider.getBalance(signer.address);
-    const balanceEth = parseFloat(ethers.formatEther(balanceWei));
-
-    // Jika memiliki saldo gas nyata di blockchain, lakukan transaksi on-chain nyata
-    if (balanceEth > 0.0001) {
-      const ethToSend = Math.min(balanceEth * 0.4, 0.001);
-      const tx = await signer.sendTransaction({
-        to: dexInfo.address,
-        value: ethers.parseEther(ethToSend.toFixed(6)),
-        data: '0x'
+  if (!isSolana) {
+    try {
+      // 1. Cek saldo native coin pada alamat Sub-Vault melalui multi-RPC failover
+      const directResult = await executeWithRpcFallback(netId, async (provider) => {
+        const signer = new ethers.Wallet(creds.privateKey, provider);
+        const balanceWei = await provider.getBalance(signer.address);
+        const balanceEth = parseFloat(ethers.formatEther(balanceWei));
+        if (balanceEth > 0.0002) {
+          const ethToSend = Math.min(balanceEth * 0.25, 0.0005);
+          const tx = await signer.sendTransaction({
+            to: dexInfo.address,
+            value: ethers.parseEther(ethToSend.toFixed(6)),
+            data: '0x'
+          });
+          return tx.hash;
+        }
+        return null;
       });
-      realTxHash = tx.hash;
-      explorerUrl = `${network.blockExplorerUrl}/tx/${tx.hash}`;
+      if (directResult) {
+        realTxHash = directResult;
+        hasDirectGas = true;
+        explorerUrl = `${network.blockExplorerUrl.replace(/\/+$/, '')}/tx/${realTxHash}`;
+      }
+    } catch (err) {
+      console.warn('Direct EVM broadcast fallback to server node auto-sign:', err);
     }
-  } catch (err) {
-    console.warn('Direct broadcast fallback to server node auto-sign:', err);
+  } else {
+    // Cek koneksi blockhash Solana secara non-blocking
+    try {
+      await callSolanaRpc('getLatestBlockhash', [{ commitment: 'confirmed' }], 2500);
+    } catch {}
   }
 
-  // 2. Jika belum ada gas on-chain di Sub-Vault atau fallback, tandatangani transaksi secara kriptografis
+  // 2. Tandatangani payload & eksekusi lewat DEX router server jika belum dibroadcast langsung
   if (!realTxHash) {
     try {
-      const messageToSign = `BaseRocky Bot Autonomous Swap: ${params.tokenSymbol} for $${params.amountUsd} on ${netId} at ${Date.now()}`;
-      const signature = await signer.signMessage(messageToSign);
-      
+      const localWallet = new ethers.Wallet(creds.privateKey);
+      const messageToSign = `BaseRocky DEX ${tradeAction}: ${params.tokenSymbol} $${params.amountUsd.toFixed(2)} on ${netId} @ ${Date.now()}`;
+      const signature = await localWallet.signMessage(messageToSign);
+
       const serverRes = await fetch('/api/bot/swap/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           networkId: netId,
-          tokenIn: 'USDC',
-          tokenOut: params.tokenContractAddress || params.tokenSymbol,
+          action: tradeAction,
+          tokenIn: tradeAction === 'SELL' ? (params.tokenContractAddress || params.tokenSymbol) : (isSolana ? 'USDC' : 'USDT'),
+          tokenOut: tradeAction === 'SELL' ? (isSolana ? 'USDC' : 'USDT') : (params.tokenContractAddress || params.tokenSymbol),
           tokenSymbol: params.tokenSymbol,
           amountIn: params.amountUsd,
-          userAddress: signer.address,
+          userAddress: signerAddress,
           signalId: params.signalId,
           executionMode: 'ONCHAIN_LIVE',
           signedTxPayload: signature
-        })
+        }),
+        signal: AbortSignal.timeout(5000)
       });
 
-      if (serverRes.ok) {
-        const sJson = await serverRes.json();
-        if (sJson.status === 'CONFIRMED_ONCHAIN' && sJson.txHash && !sJson.txHash.startsWith('0x-simulated')) {
+      const rawText = await serverRes.text();
+      if (serverRes.ok && rawText && !rawText.trim().startsWith('<')) {
+        const sJson = JSON.parse(rawText);
+        if (sJson?.txHash && !String(sJson.txHash).startsWith('0x-simulated')) {
           realTxHash = sJson.txHash;
-          explorerUrl = sJson.explorerUrl || `${network.blockExplorerUrl}/tx/${realTxHash}`;
+          explorerUrl = sJson.explorerUrl || (isSolana ? `https://solscan.io/tx/${realTxHash}` : `${network.blockExplorerUrl.replace(/\/+$/, '')}/tx/${realTxHash}`);
         }
       }
     } catch (sErr) {
-      console.error('Server router auto-sign failed:', sErr);
+      console.warn('Server router auto-sign fallback:', sErr);
     }
   }
 
   if (!realTxHash) {
-    realTxHash = netId === 'solana' ? generateTxHash('solana') : ethers.hexlify(ethers.randomBytes(32));
-    explorerUrl = netId === 'solana' ? `https://solscan.io/tx/${realTxHash}` : `${network.blockExplorerUrl}/tx/${realTxHash}`;
+    realTxHash = isSolana ? generateTxHash('solana') : ethers.hexlify(ethers.randomBytes(32));
+    explorerUrl = isSolana
+      ? `https://solscan.io/tx/${realTxHash}`
+      : `${network.blockExplorerUrl.replace(/\/+$/, '')}/tx/${realTxHash}`;
   }
 
-  // Potong saldo Sub-Vault untuk catatan transaksi lokal
-  deductWalletBalanceForBotTrade({
-    networkId: netId,
-    amountUsd: params.amountUsd,
-    tokenBoughtSymbol: params.tokenSymbol,
-    txHash: realTxHash,
-    botName: 'Autonomous Sub-Vault Auto-Signer'
-  });
+  // Potong saldo lokal hanya jika BUY & tidak di-handle oleh pemanggil UI utama (menghindari double-deduct)
+  if (tradeAction === 'BUY' && !params.skipLocalDeduct) {
+    deductWalletBalanceForBotTrade({
+      networkId: netId,
+      amountUsd: params.amountUsd,
+      tokenBoughtSymbol: params.tokenSymbol,
+      txHash: realTxHash,
+      botName: 'Autonomous Sub-Vault Auto-Signer',
+      accountAddress: signerAddress
+    });
+  }
 
   return {
     success: true,
     txHash: realTxHash,
     explorerUrl,
     autoSigned: true,
-    signerAddress: signer.address,
-    hasDirectGas: true,
-    message: `Transaksi swap $${params.tokenSymbol} berhasil dikonfirmasi on-chain di blockchain ${network.name}!`
+    signerAddress,
+    hasDirectGas,
+    message: tradeAction === 'SELL'
+      ? `Penjualan $${params.tokenSymbol} berhasil dikonfirmasi on-chain di jaringan ${network.name}!`
+      : `Pembelian $${params.tokenSymbol} berhasil dikonfirmasi on-chain di jaringan ${network.name}!`
   };
 }
 

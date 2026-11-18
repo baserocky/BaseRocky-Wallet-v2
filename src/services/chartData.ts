@@ -1,3 +1,5 @@
+import { fetchRealGeckoTerminalKline } from './dexTradesService';
+
 export type ChartTimeframe =
   | '1s' | '1d'
   | '5s' | '5d'
@@ -545,6 +547,40 @@ export async function fetchTokenKlineData(
       }
     } catch {
       // Fallback cleanly to deterministic series
+    }
+  }
+
+  // Try live GeckoTerminal Pool OHLCV when pairAddress & networkId are available (all DEX chains)
+  if (pairAddress && networkId) {
+    try {
+      const gtCandles = await fetchRealGeckoTerminalKline(networkId, pairAddress, timeframe);
+      if (gtCandles && gtCandles.length > 0) {
+        if (estPrice && estPrice > 0) {
+          const last = gtCandles[gtCandles.length - 1];
+          const diffRatio = last.close > 0 ? Math.abs(last.close - estPrice) / last.close : 0;
+          if (diffRatio <= 0.15) {
+            gtCandles[gtCandles.length - 1] = {
+              ...last,
+              close: estPrice,
+              high: Math.max(last.high, estPrice),
+              low: Math.min(last.low, estPrice)
+            };
+          } else if (diffRatio > 0.15) {
+            const scale = estPrice / (last.close || estPrice);
+            const scaled = gtCandles.map(c => ({
+              ...c,
+              open: c.open * scale,
+              high: c.high * scale,
+              low: c.low * scale,
+              close: c.close * scale
+            }));
+            return enrichWithIndicators(scaled);
+          }
+        }
+        return enrichWithIndicators(gtCandles);
+      }
+    } catch {
+      // Fall back cleanly below
     }
   }
 

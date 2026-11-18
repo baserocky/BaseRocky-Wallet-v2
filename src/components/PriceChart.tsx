@@ -234,78 +234,89 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   // Load candles when symbol, timeframe, or pairAddress changes and strictly sync final candle to live price
   useEffect(() => {
     let isMounted = true;
-    const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : currentTokenPrice;
-    const fallback = generateDeterministicPriceSeries(
-      symbol || 'TOKEN',
-      initPrice,
-      change24h || 0,
-      activeTimeframe
-    );
-    setCandles(fallback);
 
-    fetchTokenKlineData(
-      symbol,
-      initPrice,
-      change24h,
-      activeTimeframe,
-      pairAddress,
-      networkId,
-      contractAddress
-    )
-      .then(data => {
-        if (!isMounted || !data || data.length === 0) return;
+    const loadCandles = (isBackgroundRefresh = false) => {
+      const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : currentTokenPrice;
+      if (!isBackgroundRefresh) {
+        const fallback = generateDeterministicPriceSeries(
+          symbol || 'TOKEN',
+          initPrice,
+          change24h || 0,
+          activeTimeframe
+        );
+        setCandles(fallback);
+      }
 
-        const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : initPrice;
-        let synced = data.map(c => ({ ...c }));
-        const lastIdx = synced.length - 1;
-        const lastCandle = synced[lastIdx];
+      fetchTokenKlineData(
+        symbol,
+        initPrice,
+        change24h,
+        activeTimeframe,
+        pairAddress,
+        networkId,
+        contractAddress
+      )
+        .then(data => {
+          if (!isMounted || !data || data.length === 0) return;
 
-        if (targetPrice > 0 && lastCandle.close > 0) {
-          const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-          if (diffRatio > 0.08) {
-            const scale = targetPrice / lastCandle.close;
-            synced = synced.map(c => ({
-              ...c,
-              open: c.open * scale,
-              high: c.high * scale,
-              low: c.low * scale,
-              close: c.close * scale
-            }));
-          } else {
-            synced[lastIdx] = {
-              ...lastCandle,
-              close: targetPrice,
-              high: Math.max(lastCandle.high, targetPrice),
-              low: Math.min(lastCandle.low, targetPrice)
-            };
+          const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : initPrice;
+          let synced = data.map(c => ({ ...c }));
+          const lastIdx = synced.length - 1;
+          const lastCandle = synced[lastIdx];
+
+          if (targetPrice > 0 && lastCandle.close > 0) {
+            const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
+            if (diffRatio > 0.08) {
+              const scale = targetPrice / lastCandle.close;
+              synced = synced.map(c => ({
+                ...c,
+                open: c.open * scale,
+                high: c.high * scale,
+                low: c.low * scale,
+                close: c.close * scale
+              }));
+            } else {
+              synced[lastIdx] = {
+                ...lastCandle,
+                close: targetPrice,
+                high: Math.max(lastCandle.high, targetPrice),
+                low: Math.min(lastCandle.low, targetPrice)
+              };
+            }
           }
-        }
 
-        // Ensure latest candle advances to current timeframe bucket so rollover never stalls on stale feeds
-        const dur = getTimeframeDurationMs(activeTimeframe);
-        const now = Date.now();
-        const curPeriod = Math.floor(now / dur) * dur;
-        const tail = synced[synced.length - 1];
-        if (tail && curPeriod > tail.time) {
-          synced.push({
-            time: curPeriod,
-            open: tail.close,
-            high: Math.max(tail.close, targetPrice),
-            low: Math.min(tail.close, targetPrice),
-            close: targetPrice,
-            volume: Math.max(10, Math.round((tail.volume || 100) * 0.35))
-          });
-          synced = synced.slice(-56);
-        }
+          // Ensure latest candle advances to current timeframe bucket so rollover never stalls on stale feeds
+          const dur = getTimeframeDurationMs(activeTimeframe);
+          const now = Date.now();
+          const curPeriod = Math.floor(now / dur) * dur;
+          const tail = synced[synced.length - 1];
+          if (tail && curPeriod > tail.time) {
+            synced.push({
+              time: curPeriod,
+              open: tail.close,
+              high: Math.max(tail.close, targetPrice),
+              low: Math.min(tail.close, targetPrice),
+              close: targetPrice,
+              volume: Math.max(10, Math.round((tail.volume || 100) * 0.35))
+            });
+            synced = synced.slice(-56);
+          }
 
-        setCandles(enrichWithIndicators(synced));
-      })
-      .catch(() => {
-        // fallback already set
-      });
+          setCandles(enrichWithIndicators(synced));
+        })
+        .catch(() => {
+          // fallback already set
+        });
+    };
+
+    loadCandles(false);
+    const refreshTimer = pairAddress
+      ? setInterval(() => loadCandles(true), 15000)
+      : null;
 
     return () => {
       isMounted = false;
+      if (refreshTimer) clearInterval(refreshTimer);
     };
   }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
 
@@ -402,7 +413,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       });
     };
 
-    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 500 : 1000);
+    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 250 : 1000);
     checkRollover();
     return () => clearInterval(timer);
   }, [intervalMs, activeTimeframe]);

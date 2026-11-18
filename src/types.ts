@@ -164,6 +164,7 @@ export interface TransactionRecord {
   gasPriceGwei?: number;
   nonce?: number;
   tokenAddress?: string;
+  contractAddress?: string;
   explorerUrl?: string;
   feeEarnedUsd?: number;
   isOnChain?: boolean;

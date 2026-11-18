@@ -22,10 +22,10 @@ import {
   Globe
 } from 'lucide-react';
 import { formatAddress, deriveSolanaAddress } from '../services/crypto';
-import { SUPPORTED_NETWORKS } from '../services/networks';
+import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
 import { NativeBridge } from '../services/nativeBridge';
 import { QRCodeSVG } from 'qrcode.react';
-import { getExplorerAccountUrl, fetchLiveOnChainHistory } from '../services/onChainHistory';
+import { getExplorerAccountUrl, getExplorerTxUrl, fetchLiveOnChainHistory } from '../services/onChainHistory';
 
 export const ActivityView: React.FC = () => {
   const {
@@ -62,19 +62,24 @@ export const ActivityView: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const currentNetwork = (activeNetworkId !== 'all' ? SUPPORTED_NETWORKS[activeNetworkId] : undefined) || SUPPORTED_NETWORKS['ethereum'];
+  const allNetworksMap = useMemo(() => getAllNetworks(), []);
+  const isAllNetworks = activeNetworkId === 'all';
+  const normActiveNetId = isAllNetworks ? 'all' : normalizeNetworkId(activeNetworkId);
+  const currentNetwork =
+    (!isAllNetworks ? (allNetworksMap[normActiveNetId] || SUPPORTED_NETWORKS[normActiveNetId]) : undefined) ||
+    SUPPORTED_NETWORKS['ethereum'];
   const userAddress = activeAccount?.address || '0x0000000000000000000000000000000000000000';
-  const isSolana = activeNetworkId === 'solana';
+  const isSolana = normActiveNetId === 'solana';
   const effectiveAddress = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
 
-  // Fetch live on-chain transaction history from blockchain explorer (BaseScan, Solscan, Etherscan)
+  // Fetch live on-chain transaction history from blockchain explorers across ALL networks
   const loadLiveOnChainHistory = useCallback(async () => {
     if (!userAddress || userAddress === '0x0000000000000000000000000000000000000000') return;
     setIsLoadingOnChain(true);
     try {
       const addrToFetch = isSolana ? deriveSolanaAddress(userAddress) : userAddress;
-      const onChain = await fetchLiveOnChainHistory(addrToFetch, activeNetworkId);
-      if (Array.isArray(onChain) && onChain.length > 0) {
+      const onChain = await fetchLiveOnChainHistory(addrToFetch, normActiveNetId);
+      if (Array.isArray(onChain)) {
         setLiveOnChainTxs(onChain);
       }
     } catch (e) {
@@ -82,7 +87,7 @@ export const ActivityView: React.FC = () => {
     } finally {
       setIsLoadingOnChain(false);
     }
-  }, [userAddress, activeNetworkId, isSolana]);
+  }, [userAddress, normActiveNetId, isSolana]);
 
   useEffect(() => {
     loadLiveOnChainHistory();
@@ -274,7 +279,9 @@ export const ActivityView: React.FC = () => {
                 <span>Interconnected Hub</span>
               </span>
               <span className="text-[10px] text-slate-400 font-mono">
-                {currentNetwork.name}
+                {isAllNetworks
+                  ? (settings.language === 'id' ? 'Multi-Chain (Semua Jaringan)' : 'Multi-Chain (All Networks)')
+                  : currentNetwork.name}
               </span>
             </div>
             <h3 className="text-base font-extrabold text-white tracking-tight">
@@ -351,7 +358,7 @@ export const ActivityView: React.FC = () => {
 
         {/* Live Explorer Link Bar */}
         <a
-          href={getExplorerAccountUrl(effectiveAddress, activeNetworkId)}
+          href={getExplorerAccountUrl(effectiveAddress, normActiveNetId === 'all' ? 'ethereum' : normActiveNetId)}
           target="_blank"
           rel="noopener noreferrer"
           className="flex items-center justify-between p-2.5 rounded-xl bg-[#0e1218]/80 hover:bg-[#131b26] border border-[#1f2633] hover:border-[#00f0ff]/30 text-xs transition-all group"
@@ -359,7 +366,11 @@ export const ActivityView: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span className="text-[11px] text-slate-300 font-medium">
-              {isSolana ? 'Solana Explorer (Solscan)' : `On-Chain Explorer (${currentNetwork.name})`}
+              {isAllNetworks
+                ? (settings.language === 'id' ? 'On-Chain Scanner (Semua Jaringan)' : 'On-Chain Scanner (All Networks)')
+                : isSolana
+                ? 'Solana Explorer (Solscan)'
+                : `On-Chain Explorer (${currentNetwork.name})`}
             </span>
             {isLoadingOnChain && (
               <span className="text-[10px] text-amber-400 font-mono animate-pulse">
@@ -431,7 +442,9 @@ export const ActivityView: React.FC = () => {
             </h4>
             <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
               {settings.language === 'id'
-                ? `Alamat ${isSolana ? 'Solana' : 'EVM'} Anda (${formatAddress(effectiveAddress, 6, 4)}) belum memiliki riwayat transaksi di jaringan ${currentNetwork.name}.`
+                ? isAllNetworks
+                  ? `Alamat EVM (${formatAddress(userAddress, 5, 4)}) & Solana belum memiliki riwayat transaksi terdeteksi.`
+                  : `Alamat ${isSolana ? 'Solana' : 'EVM'} Anda (${formatAddress(effectiveAddress, 6, 4)}) belum memiliki riwayat transaksi di jaringan ${currentNetwork.name}.`
                 : t('allTxRecordedDesc')}
             </p>
           </div>
@@ -449,7 +462,7 @@ export const ActivityView: React.FC = () => {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
             <a
-              href={getExplorerAccountUrl(effectiveAddress, activeNetworkId)}
+              href={getExplorerAccountUrl(effectiveAddress, normActiveNetId === 'all' ? 'ethereum' : normActiveNetId)}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full sm:w-auto px-4 py-2 bg-[#1c2430] hover:bg-[#252e3e] border border-[#2b3749] text-xs font-semibold text-slate-200 hover:text-white rounded-xl transition-all flex items-center justify-center gap-1.5"
@@ -547,6 +560,12 @@ export const ActivityView: React.FC = () => {
                       ) : (
                         <span className="text-[10px] text-[#00f0ff] bg-[#00f0ff]/10 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 font-semibold">
                           <Zap className="w-3 h-3" /> Gateway / Off-Chain
+                        </span>
+                      )}
+
+                      {tx.networkId && (
+                        <span className="text-[9px] text-slate-300 bg-[#1c2430] border border-[#2b3749] px-1.5 py-0.5 rounded-full font-mono uppercase">
+                          {(allNetworksMap[normalizeNetworkId(tx.networkId)]?.shortName || normalizeNetworkId(tx.networkId))}
                         </span>
                       )}
                     </div>
@@ -807,9 +826,9 @@ export const ActivityView: React.FC = () => {
 
             <div className="pt-2 space-y-2">
               {/* If transaction has an on-chain explorer URL, provide direct view button */}
-              {selectedTx.isOnChain && selectedTx.explorerUrl ? (
+              {selectedTx.isOnChain && (selectedTx.explorerUrl || selectedTx.hash) ? (
                 <a
-                  href={selectedTx.explorerUrl}
+                  href={selectedTx.explorerUrl || getExplorerTxUrl(selectedTx.hash, normalizeNetworkId(selectedTx.networkId || (normActiveNetId === 'all' ? 'ethereum' : normActiveNetId)))}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full py-2.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all shadow-md"
@@ -821,7 +840,12 @@ export const ActivityView: React.FC = () => {
 
               {/* Verified Explorer Account Address Link (Always valid and verifiable 100% on-chain) */}
               <a
-                href={getExplorerAccountUrl(effectiveAddress, selectedTx.networkId || activeNetworkId)}
+                href={getExplorerAccountUrl(
+                  normalizeNetworkId(selectedTx.networkId || '') === 'solana'
+                    ? deriveSolanaAddress(userAddress)
+                    : effectiveAddress,
+                  normalizeNetworkId(selectedTx.networkId || (normActiveNetId === 'all' ? 'ethereum' : normActiveNetId))
+                )}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full py-2.5 bg-[#16202e] hover:bg-[#1f2b3e] border border-[#2b3a4e] text-slate-200 hover:text-white font-bold rounded-full text-xs flex items-center justify-center gap-1.5 transition-all"

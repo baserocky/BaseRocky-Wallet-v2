@@ -60,6 +60,8 @@ import { TOKEN_METADATA_CATALOG } from '../services/tokenMetadata';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 import { getStockBySymbol } from '../services/stockMarketService';
+import { AssetVerifiedBadge } from './AssetVerifiedBadge';
+import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge } from '../services/futuresMarketControlService';
 
 const parseNumericSupply = (supplyStr?: string): number => {
   if (!supplyStr) return 0;
@@ -303,7 +305,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return () => window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
   }, []);
 
-  // Listen to custom pairs additions/removals and sync with server
+  // Listen to custom pairs additions/removals and admin verification config changes
   useEffect(() => {
     const applyIfChanged = () => {
       const next = getAllFuturesPairs();
@@ -315,7 +317,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               p.symbol === next[i]?.symbol &&
               p.maxLeverage === next[i]?.maxLeverage &&
               p.volume24hUsd === next[i]?.volume24hUsd &&
-              p.isPopular === next[i]?.isPopular
+              p.isPopular === next[i]?.isPopular &&
+              p.verificationBadge === next[i]?.verificationBadge
           )
         ) {
           return prev;
@@ -326,7 +329,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
     syncFuturesPairsWithServer().then(applyIfChanged);
     window.addEventListener('futures-pairs-updated', applyIfChanged);
-    return () => window.removeEventListener('futures-pairs-updated', applyIfChanged);
+    window.addEventListener('futures-market-config-updated', applyIfChanged);
+    return () => {
+      window.removeEventListener('futures-pairs-updated', applyIfChanged);
+      window.removeEventListener('futures-market-config-updated', applyIfChanged);
+    };
   }, []);
 
   // Main page tab on chart screen: 'overview' | 'positions'
@@ -1098,6 +1105,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         <span className="font-extrabold text-base text-white tracking-tight">
                           {currentPairMeta.baseSymbol}
                         </span>
+                        <AssetVerifiedBadge badge={resolveAssetVerificationBadge(currentPairMeta, getFuturesMarketAdminConfig())} size="sm" />
                         <ChevronDown className="w-3.5 h-3.5 text-neutral-400" />
                       </div>
                       <div className="text-[11px] font-mono font-semibold text-[#fa3481] leading-none">
@@ -1138,7 +1146,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               <div className="flex items-center gap-2">
                                 {renderCoinIcon(p.baseSymbol)}
                                 <div className="text-left">
-                                  <span className="font-bold text-white">{p.baseSymbol}/USDT</span>
+                                  <div className="flex items-center gap-1">
+                                    <span className="font-bold text-white">{p.baseSymbol}/USDT</span>
+                                    <AssetVerifiedBadge badge={resolveAssetVerificationBadge(p, getFuturesMarketAdminConfig())} size="xs" />
+                                  </div>
                                   <span className="text-[10px] text-neutral-400 block">{p.name}</span>
                                 </div>
                               </div>
@@ -2123,6 +2134,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <span className="font-extrabold text-base text-white tracking-tight">
                       {currentPairMeta.baseSymbol}
                     </span>
+                    <AssetVerifiedBadge badge={resolveAssetVerificationBadge(currentPairMeta, getFuturesMarketAdminConfig())} size="sm" />
                     <span className="px-1.5 py-0.5 text-[10px] font-extrabold bg-[#00e5ff]/15 text-[#00e5ff] rounded-[5px] border border-[#00e5ff]/20">
                       Perp
                     </span>
@@ -2160,7 +2172,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                               <div className="flex items-center gap-2 text-left">
                                 {renderCoinIcon(p.baseSymbol)}
                                 <div>
-                                  <span className="font-bold text-white">{p.baseSymbol}/USDT</span>
+                                  <div className="flex items-center gap-1">
+                                    <span className="font-bold text-white">{p.baseSymbol}/USDT</span>
+                                    <AssetVerifiedBadge badge={resolveAssetVerificationBadge(p, getFuturesMarketAdminConfig())} size="xs" />
+                                  </div>
                                   <span className="text-[10px] text-neutral-400 block">{p.name}</span>
                                 </div>
                               </div>

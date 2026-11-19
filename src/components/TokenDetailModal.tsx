@@ -3,6 +3,8 @@ import { useWallet } from '../context/WalletContext';
 import { Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { PriceChart } from './PriceChart';
+import { AssetVerifiedBadge } from './AssetVerifiedBadge';
+import { getAssetVerificationBadgeBySymbol } from '../services/futuresMarketControlService';
 import { TokenMetadataCard } from './TokenMetadataCard';
 import { TokenLiquidityFeesTab } from './TokenLiquidityFeesTab';
 import { getAllFuturesPairs } from '../services/tradingBotService';
@@ -170,6 +172,7 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
             <div>
               <div className="text-sm font-extrabold text-white leading-none flex items-center gap-1.5">
                 <span>{token.symbol}</span>
+                <AssetVerifiedBadge badge={getAssetVerificationBadgeBySymbol(token.symbol)} size="sm" />
                 <span className="text-[10px] text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded font-bold">
                   {network?.name || 'On-Chain'}
                 </span>

@@ -35,6 +35,9 @@ import { StockLogo } from './StockLogo';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 import { getStockBySymbol, syncStocksFromMarketApi, getStockMarketAdminConfig } from '../services/stockMarketService';
+import { AssetVerifiedBadge } from './AssetVerifiedBadge';
+import { AssetVerificationBadge } from '../types';
+import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge } from '../services/futuresMarketControlService';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -52,11 +55,13 @@ interface MarketPairRowProps {
     maxLeverage: number;
     volume24hUsd: string;
     isPopular?: boolean;
+    verificationBadge?: AssetVerificationBadge;
     isCustom?: boolean;
     createdAt?: number;
     logoUrl?: string;
     initialPriceUsd?: number;
   };
+  verificationBadge: AssetVerificationBadge;
   priceUsd: number;
   change24h: number;
   formattedPrice: string;
@@ -65,13 +70,13 @@ interface MarketPairRowProps {
 
 const MarketPairRow = React.memo<MarketPairRowProps>(({
   item,
+  verificationBadge,
   priceUsd,
   change24h,
   formattedPrice,
   onSelect
 }) => {
   const isPos = change24h >= 0;
-  const showHot = Boolean(item.isPopular || item.isCustom);
 
   return (
     <div
@@ -92,11 +97,7 @@ const MarketPairRow = React.memo<MarketPairRowProps>(({
             <span className="text-[13px] sm:text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors shrink-0 whitespace-nowrap">
               {item.symbol}
             </span>
-            {showHot && (
-              <span className="text-[8.5px] bg-amber-500/20 text-amber-300 px-1 py-0.2 rounded font-bold shrink-0 border border-amber-500/30 flex items-center gap-0.5 whitespace-nowrap">
-                🔥 HOT
-              </span>
-            )}
+            <AssetVerifiedBadge badge={verificationBadge} size="sm" />
             <span className="text-[10px] text-slate-500 font-mono truncate whitespace-nowrap">
               {item.maxLeverage}x
             </span>
@@ -203,14 +204,23 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [showBanner, setShowBanner] = useState(true);
   const [futuresMarketsList, setFuturesMarketsList] = useState(() => getAllFuturesPairs());
+  const [futuresAdminCfg, setFuturesAdminCfg] = useState(() => getFuturesMarketAdminConfig());
 
   useEffect(() => {
     const syncIfChanged = () => {
+      setFuturesAdminCfg(getFuturesMarketAdminConfig());
       const next = getAllFuturesPairs();
       setFuturesMarketsList(prev => {
         if (
           prev.length === next.length &&
-          prev.every((p, i) => p.symbol === next[i]?.symbol && p.maxLeverage === next[i]?.maxLeverage && p.volume24hUsd === next[i]?.volume24hUsd && p.isPopular === next[i]?.isPopular)
+          prev.every(
+            (p, i) =>
+              p.symbol === next[i]?.symbol &&
+              p.maxLeverage === next[i]?.maxLeverage &&
+              p.volume24hUsd === next[i]?.volume24hUsd &&
+              p.isPopular === next[i]?.isPopular &&
+              p.verificationBadge === next[i]?.verificationBadge
+          )
         ) {
           return prev;
         }
@@ -220,7 +230,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
     syncFuturesPairsWithServer().then(syncIfChanged);
     window.addEventListener('futures-pairs-updated', syncIfChanged);
-    return () => window.removeEventListener('futures-pairs-updated', syncIfChanged);
+    window.addEventListener('futures-market-config-updated', syncIfChanged);
+    return () => {
+      window.removeEventListener('futures-pairs-updated', syncIfChanged);
+      window.removeEventListener('futures-market-config-updated', syncIfChanged);
+    };
   }, []);
 
   const isId = settings?.language === 'id';
@@ -240,11 +254,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       if (!matchesSearch) return false;
 
       if (activeCategory === 'perps') return true;
-      if (activeCategory === 'hot') return m.isPopular;
+      if (activeCategory === 'hot') {
+        const badge = resolveAssetVerificationBadge(m, futuresAdminCfg);
+        return badge !== 'none' || Boolean(m.isPopular);
+      }
       if (activeCategory === 'stocks') return ['XAUT', 'BROCK'].includes(m.baseSymbol);
       return true;
     });
-  }, [futuresMarketsList, searchQuery, activeCategory]);
+  }, [futuresMarketsList, futuresAdminCfg, searchQuery, activeCategory]);
 
   const btcPrice = livePrices['BTC'] || { priceUsd: 68450, change24h: 2.45 };
   const ethPrice = livePrices['ETH'] || { priceUsd: 2684.50, change24h: 3.82 };
@@ -728,10 +745,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               const changeVal = Number(priceInfo.change24h || 0);
               const formattedPrice = priceVal >= 1 ? formatCurrency(priceVal) : `$${priceVal.toFixed(5)}`;
 
+              const verificationBadge = resolveAssetVerificationBadge(item, futuresAdminCfg);
+
               return (
                 <MarketPairRow
                   key={item.symbol}
                   item={item}
+                  verificationBadge={verificationBadge}
                   priceUsd={priceVal}
                   change24h={changeVal}
                   formattedPrice={formattedPrice}

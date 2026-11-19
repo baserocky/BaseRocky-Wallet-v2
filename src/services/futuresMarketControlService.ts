@@ -1,4 +1,5 @@
 import {
+  AssetVerificationBadge,
   FuturesMarketAdminConfig,
   FuturesMarketPair,
   FuturesOverrideControl
@@ -55,6 +56,12 @@ export function normalizeFuturesMarketConfig(
           ? srcVal
           : undefined;
 
+      const rawBadge = (v as any).verificationBadge;
+      const validBadge: AssetVerificationBadge | undefined =
+        rawBadge === 'none' || rawBadge === 'blue' || rawBadge === 'green' || rawBadge === 'gold'
+          ? rawBadge
+          : undefined;
+
       cleanOverrides[sym] = {
         symbol: sym,
         mode: v.mode === 'locked' ? 'locked' : 'live',
@@ -69,6 +76,7 @@ export function normalizeFuturesMarketConfig(
           ? { globalSymbol: v.globalSymbol.trim().toUpperCase() }
           : {}),
         ...(typeof v.isPopular === 'boolean' ? { isPopular: v.isPopular } : {}),
+        ...(validBadge ? { verificationBadge: validBadge } : {}),
         ...(typeof v.hidden === 'boolean' ? { hidden: v.hidden } : {}),
         ...(typeof v.updatedAt === 'number' ? { updatedAt: v.updatedAt } : {})
       };
@@ -112,6 +120,43 @@ export function resolveFuturesPairMode(
   if (isTokenPriceLocked(base)) return 'locked';
   if (pair.isPriceLocked || pair.priceMovementMode === 'locked') return 'locked';
   return 'live';
+}
+
+export function resolveAssetVerificationBadge(
+  pair: Pick<FuturesMarketPair, 'baseSymbol' | 'symbol' | 'verificationBadge' | 'isPopular'>,
+  cfg: FuturesMarketAdminConfig = futuresAdminConfig
+): AssetVerificationBadge {
+  const base = String(pair.baseSymbol || pair.symbol || '').toUpperCase().replace('/USDT', '').trim();
+  const ov = cfg.overrides?.[base];
+  if (ov?.verificationBadge) {
+    return ov.verificationBadge;
+  }
+  if (pair.verificationBadge) {
+    return pair.verificationBadge;
+  }
+  if (pair.isPopular) {
+    return 'blue';
+  }
+  return 'none';
+}
+
+export function getAssetVerificationBadgeBySymbol(
+  symbol: string,
+  cfg: FuturesMarketAdminConfig = futuresAdminConfig
+): AssetVerificationBadge {
+  const base = String(symbol || '').toUpperCase().replace('/USDT', '').trim();
+  if (!base) return 'none';
+  const ov = cfg.overrides?.[base];
+  if (ov?.verificationBadge) return ov.verificationBadge;
+  const custom = getCustomFuturesPairs().find(
+    (p) => (p.baseSymbol || '').toUpperCase().trim() === base
+  );
+  if (custom) return resolveAssetVerificationBadge(custom, cfg);
+  const def = FUTURES_PAIRS_CATALOG.find(
+    (p) => (p.baseSymbol || '').toUpperCase().trim() === base
+  );
+  if (def) return resolveAssetVerificationBadge(def, cfg);
+  return 'none';
 }
 
 export function getFuturesGlobalFeedLabel(
@@ -241,7 +286,7 @@ export function buildUpdatedFuturesPairModeConfig(
   baseSymbol: string,
   mode: 'live' | 'locked',
   manualInput?: { priceUsd?: number; change24h?: number },
-  metadataPatch?: Partial<Pick<FuturesOverrideControl, 'globalSource' | 'globalSymbol' | 'isPopular' | 'hidden'>>
+  metadataPatch?: Partial<Pick<FuturesOverrideControl, 'globalSource' | 'globalSymbol' | 'isPopular' | 'verificationBadge' | 'hidden'>>
 ): FuturesMarketAdminConfig {
   const sym = (baseSymbol || '').toUpperCase().replace('/USDT', '').trim();
   const prevOv = futuresAdminConfig.overrides[sym] || { symbol: sym, mode: 'live' as const };
@@ -294,7 +339,7 @@ export function buildUpdatedFuturesPairModeConfig(
 
 export function buildUpdatedFuturesPairMetadataConfig(
   baseSymbol: string,
-  patch: Partial<Pick<FuturesOverrideControl, 'globalSource' | 'globalSymbol' | 'isPopular' | 'hidden'>>
+  patch: Partial<Pick<FuturesOverrideControl, 'globalSource' | 'globalSymbol' | 'isPopular' | 'verificationBadge' | 'hidden'>>
 ): FuturesMarketAdminConfig {
   const sym = (baseSymbol || '').toUpperCase().replace('/USDT', '').trim();
   const prevOv = futuresAdminConfig.overrides[sym] || {

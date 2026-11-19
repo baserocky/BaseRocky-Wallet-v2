@@ -21,7 +21,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '4.2B',
     openInterestUsd: 850000000,
     pricePrecision: 1,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'gold'
   },
   {
     symbol: 'ETH/USDT',
@@ -32,7 +33,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '2.1B',
     openInterestUsd: 420000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'gold'
   },
   {
     symbol: 'SOL/USDT',
@@ -43,7 +45,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '950M',
     openInterestUsd: 190000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   },
   {
     symbol: 'BROCK/USDT',
@@ -54,7 +57,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '45M',
     openInterestUsd: 12000000,
     pricePrecision: 6,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'gold'
   },
   {
     symbol: 'BNB/USDT',
@@ -64,7 +68,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     fundingRate: 0.0001,
     volume24hUsd: '410M',
     openInterestUsd: 85000000,
-    pricePrecision: 2
+    pricePrecision: 2,
+    verificationBadge: 'green'
   },
   {
     symbol: 'ARB/USDT',
@@ -105,7 +110,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '46.38B',
     openInterestUsd: 210000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   },
   {
     symbol: 'SPY/USDT',
@@ -116,7 +122,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '42.79B',
     openInterestUsd: 310000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   },
   {
     symbol: 'NVDA/USDT',
@@ -127,7 +134,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '33.63B',
     openInterestUsd: 450000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   },
   {
     symbol: 'AAPL/USDT',
@@ -138,7 +146,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '15.20B',
     openInterestUsd: 190000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   },
   {
     symbol: 'TSLA/USDT',
@@ -149,7 +158,8 @@ export const FUTURES_PAIRS_CATALOG: FuturesMarketPair[] = [
     volume24hUsd: '28.40B',
     openInterestUsd: 280000000,
     pricePrecision: 2,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   }
 ];
 

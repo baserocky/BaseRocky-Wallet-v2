@@ -334,6 +334,7 @@ export function addCustomFuturesPair(
     openInterestUsd: input.openInterestUsd || 250000,
     pricePrecision: input.pricePrecision ?? (input.initialPriceUsd < 0.01 ? 7 : 4),
     isPopular: true,
+    verificationBadge: input.verificationBadge || 'blue',
     networkId: input.networkId,
     isCustom: true,
     createdAt: nowTs,
@@ -602,6 +603,7 @@ export function getAllFuturesPairs(includeHidden: boolean = false): FuturesMarke
     return {
       ...pair,
       ...(typeof ov.isPopular === 'boolean' ? { isPopular: ov.isPopular } : {}),
+      ...(ov.verificationBadge ? { verificationBadge: ov.verificationBadge } : {}),
       ...(typeof ov.hidden === 'boolean' ? { hidden: ov.hidden } : {}),
       ...(ov.globalSource ? { globalSource: ov.globalSource } : {}),
       ...(ov.globalSymbol ? { globalSymbol: ov.globalSymbol } : {}),

@@ -280,6 +280,8 @@ export interface FuturesOrder {
   accountType?: 'demo' | 'real';
 }
 
+export type AssetVerificationBadge = 'none' | 'blue' | 'green' | 'gold';
+
 export interface FuturesMarketPair {
   symbol: string; // e.g. 'BTC/USDT'
   baseSymbol: string; // 'BTC'
@@ -291,6 +293,7 @@ export interface FuturesMarketPair {
   openInterestUsd: number;
   pricePrecision: number;
   isPopular?: boolean;
+  verificationBadge?: AssetVerificationBadge;
   networkId?: string;
   contractAddress?: string;
   isCustom?: boolean;
@@ -313,6 +316,7 @@ export interface CustomFuturesPairInput {
   baseSymbol: string;
   name: string;
   networkId: string;
+  verificationBadge?: AssetVerificationBadge;
   contractAddress?: string;
   maxLeverage: number;
   fundingRate: number;
@@ -577,6 +581,7 @@ export interface FuturesOverrideControl {
   globalSource?: 'auto' | 'binance' | 'yahoo' | 'dexscreener' | 'coingecko';
   globalSymbol?: string;
   isPopular?: boolean;
+  verificationBadge?: AssetVerificationBadge;
   hidden?: boolean;
   updatedAt?: number;
 }

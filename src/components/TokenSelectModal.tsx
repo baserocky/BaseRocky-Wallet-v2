@@ -3,6 +3,8 @@ import { useWallet } from '../context/WalletContext';
 import { NetworkId, Token } from '../types';
 import { CryptoIcon } from './CryptoIcon';
 import { SmartTokenLogo } from './SmartTokenLogo';
+import { AssetVerifiedBadge } from './AssetVerifiedBadge';
+import { getAssetVerificationBadgeBySymbol } from '../services/futuresMarketControlService';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks, normalizeNetworkId } from '../services/networks';
 import {
@@ -832,10 +834,11 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
                     />
 
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <span className="text-sm font-extrabold text-white group-hover:text-[#00f0ff] transition-colors">
                           {tok.symbol}
                         </span>
+                        <AssetVerifiedBadge badge={getAssetVerificationBadgeBySymbol(tok.symbol)} size="xs" />
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#212835] text-slate-400 font-mono">
                           {tok.chainName || allNetworksMap[tok.networkId]?.name || SUPPORTED_NETWORKS[tok.networkId]?.name || 'Mainnet'}
                         </span>

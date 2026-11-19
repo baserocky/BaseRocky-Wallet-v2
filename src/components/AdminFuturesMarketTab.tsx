@@ -19,12 +19,14 @@ import {
   X
 } from 'lucide-react';
 import {
+  AssetVerificationBadge,
   CustomFuturesPairInput,
   FuturesConfig,
   FuturesMarketAdminConfig,
   FuturesMarketPair
 } from '../types';
 import { CryptoIcon } from './CryptoIcon';
+import { AssetVerifiedBadge } from './AssetVerifiedBadge';
 import {
   DEFAULT_PRICES,
   LivePriceData,
@@ -37,6 +39,7 @@ import {
   getFuturesGlobalFeedLabel,
   getFuturesMarketAdminConfig,
   normalizeFuturesMarketConfig,
+  resolveAssetVerificationBadge,
   resolveFuturesPairMode,
   syncFuturesGlobalMarketNow
 } from '../services/futuresMarketControlService';
@@ -68,7 +71,7 @@ interface AdminFuturesMarketTabProps {
   onToast?: (opts: { type: 'success' | 'error' | 'info'; title: string; message?: string }) => void;
 }
 
-type FuturesFilterCategory = 'all' | 'live' | 'locked' | 'crypto' | 'stock_perps' | 'custom' | 'hidden';
+type FuturesFilterCategory = 'all' | 'verified' | 'live' | 'locked' | 'crypto' | 'stock_perps' | 'custom' | 'hidden';
 
 const STOCK_PERP_SET = new Set(['QQQ', 'SPY', 'NVDA', 'MU', 'AMD', 'SPCX', 'AAPL', 'SNDK', 'TSLA', 'MSFT', 'GOOGL', 'AMZN', 'META', 'COIN', 'GLD', 'SLV', 'USO', 'TLT']);
 
@@ -153,6 +156,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     creatorWalletAddress: string;
     creatorFeeSharePercent: number;
     isPopular: boolean;
+    verificationBadge: AssetVerificationBadge;
   }>({
     baseSymbol: '',
     name: '',
@@ -168,7 +172,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     logoUrl: '',
     creatorWalletAddress: '',
     creatorFeeSharePercent: 50,
-    isPopular: true
+    isPopular: true,
+    verificationBadge: 'blue'
   });
 
   useEffect(() => {
@@ -431,6 +436,33 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     await persistConfigFlag(nextCfg);
   };
 
+  const handleSetVerificationBadge = async (
+    pair: FuturesMarketPair,
+    badge: AssetVerificationBadge
+  ) => {
+    NativeBridge.hapticFeedback('light');
+    const base = pair.baseSymbol.toUpperCase();
+    const nextCfg = buildUpdatedFuturesPairMetadataConfig(base, {
+      verificationBadge: badge,
+      ...(badge !== 'none' ? { isPopular: true } : {})
+    });
+    const badgeLabel =
+      badge === 'blue'
+        ? 'Centang Biru (Verified)'
+        : badge === 'green'
+        ? 'Centang Hijau (Safe Pick)'
+        : badge === 'gold'
+        ? 'Centang Emas (Top Pick)'
+        : 'Nonaktif';
+    await persistMarketConfig(
+      nextCfg,
+      `Verifikasi ${pair.symbol}: ${badgeLabel}`,
+      badge === 'none'
+        ? 'Lencana verifikasi trader dihapus dari pair ini.'
+        : `Trader sekarang melihat lencana ${badgeLabel} pada pair ini.`
+    );
+  };
+
   const persistConfigFlag = async (nextCfg: FuturesMarketAdminConfig) => {
     await persistMarketConfig(nextCfg);
   };
@@ -531,7 +563,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       globalSource: addForm.globalSource,
       globalSymbol: addForm.globalSymbol.trim().toUpperCase() || undefined,
       creatorWalletAddress: addForm.creatorWalletAddress.trim() || undefined,
-      creatorFeeSharePercent: addForm.creatorFeeSharePercent
+      creatorFeeSharePercent: addForm.creatorFeeSharePercent,
+      verificationBadge: addForm.verificationBadge
     };
 
     const added = addCustomFuturesPair(payload, { skipFirestoreBroadcast: true });
@@ -549,7 +582,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       {
         globalSource: addForm.globalSource,
         ...(addForm.globalSymbol.trim() ? { globalSymbol: addForm.globalSymbol.trim().toUpperCase() } : {}),
-        isPopular: addForm.isPopular
+        isPopular: addForm.isPopular,
+        verificationBadge: addForm.verificationBadge
       }
     );
 
@@ -581,7 +615,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       logoUrl: '',
       creatorWalletAddress: '',
       creatorFeeSharePercent: 50,
-      isPopular: true
+      isPopular: true,
+      verificationBadge: 'blue'
     });
   };
 
@@ -591,6 +626,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     let stockPerpCount = 0;
     let hiddenCount = 0;
     let customCount = 0;
+    let verifiedCount = 0;
 
     pairs.forEach((p) => {
       const base = p.baseSymbol.toUpperCase();
@@ -600,10 +636,12 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       if (STOCK_PERP_SET.has(base) || config.overrides[base]?.globalSource === 'yahoo') stockPerpCount++;
       if (config.overrides[base]?.hidden || p.hidden) hiddenCount++;
       if (p.isCustom) customCount++;
+      if (resolveAssetVerificationBadge(p, config) !== 'none') verifiedCount++;
     });
 
     return {
       total: pairs.length,
+      verifiedCount,
       liveCount,
       lockedCount,
       stockPerpCount,
@@ -618,7 +656,9 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       const mode = resolveFuturesPairMode(p, config);
       const isHidden = Boolean(config.overrides[base]?.hidden ?? p.hidden);
       const isStockPerp = STOCK_PERP_SET.has(base) || config.overrides[base]?.globalSource === 'yahoo';
+      const vBadge = resolveAssetVerificationBadge(p, config);
 
+      if (filterCat === 'verified' && vBadge === 'none') return false;
       if (filterCat === 'live' && mode !== 'live') return false;
       if (filterCat === 'locked' && mode !== 'locked') return false;
       if (filterCat === 'stock_perps' && !isStockPerp) return false;
@@ -881,6 +921,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
             {(
               [
                 { id: 'all', label: `Semua (${stats.total})` },
+                { id: 'verified', label: `Terverifikasi ✓ (${stats.verifiedCount})` },
                 { id: 'live', label: `Live Global (${stats.liveCount})` },
                 { id: 'locked', label: `Manual (${stats.lockedCount})` },
                 { id: 'crypto', label: 'Crypto' },
@@ -926,6 +967,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
             const ov = config.overrides[base];
             const isHidden = Boolean(ov?.hidden ?? pair.hidden);
             const isPopular = Boolean(ov?.isPopular ?? pair.isPopular);
+            const verifiedBadge = resolveAssetVerificationBadge(pair, config);
             const liveInfo = livePrices[base];
             const currentPrice = liveInfo?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
             const currentChange = liveInfo?.change24h ?? ov?.change24h ?? 0;
@@ -954,6 +996,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-black text-white">{pair.symbol}</span>
+                        <AssetVerifiedBadge badge={verifiedBadge} size="sm" />
                         <span
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 ${
                             isLocked
@@ -1098,6 +1141,36 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
                     >
                       Sync Feed
                     </button>
+
+                    {/* Verifikasi Koin untuk Trader: Off / Biru / Hijau / Emas */}
+                    <div
+                      className="flex items-center bg-[#080c13] border border-[#1f2c3f] rounded-lg p-0.5 gap-0.5"
+                      title="Atur Centang Verifikasi Trader (Biru / Hijau / Emas)"
+                    >
+                      {(
+                        [
+                          { id: 'none', label: 'Off', activeCls: 'bg-slate-700 text-white' },
+                          { id: 'blue', label: 'Biru', activeCls: 'bg-sky-500/25 border border-sky-400/50 text-sky-200' },
+                          { id: 'green', label: 'Hijau', activeCls: 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200' },
+                          { id: 'gold', label: 'Emas', activeCls: 'bg-amber-500/25 border border-amber-400/50 text-amber-200' }
+                        ] as { id: AssetVerificationBadge; label: string; activeCls: string }[]
+                      ).map((opt) => {
+                        const isActive = verifiedBadge === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSetVerificationBadge(pair, opt.id)}
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 transition-colors ${
+                              isActive ? opt.activeCls : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.id !== 'none' && <AssetVerifiedBadge badge={opt.id} size="xs" />}
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
                     <button
                       type="button"
@@ -1418,15 +1491,43 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <div className="space-y-2 pt-1">
+              <label className="text-[11px] font-semibold text-slate-300 block">
+                Centang Verifikasi Trader (Pengganti HOT)
+              </label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'none', label: 'Off', activeCls: 'bg-slate-700/60 border-slate-400 text-white' },
+                    { id: 'blue', label: 'Biru', activeCls: 'bg-sky-500/20 border-sky-400 text-sky-200' },
+                    { id: 'green', label: 'Hijau', activeCls: 'bg-emerald-500/20 border-emerald-400 text-emerald-200' },
+                    { id: 'gold', label: 'Emas', activeCls: 'bg-amber-500/20 border-amber-400 text-amber-200' }
+                  ] as { id: AssetVerificationBadge; label: string; activeCls: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAddForm((prev) => ({ ...prev, verificationBadge: opt.id }))}
+                    className={`py-2 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                      addForm.verificationBadge === opt.id
+                        ? opt.activeCls
+                        : 'bg-[#090d14] border-[#1f2c3f] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.id !== 'none' && <AssetVerifiedBadge badge={opt.id} size="xs" />}
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
                 <input
                   type="checkbox"
                   checked={addForm.isPopular}
                   onChange={(e) => setAddForm((prev) => ({ ...prev, isPopular: e.target.checked }))}
                   className="accent-[#00f0ff]"
                 />
-                <span>Tandai sebagai Pair Populer</span>
+                <span>Tampilkan di kategori Trending / Populer</span>
               </label>
             </div>
 

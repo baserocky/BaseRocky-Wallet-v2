@@ -12,12 +12,16 @@ import { AdminStockMarketTab } from './AdminStockMarketTab';
 import { AdminFuturesMarketTab } from './AdminFuturesMarketTab';
 import { getStockMarketAdminConfig, getAllStocksForAdmin } from '../services/stockMarketService';
 import {
+  buildUpdatedFuturesPairMetadataConfig,
   buildUpdatedFuturesPairModeConfig,
+  getAssetVerificationBadgeBySymbol,
   getFuturesGlobalFeedLabel,
   getFuturesMarketAdminConfig,
   resolveFuturesPairMode,
   syncFuturesGlobalMarketNow
 } from '../services/futuresMarketControlService';
+import { AssetVerifiedBadge } from './AssetVerifiedBadge';
+import { AssetVerificationBadge } from '../types';
 import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { p2pService } from '../services/p2pService';
 import { getCustomDApps, saveCustomDApps, getAllMergedDApps, BASE_DAPPS, deleteDApp, getDeletedDAppIds, restoreAllDefaultDApps } from '../services/dapps';
@@ -10490,6 +10494,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         const curPrice = override ? override.priceUsd : (ct.priceUsd ?? 0);
                         const curChange = override ? override.change24h : (ct.change24h ?? 0);
                         const isUnlisted = curPrice === 0;
+                        const tokenBadge = getAssetVerificationBadgeBySymbol(sym);
 
                         return (
                           <div
@@ -10501,7 +10506,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               <div>
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="text-xs font-bold text-white">{ct.name}</span>
-                                  <span className="text-xs font-extrabold text-[#00f0ff] font-mono">${ct.symbol}</span>
+                                  <span className="text-xs font-extrabold text-[#00f0ff] font-mono flex items-center gap-1">
+                                    <span>${ct.symbol}</span>
+                                    <AssetVerifiedBadge badge={tokenBadge} size="xs" />
+                                  </span>
                                   <span className="text-[10px] px-1.5 py-0.5 bg-[#212c3d] text-slate-300 rounded">
                                     {ct.networkId}
                                   </span>
@@ -10527,7 +10535,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                              {/* Verification Badge Switcher: Off / Biru / Hijau / Emas */}
+                              <div
+                                className="flex items-center bg-[#080c13] border border-[#1f2c3f] rounded-lg p-0.5 gap-0.5"
+                                title="Verifikasi Koin/Token untuk Trader"
+                              >
+                                {(
+                                  [
+                                    { id: 'none', label: 'Off', activeCls: 'bg-slate-700 text-white' },
+                                    { id: 'blue', label: 'Biru', activeCls: 'bg-sky-500/25 border border-sky-400/50 text-sky-200' },
+                                    { id: 'green', label: 'Hijau', activeCls: 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200' },
+                                    { id: 'gold', label: 'Emas', activeCls: 'bg-amber-500/25 border border-amber-400/50 text-amber-200' }
+                                  ] as { id: AssetVerificationBadge; label: string; activeCls: string }[]
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={async () => {
+                                      NativeBridge.hapticFeedback('light');
+                                      const nextCfg = buildUpdatedFuturesPairMetadataConfig(sym, {
+                                        verificationBadge: opt.id,
+                                        ...(opt.id !== 'none' ? { isPopular: true } : {})
+                                      });
+                                      if (atomicController) {
+                                        await atomicController.updateFuturesMarketConfigAtomic(nextCfg).catch(() => {});
+                                      } else {
+                                        await atomicUpdateFuturesMarketConfig(nextCfg).catch(() => {});
+                                      }
+                                      showToast({
+                                        type: 'success',
+                                        title: `Verifikasi $${ct.symbol}: ${opt.label === 'Off' ? 'Nonaktif' : `Centang ${opt.label}`}`
+                                      });
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold flex items-center gap-1 transition-colors ${
+                                      tokenBadge === opt.id ? opt.activeCls : 'text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {opt.id !== 'none' && <AssetVerifiedBadge badge={opt.id} size="xs" />}
+                                    <span>{opt.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+
                               {/* Price Edit Button */}
                               <button
                                 type="button"

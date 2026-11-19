@@ -9,6 +9,7 @@ import {
   FUTURES_PAIRS_CATALOG,
   fetchLiveCryptoPrices,
   getCachedPrice,
+  getCustomPriceOverrides,
   getLastGlobalLivePrice,
   isTokenPriceLocked,
   setCustomTokenPrice,
@@ -228,22 +229,50 @@ export function applyFuturesMarketAdminConfig(
   const { saveLocal = true, resyncLive = true } = options;
   const normalized = normalizeFuturesMarketConfig(incomingCfg);
   const prevOverrides = futuresAdminConfig.overrides || {};
-  futuresAdminConfig = normalized;
+  const existingOverrides = getCustomPriceOverrides();
+  const cfgFallbackTs = Number(normalized.updatedAt || 0);
 
+  // Guard against stale futuresMarketConfig overriding fresher manual priceOverrides edits
+  Object.entries(normalized.overrides).forEach(([sym, ov]) => {
+    const localPo = existingOverrides[sym];
+    const localPoTs = Number(localPo?.updatedAt || 0);
+    const ovTs = Number(ov.updatedAt || cfgFallbackTs || 0);
+    if (localPo && localPo.isLocked && localPoTs > ovTs && ov.mode === 'live') {
+      normalized.overrides[sym] = {
+        ...ov,
+        mode: 'locked',
+        manualPriceUsd: localPo.priceUsd > 0 ? roundFuturesPrice(localPo.priceUsd) : ov.manualPriceUsd,
+        change24h: Number.isFinite(localPo.change24h) ? localPo.change24h : ov.change24h,
+        updatedAt: localPoTs
+      };
+    }
+  });
+
+  futuresAdminConfig = normalized;
   setFuturesGlobalAutoSyncEnabled(normalized.globalAutoSyncEnabled);
 
-  // Unlock symbols that transitioned from locked -> live
+  // Unlock symbols that explicitly transitioned from locked -> live
   Object.keys(prevOverrides).forEach((sym) => {
     const wasLocked = prevOverrides[sym]?.mode === 'locked';
-    const isNowLocked = normalized.overrides[sym]?.mode === 'locked';
-    if (wasLocked && !isNowLocked) {
+    const nextOv = normalized.overrides[sym];
+    const isNowLocked = nextOv?.mode === 'locked';
+    const localPoTs = Number(existingOverrides[sym]?.updatedAt || 0);
+    const nextOvTs = Number(nextOv?.updatedAt || cfgFallbackTs || 0);
+    if (wasLocked && !isNowLocked && (nextOvTs === 0 || nextOvTs >= localPoTs)) {
       setTokenPriceLock(sym, false);
     }
   });
 
   // Apply explicit overrides to liveMarket
   Object.entries(normalized.overrides).forEach(([sym, ov]) => {
+    const localPo = existingOverrides[sym];
+    const localPoTs = Number(localPo?.updatedAt || 0);
+    const ovTs = Number(ov.updatedAt || cfgFallbackTs || 0);
+
     if (ov.mode === 'locked') {
+      if (localPo && localPo.isLocked && localPoTs > ovTs && localPo.priceUsd > 0) {
+        return;
+      }
       const fallbackPrice =
         getCachedPrice(sym)?.priceUsd ||
         DEFAULT_PRICES[sym]?.priceUsd ||
@@ -258,7 +287,7 @@ export function applyFuturesMarketAdminConfig(
           : (getCachedPrice(sym)?.change24h || 0);
       setCustomTokenPrice(sym, targetPrice, targetChange, true);
     } else if (ov.mode === 'live') {
-      if (isTokenPriceLocked(sym)) {
+      if (isTokenPriceLocked(sym) && (ovTs === 0 || ovTs >= localPoTs)) {
         setTokenPriceLock(sym, false);
       }
     }
@@ -267,6 +296,7 @@ export function applyFuturesMarketAdminConfig(
   if (saveLocal && typeof window !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(stripUndefinedDeep(normalized)));
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
     } catch {}
   }
 

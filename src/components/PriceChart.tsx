@@ -19,6 +19,7 @@ import {
 } from '../services/chartData';
 import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { NativeBridge } from '../services/nativeBridge';
+import { isTokenPriceLocked } from '../services/liveMarket';
 
 export interface BuySellBubble {
   id: string;
@@ -304,7 +305,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
             const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-            if (diffRatio > 0.0025) {
+            const isLockedSym = isTokenPriceLocked(symbol);
+            if ((isLockedSym && diffRatio > 0.0025) || (!isLockedSym && diffRatio > 0.12)) {
               const scale = targetPrice / lastCandle.close;
               synced = synced.map(c => ({
                 ...c,
@@ -361,8 +363,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     };
 
     loadCandles(false);
-    const refreshTimer = pairAddress
-      ? setInterval(() => loadCandles(true), 15000)
+    const shouldPollLiveCandles = resolvedMarketType !== 'stock' && (Boolean(pairAddress) || !isTokenPriceLocked(symbol));
+    const refreshTimer = shouldPollLiveCandles
+      ? setInterval(() => loadCandles(true), pairAddress ? 5000 : 8000)
       : null;
 
     return () => {
@@ -381,10 +384,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - currentTokenPrice) < 1e-12) return prev;
 
-      if (
-        last.close > 0 &&
-        Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.012
-      ) {
+      const relDiff = last.close > 0 ? Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) : 0;
+      const isLockedSym = isTokenPriceLocked(symbol);
+      if ((isLockedSym && relDiff > 0.012) || (!isLockedSym && relDiff > 0.15)) {
         const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({
           ...c,

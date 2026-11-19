@@ -2111,6 +2111,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             if (data.priceOverrides && typeof data.priceOverrides === 'object') {
               applyServerPriceOverrides(data.priceOverrides);
             }
+            if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object') {
+              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+            }
+            if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
+              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+            }
             if (Array.isArray(data.campaigns) && data.campaigns.length > 0) {
               setPresaleCampaigns(data.campaigns);
               try {
@@ -3062,6 +3068,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     }
                     if (cfgData.priceOverrides && typeof cfgData.priceOverrides === 'object') {
                       applyServerPriceOverrides(cfgData.priceOverrides);
+                    }
+                    if (cfgData.stockMarketConfig && typeof cfgData.stockMarketConfig === 'object') {
+                      applyStockMarketAdminConfig(cfgData.stockMarketConfig, { saveLocal: true, resyncLive: false });
+                    }
+                    if (cfgData.futuresMarketConfig && typeof cfgData.futuresMarketConfig === 'object') {
+                      applyFuturesMarketAdminConfig(cfgData.futuresMarketConfig, { saveLocal: true, resyncLive: false });
                     }
                     if (cfgData.presaleCampaigns && Array.isArray(cfgData.presaleCampaigns) && cfgData.presaleCampaigns.length > 0) {
                       const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);

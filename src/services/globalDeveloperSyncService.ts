@@ -1175,7 +1175,8 @@ export const subscribeToDeveloperControl = (
           futMarketSnap,
           poSnap,
           supportCfgSnap,
-          supportTicketsSnap
+          supportTicketsSnap,
+          stockMarketSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1194,7 +1195,8 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'futures_market_config')),
           getDoc(doc(db, 'system_config', 'price_overrides')),
           getDoc(doc(db, 'system_config', 'support_config')),
-          getDoc(doc(db, 'system_config', 'support_tickets'))
+          getDoc(doc(db, 'system_config', 'support_tickets')),
+          getDoc(doc(db, 'system_config', 'stock_market_config'))
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
@@ -1371,6 +1373,14 @@ export const subscribeToDeveloperControl = (
           if (fmCfg && typeof fmCfg === 'object' && !shouldDiscardIncomingUpdate(fmData.updatedAt)) {
             applyFuturesMarketAdminConfig(fmCfg);
             onUpdate({ futuresMarketConfig: fmCfg as any, updatedAt: fmData.updatedAt || Date.now() });
+          }
+        }
+        if (stockMarketSnap && stockMarketSnap.exists()) {
+          const smData = stockMarketSnap.data();
+          const smCfg = smData?.stockMarketConfig || smData;
+          if (smCfg && typeof smCfg === 'object' && !shouldDiscardIncomingUpdate(smData.updatedAt)) {
+            applyStockMarketAdminConfig(smCfg);
+            onUpdate({ stockMarketConfig: smCfg as any, updatedAt: smData.updatedAt || Date.now() });
           }
         }
         if (poSnap && poSnap.exists()) {

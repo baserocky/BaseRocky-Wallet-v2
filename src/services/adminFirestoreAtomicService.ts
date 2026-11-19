@@ -109,6 +109,7 @@ function stripUndefinedDeep<T>(input: T): T {
   if (input && typeof input === 'object') {
     const out: Record<string, any> = {};
     Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (k.length >= 4 && k.startsWith('__') && k.endsWith('__')) return;
       if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
         out[k] = stripUndefinedDeep(v);
       }

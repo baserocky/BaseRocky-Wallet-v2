@@ -1558,6 +1558,10 @@ function getDb(): Firestore | null {
   }
 }
 
+function isReservedFirestoreKey(k: string): boolean {
+  return k.length >= 4 && k.startsWith('__') && k.endsWith('__');
+}
+
 function stripUndefinedDeep<T>(input: T): T {
   if (Array.isArray(input)) {
     return input.map(item => stripUndefinedDeep(item)) as unknown as T;
@@ -1565,6 +1569,7 @@ function stripUndefinedDeep<T>(input: T): T {
   if (input && typeof input === 'object') {
     const out: Record<string, any> = {};
     Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (isReservedFirestoreKey(k)) return;
       if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
         out[k] = stripUndefinedDeep(v);
       }
@@ -1578,11 +1583,14 @@ function mergePriceOverridesMaps(
   base: Record<string, any>,
   incoming: Record<string, any>
 ): Record<string, any> {
-  const merged: Record<string, any> = { ...(base || {}) };
+  const merged: Record<string, any> = {};
+  Object.entries(base || {}).forEach(([k, v]) => {
+    if (!isReservedFirestoreKey(String(k || ''))) merged[k] = v;
+  });
   if (!incoming || typeof incoming !== 'object') return merged;
   Object.entries(incoming).forEach(([rawSym, val]: [string, any]) => {
     const sym = String(rawSym || '').toUpperCase().trim();
-    if (!sym || !val || typeof val !== 'object') return;
+    if (!sym || isReservedFirestoreKey(sym) || !val || typeof val !== 'object') return;
     const prev = merged[sym];
     const prevTs = Number(prev?.updatedAt || 0);
     const nextTs = Number(val?.updatedAt || 0);
@@ -1599,6 +1607,44 @@ function mergePriceOverridesMaps(
     }
   });
   return merged;
+}
+
+function mergeMarketConfigObjects<T extends Record<string, any>>(
+  baseCfg: T,
+  incomingCfg: Partial<T> | undefined | null
+): T {
+  const baseOv: Record<string, any> = (baseCfg?.overrides && typeof baseCfg.overrides === 'object') ? baseCfg.overrides : {};
+  const incOv: Record<string, any> = (incomingCfg?.overrides && typeof incomingCfg.overrides === 'object') ? incomingCfg.overrides : {};
+  const mergedOv: Record<string, any> = {};
+  Object.entries(baseOv).forEach(([k, v]) => {
+    if (!isReservedFirestoreKey(String(k || ''))) mergedOv[k] = v;
+  });
+  if (!incomingCfg || typeof incomingCfg !== 'object') {
+    return { ...baseCfg, overrides: mergedOv } as T;
+  }
+  Object.entries(incOv).forEach(([rawKey, val]: [string, any]) => {
+    const k = String(rawKey || '').toUpperCase().replace('/USDT', '').trim();
+    if (!k || isReservedFirestoreKey(k) || !val || typeof val !== 'object') return;
+    const prev = mergedOv[k];
+    const prevTs = Number(prev?.updatedAt || 0);
+    const nextTs = Number(val?.updatedAt || 0);
+    if (!prev || nextTs >= prevTs) {
+      mergedOv[k] = {
+        ...val,
+        symbol: k,
+        updatedAt: Math.max(prevTs, nextTs)
+      };
+    }
+  });
+  const baseCustom = Array.isArray((baseCfg as any)?.customStocks) ? (baseCfg as any).customStocks : undefined;
+  const incCustom = Array.isArray((incomingCfg as any)?.customStocks) ? (incomingCfg as any).customStocks : undefined;
+  return {
+    ...baseCfg,
+    ...incomingCfg,
+    overrides: mergedOv,
+    ...(incCustom !== undefined ? { customStocks: incCustom } : (baseCustom !== undefined ? { customStocks: baseCustom } : {})),
+    updatedAt: Math.max(Number(baseCfg?.updatedAt || 0), Number(incomingCfg?.updatedAt || 0))
+  } as T;
 }
 
 let serverSupportTickets: any[] = [];
@@ -1674,7 +1720,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       loanConfigSnap,
       loanPositionsSnap,
       supportConfigSnap,
-      supportTicketsSnap
+      supportTicketsSnap,
+      stockMarketSnap,
+      futuresMarketSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1696,7 +1744,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'loan_config')),
       getDoc(doc(db, 'system_config', 'loan_positions')),
       getDoc(doc(db, 'system_config', 'support_config')),
-      getDoc(doc(db, 'system_config', 'support_tickets'))
+      getDoc(doc(db, 'system_config', 'support_tickets')),
+      getDoc(doc(db, 'system_config', 'stock_market_config')),
+      getDoc(doc(db, 'system_config', 'futures_market_config'))
     ]);
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
@@ -1804,6 +1854,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (Array.isArray(devData.supportTickets)) {
         result.supportTickets = devData.supportTickets;
         secTs.supportTickets = getDevSecTs('supportTickets');
+      }
+      if (devData.stockMarketConfig && typeof devData.stockMarketConfig === 'object') {
+        result.config.stockMarketConfig = devData.stockMarketConfig;
+        secTs.stockMarketConfig = getDevSecTs('stockMarketConfig');
+      }
+      if (devData.futuresMarketConfig && typeof devData.futuresMarketConfig === 'object') {
+        result.config.futuresMarketConfig = devData.futuresMarketConfig;
+        secTs.futuresMarketConfig = getDevSecTs('futuresMarketConfig');
       }
       if (devData.config && typeof devData.config === 'object') {
         result.config = { ...result.config, ...devData.config };
@@ -2036,6 +2094,36 @@ async function loadStateFromFirestore(): Promise<any | null> {
       }
     }
 
+    if (stockMarketSnap && stockMarketSnap.exists()) {
+      hasCloudData = true;
+      const smData = stockMarketSnap.data();
+      const subTs = Number(smData?.updatedAt || smData?.savedAt || 0);
+      const cfg = smData?.stockMarketConfig || smData;
+      if (cfg && typeof cfg === 'object') {
+        result.config.stockMarketConfig = result.config.stockMarketConfig
+          ? (subTs >= (secTs.stockMarketConfig || 0)
+              ? mergeMarketConfigObjects(result.config.stockMarketConfig, cfg)
+              : mergeMarketConfigObjects(cfg, result.config.stockMarketConfig))
+          : cfg;
+        secTs.stockMarketConfig = Math.max(secTs.stockMarketConfig || 0, subTs);
+      }
+    }
+
+    if (futuresMarketSnap && futuresMarketSnap.exists()) {
+      hasCloudData = true;
+      const fmData = futuresMarketSnap.data();
+      const subTs = Number(fmData?.updatedAt || fmData?.savedAt || 0);
+      const cfg = fmData?.futuresMarketConfig || fmData;
+      if (cfg && typeof cfg === 'object') {
+        result.config.futuresMarketConfig = result.config.futuresMarketConfig
+          ? (subTs >= (secTs.futuresMarketConfig || 0)
+              ? mergeMarketConfigObjects(result.config.futuresMarketConfig, cfg)
+              : mergeMarketConfigObjects(cfg, result.config.futuresMarketConfig))
+          : cfg;
+        secTs.futuresMarketConfig = Math.max(secTs.futuresMarketConfig || 0, subTs);
+      }
+    }
+
     result.updatedAt = Math.max(0, ...Object.values(secTs).map(Number), result.updatedAt || 0);
 
     if (hasCloudData) {
@@ -2083,6 +2171,8 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.loanPositions) mainPayload.loanPositions = data.loanPositions;
     if (data.config?.supportConfig) mainPayload.supportConfig = data.config.supportConfig;
     if (data.supportTickets) mainPayload.supportTickets = data.supportTickets;
+    if (data.config?.stockMarketConfig) mainPayload.stockMarketConfig = data.config.stockMarketConfig;
+    if (data.config?.futuresMarketConfig) mainPayload.futuresMarketConfig = data.config.futuresMarketConfig;
     if (data.config?.hideDeveloperMode !== undefined) mainPayload.hideDeveloperMode = data.config.hideDeveloperMode;
     if (data.config?.masterDeveloperPin) mainPayload.masterDeveloperPin = data.config.masterDeveloperPin;
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
@@ -2193,6 +2283,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (Array.isArray(data.supportTickets)) {
       const stRef = doc(db, 'system_config', 'support_tickets');
       tasks.push(setDoc(stRef, stripUndefinedDeep({ tickets: data.supportTickets, updatedAt: Math.max(secTs.supportTickets || 0, timestamp) }), { merge: true }));
+    }
+
+    if (data.config?.stockMarketConfig) {
+      const smRef = doc(db, 'system_config', 'stock_market_config');
+      tasks.push(setDoc(smRef, stripUndefinedDeep({ stockMarketConfig: data.config.stockMarketConfig, updatedAt: Math.max(secTs.stockMarketConfig || 0, timestamp) }), { merge: true }));
+    }
+
+    if (data.config?.futuresMarketConfig) {
+      const fmRef = doc(db, 'system_config', 'futures_market_config');
+      tasks.push(setDoc(fmRef, stripUndefinedDeep({ futuresMarketConfig: data.config.futuresMarketConfig, updatedAt: Math.max(secTs.futuresMarketConfig || 0, timestamp) }), { merge: true }));
     }
 
     await Promise.allSettled(tasks);
@@ -2451,6 +2551,32 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         }
       }, () => {})
     );
+
+    const smRef = doc(db, 'system_config', 'stock_market_config');
+    unsubs.push(
+      onSnapshot(smRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const cfg = d?.stockMarketConfig || d;
+          if (cfg && typeof cfg === 'object') {
+            onUpdate('stockMarketConfig', { value: cfg, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const fmRef = doc(db, 'system_config', 'futures_market_config');
+    unsubs.push(
+      onSnapshot(fmRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const cfg = d?.futuresMarketConfig || d;
+          if (cfg && typeof cfg === 'object') {
+            onUpdate('futuresMarketConfig', { value: cfg, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -2620,6 +2746,24 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.supportTickets = Number(cloudSecTs.supportTickets || cloudTs || 0);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.stockMarketConfig && typeof cloudState.config.stockMarketConfig === 'object') {
+          if (shouldTakeSection('stockMarketConfig')) {
+            serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, cloudState.config.stockMarketConfig);
+            serverSectionTimestamps.stockMarketConfig = Number(cloudSecTs.stockMarketConfig || cloudTs || 0);
+            adoptedFromCloud = true;
+          } else {
+            serverConfig.stockMarketConfig = mergeMarketConfigObjects(cloudState.config.stockMarketConfig, serverConfig.stockMarketConfig);
+          }
+        }
+        if (cloudState.config.futuresMarketConfig && typeof cloudState.config.futuresMarketConfig === 'object') {
+          if (shouldTakeSection('futuresMarketConfig')) {
+            serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cloudState.config.futuresMarketConfig);
+            serverSectionTimestamps.futuresMarketConfig = Number(cloudSecTs.futuresMarketConfig || cloudTs || 0);
+            adoptedFromCloud = true;
+          } else {
+            serverConfig.futuresMarketConfig = mergeMarketConfigObjects(cloudState.config.futuresMarketConfig, serverConfig.futuresMarketConfig);
+          }
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
@@ -2711,7 +2855,9 @@ async function syncFromCloudFirestore() {
         loanConfig: 'loanConfig',
         loanPositions: 'loanPositions',
         supportConfig: 'supportConfig',
-        supportTickets: 'supportTickets'
+        supportTickets: 'supportTickets',
+        stockMarketConfig: 'stockMarketConfig',
+        futuresMarketConfig: 'futuresMarketConfig'
       };
 
       let changed = false;
@@ -2879,6 +3025,16 @@ async function syncFromCloudFirestore() {
           broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: incomingTs });
           changed = true;
         }
+        if (val.stockMarketConfig && typeof val.stockMarketConfig === 'object' && allowDevSection('stockMarketConfig')) {
+          serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, val.stockMarketConfig);
+          serverSectionTimestamps.stockMarketConfig = Number(incomingSecTs.stockMarketConfig || incomingTs);
+          changed = true;
+        }
+        if (val.futuresMarketConfig && typeof val.futuresMarketConfig === 'object' && allowDevSection('futuresMarketConfig')) {
+          serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, val.futuresMarketConfig);
+          serverSectionTimestamps.futuresMarketConfig = Number(incomingSecTs.futuresMarketConfig || incomingTs);
+          changed = true;
+        }
         if (changed) {
           serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
         }
@@ -2972,6 +3128,12 @@ async function syncFromCloudFirestore() {
         } else if (field === 'supportTickets' && Array.isArray(val)) {
           serverSupportTickets = mergeSupportTicketsList(val, serverSupportTickets);
           broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: incomingTs });
+          changed = true;
+        } else if (field === 'stockMarketConfig' && typeof val === 'object') {
+          serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, val);
+          changed = true;
+        } else if (field === 'futuresMarketConfig' && typeof val === 'object') {
+          serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, val);
           changed = true;
         }
 
@@ -3089,10 +3251,10 @@ function loadDatabase() {
             earnConfig: mergedEarnCfg,
             loanConfig: mergedLoanCfg,
             stockMarketConfig: parsed.config.stockMarketConfig
-              ? { ...serverConfig.stockMarketConfig, ...parsed.config.stockMarketConfig }
+              ? mergeMarketConfigObjects(serverConfig.stockMarketConfig, parsed.config.stockMarketConfig)
               : serverConfig.stockMarketConfig,
             futuresMarketConfig: parsed.config.futuresMarketConfig
-              ? { ...serverConfig.futuresMarketConfig, ...parsed.config.futuresMarketConfig }
+              ? mergeMarketConfigObjects(serverConfig.futuresMarketConfig, parsed.config.futuresMarketConfig)
               : serverConfig.futuresMarketConfig,
             supportConfig: parsed.config.supportConfig
               ? { ...serverConfig.supportConfig, ...parsed.config.supportConfig }
@@ -3226,6 +3388,8 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         futuresConfig: serverConfig.futuresConfig,
         earnConfig: serverConfig.earnConfig,
         loanConfig: serverConfig.loanConfig,
+        stockMarketConfig: serverConfig.stockMarketConfig,
+        futuresMarketConfig: serverConfig.futuresMarketConfig,
         supportConfig: serverConfig.supportConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
@@ -4725,18 +4889,70 @@ async function startServer() {
     }
     if (stockMarketConfig && typeof stockMarketConfig === 'object') {
       serverConfig.stockMarketConfig = {
-        ...serverConfig.stockMarketConfig,
-        ...stockMarketConfig,
+        ...mergeMarketConfigObjects(serverConfig.stockMarketConfig, stockMarketConfig),
         updatedAt: nowTs
       };
+      // Keep priceOverrides in sync with locked stockMarketConfig overrides
+      Object.entries(serverConfig.stockMarketConfig.overrides || {}).forEach(([sKey, ov]: [string, any]) => {
+        const sym = String(sKey || '').toUpperCase().trim();
+        if (!sym || !ov || typeof ov !== 'object') return;
+        const ovTs = Number(ov.updatedAt || nowTs);
+        const poTs = Number(serverPriceOverrides[sym]?.updatedAt || 0);
+        if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0 && ovTs >= poTs) {
+          serverPriceOverrides[sym] = {
+            priceUsd: ov.manualPriceUsd,
+            change24h: typeof ov.change24h === 'number' ? ov.change24h : (serverPriceOverrides[sym]?.change24h || 0),
+            isLocked: true,
+            isPriceLocked: true,
+            updatedAt: ovTs
+          };
+          markSectionUpdated('priceOverrides', nowTs);
+        } else if (ov.mode === 'live' && serverPriceOverrides[sym] && ovTs > poTs) {
+          delete serverPriceOverrides[sym];
+          markSectionUpdated('priceOverrides', nowTs);
+        }
+      });
       markSectionUpdated('stockMarketConfig', nowTs);
     }
     if (futuresMarketConfig && typeof futuresMarketConfig === 'object') {
       serverConfig.futuresMarketConfig = {
-        ...serverConfig.futuresMarketConfig,
-        ...futuresMarketConfig,
+        ...mergeMarketConfigObjects(serverConfig.futuresMarketConfig, futuresMarketConfig),
         updatedAt: nowTs
       };
+      // Keep priceOverrides & customFuturesPairs in sync with locked/live futuresMarketConfig overrides
+      Object.entries(serverConfig.futuresMarketConfig.overrides || {}).forEach(([sKey, ov]: [string, any]) => {
+        const sym = String(sKey || '').toUpperCase().replace('/USDT', '').trim();
+        if (!sym || !ov || typeof ov !== 'object') return;
+        const ovTs = Number(ov.updatedAt || nowTs);
+        const poTs = Number(serverPriceOverrides[sym]?.updatedAt || 0);
+        if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0 && ovTs >= poTs) {
+          serverPriceOverrides[sym] = {
+            priceUsd: ov.manualPriceUsd,
+            change24h: typeof ov.change24h === 'number' ? ov.change24h : (serverPriceOverrides[sym]?.change24h || 0),
+            isLocked: true,
+            isPriceLocked: true,
+            updatedAt: ovTs
+          };
+          markSectionUpdated('priceOverrides', nowTs);
+          serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+            const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+            return pBase === sym
+              ? { ...p, initialPriceUsd: ov.manualPriceUsd, isPriceLocked: true, priceMovementMode: 'locked' }
+              : p;
+          });
+        } else if (ov.mode === 'live' && ovTs > poTs) {
+          if (serverPriceOverrides[sym]) {
+            delete serverPriceOverrides[sym];
+            markSectionUpdated('priceOverrides', nowTs);
+          }
+          serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+            const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+            return pBase === sym
+              ? { ...p, isPriceLocked: false, priceMovementMode: 'organic' }
+              : p;
+          });
+        }
+      });
       markSectionUpdated('futuresMarketConfig', nowTs);
     }
     if (supportConfig && typeof supportConfig === 'object') {
@@ -4785,7 +5001,9 @@ async function startServer() {
       markSectionUpdated('campaigns', nowTs);
     }
     if (priceOverrides && typeof priceOverrides === 'object') {
-      serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, priceOverrides);
+      serverPriceOverrides = (req.body?.replaceAll || req.body?.priceOverridesReplaceAll)
+        ? mergePriceOverridesMaps({}, priceOverrides)
+        : mergePriceOverridesMaps(serverPriceOverrides, priceOverrides);
       markSectionUpdated('priceOverrides', nowTs);
     }
     const incomingDapps = customDApps || dapps;
@@ -5167,24 +5385,108 @@ async function startServer() {
   app.post('/api/prices/overrides', (req, res) => {
     const { symbol, priceUsd, change24h, isLocked, overrides, replaceAll } = req.body;
     const nowTs = Date.now();
+    const syncRelatedStores = (sym: string, priceVal: number, changeVal: number, lockVal: boolean, tsVal: number) => {
+      // Sync matching custom tokens so /api/custom-tokens never serves stale prices on reload
+      let tokUpdated = false;
+      serverCustomTokens = serverCustomTokens.map((t: any) => {
+        if (String(t?.symbol || '').toUpperCase().trim() === sym) {
+          tokUpdated = true;
+          return { ...t, priceUsd: priceVal, change24h: changeVal };
+        }
+        return t;
+      });
+      if (tokUpdated) markSectionUpdated('customTokens', tsVal);
+
+      // Sync matching custom futures pairs so initialPriceUsd/isPriceLocked stay consistent
+      let pairUpdated = false;
+      serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+        const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+        if (pBase === sym) {
+          pairUpdated = true;
+          return {
+            ...p,
+            ...(priceVal > 0 ? { initialPriceUsd: priceVal } : {}),
+            isPriceLocked: lockVal,
+            priceMovementMode: lockVal ? 'locked' : 'organic'
+          };
+        }
+        return p;
+      });
+      if (pairUpdated) markSectionUpdated('customFuturesPairs', tsVal);
+
+      // Keep futuresMarketConfig.overrides aligned so app restart never unlocks manual price
+      const prevFutOv = serverConfig.futuresMarketConfig?.overrides?.[sym];
+      if (prevFutOv || pairUpdated || lockVal) {
+        serverConfig.futuresMarketConfig = {
+          ...serverConfig.futuresMarketConfig,
+          updatedAt: tsVal,
+          overrides: {
+            ...(serverConfig.futuresMarketConfig?.overrides || {}),
+            [sym]: {
+              ...(prevFutOv || {}),
+              symbol: sym,
+              mode: lockVal ? 'locked' : 'live',
+              ...(lockVal ? { manualPriceUsd: priceVal, change24h: changeVal } : {}),
+              updatedAt: tsVal
+            }
+          }
+        };
+        if (!lockVal && serverConfig.futuresMarketConfig.overrides[sym]) {
+          delete serverConfig.futuresMarketConfig.overrides[sym].manualPriceUsd;
+          delete serverConfig.futuresMarketConfig.overrides[sym].change24h;
+        }
+        markSectionUpdated('futuresMarketConfig', tsVal);
+      }
+
+      // If symbol is a stock override or registry stock, keep stockMarketConfig.overrides aligned too
+      const prevStockOv = serverConfig.stockMarketConfig?.overrides?.[sym];
+      const isStockCustom = Array.isArray(serverConfig.stockMarketConfig?.customStocks) &&
+        serverConfig.stockMarketConfig.customStocks.some((cs: any) => String(cs?.symbol || '').toUpperCase().trim() === sym);
+      if (prevStockOv || isStockCustom || STOCK_MARKET_REGISTRY[sym]) {
+        serverConfig.stockMarketConfig = {
+          ...serverConfig.stockMarketConfig,
+          updatedAt: tsVal,
+          overrides: {
+            ...(serverConfig.stockMarketConfig?.overrides || {}),
+            [sym]: {
+              ...(prevStockOv || {}),
+              symbol: sym,
+              mode: lockVal ? 'locked' : 'live',
+              ...(lockVal ? { manualPriceUsd: priceVal, change24h: changeVal } : {}),
+              updatedAt: tsVal
+            }
+          }
+        };
+        if (!lockVal && serverConfig.stockMarketConfig.overrides[sym]) {
+          delete serverConfig.stockMarketConfig.overrides[sym].manualPriceUsd;
+          delete serverConfig.stockMarketConfig.overrides[sym].change24h;
+        }
+        markSectionUpdated('stockMarketConfig', tsVal);
+      }
+    };
+
     if (overrides && typeof overrides === 'object') {
       const nextOverrides: Record<string, any> = replaceAll ? {} : { ...serverPriceOverrides };
       Object.entries(overrides).forEach(([symKey, val]: [string, any]) => {
         const sym = String(symKey).toUpperCase().trim();
         if (!sym) return;
         const existing: any = serverPriceOverrides[sym] || {};
+        const newPrice = typeof val?.priceUsd === 'number' ? val.priceUsd : (Number(val?.priceUsd) || existing.priceUsd || 0);
+        const newChange = typeof val?.change24h === 'number' ? val.change24h : (Number(val?.change24h) || existing.change24h || 0);
         const newLocked = val?.isLocked !== undefined
           ? Boolean(val.isLocked)
           : val?.isPriceLocked !== undefined
             ? Boolean(val.isPriceLocked)
             : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
+        const entryTs = Number(val?.updatedAt || nowTs);
         nextOverrides[sym] = {
-          priceUsd: typeof val?.priceUsd === 'number' ? val.priceUsd : (Number(val?.priceUsd) || existing.priceUsd || 0),
-          change24h: typeof val?.change24h === 'number' ? val.change24h : (Number(val?.change24h) || existing.change24h || 0),
+          priceUsd: newPrice,
+          change24h: newChange,
           isLocked: newLocked,
           isPriceLocked: newLocked,
-          updatedAt: Number(val?.updatedAt || nowTs)
+          updatedAt: entryTs
         };
+        syncRelatedStores(sym, newPrice, newChange, newLocked, entryTs);
       });
       serverPriceOverrides = nextOverrides;
       markSectionUpdated('priceOverrides', nowTs);
@@ -5211,6 +5513,7 @@ async function startServer() {
         isPriceLocked: newLocked,
         updatedAt: nowTs
       };
+      syncRelatedStores(sym, newPrice, newChange, newLocked, nowTs);
       markSectionUpdated('priceOverrides', nowTs);
       saveDatabase(true, true);
     }
@@ -5219,9 +5522,29 @@ async function startServer() {
 
   app.delete('/api/prices/overrides/:symbol', (req, res) => {
     const sym = decodeURIComponent(req.params.symbol || '').toUpperCase().trim();
-    if (sym && serverPriceOverrides[sym]) {
-      delete serverPriceOverrides[sym];
-      markSectionUpdated('priceOverrides');
+    const nowTs = Date.now();
+    if (sym) {
+      if (serverPriceOverrides[sym]) {
+        delete serverPriceOverrides[sym];
+        markSectionUpdated('priceOverrides', nowTs);
+      }
+      serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+        const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+        return pBase === sym ? { ...p, isPriceLocked: false, priceMovementMode: 'organic' } : p;
+      });
+      if (serverConfig.futuresMarketConfig?.overrides?.[sym]) {
+        const prevOv = serverConfig.futuresMarketConfig.overrides[sym];
+        serverConfig.futuresMarketConfig.overrides[sym] = {
+          ...prevOv,
+          symbol: sym,
+          mode: 'live',
+          updatedAt: nowTs
+        };
+        delete serverConfig.futuresMarketConfig.overrides[sym].manualPriceUsd;
+        delete serverConfig.futuresMarketConfig.overrides[sym].change24h;
+        serverConfig.futuresMarketConfig.updatedAt = nowTs;
+        markSectionUpdated('futuresMarketConfig', nowTs);
+      }
       saveDatabase(true, true);
     }
     res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverConfig.updatedAt });
@@ -7843,7 +8166,7 @@ async function startServer() {
     MATIC: 'matic-network'
   };
 
-  // Unified Live Global Quotes for Market Futures (Binance Spot/Perps + Yahoo Stock Perps + DexScreener + CoinGecko)
+  // Unified Live Global Quotes for Market Futures (Binance Spot/Perps + Yahoo Stock Perps + DexScreener On-Chain + CoinGecko)
   app.get('/api/futures/quotes', async (req, res) => {
     const extraRaw = String(req.query.extra || '').trim();
     const descriptorsMap = new Map<string, { baseSymbol: string; globalSource: string; globalSymbol: string; contractAddress: string }>();
@@ -7851,6 +8174,18 @@ async function startServer() {
     const overridesMap = (serverConfig.futuresMarketConfig?.overrides && typeof serverConfig.futuresMarketConfig.overrides === 'object')
       ? serverConfig.futuresMarketConfig.overrides
       : {};
+
+    // Index any known contract addresses from customTokens so memecoins without contract on the pair still resolve accurately
+    const customTokenContractMap = new Map<string, string>();
+    if (Array.isArray(serverCustomTokens)) {
+      serverCustomTokens.forEach((t: any) => {
+        const s = String(t?.symbol || '').toUpperCase().trim();
+        const addr = String(t?.address || '').trim();
+        if (s && addr && addr.length >= 20 && !customTokenContractMap.has(s)) {
+          customTokenContractMap.set(s, addr);
+        }
+      });
+    }
 
     const registerDesc = (base: string, src?: string, gSym?: string, addr?: string) => {
       const clean = String(base || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '').trim();
@@ -7861,7 +8196,7 @@ async function startServer() {
         baseSymbol: clean,
         globalSource: String(ov?.globalSource || src || existing?.globalSource || 'auto'),
         globalSymbol: String(ov?.globalSymbol || gSym || existing?.globalSymbol || '').trim(),
-        contractAddress: String(addr || existing?.contractAddress || '').trim()
+        contractAddress: String(addr || existing?.contractAddress || customTokenContractMap.get(clean) || '').trim()
       });
     };
 
@@ -7894,15 +8229,64 @@ async function startServer() {
 
     const now = Date.now();
     const missingFromCache = Array.from(descriptorsMap.keys()).some(sym => !futuresQuotesCache?.quotes?.[sym]);
-    if (!missingFromCache && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 10_000 && Object.keys(futuresQuotesCache.quotes).length > 0) {
+    if (!missingFromCache && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 2_500 && Object.keys(futuresQuotesCache.quotes).length > 0) {
       return res.json({ success: true, cached: true, updatedAt: futuresQuotesCache.updatedAt, quotes: futuresQuotesCache.quotes });
     }
 
     const quotes: Record<string, any> = { ...(futuresQuotesCache?.quotes || {}) };
     const binanceReqMap = new Map<string, string[]>(); // ticker -> list of baseSymbols
     const yahooTargets: Array<{ baseSymbol: string; yahooSymbol: string; region: 'global' | 'indonesia' }> = [];
-    const dexTargets: Array<{ baseSymbol: string; address: string }> = [];
+    const dexTargets: Array<{ baseSymbol: string; address?: string; query?: string }> = [];
     const cgTargets: Array<{ baseSymbol: string; cgId: string }> = [];
+
+    const pickBestDexPair = (pairs: any[], baseSymUpper: string, targetAddr?: string) => {
+      const addrLow = (targetAddr || '').toLowerCase().trim();
+      const scored = pairs
+        .filter((p: any) => p && p.pairAddress && parseFloat(p?.priceUsd || '0') > 0)
+        .map((p: any) => {
+          const pBase = String(p?.baseToken?.symbol || '').toUpperCase().trim();
+          const pAddr = String(p?.baseToken?.address || '').toLowerCase().trim();
+          const liq = Number(p?.liquidity?.usd || 0);
+          const vol = Number(p?.volume?.h24 || 0);
+          let score = 0;
+          if (addrLow && pAddr === addrLow) score += 2000;
+          if (pBase === baseSymUpper) score += 800;
+          if (String(p?.chainId || '').toLowerCase() === 'solana') score += 50;
+          if (liq > 1000) score += Math.min(200, Math.log10(liq) * 30);
+          if (vol > 1000) score += Math.min(100, Math.log10(vol) * 15);
+          return { pair: p, score, liq, vol };
+        })
+        .sort((a, b) => (b.score !== a.score ? b.score - a.score : (b.liq !== a.liq ? b.liq - a.liq : b.vol - a.vol)));
+      return scored[0]?.pair || null;
+    };
+
+    const buildDexQuoteObj = (baseSymbol: string, best: any, fallbackTicker?: string) => {
+      const price = parseFloat(best?.priceUsd);
+      if (!Number.isFinite(price) || price <= 0) return null;
+      const change24h = parseFloat(best?.priceChange?.h24 ?? 0);
+      const change1h = parseFloat(best?.priceChange?.h1 ?? 0);
+      const vol24h = parseFloat(best?.volume?.h24 ?? 0);
+      const mcap = parseFloat(best?.marketCap ?? best?.fdv ?? 0);
+      const liqUsd = parseFloat(best?.liquidity?.usd ?? 0);
+      const maxSwing = Math.max(3, Math.min(60, Math.abs(change24h || change1h || 5)));
+      return {
+        symbol: baseSymbol,
+        source: 'dexscreener',
+        ticker: fallbackTicker || best?.baseToken?.address || baseSymbol,
+        priceUsd: price,
+        change24h: Number.isFinite(change24h) ? Number(change24h.toFixed(2)) : 0,
+        high24h: price * (1 + maxSwing / 200),
+        low24h: Math.max(0.00000001, price * (1 - maxSwing / 200)),
+        volumeRawUsd: Number.isFinite(vol24h) && vol24h > 0 ? Math.round(vol24h) : undefined,
+        volume24h: Number.isFinite(vol24h) && vol24h > 0 ? formatCompactVolumeUsd(vol24h) : undefined,
+        marketCapUsd: Number.isFinite(mcap) && mcap > 0 ? Math.round(mcap) : undefined,
+        liquidityUsd: Number.isFinite(liqUsd) && liqUsd > 0 ? Math.round(liqUsd) : undefined,
+        pairAddress: best?.pairAddress || undefined,
+        chainId: best?.chainId || undefined,
+        contractAddress: best?.baseToken?.address || undefined,
+        logoUrl: best?.info?.imageUrl || undefined
+      };
+    };
 
     descriptorsMap.forEach((d) => {
       const sym = d.baseSymbol;
@@ -7916,11 +8300,13 @@ async function startServer() {
       }
 
       if (src === 'dexscreener' || (src === 'auto' && d.contractAddress && !DEFAULT_BINANCE_FUTURES_BASES.includes(sym))) {
-        const addr = d.contractAddress || d.globalSymbol;
-        if (addr && addr.length >= 20) {
-          dexTargets.push({ baseSymbol: sym, address: addr });
-          return;
+        const addrOrSym = d.contractAddress || d.globalSymbol || sym;
+        if (addrOrSym.length >= 20) {
+          dexTargets.push({ baseSymbol: sym, address: addrOrSym });
+        } else {
+          dexTargets.push({ baseSymbol: sym, query: addrOrSym });
         }
+        return;
       }
 
       if (src === 'coingecko') {
@@ -7952,7 +8338,7 @@ async function startServer() {
           ];
           for (const url of urls) {
             try {
-              const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+              const r = await fetch(url, { signal: AbortSignal.timeout(3500) });
               if (r.ok) {
                 const parsed = await r.json();
                 if (Array.isArray(parsed) && parsed.length > 0) {
@@ -7962,12 +8348,12 @@ async function startServer() {
               }
             } catch {}
           }
-          // Retry individually if batch failed due to one unknown ticker
+          // Retry individually if batch failed due to one unknown memecoin ticker
           if (!bData) {
             const singleSettled = await Promise.allSettled(
-              binanceTickers.slice(0, 25).map(async (ticker) => {
+              binanceTickers.slice(0, 30).map(async (ticker) => {
                 const r = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(ticker)}`, {
-                  signal: AbortSignal.timeout(3000)
+                  signal: AbortSignal.timeout(2500)
                 });
                 if (!r.ok) throw new Error('400');
                 return r.json();
@@ -8046,81 +8432,102 @@ async function startServer() {
         })());
       }
 
-      // 3. DexScreener On-Chain Contract Tokens
-      if (dexTargets.length > 0) {
-        tasks.push((async () => {
-          await Promise.allSettled(
-            dexTargets.slice(0, 15).map(async (target) => {
-              const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(target.address)}`, {
-                signal: AbortSignal.timeout(3500)
-              });
-              if (!r.ok) return;
+      // 3. DexScreener On-Chain Contract & Symbol Tokens
+      const fetchDexTarget = async (target: { baseSymbol: string; address?: string; query?: string }) => {
+        try {
+          if (target.address && target.address.length >= 20) {
+            const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(target.address)}`, {
+              signal: AbortSignal.timeout(3500)
+            });
+            if (r.ok) {
               const j = await r.json();
               const pairs = Array.isArray(j?.pairs) ? j.pairs : [];
-              const best = pairs.sort((a: any, b: any) => Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0))[0];
-              const price = parseFloat(best?.priceUsd);
-              const change24h = parseFloat(best?.priceChange?.h24 ?? 0);
-              const vol24h = parseFloat(best?.volume?.h24 ?? 0);
-              if (Number.isFinite(price) && price > 0) {
-                quotes[target.baseSymbol] = {
-                  symbol: target.baseSymbol,
-                  source: 'dexscreener',
-                  ticker: target.address,
-                  priceUsd: price,
-                  change24h: Number.isFinite(change24h) ? Number(change24h.toFixed(2)) : 0,
-                  high24h: price * 1.03,
-                  low24h: price * 0.97,
-                  volumeRawUsd: Number.isFinite(vol24h) && vol24h > 0 ? Math.round(vol24h) : undefined,
-                  volume24h: Number.isFinite(vol24h) && vol24h > 0 ? formatCompactVolumeUsd(vol24h) : undefined
-                };
+              const best = pickBestDexPair(pairs, target.baseSymbol, target.address);
+              const qObj = best ? buildDexQuoteObj(target.baseSymbol, best, target.address) : null;
+              if (qObj) {
+                quotes[target.baseSymbol] = qObj;
+                return;
               }
-            })
-          );
-        })());
+            }
+          }
+          const searchQ = target.query || target.baseSymbol;
+          const sr = await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(searchQ)}`, {
+            signal: AbortSignal.timeout(3500)
+          });
+          if (!sr.ok) return;
+          const sj = await sr.json();
+          const spairs = Array.isArray(sj?.pairs) ? sj.pairs : [];
+          const best = pickBestDexPair(spairs, target.baseSymbol, target.address);
+          const qObj = best ? buildDexQuoteObj(target.baseSymbol, best, target.address || searchQ) : null;
+          if (qObj) {
+            quotes[target.baseSymbol] = qObj;
+          }
+        } catch {}
+      };
+
+      if (dexTargets.length > 0) {
+        tasks.push(
+          Promise.allSettled(dexTargets.slice(0, 15).map(fetchDexTarget)).then(() => {})
+        );
       }
 
       await Promise.allSettled(tasks);
 
-      // 4. CoinGecko fallback for explicit coingecko targets or any missing crypto with known CoinGecko ID
+      // 4. CoinGecko fallback for explicit coingecko targets or any missing crypto with known CoinGecko ID,
+      //    and DexScreener Search fallback for any unknown/memecoin symbol (e.g. PIPI / Pump.fun tokens) not listed on Binance!
+      const unresolvedNonBinanceSymbols: Array<{ baseSymbol: string; query: string }> = [];
       binanceReqMap.forEach((bases) => {
         bases.forEach((bSym) => {
-          if (!quotes[bSym] && COINGECKO_ID_MAP[bSym]) {
-            cgTargets.push({ baseSymbol: bSym, cgId: COINGECKO_ID_MAP[bSym] });
+          if (!quotes[bSym]) {
+            if (COINGECKO_ID_MAP[bSym]) {
+              cgTargets.push({ baseSymbol: bSym, cgId: COINGECKO_ID_MAP[bSym] });
+            } else {
+              const desc = descriptorsMap.get(bSym);
+              if (desc && desc.globalSource !== 'binance' && desc.globalSource !== 'yahoo') {
+                unresolvedNonBinanceSymbols.push({ baseSymbol: bSym, query: desc.contractAddress || desc.globalSymbol || bSym });
+              }
+            }
           }
         });
       });
 
-      if (cgTargets.length > 0) {
-        try {
-          const ids = Array.from(new Set(cgTargets.map(t => t.cgId))).join(',');
-          const cgRes = await fetch(
-            `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true`,
-            { signal: AbortSignal.timeout(4000) }
-          );
-          if (cgRes.ok) {
-            const cgData = await cgRes.json();
-            cgTargets.forEach((t) => {
-              const entry = cgData?.[t.cgId];
-              const price = Number(entry?.usd);
-              if (Number.isFinite(price) && price > 0) {
-                const change = Number(entry?.usd_24h_change || 0);
-                const vol = Number(entry?.usd_24h_vol || 0);
-                quotes[t.baseSymbol] = {
-                  symbol: t.baseSymbol,
-                  source: 'coingecko',
-                  ticker: t.cgId,
-                  priceUsd: price,
-                  change24h: Number.isFinite(change) ? Number(change.toFixed(2)) : 0,
-                  high24h: price * 1.02,
-                  low24h: price * 0.98,
-                  volumeRawUsd: vol > 0 ? Math.round(vol) : undefined,
-                  volume24h: vol > 0 ? formatCompactVolumeUsd(vol) : undefined
-                };
-              }
-            });
-          }
-        } catch {}
-      }
+      await Promise.allSettled([
+        (async () => {
+          if (cgTargets.length === 0) return;
+          try {
+            const ids = Array.from(new Set(cgTargets.map(t => t.cgId))).join(',');
+            const cgRes = await fetch(
+              `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true&include_market_cap=true`,
+              { signal: AbortSignal.timeout(4000) }
+            );
+            if (cgRes.ok) {
+              const cgData = await cgRes.json();
+              cgTargets.forEach((t) => {
+                const entry = cgData?.[t.cgId];
+                const price = Number(entry?.usd);
+                if (Number.isFinite(price) && price > 0) {
+                  const change = Number(entry?.usd_24h_change || 0);
+                  const vol = Number(entry?.usd_24h_vol || 0);
+                  const mcap = Number(entry?.usd_market_cap || 0);
+                  quotes[t.baseSymbol] = {
+                    symbol: t.baseSymbol,
+                    source: 'coingecko',
+                    ticker: t.cgId,
+                    priceUsd: price,
+                    change24h: Number.isFinite(change) ? Number(change.toFixed(2)) : 0,
+                    high24h: price * 1.02,
+                    low24h: price * 0.98,
+                    volumeRawUsd: vol > 0 ? Math.round(vol) : undefined,
+                    volume24h: vol > 0 ? formatCompactVolumeUsd(vol) : undefined,
+                    ...(mcap > 0 ? { marketCapUsd: Math.round(mcap) } : {})
+                  };
+                }
+              });
+            }
+          } catch {}
+        })(),
+        ...unresolvedNonBinanceSymbols.slice(0, 12).map((u) => fetchDexTarget(u))
+      ]);
 
       const updatedAt = Date.now();
       if (Object.keys(quotes).length > 0) {

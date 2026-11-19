@@ -25,6 +25,7 @@ export interface DexPairInfo {
   liquidityUsd: number;
   volume24hUsd: number;
   fdv: number;
+  marketCapUsd: number;
   url: string;
   embedUrl: string;
 }
@@ -132,23 +133,29 @@ export async function findDexPair(target: {
     const targetNetSlug = target.networkId ? mapToGeckoTerminalNetwork(target.networkId) : null;
     const targetContract = (target.contractAddress || '').toLowerCase().trim();
 
-    // Score and sort pairs:
+    // Score and sort pairs prioritizing contract match, exact symbol, network, liquidity & 24h volume
     const scoredPairs = pairs.filter(p => p && p.pairAddress).map(p => {
       let score = 0;
       const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();
       const baseAddr = (p.baseToken?.address || '').toLowerCase().trim();
       const pNet = mapToGeckoTerminalNetwork(p.chainId || '');
       const liq = p.liquidity?.usd ? parseFloat(p.liquidity.usd) : 0;
+      const vol = p.volume?.h24 ? parseFloat(p.volume.h24) : 0;
 
       if (targetContract && baseAddr === targetContract) score += 1000;
       if (targetSymbolUpper && baseSym === targetSymbolUpper) score += 500;
       if (targetNetSlug && pNet === targetNetSlug) score += 200;
-      if (liq > 5000) score += Math.min(100, Math.log10(liq) * 15);
+      if (liq > 1000) score += Math.min(120, Math.log10(liq) * 18);
+      if (vol > 1000) score += Math.min(80, Math.log10(vol) * 12);
 
-      return { pair: p, score, liq };
+      return { pair: p, score, liq, vol };
     });
 
-    scoredPairs.sort((a, b) => b.score !== a.score ? b.score - a.score : b.liq - a.liq);
+    scoredPairs.sort((a, b) =>
+      b.score !== a.score
+        ? b.score - a.score
+        : (b.liq !== a.liq ? b.liq - a.liq : b.vol - a.vol)
+    );
 
     if (scoredPairs.length === 0) return null;
     const bestPair = scoredPairs[0].pair;
@@ -159,6 +166,8 @@ export async function findDexPair(target: {
     const chainId = bestPair.chainId || 'solana';
     const pairAddress = bestPair.pairAddress;
     const embedUrl = `https://dexscreener.com/${chainId}/${pairAddress}?embed=1&theme=dark&trades=1&info=0`;
+    const parsedFdv = bestPair.fdv ? parseFloat(bestPair.fdv) : 0;
+    const parsedMcap = bestPair.marketCap ? parseFloat(bestPair.marketCap) : parsedFdv;
 
     return {
       chainId,
@@ -178,7 +187,8 @@ export async function findDexPair(target: {
       change24h: bestPair.priceChange?.h24 ? parseFloat(bestPair.priceChange.h24) : 0,
       liquidityUsd: bestPair.liquidity?.usd ? parseFloat(bestPair.liquidity.usd) : 0,
       volume24hUsd: bestPair.volume?.h24 ? parseFloat(bestPair.volume.h24) : 0,
-      fdv: bestPair.fdv ? parseFloat(bestPair.fdv) : 0,
+      fdv: parsedFdv,
+      marketCapUsd: parsedMcap,
       url: bestPair.url || `https://dexscreener.com/${chainId}/${pairAddress}`,
       embedUrl
     };
@@ -366,7 +376,11 @@ export async function fetchRealGeckoTerminalKline(
 
     switch (timeframe) {
       case '1s':
+      case '1d':
       case '5s':
+      case '5d':
+      case '15s':
+      case '15d':
       case '1m':
         tfType = 'minute';
         aggregate = 1;
@@ -375,33 +389,57 @@ export async function fetchRealGeckoTerminalKline(
       case '5m':
         tfType = 'minute';
         aggregate = 5;
-        limit = 48;
+        limit = 56;
         break;
       case '15m':
         tfType = 'minute';
         aggregate = 15;
-        limit = 48;
+        limit = 56;
         break;
-      case '1H':
+      case '30m':
         tfType = 'minute';
         aggregate = 15;
-        limit = 48;
+        limit = 60;
         break;
-      case '4H':
+      case '1h':
+      case '1H':
+      case '1j':
         tfType = 'hour';
         aggregate = 1;
-        limit = 48;
+        limit = 56;
         break;
+      case '2h':
+      case '2H':
+      case '2j':
+      case '4h':
+      case '4H':
+      case '4j':
+        tfType = 'hour';
+        aggregate = 1;
+        limit = 60;
+        break;
+      case '6h':
+      case '6H':
+      case '6j':
+      case '8h':
+      case '8H':
+      case '8j':
+      case '12h':
       case '12H':
+      case '12j':
         tfType = 'hour';
         aggregate = 4;
-        limit = 48;
+        limit = 56;
         break;
       case '1D':
+      case '3d':
+      case '3D':
+      case '3H':
         tfType = 'hour';
         aggregate = 4;
-        limit = 48;
+        limit = 60;
         break;
+      case '1w':
       case '1W':
         tfType = 'hour';
         aggregate = 12;

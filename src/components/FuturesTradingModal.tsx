@@ -41,7 +41,8 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
-import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices } from '../services/liveMarket';
+import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
+import { findDexPair } from '../services/dexTradesService';
 import {
   ChartTimeframe,
   ALL_CHART_TIMEFRAMES,
@@ -417,16 +418,82 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return futuresPairsList.find(p => p.symbol === selectedPairSymbol) || futuresPairsList[0] || FUTURES_PAIRS_CATALOG[0];
   }, [selectedPairSymbol, futuresPairsList]);
 
+  const [resolvedDexMeta, setResolvedDexMeta] = useState<{
+    symbol: string;
+    pairAddress?: string;
+    chainId?: string;
+    contractAddress?: string;
+    marketCapUsd?: number;
+    liquidityUsd?: number;
+    volume24hUsd?: number;
+    embedUrl?: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!isOpen || !currentPairMeta?.baseSymbol) return;
-    if (isTokenPriceLocked(currentPairMeta.baseSymbol)) return;
-    void fetchLiveCryptoPrices(true, [{
-      baseSymbol: currentPairMeta.baseSymbol,
-      globalSource: currentPairMeta.globalSource,
-      globalSymbol: currentPairMeta.globalSymbol,
-      contractAddress: currentPairMeta.contractAddress
-    }]);
-  }, [isOpen, currentPairMeta?.baseSymbol, currentPairMeta?.globalSource, currentPairMeta?.globalSymbol, currentPairMeta?.contractAddress]);
+    const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    const isStockPerp = Boolean(getStockBySymbol(baseSym)) || currentPairMeta.globalSource === 'yahoo';
+    const BINANCE_MAJORS = new Set(['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT', 'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL']);
+    const isDexMemecoin = !isStockPerp && (!BINANCE_MAJORS.has(baseSym) || currentPairMeta.globalSource === 'dexscreener' || Boolean(currentPairMeta.contractAddress));
+
+    let cancelled = false;
+    setResolvedDexMeta(prev => (prev?.symbol === baseSym ? prev : null));
+
+    const pullQuotes = async () => {
+      if (!isTokenPriceLocked(baseSym)) {
+        await fetchLiveCryptoPrices(true, [{
+          baseSymbol: baseSym,
+          globalSource: currentPairMeta.globalSource,
+          globalSymbol: currentPairMeta.globalSymbol,
+          contractAddress: currentPairMeta.contractAddress
+        }]).catch(() => {});
+      }
+
+      if (isDexMemecoin) {
+        const dexPair = await findDexPair({
+          contractAddress: currentPairMeta.contractAddress,
+          symbol: baseSym,
+          networkId: currentPairMeta.networkId
+        }).catch(() => null);
+        if (cancelled || !dexPair) return;
+
+        setResolvedDexMeta({
+          symbol: baseSym,
+          pairAddress: dexPair.pairAddress,
+          chainId: dexPair.chainId,
+          contractAddress: dexPair.baseToken?.address || currentPairMeta.contractAddress,
+          marketCapUsd: dexPair.marketCapUsd || dexPair.fdv || 0,
+          liquidityUsd: dexPair.liquidityUsd || 0,
+          volume24hUsd: dexPair.volume24hUsd || 0,
+          embedUrl: dexPair.embedUrl
+        });
+
+        if (dexPair.volume24hUsd > 0) {
+          setLiveVolumeUsd(dexPair.volume24hUsd);
+        }
+
+        upsertRealTimeDexQuote(baseSym, {
+          priceUsd: dexPair.priceUsd,
+          change24h: dexPair.change24h,
+          marketCapUsd: dexPair.marketCapUsd || dexPair.fdv || 0,
+          liquidityUsd: dexPair.liquidityUsd || 0,
+          pairAddress: dexPair.pairAddress,
+          chainId: dexPair.chainId,
+          contractAddress: dexPair.baseToken?.address || currentPairMeta.contractAddress
+        });
+      }
+    };
+
+    void pullQuotes();
+    const intervalId = setInterval(() => {
+      void pullQuotes();
+    }, isDexMemecoin ? 3500 : 3000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [isOpen, currentPairMeta?.baseSymbol, currentPairMeta?.globalSource, currentPairMeta?.globalSymbol, currentPairMeta?.contractAddress, currentPairMeta?.networkId]);
 
   // Current live market price of base asset
   const basePriceData: LivePriceData = useMemo(() => {
@@ -1044,12 +1111,18 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     whitepaper: '#'
   };
 
-  // Live synced Market Cap & FDV for active Futures pair
+  // Live synced Market Cap, Liquidity & FDV for active Futures pair
   const tokenMetaEntry = (TOKEN_METADATA_CATALOG as Record<string, any>)[currentPairMeta.baseSymbol];
+  const isBasePriceLocked = isTokenPriceLocked(currentPairMeta.baseSymbol);
+  const matchingDexMeta = resolvedDexMeta?.symbol === currentPairMeta.baseSymbol.toUpperCase() ? resolvedDexMeta : null;
+  const dexMarketCap = matchingDexMeta?.marketCapUsd || basePriceData.marketCapUsd || 0;
+  const liveLiquidityUsd = matchingDexMeta?.liquidityUsd || basePriceData.liquidityUsd || 0;
   const liveMarketCapUsd =
-    currentPrice > 0 && currentPairTokenSupply > 0
+    !isBasePriceLocked && dexMarketCap > 0
+      ? dexMarketCap
+      : currentPrice > 0 && currentPairTokenSupply > 0
       ? currentPrice * currentPairTokenSupply
-      : tokenMetaEntry?.marketCapUsd || currentPairMeta.openInterestUsd * 12;
+      : dexMarketCap || tokenMetaEntry?.marketCapUsd || currentPairMeta.openInterestUsd * 12;
   const liveHigh24h = Math.max(currentPrice, basePriceData.high24h || currentPrice * 1.025);
   const liveLow24h = Math.min(currentPrice, basePriceData.low24h && basePriceData.low24h > 0 ? basePriceData.low24h : currentPrice * 0.975);
 
@@ -2301,9 +2374,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       </span>
                     </div>
                     <div>
-                      <span className="text-neutral-500 block">{isId ? 'Kap. Pasar' : 'Market Cap'}</span>
+                      <span className="text-neutral-500 block">
+                        {liveLiquidityUsd > 0 ? (isId ? 'Total Likuiditas' : 'Total Liquidity') : (isId ? 'Kap. Pasar' : 'Market Cap')}
+                      </span>
                       <span className="text-[#00e5ff] font-semibold">
-                        {formatVolumeUsd(liveMarketCapUsd)}
+                        {liveLiquidityUsd > 0 ? formatVolumeUsd(liveLiquidityUsd) : formatVolumeUsd(liveMarketCapUsd)}
                       </span>
                     </div>
                     <div>
@@ -2383,7 +2458,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       compact={true}
                       marketCapUsd={liveMarketCapUsd}
                       volume24hUsd={liveVolumeUsd}
-                      isPumpToken={false}
+                      pairAddress={matchingDexMeta?.pairAddress || basePriceData.pairAddress}
+                      networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || basePriceData.chainId}
+                      contractAddress={currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress}
+                      dexEmbedUrl={matchingDexMeta?.embedUrl}
+                      isPumpToken={Boolean((currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress || '').toLowerCase().endsWith('pump'))}
                       binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
                       binaryPredictionSide={activeBinaryTrade?.side || null}
                       binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}

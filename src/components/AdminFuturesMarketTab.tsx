@@ -30,6 +30,7 @@ import { AssetVerifiedBadge } from './AssetVerifiedBadge';
 import {
   DEFAULT_PRICES,
   LivePriceData,
+  getCustomPriceOverrides,
   subscribeToLivePrices
 } from '../services/liveMarket';
 import {
@@ -58,7 +59,8 @@ import {
   atomicAddCustomFuturesPair,
   atomicDeleteCustomFuturesPair,
   atomicUpdateFuturesConfig,
-  atomicUpdateFuturesMarketConfig
+  atomicUpdateFuturesMarketConfig,
+  atomicUpdatePriceOverrides
 } from '../services/adminFirestoreAtomicService';
 import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
 import { compressImageFile } from '../services/imageCompressor';
@@ -207,7 +209,41 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     try {
       const normalized = normalizeFuturesMarketConfig(nextCfg);
       setConfig(normalized);
-      await atomicUpdateFuturesMarketConfig(normalized);
+
+      // Sync customFuturesPairs entries that match overrides so pair initialPriceUsd / lock state stay aligned
+      const customPairs = getCustomFuturesPairs();
+      customPairs.forEach((cp) => {
+        const base = (cp.baseSymbol || cp.symbol || '').toUpperCase().replace('/USDT', '').trim();
+        const ov = normalized.overrides[base];
+        if (!ov) return;
+        const nextLocked = ov.mode === 'locked';
+        const nextPrice =
+          ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0
+            ? ov.manualPriceUsd
+            : cp.initialPriceUsd;
+        const nextMoveMode = nextLocked ? 'locked' : 'organic';
+        if (
+          cp.isPriceLocked !== nextLocked ||
+          cp.initialPriceUsd !== nextPrice ||
+          cp.priceMovementMode !== nextMoveMode
+        ) {
+          updateCustomFuturesPair(
+            cp.symbol,
+            {
+              isPriceLocked: nextLocked,
+              priceMovementMode: nextMoveMode,
+              ...(nextPrice !== undefined ? { initialPriceUsd: nextPrice } : {})
+            },
+            { skipFirestoreBroadcast: true }
+          );
+        }
+      });
+
+      const currentPo = getCustomPriceOverrides();
+      await Promise.all([
+        atomicUpdateFuturesMarketConfig(normalized),
+        atomicUpdatePriceOverrides(currentPo)
+      ]);
       setPairs([...getAllFuturesPairs(true)]);
       setSavedFeedback(true);
       setTimeout(() => setSavedFeedback(false), 1800);

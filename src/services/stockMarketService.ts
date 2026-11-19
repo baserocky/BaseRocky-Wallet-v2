@@ -1,5 +1,6 @@
 import { StockAsset, StockMarketAdminConfig, StockOverrideControl } from '../types';
 import {
+  getCustomPriceOverrides,
   isTokenPriceLocked,
   removeCustomTokenPrice,
   setCustomTokenPrice,
@@ -1359,23 +1360,30 @@ function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
       if (typeof ov.isPopular === 'boolean') updated.isPopular = ov.isPopular;
 
       if (ov.mode === 'locked') {
+        const existingPo = getCustomPriceOverrides()[sym];
+        const existingPoTs = Number(existingPo?.updatedAt || 0);
+        const ovTs = Number(ov.updatedAt || stockAdminConfig.updatedAt || 0);
         let lockedUsd = updated.priceUsd;
         let lockedIdr = updated.priceIdr;
 
-        if (updated.region === 'indonesia' && typeof ov.manualPriceIdr === 'number' && ov.manualPriceIdr > 0) {
+        if (existingPo && existingPo.isLocked && existingPoTs > ovTs && existingPo.priceUsd > 0) {
+          lockedUsd = roundStockPrice(existingPo.priceUsd);
+          lockedIdr = Math.max(1, Math.round(lockedUsd * effectiveRate));
+        } else if (updated.region === 'indonesia' && typeof ov.manualPriceIdr === 'number' && ov.manualPriceIdr > 0) {
           lockedIdr = Math.round(ov.manualPriceIdr);
           lockedUsd = roundStockPrice(lockedIdr / effectiveRate);
         } else if (typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0) {
           lockedUsd = roundStockPrice(ov.manualPriceUsd);
-          lockedIdr = updated.region === 'indonesia'
-            ? Math.max(1, Math.round(lockedUsd * effectiveRate))
-            : Math.max(1, Math.round(lockedUsd * effectiveRate));
+          lockedIdr = Math.max(1, Math.round(lockedUsd * effectiveRate));
         } else if (typeof ov.manualPriceIdr === 'number' && ov.manualPriceIdr > 0) {
           lockedIdr = Math.round(ov.manualPriceIdr);
           lockedUsd = roundStockPrice(lockedIdr / effectiveRate);
         }
 
-        const c24 = typeof ov.change24h === 'number' && Number.isFinite(ov.change24h) ? ov.change24h : updated.change24h;
+        const c24 =
+          existingPo && existingPo.isLocked && existingPoTs > ovTs && Number.isFinite(existingPo.change24h)
+            ? existingPo.change24h
+            : (typeof ov.change24h === 'number' && Number.isFinite(ov.change24h) ? ov.change24h : updated.change24h);
         updated = {
           ...updated,
           priceUsd: lockedUsd,
@@ -1387,11 +1395,20 @@ function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
           isPriceLocked: true
         };
 
-        setCustomTokenPrice(sym, lockedUsd, c24, true);
+        if (!(existingPo && existingPo.isLocked && existingPoTs > ovTs && existingPo.priceUsd > 0)) {
+          setCustomTokenPrice(sym, lockedUsd, c24, true);
+        }
       } else {
-        updated.isPriceLocked = false;
-        if (isTokenPriceLocked(sym)) {
-          removeCustomTokenPrice(sym);
+        const existingPo = getCustomPriceOverrides()[sym];
+        const existingPoTs = Number(existingPo?.updatedAt || 0);
+        const ovTs = Number(ov.updatedAt || stockAdminConfig.updatedAt || 0);
+        if (existingPo && existingPo.isLocked && existingPoTs > ovTs) {
+          updated.isPriceLocked = true;
+        } else {
+          updated.isPriceLocked = false;
+          if (isTokenPriceLocked(sym) && (ovTs === 0 || ovTs >= existingPoTs)) {
+            removeCustomTokenPrice(sym);
+          }
         }
       }
     } else {
@@ -1423,13 +1440,18 @@ export function applyStockMarketAdminConfig(
   const { saveLocal = true, resyncLive = true } = options;
   const normalized = normalizeStockMarketConfig(incomingCfg);
   const prevOverrides = stockAdminConfig.overrides || {};
+  const existingPoMap = getCustomPriceOverrides();
+  const cfgTs = Number(normalized.updatedAt || 0);
   stockAdminConfig = normalized;
 
   // Unlock any symbol that transitioned back from 'locked' to 'live' or disappeared from overrides
   Object.keys(prevOverrides).forEach((sym) => {
     const wasLocked = prevOverrides[sym]?.mode === 'locked';
-    const isNowLocked = normalized.overrides[sym]?.mode === 'locked';
-    if (wasLocked && !isNowLocked) {
+    const nextOv = normalized.overrides[sym];
+    const isNowLocked = nextOv?.mode === 'locked';
+    const localPoTs = Number(existingPoMap[sym]?.updatedAt || 0);
+    const ovTs = Number(nextOv?.updatedAt || cfgTs || 0);
+    if (wasLocked && !isNowLocked && (ovTs === 0 || ovTs >= localPoTs)) {
       removeCustomTokenPrice(sym);
     }
   });
@@ -1437,6 +1459,7 @@ export function applyStockMarketAdminConfig(
   if (saveLocal && typeof window !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(normalized));
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
     } catch {}
   }
 

@@ -1,4 +1,5 @@
 import { fetchRealGeckoTerminalKline } from './dexTradesService';
+import { getCachedPrice, isTokenPriceLocked } from './liveMarket';
 import { isServerRpcProxyAvailable } from './networks';
 import { getStockBySymbol } from './stockMarketService';
 
@@ -586,37 +587,68 @@ export async function fetchTokenKlineData(
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  // Try live GeckoTerminal Pool OHLCV when pairAddress & networkId are available (crypto/futures DEX chains only)
-  if (marketType !== 'stock' && pairAddress && networkId) {
+  // Try live GeckoTerminal Pool OHLCV for DEX / Memecoin / Futures tokens (auto-resolving pool via DexScreener when needed)
+  if (marketType !== 'stock' && !useStockBackend) {
     try {
-      const gtCandles = await fetchRealGeckoTerminalKline(networkId, pairAddress, timeframe);
-      if (abortSignal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-      if (gtCandles && gtCandles.length > 0) {
-        if (estPrice && estPrice > 0) {
-          const last = gtCandles[gtCandles.length - 1];
-          const diffRatio = last.close > 0 ? Math.abs(last.close - estPrice) / Math.max(last.close, estPrice) : 0;
-          if (diffRatio <= 0.0025) {
-            gtCandles[gtCandles.length - 1] = {
-              ...last,
-              close: estPrice,
-              high: Math.max(last.high, estPrice),
-              low: Math.min(last.low, estPrice)
-            };
-          } else {
-            const scale = estPrice / (last.close || estPrice);
-            const scaled = gtCandles.map(c => ({
-              ...c,
-              open: c.open * scale,
-              high: c.high * scale,
-              low: c.low * scale,
-              close: c.close * scale
-            }));
-            return enrichWithIndicators(scaled);
-          }
+      let resolvedPairAddress = pairAddress || '';
+      let resolvedNetworkId = networkId || '';
+
+      if (!resolvedPairAddress || !resolvedNetworkId) {
+        const cached = getCachedPrice(sym);
+        if (cached?.pairAddress && cached?.chainId) {
+          resolvedPairAddress = cached.pairAddress;
+          resolvedNetworkId = cached.chainId;
         }
-        return enrichWithIndicators(gtCandles);
+      }
+
+      if (!resolvedPairAddress || !resolvedNetworkId) {
+        const { findDexPair } = await import('./dexTradesService');
+        const discovered = await findDexPair({
+          contractAddress,
+          symbol: sym,
+          networkId: resolvedNetworkId || undefined
+        });
+        if (abortSignal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        if (discovered?.pairAddress && discovered?.chainId) {
+          resolvedPairAddress = discovered.pairAddress;
+          resolvedNetworkId = discovered.chainId;
+        }
+      }
+
+      if (resolvedPairAddress && resolvedNetworkId) {
+        const gtCandles = await fetchRealGeckoTerminalKline(resolvedNetworkId, resolvedPairAddress, timeframe);
+        if (abortSignal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        if (gtCandles && gtCandles.length > 0) {
+          const isLocked = isTokenPriceLocked(sym);
+          if (estPrice && estPrice > 0) {
+            const last = gtCandles[gtCandles.length - 1];
+            const diffRatio = last.close > 0 ? Math.abs(last.close - estPrice) / Math.max(last.close, estPrice) : 0;
+            // Only rescale full history when admin locked price intentionally differs or quote diverges strongly
+            if ((!isLocked && diffRatio <= 0.08) || (isLocked && diffRatio <= 0.0025)) {
+              gtCandles[gtCandles.length - 1] = {
+                ...last,
+                close: estPrice,
+                high: Math.max(last.high, estPrice),
+                low: Math.min(last.low, estPrice)
+              };
+            } else {
+              const scale = estPrice / (last.close || estPrice);
+              const scaled = gtCandles.map(c => ({
+                ...c,
+                open: c.open * scale,
+                high: c.high * scale,
+                low: c.low * scale,
+                close: c.close * scale
+              }));
+              return enrichWithIndicators(scaled);
+            }
+          }
+          return enrichWithIndicators(gtCandles);
+        }
       }
     } catch {
       if (abortSignal?.aborted) {

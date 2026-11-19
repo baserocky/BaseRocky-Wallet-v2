@@ -1,4 +1,6 @@
 import { fetchRealGeckoTerminalKline } from './dexTradesService';
+import { isServerRpcProxyAvailable } from './networks';
+import { getStockBySymbol } from './stockMarketService';
 
 export type ChartTimeframe =
   | '1s' | '1d'
@@ -510,12 +512,14 @@ export async function fetchTokenKlineData(
     } catch {
       // Fallback
     }
-  } else if (STOCK_CHART_SYMBOLS.has(sym)) {
+  } else if ((STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym))) && isServerRpcProxyAvailable()) {
     try {
       const res = await fetch(`/api/stocks/chart/${encodeURIComponent(sym)}?timeframe=${encodeURIComponent(timeframe)}`, {
-        cache: 'no-store'
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5500)
       });
-      if (res.ok) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && ct.includes('application/json')) {
         const data = await res.json();
         if (data?.success && Array.isArray(data.candles) && data.candles.length > 0) {
           let candles: ChartCandle[] = data.candles.map((k: any) => ({

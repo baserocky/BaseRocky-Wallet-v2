@@ -7273,7 +7273,7 @@ async function startServer() {
         if (!sym || STOCK_MARKET_REGISTRY[sym]) return;
         const reg = cs?.region === 'indonesia' ? 'indonesia' : 'global';
         const ySym = String(cs?.yahooSymbol || (reg === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym)).trim();
-        extraEntries.push([sym, { yahooSymbol: ySym, tvSlug: sym.toLowerCase(), region: reg }]);
+        extraEntries.push([sym, { yahooSymbol: ySym, tvSlug: '', region: reg }]);
       });
     }
     if (extraRaw) {
@@ -7283,7 +7283,7 @@ async function startServer() {
         if (!sym || STOCK_MARKET_REGISTRY[sym] || extraEntries.some(([k]) => k === sym)) return;
         const reg = rawReg === 'indonesia' ? 'indonesia' : 'global';
         const ySym = String(rawYahoo || (reg === 'indonesia' && !sym.includes('.') ? `${sym}.JK` : sym)).trim();
-        extraEntries.push([sym, { yahooSymbol: ySym, tvSlug: sym.toLowerCase(), region: reg }]);
+        extraEntries.push([sym, { yahooSymbol: ySym, tvSlug: '', region: reg }]);
       });
     }
 
@@ -7343,6 +7343,7 @@ async function startServer() {
           const volumeShares = Number(meta.regularMarketVolume || rawVols[rawVols.length - 1] || 0);
           const volumeRawUsd = volumeShares > 0 ? Math.round(volumeShares * priceUsd) : 0;
 
+          const resolvedTvSlug = info.tvSlug || '';
           quotes[sym] = {
             symbol: sym,
             yahooSymbol: info.yahooSymbol,
@@ -7358,10 +7359,77 @@ async function startServer() {
             week52Low: Number((week52LowNative / divisor).toFixed(priceUsd < 1 ? 4 : 2)),
             volumeRawUsd: volumeRawUsd > 0 ? volumeRawUsd : undefined,
             volume24h: volumeRawUsd > 0 ? formatCompactVolumeUsd(volumeRawUsd) : undefined,
+            ...(resolvedTvSlug ? { tvSlug: resolvedTvSlug, logoUrl: `https://s3-symbol-logo.tradingview.com/${resolvedTvSlug}--big.svg` } : {}),
             marketState: meta.marketState || 'REGULAR'
           };
         })
       );
+
+      // Enrich any missing quotes or custom symbols lacking tvSlug via TradingView Global Scanner
+      const missingOrNoLogo = entries.filter(([sym, info]) => !quotes[sym] || (!info.tvSlug && !quotes[sym]?.tvSlug));
+      if (missingOrNoLogo.length > 0) {
+        try {
+          const tvTickers = missingOrNoLogo.flatMap(([sym, info]) =>
+            info.region === 'indonesia' ? [`IDX:${sym}`] : [`NASDAQ:${sym}`, `NYSE:${sym}`, `AMEX:${sym}`]
+          );
+          const scanRes = await fetch('https://scanner.tradingview.com/global/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain' },
+            body: JSON.stringify({
+              symbols: { tickers: tvTickers },
+              columns: ['name', 'close', 'change', 'change_abs', 'high', 'low', 'volume', 'logoid', 'currency']
+            }),
+            signal: AbortSignal.timeout(4500)
+          });
+          if (scanRes.ok) {
+            const scanJson = await scanRes.json();
+            (scanJson?.data || []).forEach((row: any) => {
+              const d = row?.d;
+              if (!Array.isArray(d)) return;
+              const sym = String(d[0] || '').toUpperCase().trim();
+              if (!sym) return;
+              const entryMatch = entries.find(([k]) => k === sym)?.[1];
+              const isIdr = String(row?.s || '').startsWith('IDX:') || String(d[8] || '').toUpperCase() === 'IDR' || entryMatch?.region === 'indonesia';
+              const logoid = typeof d[7] === 'string' ? d[7].trim() : '';
+              const tvSlug = entryMatch?.tvSlug || logoid;
+              const logoUrl = tvSlug ? `https://s3-symbol-logo.tradingview.com/${tvSlug}--big.svg` : undefined;
+
+              if (quotes[sym]) {
+                if (!quotes[sym].tvSlug && tvSlug) {
+                  quotes[sym].tvSlug = tvSlug;
+                  quotes[sym].logoUrl = logoUrl;
+                }
+                return;
+              }
+
+              const closeNative = Number(d[1]);
+              if (!Number.isFinite(closeNative) || closeNative <= 0) return;
+              const div = isIdr ? usdIdrRate : 1;
+              const priceUsd = closeNative / div;
+              const roundedPriceUsd = priceUsd >= 1 ? Number(priceUsd.toFixed(2)) : Number(priceUsd.toFixed(4));
+              const change24h = Number.isFinite(Number(d[2])) ? Number(Number(d[2]).toFixed(2)) : 0;
+              const volShares = Number(d[6] || 0);
+              const volumeRawUsd = volShares > 0 ? Math.round(volShares * priceUsd) : 0;
+
+              quotes[sym] = {
+                symbol: sym,
+                yahooSymbol: entryMatch?.yahooSymbol || (isIdr ? `${sym}.JK` : sym),
+                region: isIdr ? 'indonesia' : 'global',
+                currency: isIdr ? 'IDR' : 'USD',
+                priceUsd: roundedPriceUsd,
+                priceIdr: isIdr ? Math.round(closeNative) : Math.round(priceUsd * usdIdrRate),
+                change24h,
+                changeUsd: Number(((roundedPriceUsd * change24h) / 100).toFixed(roundedPriceUsd < 1 ? 4 : 2)),
+                ...(Number(d[4]) > 0 ? { high24h: Number((Number(d[4]) / div).toFixed(priceUsd < 1 ? 4 : 2)) } : {}),
+                ...(Number(d[5]) > 0 ? { low24h: Number((Number(d[5]) / div).toFixed(priceUsd < 1 ? 4 : 2)) } : {}),
+                ...(volumeRawUsd > 0 ? { volumeRawUsd, volume24h: formatCompactVolumeUsd(volumeRawUsd) } : {}),
+                ...(logoUrl ? { tvSlug, logoUrl } : {}),
+                marketState: 'REGULAR'
+              };
+            });
+          }
+        } catch {}
+      }
 
       const updatedAt = Date.now();
       const hasFailures = settled.every(r => r.status === 'rejected');

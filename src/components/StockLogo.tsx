@@ -1,5 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { getStockBySymbol } from '../services/stockMarketService';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  getResolvedStockLogoCandidates,
+  resolveAndCacheStockLogo,
+  STOCK_LOGO_UPDATED_EVENT
+} from '../services/stockMarketService';
 
 interface StockLogoProps {
   symbol: string;
@@ -10,12 +14,37 @@ interface StockLogoProps {
 
 export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, className = '', logoUrl }) => {
   const sym = (symbol || '').toUpperCase().replace('/USDT', '').trim();
-  const [imgFailed, setImgFailed] = useState(false);
-  const resolvedCustomLogo = logoUrl || getStockBySymbol(sym)?.logoUrl || '';
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [logoRevision, setLogoRevision] = useState(0);
+
+  const candidates = useMemo(
+    () => getResolvedStockLogoCandidates(sym, logoUrl),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sym, logoUrl, logoRevision]
+  );
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [sym, resolvedCustomLogo]);
+    setCandidateIdx(0);
+    if (!sym) return;
+
+    // Auto-resolve logos for newly added or custom tickers without a direct CDN slug yet
+    if (candidates.length === 0) {
+      void resolveAndCacheStockLogo(sym).then((resolved) => {
+        if (resolved) setLogoRevision((r) => r + 1);
+      });
+    }
+
+    const handleLogoUpdated = (e: Event) => {
+      const detailSym = String((e as CustomEvent)?.detail?.symbol || '').toUpperCase().trim();
+      if (!detailSym || detailSym === sym) {
+        setLogoRevision((r) => r + 1);
+      }
+    };
+    window.addEventListener(STOCK_LOGO_UPDATED_EVENT, handleLogoUpdated);
+    return () => {
+      window.removeEventListener(STOCK_LOGO_UPDATED_EVENT, handleLogoUpdated);
+    };
+  }, [sym, logoUrl, candidates.length]);
 
   const iconSize = Math.max(10, Math.round(size * 0.62));
   const compactFontSize = Math.max(8, Math.round(size * 0.28));
@@ -582,8 +611,8 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
   };
 
   const rendered = renderInner();
-  const useRemoteLogo = Boolean(sym) && !imgFailed;
-  const imgSrc = resolvedCustomLogo ? resolvedCustomLogo : `/api/stock-logo/${encodeURIComponent(sym)}`;
+  const imgSrc = candidates[candidateIdx] || '';
+  const useRemoteLogo = Boolean(sym && imgSrc);
 
   return (
     <div
@@ -596,7 +625,7 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
           alt={sym}
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => setCandidateIdx((prev) => prev + 1)}
           className="w-full h-full object-cover block select-none"
         />
       ) : (

@@ -293,7 +293,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               <ChevronLeft className="w-6 h-6" />
             </button>
 
-            <StockLogo symbol={currentStock.symbol} size={30} />
+            <StockLogo symbol={currentStock.symbol} logoUrl={currentStock.logoUrl} size={30} />
 
             <div className="relative">
               <button
@@ -329,7 +329,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <StockLogo symbol={s.symbol} size={20} />
+                        <StockLogo symbol={s.symbol} logoUrl={s.logoUrl} size={20} />
                         <div>
                           <div className="text-xs font-bold">{s.symbol}</div>
                           <div className="text-[9px] text-slate-400 truncate max-w-[100px]">{s.name}</div>
@@ -769,7 +769,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
 
             <div className="flex items-center justify-between border-b border-[#182638] pb-3">
               <div className="flex items-center gap-2">
-                <StockLogo symbol={currentStock.symbol} size={28} />
+                <StockLogo symbol={currentStock.symbol} logoUrl={currentStock.logoUrl} size={28} />
                 <div>
                   <div className="text-sm font-bold text-white flex items-center gap-2">
                     <span>{tradeSide === 'buy' ? 'Beli (Long)' : 'Jual (Short)'} {currentStock.symbol}</span>

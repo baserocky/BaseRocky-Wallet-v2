@@ -18,7 +18,9 @@ import {
   getAllStocks,
   isStockFavorite,
   initStockMarketService,
-  getStockMarketUsdIdrRate
+  getStockMarketUsdIdrRate,
+  syncStocksFromMarketApi,
+  STOCK_LOGO_UPDATED_EVENT
 } from '../services/stockMarketService';
 import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
@@ -40,7 +42,7 @@ const formatStockUsd = (price: number): string => {
 export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
   const { settings } = useWallet();
   const isId = settings?.language === 'id';
-  const rateIdr = getStockMarketUsdIdrRate();
+  const [rateIdr, setRateIdr] = useState<number>(() => getStockMarketUsdIdrRate());
 
   // State
   const [stocksList, setStocksList] = useState<StockAsset[]>(() => {
@@ -60,9 +62,10 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
   const [isPriceAlertOpen, setIsPriceAlertOpen] = useState(false);
   const [stockAlertsCount, setStockAlertsCount] = useState<number>(() => getActiveAlertsCount(undefined, 'stock'));
 
-  // Background live update listener
+  // Background live update listener & immediate refresh on view mount
   useEffect(() => {
     const handleUpdate = (e: any) => {
+      setRateIdr(getStockMarketUsdIdrRate());
       if (Array.isArray(e?.detail)) {
         setStocksList(e.detail);
       } else {
@@ -71,12 +74,20 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
     };
     const syncAlerts = () => setStockAlertsCount(getActiveAlertsCount(undefined, 'stock'));
     syncAlerts();
+
     window.addEventListener('stocks-updated', handleUpdate);
     window.addEventListener('stocks-favorites-updated', handleUpdate);
+    window.addEventListener('stock-market-config-updated', handleUpdate);
+    window.addEventListener(STOCK_LOGO_UPDATED_EVENT, handleUpdate);
     window.addEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
+
+    void syncStocksFromMarketApi(true);
+
     return () => {
       window.removeEventListener('stocks-updated', handleUpdate);
       window.removeEventListener('stocks-favorites-updated', handleUpdate);
+      window.removeEventListener('stock-market-config-updated', handleUpdate);
+      window.removeEventListener(STOCK_LOGO_UPDATED_EVENT, handleUpdate);
       window.removeEventListener(PRICE_ALERTS_UPDATED_EVENT, syncAlerts);
     };
   }, []);
@@ -412,7 +423,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
               >
                 {/* Left: Logo + Symbol + 24x7 badge + Name/Volume */}
                 <div className="flex items-center gap-3 min-w-0">
-                  <StockLogo symbol={stock.symbol} size={38} />
+                  <StockLogo symbol={stock.symbol} logoUrl={stock.logoUrl} size={38} />
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">

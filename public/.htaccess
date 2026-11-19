@@ -16,6 +16,9 @@
   RewriteRule ^api/admin/config/?$ api/config.php [L,QSA]
   RewriteRule ^api/admin/qris/config/?$ api/config.php [L,QSA]
   RewriteRule ^api/admin/features/?$ api/config.php [L,QSA]
+  RewriteRule ^api/stocks/quotes/?$ api/stocks.php?action=quotes [L,QSA]
+  RewriteRule ^api/stocks/chart/([^/]+)/?$ api/stocks.php?action=chart&symbol=$1 [L,QSA]
+  RewriteRule ^api/stock-logo/([^/]+)/?$ api/stocks.php?action=logo&symbol=$1 [L,QSA]
   RewriteRule ^api/download-apk/?$ api/download-apk.php [L,QSA]
   RewriteRule ^download/apk/?$ api/download-apk.php [L,QSA]
 

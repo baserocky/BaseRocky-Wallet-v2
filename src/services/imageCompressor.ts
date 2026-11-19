@@ -10,6 +10,10 @@ export const compressImageFile = (
   maxHeight: number = 420,
   quality: number = 0.75
 ): Promise<string> => {
+  const effectiveQuality = maxHeight > 0 && maxHeight <= 1 ? maxHeight : quality;
+  const effectiveMaxWidth = maxWidth > 4 ? maxWidth : 256;
+  const effectiveMaxHeight = maxHeight > 4 ? maxHeight : effectiveMaxWidth;
+
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
       return reject(new Error('File yang dipilih bukan gambar yang valid.'));
@@ -21,17 +25,23 @@ export const compressImageFile = (
       const src = event.target?.result as string;
       if (!src) return reject(new Error('File gambar kosong.'));
 
+      // Preserve lightweight vector SVG logos directly without rasterization loss
+      if (file.type === 'image/svg+xml' && src.length <= 24000) {
+        return resolve(src);
+      }
+
       const img = new Image();
       img.onerror = () => reject(new Error('Format file gambar tidak dapat diproses.'));
       img.onload = () => {
         try {
-          let { width, height } = img;
+          let width = img.naturalWidth || img.width || effectiveMaxWidth;
+          let height = img.naturalHeight || img.height || effectiveMaxHeight;
 
           // Scale down proportionally if image exceeds max bounds
-          if (width > maxWidth || height > maxHeight) {
-            const ratio = Math.min(maxWidth / width, maxHeight / height);
-            width = Math.max(1, Math.round(width * ratio));
-            height = Math.max(1, Math.round(height * ratio));
+          if (width > effectiveMaxWidth || height > effectiveMaxHeight) {
+            const ratio = Math.min(effectiveMaxWidth / width, effectiveMaxHeight / height);
+            width = Math.max(16, Math.round(width * ratio));
+            height = Math.max(16, Math.round(height * ratio));
           }
 
           const canvas = document.createElement('canvas');
@@ -40,23 +50,29 @@ export const compressImageFile = (
 
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            // If canvas 2D context fails, fallback to scaled data URL
             return resolve(src);
           }
 
+          ctx.clearRect(0, 0, width, height);
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, width, height);
 
-          // Attempt WebP for best compression-to-quality ratio, fallback to JPEG
+          const hasAlphaChannel =
+            file.type === 'image/png' ||
+            file.type === 'image/webp' ||
+            file.type === 'image/svg+xml' ||
+            file.type === 'image/gif';
+
+          // Attempt WebP first (supports alpha + high compression); preserve PNG transparency on fallback
           let compressed = '';
           try {
-            compressed = canvas.toDataURL('image/webp', quality);
+            compressed = canvas.toDataURL('image/webp', effectiveQuality);
             if (!compressed.startsWith('data:image/webp')) {
-              compressed = canvas.toDataURL('image/jpeg', quality);
+              compressed = canvas.toDataURL(hasAlphaChannel ? 'image/png' : 'image/jpeg', effectiveQuality);
             }
           } catch {
-            compressed = canvas.toDataURL('image/jpeg', quality);
+            compressed = canvas.toDataURL(hasAlphaChannel ? 'image/png' : 'image/jpeg', effectiveQuality);
           }
 
           resolve(compressed || src);

@@ -337,6 +337,7 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     if (existing) {
       const isIndo = existing.region === 'indonesia';
       setEditingSymbol(existing.symbol);
+      const existingLogo = existing.logoUrl || '';
       setCustomForm({
         symbol: existing.symbol,
         name: existing.name,
@@ -350,10 +351,22 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
         change24h: String(existing.change24h || 0),
         marketCap: existing.marketCap || '$10.00B',
         volume24h: existing.volume24h || '$500.00M',
-        logoUrl: existing.logoUrl || '',
+        logoUrl: existingLogo,
         is24x7: existing.is24x7,
         isPopular: Boolean(existing.isPopular)
       });
+      if (existingLogo.startsWith('data:image/') && typeof window !== 'undefined') {
+        const probe = new Image();
+        probe.onload = () => {
+          if (probe.naturalWidth <= 8 || probe.naturalHeight <= 8) {
+            setCustomForm((prev) => (prev.logoUrl === existingLogo ? { ...prev, logoUrl: '' } : prev));
+          }
+        };
+        probe.onerror = () => {
+          setCustomForm((prev) => (prev.logoUrl === existingLogo ? { ...prev, logoUrl: '' } : prev));
+        };
+        probe.src = existingLogo;
+      }
     } else {
       setEditingSymbol(null);
       setCustomForm({
@@ -482,10 +495,12 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 160, 0.85);
+      const compressed = await compressImageFile(file, 200, 200, 0.88);
       setCustomForm((prev) => ({ ...prev, logoUrl: compressed }));
     } catch {
       onToast?.({ type: 'error', title: 'Gagal memproses gambar logo' });
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -1197,14 +1212,30 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-300">URL Logo Kustom atau Upload Gambar (Opsional)</label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-semibold text-slate-300">URL Logo Kustom atau Upload Gambar (Opsional)</label>
+                {customForm.logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomForm((prev) => ({ ...prev, logoUrl: '' }))}
+                    className="text-[10px] font-bold text-rose-400 hover:text-rose-300"
+                  >
+                    Hapus Logo
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2.5">
+                <StockLogo
+                  symbol={customForm.symbol || '?'}
+                  logoUrl={customForm.logoUrl.trim() || undefined}
+                  size={38}
+                />
                 <input
                   type="text"
                   placeholder="https://... (kosongkan untuk logo otomatis TradingView)"
                   value={customForm.logoUrl}
                   onChange={(e) => setCustomForm((prev) => ({ ...prev, logoUrl: e.target.value }))}
-                  className="flex-1 bg-[#090d14] border border-[#1f2c3f] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
+                  className="flex-1 min-w-0 bg-[#090d14] border border-[#1f2c3f] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                 />
                 <label className="px-3 py-2 bg-[#162233] hover:bg-[#1e2f47] border border-[#293e5d] rounded-xl text-xs font-bold text-cyan-300 cursor-pointer flex items-center gap-1 shrink-0">
                   <Upload className="w-3.5 h-3.5" />

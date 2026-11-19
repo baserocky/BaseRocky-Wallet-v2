@@ -16,6 +16,8 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
   const sym = (symbol || '').toUpperCase().replace('/USDT', '').trim();
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [logoRevision, setLogoRevision] = useState(0);
+  const [imgFitMode, setImgFitMode] = useState<'cover' | 'contain'>('cover');
+  const [didAttemptAutoResolve, setDidAttemptAutoResolve] = useState(false);
 
   const candidates = useMemo(
     () => getResolvedStockLogoCandidates(sym, logoUrl),
@@ -25,10 +27,13 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
 
   useEffect(() => {
     setCandidateIdx(0);
+    setImgFitMode('cover');
+    setDidAttemptAutoResolve(false);
     if (!sym) return;
 
     // Auto-resolve logos for newly added or custom tickers without a direct CDN slug yet
     if (candidates.length === 0) {
+      setDidAttemptAutoResolve(true);
       void resolveAndCacheStockLogo(sym).then((resolved) => {
         if (resolved) setLogoRevision((r) => r + 1);
       });
@@ -45,6 +50,20 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
       window.removeEventListener(STOCK_LOGO_UPDATED_EVENT, handleLogoUpdated);
     };
   }, [sym, logoUrl, candidates.length]);
+
+  useEffect(() => {
+    setImgFitMode('cover');
+  }, [candidateIdx, sym, logoUrl]);
+
+  useEffect(() => {
+    if (!sym || didAttemptAutoResolve) return;
+    if (candidateIdx >= candidates.length) {
+      setDidAttemptAutoResolve(true);
+      void resolveAndCacheStockLogo(sym).then((resolved) => {
+        if (resolved) setLogoRevision((r) => r + 1);
+      });
+    }
+  }, [sym, candidateIdx, candidates.length, didAttemptAutoResolve]);
 
   const iconSize = Math.max(10, Math.round(size * 0.62));
   const compactFontSize = Math.max(8, Math.round(size * 0.28));
@@ -621,12 +640,25 @@ export const StockLogo: React.FC<StockLogoProps> = ({ symbol, size = 38, classNa
     >
       {useRemoteLogo ? (
         <img
+          key={`${sym}-${candidateIdx}-${imgSrc.slice(0, 64)}`}
           src={imgSrc}
           alt={sym}
           loading="lazy"
           referrerPolicy="no-referrer"
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            // Reject broken 1x1 tracking pixels or corrupted micro-compressed thumbnails
+            if (naturalWidth > 0 && naturalHeight > 0 && (naturalWidth <= 8 || naturalHeight <= 8)) {
+              setCandidateIdx((prev) => prev + 1);
+              return;
+            }
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              const aspect = naturalWidth / naturalHeight;
+              setImgFitMode(aspect > 1.25 || aspect < 0.8 ? 'contain' : 'cover');
+            }
+          }}
           onError={() => setCandidateIdx((prev) => prev + 1)}
-          className="w-full h-full object-cover block select-none"
+          className={`w-full h-full block select-none ${imgFitMode === 'contain' ? 'object-contain p-1' : 'object-cover'}`}
         />
       ) : (
         rendered.svg

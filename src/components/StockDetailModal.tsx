@@ -496,6 +496,8 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
         {/* 4. REAL-TIME CANDLESTICK / LINE CHART */}
         <div className="px-2 py-1">
           <PriceChart
+            key={`stock-chart-${currentStock.symbol}`}
+            marketType="stock"
             symbol={currentStock.symbol}
             currentPrice={currentStock.priceUsd}
             change24h={currentStock.change24h}

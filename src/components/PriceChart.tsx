@@ -5,7 +5,8 @@ import {
   Activity,
   ExternalLink,
   Clock,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Loader2
 } from 'lucide-react';
 import {
   ChartCandle,
@@ -60,6 +61,9 @@ export interface PriceChartProps {
   bondingCurvePercent?: number;
   isPumpToken?: boolean;
   volume24hUsd?: number;
+  // Market isolation & explicit loading guard
+  marketType?: 'futures' | 'stock' | 'spot';
+  isExternalLoading?: boolean;
 }
 
 function fillRoundedRect(
@@ -132,7 +136,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   botEntryPrice = null,
   futuresLiquidationPrice = null,
   marketCapUsd: externalMarketCap,
-  isPumpToken = true
+  isPumpToken = true,
+  marketType = 'spot',
+  isExternalLoading = false
 }) => {
   const [internalTimeframe, setInternalTimeframe] = useState<ChartTimeframe>('5m');
   const activeTimeframe = externalTimeframe || internalTimeframe;
@@ -219,9 +225,23 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const latestPriceRef = useRef<number>(currentTokenPrice);
   latestPriceRef.current = currentTokenPrice;
 
-  // Initialize with immediate deterministic candles
+  const resolvedMarketType: 'futures' | 'stock' | 'spot' =
+    marketType === 'futures' ? 'futures' : marketType === 'stock' ? 'stock' : 'spot';
+
+  const chartScopeKey = `${resolvedMarketType}:${(symbol || 'TOKEN').toUpperCase().trim()}:${activeTimeframe}:${pairAddress || ''}:${networkId || ''}`;
+  const [isChartLoading, setIsChartLoading] = useState<boolean>(true);
+  const fetchSeqRef = useRef<number>(0);
+  const loadedScopeRef = useRef<string>('');
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Initialize with deterministic seed placeholders while async loading overlay guards visual transitions
   const [candles, setCandles] = useState<ChartCandle[]>(() =>
-    generateDeterministicPriceSeries(symbol || 'TOKEN', currentTokenPrice, change24h || 0, activeTimeframe)
+    generateDeterministicPriceSeries(
+      resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN'),
+      currentTokenPrice,
+      change24h || 0,
+      activeTimeframe
+    )
   );
 
   const lastCandleTimeRef = useRef<number>(candles[candles.length - 1]?.time || 0);
@@ -231,21 +251,27 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     }
   }, [candles]);
 
-  // Load candles when symbol, timeframe, or pairAddress changes and strictly sync final candle to live price
+  // Load candles cleanly per isolated chartScopeKey with AbortController & sequence guard so Futures/Stocks never collide
   useEffect(() => {
     let isMounted = true;
 
     const loadCandles = (isBackgroundRefresh = false) => {
-      const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : currentTokenPrice;
       if (!isBackgroundRefresh) {
-        const fallback = generateDeterministicPriceSeries(
-          symbol || 'TOKEN',
-          initPrice,
-          change24h || 0,
-          activeTimeframe
-        );
-        setCandles(fallback);
+        abortControllerRef.current?.abort();
+        loadedScopeRef.current = '';
+        setHoverIndex(null);
+        setIsChartLoading(true);
       }
+
+      const ac = new AbortController();
+      if (!isBackgroundRefresh) {
+        abortControllerRef.current = ac;
+      }
+      const mySeq = ++fetchSeqRef.current;
+      const startTs = Date.now();
+
+      const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : currentTokenPrice;
+      const seedSym = resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN');
 
       fetchTokenKlineData(
         symbol,
@@ -254,17 +280,29 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         activeTimeframe,
         pairAddress,
         networkId,
-        contractAddress
+        contractAddress,
+        { marketType: resolvedMarketType, signal: ac.signal }
       )
-        .then(data => {
-          if (!isMounted || !data || data.length === 0) return;
+        .then(async (data) => {
+          if (!isBackgroundRefresh) {
+            const elapsed = Date.now() - startTs;
+            if (elapsed < 220) {
+              await new Promise((r) => setTimeout(r, 220 - elapsed));
+            }
+          }
+          if (!isMounted || fetchSeqRef.current !== mySeq || ac.signal.aborted) return;
+
+          const baseSeries =
+            data && data.length > 0
+              ? data
+              : generateDeterministicPriceSeries(seedSym, initPrice, change24h || 0, activeTimeframe);
 
           const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : initPrice;
-          let synced = data.map(c => ({ ...c }));
+          let synced = baseSeries.map(c => ({ ...c }));
           const lastIdx = synced.length - 1;
           const lastCandle = synced[lastIdx];
 
-          if (targetPrice > 0 && lastCandle.close > 0) {
+          if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
             const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
             if (diffRatio > 0.08) {
               const scale = targetPrice / lastCandle.close;
@@ -285,7 +323,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             }
           }
 
-          // Ensure latest candle advances to current timeframe bucket so rollover never stalls on stale feeds
+          // Ensure latest candle advances to current timeframe bucket so rollover never stalls
           const dur = getTimeframeDurationMs(activeTimeframe);
           const now = Date.now();
           const curPeriod = Math.floor(now / dur) * dur;
@@ -302,10 +340,23 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             synced = synced.slice(-56);
           }
 
+          loadedScopeRef.current = chartScopeKey;
           setCandles(enrichWithIndicators(synced));
+          setIsChartLoading(false);
         })
         .catch(() => {
-          // fallback already set
+          if (!isMounted || fetchSeqRef.current !== mySeq || ac.signal.aborted) return;
+          if (!isBackgroundRefresh) {
+            const fallback = generateDeterministicPriceSeries(
+              seedSym,
+              latestPriceRef.current > 0 ? latestPriceRef.current : initPrice,
+              change24h || 0,
+              activeTimeframe
+            );
+            loadedScopeRef.current = chartScopeKey;
+            setCandles(fallback);
+            setIsChartLoading(false);
+          }
         });
     };
 
@@ -316,19 +367,20 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
     return () => {
       isMounted = false;
+      abortControllerRef.current?.abort();
       if (refreshTimer) clearInterval(refreshTimer);
     };
-  }, [symbol, activeTimeframe, pairAddress, networkId, contractAddress]);
+  }, [chartScopeKey]);
 
-  // Update active live candle strictly on discrete price ticks (true OHLC, zero artificial 5% clamp)
+  // Update active live candle strictly when loaded scope matches (prevents cross-chart contamination)
   useEffect(() => {
     if (!currentTokenPrice || currentTokenPrice <= 0) return;
+    if (isChartLoading || loadedScopeRef.current !== chartScopeKey) return;
     setCandles(prev => {
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - currentTokenPrice) < 1e-12) return prev;
 
-      // If live price jumped >20% from stale history (e.g. token just hydrated real price), rescale series cleanly
       if (
         last.close > 0 &&
         Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.2
@@ -356,9 +408,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
-  }, [currentTokenPrice]);
+  }, [currentTokenPrice, chartScopeKey, isChartLoading]);
 
-  // Real-time candle rollover following the selected timeframe (never stalls on stale timestamps)
+  // Real-time candle rollover following the selected timeframe
   useEffect(() => {
     const checkRollover = () => {
       const now = Date.now();
@@ -367,6 +419,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const nextSec = Math.ceil(remaining / 1000);
       setCountdownSeconds(prev => (prev === nextSec ? prev : nextSec));
 
+      if (loadedScopeRef.current !== chartScopeKey) return;
       if (lastCandleTimeRef.current > 0 && currentPeriod <= lastCandleTimeRef.current) {
         return;
       }
@@ -381,7 +434,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         const missedSteps = Math.floor((currentPeriod - last.time) / intervalMs);
         const nextList = [...prev];
 
-        // Fill at most 3 bridged steps if app resumed after background gap, landing cleanly on currentPeriod
         if (missedSteps > 1) {
           const bridgeCount = Math.min(2, missedSteps - 1);
           for (let b = bridgeCount; b >= 1; b--) {
@@ -416,7 +468,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const timer = setInterval(checkRollover, intervalMs <= 5000 ? 250 : 1000);
     checkRollover();
     return () => clearInterval(timer);
-  }, [intervalMs, activeTimeframe]);
+  }, [intervalMs, activeTimeframe, chartScopeKey]);
 
   const handleTimeframeSelect = (tf: ChartTimeframe) => {
     NativeBridge.hapticFeedback('light');
@@ -1439,26 +1491,54 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           {/* DPR-Scaled Hardware Canvas Chart */}
           <canvas
             ref={canvasRef}
-            className="block w-full h-full pointer-events-none"
+            className={`block w-full h-full pointer-events-none transition-opacity duration-200 ${(isChartLoading || isExternalLoading) ? 'opacity-20' : 'opacity-100'}`}
             style={{ width: '100%', height: `${chartActualHeight}px` }}
           />
 
+          {/* Anti-Collision Loading Overlay (prevents Futures & Stock chart overlap/flicker) */}
+          {(isChartLoading || isExternalLoading) && (
+            <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#06090f]/85 backdrop-blur-sm select-none pointer-events-auto">
+              {/* Subtle Shimmer Candlestick Bars Behind Spinner */}
+              <div className="flex items-end gap-1.5 h-10 mb-3 opacity-35" aria-hidden="true">
+                {[18, 30, 22, 38, 26, 34, 20, 36, 28].map((barH, idx) => (
+                  <div
+                    key={idx}
+                    style={{ height: `${barH}px`, animationDelay: `${idx * 75}ms` }}
+                    className={`w-1.5 rounded-full animate-pulse ${idx % 2 === 0 ? 'bg-[#00ffa3]' : 'bg-[#00e5ff]'}`}
+                  />
+                ))}
+              </div>
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#0d1422]/95 border border-[#1f2e46] shadow-xl">
+                <Loader2 className="w-4 h-4 text-[#00f0ff] animate-spin shrink-0" />
+                <span className="text-xs font-mono font-bold text-slate-200 tracking-tight">
+                  {marketType === 'futures'
+                    ? `Memuat Chart Futures ${(symbol || '').toUpperCase()}...`
+                    : marketType === 'stock'
+                      ? `Memuat Chart Saham ${(symbol || '').toUpperCase()}...`
+                      : `Memuat Grafik ${(symbol || '').toUpperCase()}...`}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Real-time Candle Interval Countdown Badge */}
-          <div
-            className="absolute top-1.5 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/95 border border-neutral-800 text-[10px] font-mono shadow-sm"
-            style={{ right: `${rightAxisWidth + 6}px` }}
-          >
-            <Clock className="w-3 h-3 text-[#00e5ff]" />
-            <span className="text-neutral-400 font-medium">{activeTimeframe}:</span>
-            <span className="text-[#00e5ff] font-bold tabular-nums">
-              {countdownSeconds < 60
-                ? `${countdownSeconds}s`
-                : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
-            </span>
-          </div>
+          {!(isChartLoading || isExternalLoading) && (
+            <div
+              className="absolute top-1.5 z-20 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#070b13]/95 border border-neutral-800 text-[10px] font-mono shadow-sm"
+              style={{ right: `${rightAxisWidth + 6}px` }}
+            >
+              <Clock className="w-3 h-3 text-[#00e5ff]" />
+              <span className="text-neutral-400 font-medium">{activeTimeframe}:</span>
+              <span className="text-[#00e5ff] font-bold tabular-nums">
+                {countdownSeconds < 60
+                  ? `${countdownSeconds}s`
+                  : `${Math.floor(countdownSeconds / 60)}m ${countdownSeconds % 60}s`}
+              </span>
+            </div>
+          )}
 
           {/* High / Low Badges in exact CSS pixel coordinates (collision-safe vs countdown pill) */}
-          {points[highestIndex] && candles[highestIndex] && (() => {
+          {!(isChartLoading || isExternalLoading) && points[highestIndex] && candles[highestIndex] && (() => {
             const rawLeft = Math.max(6, Math.min(chartAreaWidth - 96, points[highestIndex].x - 36));
             const rawTop = Math.max(4, Math.min(chartActualHeight - 36, points[highestIndex].highY - 20));
             const hitsCountdown = rawLeft > chartAreaWidth - 195 && rawTop < 28;
@@ -1480,7 +1560,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             );
           })()}
 
-          {points[lowestIndex] && candles[lowestIndex] && (
+          {!(isChartLoading || isExternalLoading) && points[lowestIndex] && candles[lowestIndex] && (
             <div
               className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-rose-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
               style={{
@@ -1498,7 +1578,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           )}
 
           {/* Interactive HUD / Crosshair Tooltip Box */}
-          {activePoint && hoverIndex !== null && (
+          {!(isChartLoading || isExternalLoading) && activePoint && hoverIndex !== null && (
             <div className="absolute top-2 left-2 pointer-events-none z-30 bg-[#0a101b]/95 border border-[#1f2b3e] p-2 rounded-xl text-[10px] font-mono text-slate-300 shadow-2xl space-y-1">
               <div className="flex items-center gap-2 border-b border-[#182333] pb-1">
                 <span className="text-white font-bold">{activePoint.candle.timeLabel || activeTimeframe}</span>
@@ -1540,7 +1620,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           )}
 
           {/* Floating Buy/Sell Bubbles */}
-          {bubbles.map(b => (
+          {!(isChartLoading || isExternalLoading) && bubbles.map(b => (
             <div
               key={b.id}
               className={`absolute pointer-events-none px-1.5 py-0.5 rounded-full text-[9px] font-mono font-black border shadow-lg flex items-center gap-1 z-20 whitespace-nowrap ${

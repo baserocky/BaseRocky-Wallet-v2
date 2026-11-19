@@ -2345,6 +2345,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     : null;
                   return (
                     <PriceChart
+                      key={`futures-chart-${currentPairMeta.baseSymbol}`}
+                      marketType="futures"
                       symbol={currentPairMeta.baseSymbol}
                       currentPrice={currentPrice}
                       change24h={basePriceData.change24h}

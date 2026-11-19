@@ -411,9 +411,12 @@ export async function fetchTokenKlineData(
   timeframeParam?: ChartTimeframe,
   pairAddress?: string,
   networkId?: string,
-  contractAddress?: string
+  contractAddress?: string,
+  options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal }
 ): Promise<ChartCandle[]> {
   const sym = (symbol || 'BTC').toUpperCase().replace('/USDT', '').trim();
+  const marketType = options?.marketType || 'spot';
+  const abortSignal = options?.signal;
 
   let estPrice = 1.0;
   let change24h = 0;
@@ -435,19 +438,30 @@ export async function fetchTokenKlineData(
     }
   }
 
-  // Known Binance symbols
+  // Known Binance symbols for crypto/futures klines
   const binanceMap: Record<string, string> = {
     BTC: 'BTCUSDT',
     ETH: 'ETHUSDT',
     SOL: 'SOLUSDT',
     BNB: 'BNBUSDT',
+    LTC: 'LTCUSDT',
+    XRP: 'XRPUSDT',
+    ADA: 'ADAUSDT',
     DOGE: 'DOGEUSDT',
     PEPE: 'PEPEUSDT',
     BONK: 'BONKUSDT',
     ARB: 'ARBUSDT',
     AVAX: 'AVAXUSDT',
     SUI: 'SUIUSDT',
-    OP: 'OPUSDT'
+    OP: 'OPUSDT',
+    LINK: 'LINKUSDT',
+    WIF: 'WIFUSDT',
+    FLOKI: 'FLOKIUSDT',
+    SHIB: 'SHIBUSDT',
+    TON: 'TONUSDT',
+    NEAR: 'NEARUSDT',
+    POL: 'POLUSDT',
+    MATIC: 'MATICUSDT'
   };
 
   const binanceInterval: Record<string, string> = {
@@ -474,11 +488,17 @@ export async function fetchTokenKlineData(
     'GOTO', 'BRIS', 'ADRO', 'ANTM', 'ICBP', 'INDF', 'UNVR', 'KLBF'
   ]);
 
-  if (binanceMap[sym]) {
+  const isStockSymbol = STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym));
+  const useBinanceCrypto = marketType !== 'stock' && Boolean(binanceMap[sym]);
+  const useStockBackend = marketType === 'stock' || (isStockSymbol && !binanceMap[sym]);
+
+  if (useBinanceCrypto) {
     try {
       const pair = binanceMap[sym];
       const intv = binanceInterval[timeframe] || '15m';
-      const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`);
+      const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`, {
+        signal: abortSignal
+      });
       if (res.ok) {
         const raw = await res.json();
         if (Array.isArray(raw) && raw.length > 0) {
@@ -510,13 +530,16 @@ export async function fetchTokenKlineData(
         }
       }
     } catch {
+      if (abortSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       // Fallback
     }
-  } else if ((STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym))) && isServerRpcProxyAvailable()) {
+  } else if (useStockBackend && isServerRpcProxyAvailable()) {
     try {
       const res = await fetch(`/api/stocks/chart/${encodeURIComponent(sym)}?timeframe=${encodeURIComponent(timeframe)}`, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(5500)
+        signal: abortSignal
       });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (res.ok && ct.includes('application/json')) {
@@ -550,14 +573,24 @@ export async function fetchTokenKlineData(
         }
       }
     } catch {
+      if (abortSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       // Fallback cleanly to deterministic series
     }
   }
 
-  // Try live GeckoTerminal Pool OHLCV when pairAddress & networkId are available (all DEX chains)
-  if (pairAddress && networkId) {
+  if (abortSignal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  // Try live GeckoTerminal Pool OHLCV when pairAddress & networkId are available (crypto/futures DEX chains only)
+  if (marketType !== 'stock' && pairAddress && networkId) {
     try {
       const gtCandles = await fetchRealGeckoTerminalKline(networkId, pairAddress, timeframe);
+      if (abortSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       if (gtCandles && gtCandles.length > 0) {
         if (estPrice && estPrice > 0) {
           const last = gtCandles[gtCandles.length - 1];
@@ -584,10 +617,14 @@ export async function fetchTokenKlineData(
         return enrichWithIndicators(gtCandles);
       }
     } catch {
+      if (abortSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       // Fall back cleanly below
     }
   }
 
-  // Fallback to high-fidelity deterministic series
-  return generateDeterministicPriceSeries(sym, estPrice, change24h, timeframe, targetCount);
+  // Fallback to high-fidelity deterministic series keyed strictly by marketType & symbol
+  const seedKey = marketType === 'stock' ? `STOCK:${sym}` : sym;
+  return generateDeterministicPriceSeries(seedKey, estPrice, change24h, timeframe, targetCount);
 }

@@ -7453,12 +7453,13 @@ async function startServer() {
   });
 
   let futuresQuotesCache: { updatedAt: number; quotes: Record<string, any> } | null = null;
-  const DEFAULT_BINANCE_FUTURES_BASES = ['BTC', 'ETH', 'SOL', 'BNB', 'DOGE', 'PEPE', 'ARB', 'BONK', 'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR'];
+  const DEFAULT_BINANCE_FUTURES_BASES = ['BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK', 'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC'];
   const COINGECKO_ID_MAP: Record<string, string> = {
     BTC: 'bitcoin',
     ETH: 'ethereum',
     SOL: 'solana',
     BNB: 'binancecoin',
+    LTC: 'litecoin',
     DOGE: 'dogecoin',
     PEPE: 'pepe',
     ARB: 'arbitrum',

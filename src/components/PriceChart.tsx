@@ -304,7 +304,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
             const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-            if (diffRatio > 0.08) {
+            if (diffRatio > 0.0025) {
               const scale = targetPrice / lastCandle.close;
               synced = synced.map(c => ({
                 ...c,
@@ -383,7 +383,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
       if (
         last.close > 0 &&
-        Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.2
+        Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) > 0.012
       ) {
         const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({

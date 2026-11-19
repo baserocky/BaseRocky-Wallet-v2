@@ -511,10 +511,11 @@ export async function fetchTokenKlineData(
             volume: parseFloat(k[5])
           }));
 
-          // Harmonize with live price if estPrice is provided and differs from Binance
+          // Harmonize entire series proportionally if estPrice differs > 0.25% so last candle never forms a vertical cliff
           if (estPrice && estPrice > 0 && candles.length > 0) {
             const lastClose = candles[candles.length - 1].close;
-            if (lastClose > 0 && Math.abs(lastClose - estPrice) / lastClose > 0.05) {
+            const diffRatio = lastClose > 0 ? Math.abs(lastClose - estPrice) / Math.max(lastClose, estPrice) : 0;
+            if (lastClose > 0 && diffRatio > 0.0025) {
               const scale = estPrice / lastClose;
               candles = candles.map(c => ({
                 ...c,
@@ -554,10 +555,11 @@ export async function fetchTokenKlineData(
             volume: Number(k.volume || 0)
           }));
 
-          // Keep real Yahoo candles synced unless developer explicitly overrode price far away (> 10%)
+          // Keep real Yahoo candles smoothly aligned without creating a vertical spike on the last bar
           if (estPrice && estPrice > 0 && candles.length > 0) {
             const lastClose = candles[candles.length - 1].close;
-            if (lastClose > 0 && Math.abs(lastClose - estPrice) / lastClose > 0.10) {
+            const diffRatio = lastClose > 0 ? Math.abs(lastClose - estPrice) / Math.max(lastClose, estPrice) : 0;
+            if (lastClose > 0 && diffRatio > 0.0025) {
               const scale = estPrice / lastClose;
               candles = candles.map(c => ({
                 ...c,
@@ -594,15 +596,15 @@ export async function fetchTokenKlineData(
       if (gtCandles && gtCandles.length > 0) {
         if (estPrice && estPrice > 0) {
           const last = gtCandles[gtCandles.length - 1];
-          const diffRatio = last.close > 0 ? Math.abs(last.close - estPrice) / last.close : 0;
-          if (diffRatio <= 0.15) {
+          const diffRatio = last.close > 0 ? Math.abs(last.close - estPrice) / Math.max(last.close, estPrice) : 0;
+          if (diffRatio <= 0.0025) {
             gtCandles[gtCandles.length - 1] = {
               ...last,
               close: estPrice,
               high: Math.max(last.high, estPrice),
               low: Math.min(last.low, estPrice)
             };
-          } else if (diffRatio > 0.15) {
+          } else {
             const scale = estPrice / (last.close || estPrice);
             const scaled = gtCandles.map(c => ({
               ...c,

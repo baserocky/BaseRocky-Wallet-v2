@@ -844,10 +844,26 @@ export async function fetchLiveCryptoPrices(
       } catch {}
     }
 
-    // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or offline APK
-    if (!serverOk) {
+    // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or missed a symbol
+    const knownBinanceBases = new Set([
+      'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK',
+      'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC'
+    ]);
+    const missingKnownBinance = !serverOk || descriptors.some(d =>
+      knownBinanceBases.has(d.baseSymbol) &&
+      d.globalSource !== 'coingecko' &&
+      d.globalSource !== 'dexscreener' &&
+      d.globalSource !== 'yahoo' &&
+      (!lastGlobalLivePrices[d.baseSymbol] || Date.now() - (lastGlobalLivePrices[d.baseSymbol].lastUpdated || 0) > 15000)
+    );
+
+    if (missingKnownBinance) {
       try {
-        const binanceSymbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT', 'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT'];
+        const binanceSymbols = [
+          'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'LTCUSDT', 'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT',
+          'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT', 'OPUSDT', 'LINKUSDT', 'WIFUSDT', 'FLOKIUSDT', 'SHIBUSDT',
+          'TONUSDT', 'NEARUSDT', 'POLUSDT', 'MATICUSDT'
+        ];
         const binanceUrl = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`;
         const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
         if (bRes && bRes.ok) {
@@ -924,11 +940,11 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
 
     const hasGlobalFeed = Boolean(lastGlobalLivePrices[sym] && lastGlobalLivePrices[sym].priceUsd > 0);
     if (hasGlobalFeed && autoSync) {
-      // Tightly track the real-world global anchor between API polls (max ±0.08% organic microstructure tick)
+      // Tightly track the real-world global anchor between API polls (max ±0.03% organic microstructure tick)
       const globalRef = lastGlobalLivePrices[sym];
       const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
-      const microOsc = (Math.sin(nowSec * 1.4 + symHash) * 0.00025) + ((Math.random() - 0.5) * 0.00055);
-      const boundedRatio = Math.max(-0.0008, Math.min(0.0008, microOsc));
+      const microOsc = (Math.sin(nowSec * 1.1 + symHash) * 0.00015) + ((Math.random() - 0.5) * 0.00025);
+      const boundedRatio = Math.max(-0.0003, Math.min(0.0003, microOsc));
       const rawNext = Math.max(0.00000001, globalRef.priceUsd * (1 + boundedRatio));
       const precision = globalRef.priceUsd < 0.0001 ? 8 : globalRef.priceUsd < 0.01 ? 6 : globalRef.priceUsd < 1 ? 4 : 2;
       const roundedPrice = Number(rawNext.toFixed(precision));
@@ -955,17 +971,17 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const anchor = baseAnchorPrices[sym];
     const openInfo = openAnchorMap[sym];
 
-    // Persistent momentum random-walk + cyclical wave for local-only pairs without an external feed
+    // Gentle mean-reverting microstructure for local-only pairs (max ±0.6% around anchor so candles never jump erratically)
     const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
-    const waveDrift = Math.sin(nowSec / 18 + symHash * 0.4) * 0.0009;
+    const waveDrift = Math.sin(nowSec / 18 + symHash * 0.4) * 0.00025;
     const isSmallCap = item.priceUsd < 1;
-    const impulseAmp = isSmallCap ? 0.0032 : 0.0018;
+    const impulseAmp = isSmallCap ? 0.0006 : 0.00035;
     const prevMom = priceMomentumMap[sym] || 0;
-    const nextMom = prevMom * 0.68 + (Math.random() - 0.5) * 2 * impulseAmp + waveDrift;
-    priceMomentumMap[sym] = Math.max(-0.009, Math.min(0.009, nextMom));
+    const nextMom = prevMom * 0.55 + (Math.random() - 0.5) * 2 * impulseAmp + waveDrift;
+    priceMomentumMap[sym] = Math.max(-0.0012, Math.min(0.0012, nextMom));
 
     const deviationRatio = (item.priceUsd - anchor) / anchor;
-    const softGuard = Math.abs(deviationRatio) > 0.22 ? -Math.sign(deviationRatio) * 0.004 : -deviationRatio * 0.008;
+    const softGuard = Math.abs(deviationRatio) > 0.006 ? -Math.sign(deviationRatio) * 0.0015 : -deviationRatio * 0.04;
 
     const deltaRatio = priceMomentumMap[sym] + softGuard;
     const rawNext = Math.max(0.00000001, item.priceUsd * (1 + deltaRatio));

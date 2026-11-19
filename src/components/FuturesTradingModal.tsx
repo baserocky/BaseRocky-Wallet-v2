@@ -41,7 +41,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
-import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked } from '../services/liveMarket';
+import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices } from '../services/liveMarket';
 import {
   ChartTimeframe,
   ALL_CHART_TIMEFRAMES,
@@ -409,6 +409,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const currentPairMeta = useMemo(() => {
     return futuresPairsList.find(p => p.symbol === selectedPairSymbol) || futuresPairsList[0] || FUTURES_PAIRS_CATALOG[0];
   }, [selectedPairSymbol, futuresPairsList]);
+
+  useEffect(() => {
+    if (!isOpen || !currentPairMeta?.baseSymbol) return;
+    if (isTokenPriceLocked(currentPairMeta.baseSymbol)) return;
+    void fetchLiveCryptoPrices(true, [{
+      baseSymbol: currentPairMeta.baseSymbol,
+      globalSource: currentPairMeta.globalSource,
+      globalSymbol: currentPairMeta.globalSymbol,
+      contractAddress: currentPairMeta.contractAddress
+    }]);
+  }, [isOpen, currentPairMeta?.baseSymbol, currentPairMeta?.globalSource, currentPairMeta?.globalSymbol, currentPairMeta?.contractAddress]);
 
   // Current live market price of base asset
   const basePriceData: LivePriceData = useMemo(() => {

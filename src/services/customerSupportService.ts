@@ -1,33 +1,39 @@
 /**
- * Customer Support & Telegram Service for TapDEX
- * Connects User Support Tickets directly with Developer Control (Admin Panel) & Official Telegram CS
+ * Customer Support & Telegram Global 24/7 Service
+ * Connects User Support Live Chat & Tickets directly with Admin Panel via
+ * Server REST + SSE (/api/support/stream) and Firebase Firestore Real-Time Sync.
  */
 
 import { CustomerSupportConfig, SupportTicket, SupportChatMessage } from '../types';
-import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
+import {
+  broadcastDeveloperControlGlobally,
+  safeMergeSupportTickets
+} from './globalDeveloperSyncService';
 
 export const STORAGE_CS_CONFIG_KEY = 'tapdex_customer_support_config_v2';
 export const STORAGE_CS_TICKETS_KEY = 'tapdex_customer_support_tickets_v2';
 export const CS_UPDATED_EVENT = 'tapdex_customer_support_updated';
 
-// Default configuration for Official Customer Support & Telegram
 export const DEFAULT_SUPPORT_CONFIG: CustomerSupportConfig = {
   telegramUsername: '@tapdex_official_support',
   telegramSupportUrl: 'https://t.me/tapdex_official_support',
   telegramChannelUrl: 'https://t.me/tapdex_announcements',
-  supportAgentName: 'TapDEX Official Support & Dev Team',
-  supportDefaultMessage: 'Halo CS TapDEX, saya membutuhkan bantuan terkait aplikasi / transaksi saya.',
+  supportAgentName: 'Global Customer Support & Dev Team',
+  supportDefaultMessage: 'Halo tim support, saya membutuhkan bantuan terkait akun atau transaksi saya.',
   isOnline: true,
-  workingHoursText: 'Online 24/7 (Non-stop Developer Support)',
-  autoReplyGreeting: 'Halo! Tiket Anda telah diteruskan langsung ke Developer Control. Tim Developer akan segera memeriksa & merespons di ruang chat ini atau via Telegram.',
-  autoReplyGreetingEn: 'Hello! Your ticket has been forwarded directly to Developer Control. The Developer Team will review & reply in this chat room or via Telegram.',
-  announcement: 'Layanan Customer Support & Live Chat Developer aktif 24 jam untuk membantu kendala swap, presale, p2p, dan saldo dompet.',
-  announcementEn: '24/7 Customer Support & Live Developer Chat is active for assistance with swaps, presale, P2P, and wallet balance.',
-  whatsappNumber: '+6281289001234',
-  updatedAt: Date.now()
+  workingHoursText: '24 Jam / 7 Hari Non-Stop (Global)',
+  autoReplyGreeting:
+    'Halo! Pesan Anda telah terhubung ke sistem Live Support 24/7 di Admin Panel. Tim support & developer akan segera merespons di ruang chat ini.',
+  autoReplyGreetingEn:
+    'Hello! Your inquiry is now connected to our 24/7 Live Support Desk in the Admin Panel. Our team will reply directly in this chat.',
+  announcement:
+    'Layanan Global Support 24 Jam Non-Stop — Live Chat terhubung langsung ke Admin Panel & Telegram resmi.',
+  announcementEn:
+    '24/7 Global Support Desk — Live Chat connected directly to Admin Panel & official Telegram.',
+  whatsappNumber: '',
+  updatedAt: 0
 };
 
-// Initial sample tickets if storage is pristine
 const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
   {
     id: 'CS-882109',
@@ -35,7 +41,7 @@ const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
     userName: 'AlphaTrader_01',
     userContact: '@alphatrader_id',
     category: 'presale',
-    subject: 'Konfirmasi Waktu Presale Koin & Jadwal Listing On-Chain',
+    subject: 'Konfirmasi Jadwal Presale & Listing On-Chain',
     status: 'in_progress',
     priority: 'high',
     createdAt: Date.now() - 3600000 * 4,
@@ -47,14 +53,14 @@ const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
         id: 'msg-1',
         sender: 'user',
         senderName: 'AlphaTrader_01',
-        message: 'Halo Developer, apakah waktu presale koin bisa diperpanjang atau diatur jam selesainya? Kapan koin akan otomatis listing ke DEX Pool?',
+        message: 'Halo Developer, kapan token hasil presale otomatis masuk dan bisa di-swap di pool DEX?',
         timestamp: Date.now() - 3600000 * 4
       },
       {
         id: 'msg-2',
         sender: 'developer',
-        senderName: 'Lead Developer TapDEX',
-        message: 'Halo! Fitur pengaturan waktu presale (Waktu Mulai, Selesai, dan Countdown) kini sudah bisa diatur langsung di Developer Control -> Tab Presale. Anda bisa menyesuaikan jadwal kapan saja.',
+        senderName: 'Tim Support 24/7',
+        message: 'Halo! Jadwal presale & klaim dapat dipantau real-time melalui tab Presale. Jika butuh bantuan tambahan, balas langsung di sini.',
         timestamp: Date.now() - 3600000 * 2
       }
     ]
@@ -65,7 +71,7 @@ const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
     userName: 'Budi_Crypto',
     userContact: '@budicrypto99',
     category: 'swap',
-    subject: 'Pertanyaan Transaksi Swap & Slippage Proteksi',
+    subject: 'Bantuan Transaksi Swap Multi-Chain & Slippage',
     status: 'open',
     priority: 'medium',
     createdAt: Date.now() - 3600000 * 1,
@@ -77,14 +83,211 @@ const DEFAULT_INITIAL_TICKETS: SupportTicket[] = [
         id: 'msg-3',
         sender: 'user',
         senderName: 'Budi_Crypto',
-        message: 'Selamat siang min, mau tanya slippage toleransi maksimal di router Camelot Arbitrum berapa ya biar swap tidak gagal waktu market volatil?',
+        message: 'Halo min, rekomendasi slippage untuk swap token volatilitas tinggi di Arbitrum/Base berapa ya?',
         timestamp: Date.now() - 3600000 * 1
       }
     ]
   }
 ];
 
+const emitCSUpdate = (detail: { type: 'config' | 'tickets' | 'sync'; config?: CustomerSupportConfig; tickets?: SupportTicket[]; source?: string }) => {
+  try {
+    window.dispatchEvent(new CustomEvent(CS_UPDATED_EVENT, { detail }));
+  } catch {}
+};
+
+const applyIncomingConfig = (incoming: any, force = false): CustomerSupportConfig | null => {
+  if (!incoming || typeof incoming !== 'object') return null;
+  try {
+    const rawCurrent = localStorage.getItem(STORAGE_CS_CONFIG_KEY);
+    const current = rawCurrent ? JSON.parse(rawCurrent) : null;
+    const incTs = Number(incoming.updatedAt || 0);
+    const curTs = Number(current?.updatedAt || 0);
+    if (!force && current && incTs > 0 && curTs > incTs) {
+      return current;
+    }
+    const nextConfig: CustomerSupportConfig = {
+      ...DEFAULT_SUPPORT_CONFIG,
+      ...(current || {}),
+      ...incoming,
+      updatedAt: incTs || curTs || Date.now()
+    };
+    const nextJson = JSON.stringify(nextConfig);
+    if (localStorage.getItem(STORAGE_CS_CONFIG_KEY) !== nextJson) {
+      localStorage.setItem(STORAGE_CS_CONFIG_KEY, nextJson);
+      emitCSUpdate({ type: 'config', config: nextConfig, source: 'server' });
+    }
+    return nextConfig;
+  } catch {
+    return null;
+  }
+};
+
+const applyIncomingTickets = (incomingList: any[], replaceAll = false): SupportTicket[] => {
+  if (!Array.isArray(incomingList)) return customerSupportService.getAllTickets();
+  try {
+    const rawCurrent = localStorage.getItem(STORAGE_CS_TICKETS_KEY);
+    const currentList: SupportTicket[] = rawCurrent ? JSON.parse(rawCurrent) : [];
+    const nextTickets = replaceAll
+      ? incomingList
+      : safeMergeSupportTickets(incomingList, Array.isArray(currentList) ? currentList : []);
+    const nextJson = JSON.stringify(nextTickets);
+    if (localStorage.getItem(STORAGE_CS_TICKETS_KEY) !== nextJson) {
+      localStorage.setItem(STORAGE_CS_TICKETS_KEY, nextJson);
+      emitCSUpdate({ type: 'tickets', tickets: nextTickets, source: 'server' });
+    }
+    return nextTickets;
+  } catch {
+    return incomingList;
+  }
+};
+
+const postJsonKeepAlive = async (url: string, method: 'POST' | 'PATCH' | 'DELETE', body?: any): Promise<any | null> => {
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    const res = await fetch(url, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      keepalive: true,
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined
+    }).finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  }
+};
+
 export const customerSupportService = {
+  /**
+   * Pull latest support config & tickets directly from server REST endpoint
+   */
+  async syncFromServer(): Promise<{
+    config: CustomerSupportConfig;
+    tickets: SupportTicket[];
+    serverTime: number;
+  }> {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+      const res = await fetch(`/api/support?_t=${Date.now()}`, {
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined
+      }).finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.supportConfig) {
+          applyIncomingConfig(data.supportConfig);
+        }
+        if (Array.isArray(data?.supportTickets)) {
+          applyIncomingTickets(data.supportTickets);
+        }
+        return {
+          config: this.getConfig(),
+          tickets: this.getAllTickets(),
+          serverTime: Number(data?.serverTime || Date.now())
+        };
+      }
+    } catch {}
+    return {
+      config: this.getConfig(),
+      tickets: this.getAllTickets(),
+      serverTime: Date.now()
+    };
+  },
+
+  /**
+   * Subscribe to real-time 24/7 live support stream via Server-Sent Events (/api/support/stream)
+   * paired with custom DOM events from Firestore listeners.
+   */
+  subscribeLiveSupportStream(onStatusChange?: (connected: boolean) => void): () => void {
+    let closed = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+
+    // Immediate REST fetch so UI has freshest state on mount
+    this.syncFromServer().then(() => {
+      if (!closed) onStatusChange?.(true);
+    });
+
+    const connectSSE = () => {
+      if (closed || typeof EventSource === 'undefined') return;
+      try {
+        eventSource = new EventSource('/api/support/stream');
+
+        eventSource.addEventListener('init', (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (payload?.supportConfig) applyIncomingConfig(payload.supportConfig);
+            if (Array.isArray(payload?.supportTickets)) applyIncomingTickets(payload.supportTickets);
+            onStatusChange?.(true);
+          } catch {}
+        });
+
+        eventSource.addEventListener('support_config', (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (payload?.supportConfig) applyIncomingConfig(payload.supportConfig, true);
+          } catch {}
+        });
+
+        eventSource.addEventListener('support_tickets', (ev: MessageEvent) => {
+          try {
+            const payload = JSON.parse(ev.data);
+            if (Array.isArray(payload?.supportTickets)) {
+              const isDeletion = payload.deleted === true;
+              applyIncomingTickets(payload.supportTickets, isDeletion);
+            }
+          } catch {}
+        });
+
+        eventSource.onopen = () => {
+          onStatusChange?.(true);
+        };
+
+        eventSource.onerror = () => {
+          onStatusChange?.(false);
+          if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+          }
+          if (!closed) {
+            reconnectTimer = setTimeout(connectSSE, 3500);
+          }
+        };
+      } catch {
+        onStatusChange?.(false);
+      }
+    };
+
+    connectSSE();
+
+    // Gentle background safety poll every 6s when visible (in case proxy buffers SSE)
+    fallbackPollTimer = setInterval(() => {
+      if (!closed && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        this.syncFromServer();
+      }
+    }, 6000);
+
+    return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (fallbackPollTimer) clearInterval(fallbackPollTimer);
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+    };
+  },
+
   /**
    * Get current Customer Support configuration
    */
@@ -102,7 +305,7 @@ export const customerSupportService = {
   },
 
   /**
-   * Save Customer Support configuration (called from Developer Control)
+   * Save Customer Support configuration (called from Admin Panel)
    */
   saveConfig(partial: Partial<CustomerSupportConfig>): CustomerSupportConfig {
     const current = this.getConfig();
@@ -114,11 +317,13 @@ export const customerSupportService = {
 
     try {
       localStorage.setItem(STORAGE_CS_CONFIG_KEY, JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent(CS_UPDATED_EVENT, { detail: { type: 'config', config: updated } }));
-      // Sync globally
+      emitCSUpdate({ type: 'config', config: updated, source: 'local' });
+
+      // Dedicated real-time server endpoint + global Firestore broadcast
+      postJsonKeepAlive('/api/support/config', 'POST', { supportConfig: updated });
       broadcastDeveloperControlGlobally({
         supportConfig: updated
-      } as any).catch(() => {});
+      }).catch(() => {});
     } catch (e) {
       console.warn('[CS Service] Error saving config:', e);
     }
@@ -127,18 +332,17 @@ export const customerSupportService = {
   },
 
   /**
-   * Get all support tickets (used by Developer Control)
+   * Get all support tickets (used by Admin Panel)
    */
   getAllTickets(): SupportTicket[] {
     try {
       const stored = localStorage.getItem(STORAGE_CS_TICKETS_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed;
         }
       }
-      // Initialize with default sample tickets
       localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(DEFAULT_INITIAL_TICKETS));
       return DEFAULT_INITIAL_TICKETS;
     } catch (e) {
@@ -154,7 +358,7 @@ export const customerSupportService = {
     const all = this.getAllTickets();
     if (!userAddress) return all;
     const cleanAddr = userAddress.toLowerCase();
-    return all.filter(t => t.userAddress.toLowerCase() === cleanAddr);
+    return all.filter(t => (t.userAddress || '').toLowerCase() === cleanAddr);
   },
 
   /**
@@ -184,7 +388,6 @@ export const customerSupportService = {
 
     const messages: SupportChatMessage[] = [userMsg];
 
-    // Optional automated greeting response from developer bot (bilingual support)
     const isEn = params.language === 'en';
     const autoGreeting = isEn
       ? (config.autoReplyGreetingEn || config.autoReplyGreeting)
@@ -192,11 +395,11 @@ export const customerSupportService = {
 
     if (autoGreeting) {
       messages.push({
-        id: `msg_${now + 500}_dev`,
+        id: `msg_${now + 300}_dev`,
         sender: 'developer',
-        senderName: config.supportAgentName || config.whatsappAgentName || 'TapDEX Support Bot',
+        senderName: config.supportAgentName || 'Support Desk 24/7',
         message: autoGreeting,
-        timestamp: now + 500
+        timestamp: now + 300
       });
     }
 
@@ -217,13 +420,21 @@ export const customerSupportService = {
     };
 
     const updated = [newTicket, ...all];
-    this.saveTicketsToStorage(updated);
+    try {
+      localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(updated));
+      emitCSUpdate({ type: 'tickets', tickets: updated, source: 'local' });
+    } catch {}
+
+    postJsonKeepAlive('/api/support/tickets', 'POST', { ticket: newTicket });
+    broadcastDeveloperControlGlobally({
+      supportTickets: updated
+    }).catch(() => {});
 
     return newTicket;
   },
 
   /**
-   * Developer or User replies to an existing ticket
+   * Developer/Admin or User replies to an existing ticket in real time
    */
   addReply(
     ticketId: string,
@@ -240,7 +451,7 @@ export const customerSupportService = {
     const newMsg: SupportChatMessage = {
       id: `msg_${now}_${sender}`,
       sender,
-      senderName: senderName || (sender === 'developer' ? 'Lead Developer TapDEX' : 'User'),
+      senderName: senderName || (sender === 'developer' ? 'Tim Support 24/7' : 'User'),
       message: message.trim(),
       timestamp: now
     };
@@ -254,8 +465,23 @@ export const customerSupportService = {
       messages: [...ticket.messages, newMsg]
     };
 
-    all[idx] = updatedTicket;
-    this.saveTicketsToStorage(all);
+    const nextAll = [...all];
+    nextAll[idx] = updatedTicket;
+    try {
+      localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(nextAll));
+      emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
+    } catch {}
+
+    postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}/reply`, 'POST', {
+      messageObj: newMsg,
+      sender,
+      senderName: newMsg.senderName,
+      message: newMsg.message
+    });
+
+    broadcastDeveloperControlGlobally({
+      supportTickets: nextAll
+    }).catch(() => {});
 
     return updatedTicket;
   },
@@ -274,8 +500,17 @@ export const customerSupportService = {
       updatedAt: Date.now()
     };
 
-    all[idx] = updatedTicket;
-    this.saveTicketsToStorage(all);
+    const nextAll = [...all];
+    nextAll[idx] = updatedTicket;
+    try {
+      localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(nextAll));
+      emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
+    } catch {}
+
+    postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { status });
+    broadcastDeveloperControlGlobally({
+      supportTickets: nextAll
+    }).catch(() => {});
 
     return updatedTicket;
   },
@@ -287,8 +522,14 @@ export const customerSupportService = {
     const all = this.getAllTickets();
     const idx = all.findIndex(t => t.id === ticketId);
     if (idx >= 0 && all[idx].unreadByAdmin) {
-      all[idx] = { ...all[idx], unreadByAdmin: false };
-      this.saveTicketsToStorage(all);
+      const nextAll = [...all];
+      nextAll[idx] = { ...nextAll[idx], unreadByAdmin: false };
+      try {
+        localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(nextAll));
+        emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
+      } catch {}
+      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { unreadByAdmin: false });
+      broadcastDeveloperControlGlobally({ supportTickets: nextAll }).catch(() => {});
     }
   },
 
@@ -299,8 +540,14 @@ export const customerSupportService = {
     const all = this.getAllTickets();
     const idx = all.findIndex(t => t.id === ticketId);
     if (idx >= 0 && all[idx].unreadByUser) {
-      all[idx] = { ...all[idx], unreadByUser: false };
-      this.saveTicketsToStorage(all);
+      const nextAll = [...all];
+      nextAll[idx] = { ...nextAll[idx], unreadByUser: false };
+      try {
+        localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(nextAll));
+        emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
+      } catch {}
+      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { unreadByUser: false });
+      broadcastDeveloperControlGlobally({ supportTickets: nextAll }).catch(() => {});
     }
   },
 
@@ -311,7 +558,14 @@ export const customerSupportService = {
     const all = this.getAllTickets();
     const filtered = all.filter(t => t.id !== ticketId);
     if (filtered.length !== all.length) {
-      this.saveTicketsToStorage(filtered);
+      try {
+        localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(filtered));
+        emitCSUpdate({ type: 'tickets', tickets: filtered, source: 'local' });
+      } catch {}
+      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'DELETE');
+      broadcastDeveloperControlGlobally({
+        supportTickets: filtered
+      }).catch(() => {});
       return true;
     }
     return false;
@@ -323,18 +577,15 @@ export const customerSupportService = {
   cleanTelegramUsername(input?: string): string {
     if (!input) return 'tapdex_official_support';
     let clean = input.trim();
-    // Remove https://t.me/ or t.me/
     clean = clean.replace(/^https?:\/\/t\.me\//i, '');
     clean = clean.replace(/^t\.me\//i, '');
-    // Remove leading @
     clean = clean.replace(/^@/, '');
-    // Strip query parameters
     clean = clean.split('?')[0].split('/')[0];
     return clean.trim() || 'tapdex_official_support';
   },
 
   /**
-   * Generate official Telegram direct chat link
+   * Generate official Telegram direct chat link (with optional prefilled message)
    */
   buildTelegramUrl(params?: {
     customUsername?: string;
@@ -345,11 +596,19 @@ export const customerSupportService = {
   }): string {
     const config = this.getConfig();
     const handle = this.cleanTelegramUsername(params?.customUsername || config.telegramUsername);
-    return `https://t.me/${handle}`;
+    const base = `https://t.me/${handle}`;
+    if (params?.customMessage) {
+      const lines = [params.customMessage];
+      if (params.ticketId) lines.push(`Ticket: ${params.ticketId}`);
+      if (params.category) lines.push(`Category: ${params.category.toUpperCase()}`);
+      if (params.userAddress) lines.push(`Wallet: ${params.userAddress}`);
+      return `${base}?text=${encodeURIComponent(lines.join('\n'))}`;
+    }
+    return base;
   },
 
   /**
-   * Clean WhatsApp phone number and generate official WhatsApp chat link
+   * Clean phone number and generate WhatsApp link if configured
    */
   buildWhatsAppUrl(params?: {
     customNumber?: string;
@@ -359,45 +618,35 @@ export const customerSupportService = {
     category?: string;
   }): string {
     const config = this.getConfig();
-    const rawNumber = params?.customNumber || config.whatsappNumber || '6281289001234';
-    // Remove non-digit characters except leading
+    const rawNumber = params?.customNumber || config.whatsappNumber || '';
     let cleanNumber = rawNumber.replace(/[^0-9]/g, '');
-    // If starts with '08', convert to '628' (Indonesian standard)
     if (cleanNumber.startsWith('08')) {
       cleanNumber = '62' + cleanNumber.slice(1);
     }
 
-    let message = params?.customMessage || config.whatsappDefaultMessage || 'Halo CS TapDEX, saya butuh bantuan.';
-    
-    // Add metadata for swift CS support
+    let message = params?.customMessage || config.supportDefaultMessage || 'Halo tim support, saya butuh bantuan.';
     const metadataLines: string[] = [];
-    if (params?.ticketId) {
-      metadataLines.push(`ID Tiket: ${params.ticketId}`);
-    }
-    if (params?.category) {
-      metadataLines.push(`Kategori: ${params.category.toUpperCase()}`);
-    }
-    if (params?.userAddress) {
-      metadataLines.push(`Alamat Dompet: ${params.userAddress}`);
-    }
+    if (params?.ticketId) metadataLines.push(`ID Tiket: ${params.ticketId}`);
+    if (params?.category) metadataLines.push(`Kategori: ${params.category.toUpperCase()}`);
+    if (params?.userAddress) metadataLines.push(`Alamat Dompet: ${params.userAddress}`);
 
     if (metadataLines.length > 0) {
-      message = `${message}\n\n---\n*Info Akun TapDEX:*\n${metadataLines.join('\n')}`;
+      message = `${message}\n\n---\n${metadataLines.join('\n')}`;
     }
 
     return `https://wa.me/${cleanNumber}?text=${encodeURIComponent(message)}`;
   },
 
   /**
-   * Save tickets array and broadcast updates
+   * Save tickets array locally and broadcast updates globally
    */
   saveTicketsToStorage(tickets: SupportTicket[]): void {
     try {
       localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(tickets));
-      window.dispatchEvent(new CustomEvent(CS_UPDATED_EVENT, { detail: { type: 'tickets', tickets } }));
+      emitCSUpdate({ type: 'tickets', tickets, source: 'local' });
       broadcastDeveloperControlGlobally({
         supportTickets: tickets
-      } as any).catch(() => {});
+      }).catch(() => {});
     } catch (e) {
       console.warn('[CS Service] Error persisting tickets:', e);
     }

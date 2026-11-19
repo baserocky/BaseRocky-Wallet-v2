@@ -65,6 +65,14 @@
           "type": "object",
           "description": "Global vs Manual price controls for Futures Market pairs (Binance, Yahoo Finance, DexScreener, CoinGecko) and per-pair live/locked overrides"
         },
+        "supportConfig": {
+          "type": "object",
+          "description": "Global 24/7 Customer Support configuration synced between Admin Panel and User Help Desk"
+        },
+        "supportTickets": {
+          "type": "array",
+          "description": "Live 24/7 user support tickets and message threads"
+        },
         "updatedAt": {
           "type": "number",
           "description": "Timestamp of the latest update"
@@ -319,6 +327,38 @@
         }
       },
       "required": ["futuresMarketConfig", "updatedAt"]
+    },
+    "support_config": {
+      "title": "Global 24/7 Customer Support Configuration",
+      "description": "Official Telegram CS contact, 24/7 availability status, bilingual greeting templates, and global announcements.",
+      "type": "object",
+      "properties": {
+        "supportConfig": {
+          "type": "object",
+          "description": "CustomerSupportConfig object"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["supportConfig", "updatedAt"]
+    },
+    "support_tickets": {
+      "title": "Live 24/7 Customer Support Tickets",
+      "description": "Real-time bidirectional support tickets and developer chat threads across web and APK.",
+      "type": "object",
+      "properties": {
+        "tickets": {
+          "type": "array",
+          "description": "Array of SupportTicket items"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["tickets", "updatedAt"]
     }
   }
 }

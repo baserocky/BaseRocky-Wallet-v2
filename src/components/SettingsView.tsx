@@ -365,15 +365,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-white group-hover:text-[#229ED9] transition-colors">
-                  {isId ? 'Customer Support & Telegram CS' : 'Customer Support & Telegram CS'}
+                <span className="text-sm font-semibold text-white group-hover:text-[#229ED9] transition-colors truncate">
+                  {isId ? 'Pusat Bantuan Live 24/7' : '24/7 Live Support'}
                 </span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#229ED9]/20 text-[#229ED9] border border-[#229ED9]/40">
-                  ONLINE 24/7
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 whitespace-nowrap shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>LIVE 24/7</span>
                 </span>
               </div>
               <span className="block text-[11px] text-slate-400">
-                {isId ? 'Hubungi Developer & Chat Telegram CS Resmi' : 'Direct Developer Control & Official Telegram CS'}
+                {isId ? 'Live Chat Admin Panel & Telegram Resmi 24 Jam' : 'Real-Time Admin Desk & Official 24/7 Telegram'}
               </span>
             </div>
           </div>

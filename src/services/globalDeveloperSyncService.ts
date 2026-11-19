@@ -86,8 +86,8 @@ const STORAGE_WITHDRAW_ORDERS_KEY = 'baserocky_withdraw_orders';
 const STORAGE_BALANCES_KEY = 'baserocky_account_balances_v2';
 export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
 export const TOKEN_CREATION_FEES_UPDATED_EVENT = 'token_creation_fees_updated';
-const STORAGE_SUPPORT_CONFIG_KEY = 'tapdex_customer_support_config_v1';
-const STORAGE_SUPPORT_TICKETS_KEY = 'tapdex_customer_support_tickets_v1';
+const STORAGE_SUPPORT_CONFIG_KEY = 'tapdex_customer_support_config_v2';
+const STORAGE_SUPPORT_TICKETS_KEY = 'tapdex_customer_support_tickets_v2';
 const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
 const STORAGE_EARN_POSITIONS_KEY = 'baserocky_earn_positions_v1';
 const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
@@ -188,6 +188,48 @@ export const safeMergeDepositOrders = (incoming: BuyOrderRecord[], current: BuyO
   return Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 };
 
+export const safeMergeSupportTickets = (incoming: SupportTicket[], current: SupportTicket[] = []): SupportTicket[] => {
+  const map = new Map<string, SupportTicket>();
+  const statusRank: Record<string, number> = {
+    open: 1,
+    in_progress: 2,
+    resolved: 3,
+    closed: 4
+  };
+  current.forEach((t) => {
+    if (t?.id) map.set(t.id, t);
+  });
+  incoming.forEach((inc) => {
+    if (!inc?.id) return;
+    const cur = map.get(inc.id);
+    if (!cur) {
+      map.set(inc.id, inc);
+      return;
+    }
+    const msgMap = new Map<string, any>();
+    (Array.isArray(cur.messages) ? cur.messages : []).forEach((m) => {
+      if (m?.id) msgMap.set(m.id, m);
+    });
+    (Array.isArray(inc.messages) ? inc.messages : []).forEach((m) => {
+      if (m?.id) msgMap.set(m.id, m);
+    });
+    const mergedMessages = Array.from(msgMap.values()).sort((a, b) => Number(a?.timestamp || 0) - Number(b?.timestamp || 0));
+    const curUpdated = Number(cur.updatedAt || 0);
+    const incUpdated = Number(inc.updatedAt || 0);
+    const newer = incUpdated >= curUpdated ? inc : cur;
+    const older = incUpdated >= curUpdated ? cur : inc;
+    const chosenStatus = (statusRank[newer.status] || 0) >= (statusRank[older.status] || 0) ? newer.status : older.status;
+    map.set(inc.id, {
+      ...older,
+      ...newer,
+      status: chosenStatus,
+      messages: mergedMessages,
+      updatedAt: Math.max(curUpdated, incUpdated, Number(mergedMessages[mergedMessages.length - 1]?.timestamp || 0))
+    });
+  });
+  return Array.from(map.values()).sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0));
+};
+
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
 const STORAGE_DELETED_FUTURES_PAIRS_KEY = 'baserocky_deleted_futures_pairs_v1';
 
@@ -231,6 +273,8 @@ export const subscribeToDeveloperControl = (
   let unsubscribeLoanConfig = () => {};
   let unsubscribeStockMarketConfig = () => {};
   let unsubscribeFuturesMarketConfig = () => {};
+  let unsubscribeSupportConfig = () => {};
+  let unsubscribeSupportTickets = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -436,6 +480,20 @@ export const subscribeToDeveloperControl = (
               }
               if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('dev_futures_market', data.futuresMarketConfig)) {
                 applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+              }
+              if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
+                window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
+              }
+              if (Array.isArray(data.supportTickets)) {
+                let curTickets: SupportTicket[] = [];
+                try {
+                  const rawT = localStorage.getItem(STORAGE_SUPPORT_TICKETS_KEY);
+                  if (rawT) curTickets = JSON.parse(rawT);
+                } catch {}
+                const mergedTickets = safeMergeSupportTickets(data.supportTickets, curTickets);
+                if (setJsonIfChanged(STORAGE_SUPPORT_TICKETS_KEY, mergedTickets)) {
+                  window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: mergedTickets } }));
+                }
               }
               onUpdate(sanitizedData);
             }
@@ -845,6 +903,50 @@ export const subscribeToDeveloperControl = (
         },
         (err) => console.warn('[Global Dev Sync] Futures Market config snapshot error:', err)
       );
+
+      // Dedicated real-time 24/7 listener for Customer Support Config
+      const supportCfgDocRef = doc(db, 'system_config', 'support_config');
+      unsubscribeSupportConfig = onSnapshot(
+        supportCfgDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const scData = snapshot.data();
+            const cfg = (scData?.supportConfig || scData) as CustomerSupportConfig;
+            if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(scData?.updatedAt)) {
+              if (setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, cfg)) {
+                window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: cfg } }));
+                onUpdate({ supportConfig: cfg, updatedAt: scData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Support config snapshot error:', err)
+      );
+
+      // Dedicated real-time 24/7 listener for Customer Support Live Chat & Tickets
+      const supportTicketsDocRef = doc(db, 'system_config', 'support_tickets');
+      unsubscribeSupportTickets = onSnapshot(
+        supportTicketsDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const stData = snapshot.data();
+            const incomingList = Array.isArray(stData?.tickets) ? stData.tickets : (Array.isArray(stData?.supportTickets) ? stData.supportTickets : null);
+            if (incomingList) {
+              let curTickets: SupportTicket[] = [];
+              try {
+                const rawT = localStorage.getItem(STORAGE_SUPPORT_TICKETS_KEY);
+                if (rawT) curTickets = JSON.parse(rawT);
+              } catch {}
+              const merged = safeMergeSupportTickets(incomingList, curTickets);
+              if (setJsonIfChanged(STORAGE_SUPPORT_TICKETS_KEY, merged)) {
+                window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: merged } }));
+                onUpdate({ supportTickets: merged, updatedAt: stData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Support tickets snapshot error:', err)
+      );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -896,7 +998,7 @@ export const subscribeToDeveloperControl = (
         if (res.ok) {
           const text = await res.text();
           const data = safeParseJson(text);
-          if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances)) {
+          if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances || data.supportConfig || data.supportTickets)) {
             loadedFromServer = true;
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
@@ -1004,6 +1106,21 @@ export const subscribeToDeveloperControl = (
             if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('poll_futures_market', data.futuresMarketConfig)) {
               applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
             }
+            if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
+              window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
+            }
+            let mergedPollTickets: SupportTicket[] | undefined;
+            if (Array.isArray(data.supportTickets)) {
+              let curTickets: SupportTicket[] = [];
+              try {
+                const rawT = localStorage.getItem(STORAGE_SUPPORT_TICKETS_KEY);
+                if (rawT) curTickets = JSON.parse(rawT);
+              } catch {}
+              mergedPollTickets = safeMergeSupportTickets(data.supportTickets, curTickets);
+              if (setJsonIfChanged(STORAGE_SUPPORT_TICKETS_KEY, mergedPollTickets)) {
+                window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: mergedPollTickets } }));
+              }
+            }
             onUpdate({
               systemFeatures: data.systemFeatures,
               qrisConfig: data.qrisConfig,
@@ -1013,6 +1130,8 @@ export const subscribeToDeveloperControl = (
               loanConfig: data.loanConfig,
               stockMarketConfig: data.stockMarketConfig,
               futuresMarketConfig: data.futuresMarketConfig,
+              supportConfig: data.supportConfig,
+              ...(mergedPollTickets ? { supportTickets: mergedPollTickets } : {}),
               priceOverrides: data.priceOverrides,
               presaleCampaigns: Array.isArray(campaigns) && campaigns.length > 0 ? campaigns : undefined,
               activeCampaignId: (data.activeCampaignId && typeof data.activeCampaignId === 'string') ? data.activeCampaignId : undefined,
@@ -1054,7 +1173,9 @@ export const subscribeToDeveloperControl = (
           protoFeeSnap,
           futConfigSnap,
           futMarketSnap,
-          poSnap
+          poSnap,
+          supportCfgSnap,
+          supportTicketsSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1071,7 +1192,9 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'protocol_fee')),
           getDoc(doc(db, 'system_config', 'futures_config')),
           getDoc(doc(db, 'system_config', 'futures_market_config')),
-          getDoc(doc(db, 'system_config', 'price_overrides'))
+          getDoc(doc(db, 'system_config', 'price_overrides')),
+          getDoc(doc(db, 'system_config', 'support_config')),
+          getDoc(doc(db, 'system_config', 'support_tickets'))
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
@@ -1258,6 +1381,32 @@ export const subscribeToDeveloperControl = (
             onUpdate({ priceOverrides: poMap, updatedAt: poData.updatedAt || Date.now() });
           }
         }
+        if (supportCfgSnap && supportCfgSnap.exists()) {
+          const scData = supportCfgSnap.data();
+          const scCfg = (scData?.supportConfig || scData) as CustomerSupportConfig;
+          if (scCfg && typeof scCfg === 'object' && !shouldDiscardIncomingUpdate(scData?.updatedAt)) {
+            if (setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, scCfg)) {
+              window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: scCfg } }));
+              onUpdate({ supportConfig: scCfg, updatedAt: scData?.updatedAt || Date.now() });
+            }
+          }
+        }
+        if (supportTicketsSnap && supportTicketsSnap.exists()) {
+          const stData = supportTicketsSnap.data();
+          const incomingList = Array.isArray(stData?.tickets) ? stData.tickets : (Array.isArray(stData?.supportTickets) ? stData.supportTickets : null);
+          if (incomingList) {
+            let curTickets: SupportTicket[] = [];
+            try {
+              const rawT = localStorage.getItem(STORAGE_SUPPORT_TICKETS_KEY);
+              if (rawT) curTickets = JSON.parse(rawT);
+            } catch {}
+            const merged = safeMergeSupportTickets(incomingList, curTickets);
+            if (setJsonIfChanged(STORAGE_SUPPORT_TICKETS_KEY, merged)) {
+              window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: merged } }));
+              onUpdate({ supportTickets: merged, updatedAt: stData?.updatedAt || Date.now() });
+            }
+          }
+        }
       } catch (err) {
         // quiet fallback
       }
@@ -1292,6 +1441,8 @@ export const subscribeToDeveloperControl = (
     unsubscribeLoanConfig();
     unsubscribeStockMarketConfig();
     unsubscribeFuturesMarketConfig();
+    unsubscribeSupportConfig();
+    unsubscribeSupportTickets();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -1343,6 +1494,8 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.loanPositions) sectionTimestamps.loanPositions = nowTs;
   if (payload.stockMarketConfig) sectionTimestamps.stockMarketConfig = nowTs;
   if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
+  if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
+  if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
@@ -1727,6 +1880,22 @@ export const broadcastDeveloperControlGlobally = async (
           const fmRef = doc(db, 'system_config', 'futures_market_config');
           secondaryPromises.push(setDoc(fmRef, stripUndefinedDeep({
             futuresMarketConfig: fullPayload.futuresMarketConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.supportConfig && typeof fullPayload.supportConfig === 'object') {
+          const scRef = doc(db, 'system_config', 'support_config');
+          secondaryPromises.push(setDoc(scRef, stripUndefinedDeep({
+            supportConfig: fullPayload.supportConfig,
+            updatedAt: nowTs
+          }), { merge: true }));
+        }
+
+        if (fullPayload.supportTickets && Array.isArray(fullPayload.supportTickets)) {
+          const stRef = doc(db, 'system_config', 'support_tickets');
+          secondaryPromises.push(setDoc(stRef, stripUndefinedDeep({
+            tickets: fullPayload.supportTickets,
             updatedAt: nowTs
           }), { merge: true }));
         }

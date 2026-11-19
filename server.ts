@@ -435,6 +435,21 @@ let serverConfig = {
     overrides: {} as Record<string, any>,
     updatedAt: 0
   },
+  supportConfig: {
+    telegramUsername: '@tapdex_official_support',
+    telegramSupportUrl: 'https://t.me/tapdex_official_support',
+    telegramChannelUrl: 'https://t.me/tapdex_announcements',
+    supportAgentName: 'Customer Support & Dev Team',
+    supportDefaultMessage: 'Halo CS, saya membutuhkan bantuan terkait akun atau transaksi saya.',
+    isOnline: true,
+    workingHoursText: '24 Jam / 7 Hari Non-Stop (Global)',
+    autoReplyGreeting: 'Halo! Pesan Anda sudah terhubung langsung ke Admin Panel 24/7. Tim Support kami akan segera membalas di ruang chat ini atau via Telegram.',
+    autoReplyGreetingEn: 'Hello! Your message is connected live to Admin Panel 24/7. Our support team will reply right here or via Telegram shortly.',
+    announcement: 'Layanan Customer Support & Live Chat Admin aktif 24 jam penuh secara global.',
+    announcementEn: '24/7 Global Customer Support & Live Admin Chat is active around the clock.',
+    whatsappNumber: '+6281289001234',
+    updatedAt: 0
+  },
   protocolFee: {
     feePercent: 0.35,
     feeRecipientAddress: '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
@@ -1586,6 +1601,54 @@ function mergePriceOverridesMaps(
   return merged;
 }
 
+let serverSupportTickets: any[] = [];
+const supportStreamClients = new Set<express.Response>();
+
+function broadcastSupportStreamEvent(eventName: string, data: any) {
+  if (supportStreamClients.size === 0) return;
+  const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+  supportStreamClients.forEach((clientRes) => {
+    try {
+      clientRes.write(payload);
+    } catch {
+      supportStreamClients.delete(clientRes);
+    }
+  });
+}
+
+function mergeSupportTicketsList(incoming: any[], existing: any[]): any[] {
+  const ticketMap = new Map<string, any>();
+  const addTicket = (t: any) => {
+    if (!t || !t.id) return;
+    const prev = ticketMap.get(t.id);
+    if (!prev) {
+      ticketMap.set(t.id, {
+        ...t,
+        messages: Array.isArray(t.messages) ? [...t.messages].sort((a, b) => Number(a?.timestamp || 0) - Number(b?.timestamp || 0)) : []
+      });
+      return;
+    }
+    const msgMap = new Map<string, any>();
+    [...(Array.isArray(prev.messages) ? prev.messages : []), ...(Array.isArray(t.messages) ? t.messages : [])].forEach((m) => {
+      if (m && (m.id || m.timestamp)) {
+        const key = String(m.id || `${m.sender}_${m.timestamp}`);
+        msgMap.set(key, m);
+      }
+    });
+    const mergedMessages = Array.from(msgMap.values()).sort((a, b) => Number(a?.timestamp || 0) - Number(b?.timestamp || 0));
+    const useIncomingMeta = Number(t.updatedAt || 0) >= Number(prev.updatedAt || 0);
+    ticketMap.set(t.id, {
+      ...(useIncomingMeta ? prev : t),
+      ...(useIncomingMeta ? t : prev),
+      messages: mergedMessages,
+      updatedAt: Math.max(Number(prev.updatedAt || 0), Number(t.updatedAt || 0))
+    });
+  };
+  (Array.isArray(existing) ? existing : []).forEach(addTicket);
+  (Array.isArray(incoming) ? incoming : []).forEach(addTicket);
+  return Array.from(ticketMap.values()).sort((a, b) => Number(b?.updatedAt || 0) - Number(a?.updatedAt || 0));
+}
+
 async function loadStateFromFirestore(): Promise<any | null> {
   const db = getDb();
   if (!db) return null;
@@ -1609,7 +1672,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       earnConfigSnap,
       earnPositionsSnap,
       loanConfigSnap,
-      loanPositionsSnap
+      loanPositionsSnap,
+      supportConfigSnap,
+      supportTicketsSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1629,7 +1694,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'earn_config')),
       getDoc(doc(db, 'system_config', 'earn_positions')),
       getDoc(doc(db, 'system_config', 'loan_config')),
-      getDoc(doc(db, 'system_config', 'loan_positions'))
+      getDoc(doc(db, 'system_config', 'loan_positions')),
+      getDoc(doc(db, 'system_config', 'support_config')),
+      getDoc(doc(db, 'system_config', 'support_tickets'))
     ]);
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
@@ -1729,6 +1796,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (Array.isArray(devData.loanPositions)) {
         result.loanPositions = devData.loanPositions;
         secTs.loanPositions = getDevSecTs('loanPositions');
+      }
+      if (devData.supportConfig && typeof devData.supportConfig === 'object') {
+        result.config.supportConfig = devData.supportConfig;
+        secTs.supportConfig = getDevSecTs('supportConfig');
+      }
+      if (Array.isArray(devData.supportTickets)) {
+        result.supportTickets = devData.supportTickets;
+        secTs.supportTickets = getDevSecTs('supportTickets');
       }
       if (devData.config && typeof devData.config === 'object') {
         result.config = { ...result.config, ...devData.config };
@@ -1940,6 +2015,27 @@ async function loadStateFromFirestore(): Promise<any | null> {
       }
     }
 
+    if (supportConfigSnap && supportConfigSnap.exists()) {
+      hasCloudData = true;
+      const scData = supportConfigSnap.data();
+      const subTs = Number(scData?.updatedAt || scData?.savedAt || 0);
+      const cfg = scData?.supportConfig || scData;
+      if (cfg && typeof cfg === 'object' && (!result.config.supportConfig || subTs >= (secTs.supportConfig || 0))) {
+        result.config.supportConfig = cfg;
+        secTs.supportConfig = Math.max(secTs.supportConfig || 0, subTs);
+      }
+    }
+
+    if (supportTicketsSnap && supportTicketsSnap.exists()) {
+      hasCloudData = true;
+      const stData = supportTicketsSnap.data();
+      const subTs = Number(stData?.updatedAt || stData?.savedAt || 0);
+      if (Array.isArray(stData?.tickets) && (!result.supportTickets || subTs >= (secTs.supportTickets || 0))) {
+        result.supportTickets = stData.tickets;
+        secTs.supportTickets = Math.max(secTs.supportTickets || 0, subTs);
+      }
+    }
+
     result.updatedAt = Math.max(0, ...Object.values(secTs).map(Number), result.updatedAt || 0);
 
     if (hasCloudData) {
@@ -1985,6 +2081,8 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (data.earnPositions) mainPayload.earnPositions = data.earnPositions;
     if (data.config?.loanConfig) mainPayload.loanConfig = data.config.loanConfig;
     if (data.loanPositions) mainPayload.loanPositions = data.loanPositions;
+    if (data.config?.supportConfig) mainPayload.supportConfig = data.config.supportConfig;
+    if (data.supportTickets) mainPayload.supportTickets = data.supportTickets;
     if (data.config?.hideDeveloperMode !== undefined) mainPayload.hideDeveloperMode = data.config.hideDeveloperMode;
     if (data.config?.masterDeveloperPin) mainPayload.masterDeveloperPin = data.config.masterDeveloperPin;
     if (data.tokenCreationFees || data.config?.tokenCreationFees) {
@@ -2085,6 +2183,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
     if (Array.isArray(data.loanPositions)) {
       const lpRef = doc(db, 'system_config', 'loan_positions');
       tasks.push(setDoc(lpRef, stripUndefinedDeep({ positions: data.loanPositions, updatedAt: Math.max(secTs.loanPositions || 0, timestamp) }), { merge: true }));
+    }
+
+    if (data.config?.supportConfig) {
+      const scRef = doc(db, 'system_config', 'support_config');
+      tasks.push(setDoc(scRef, stripUndefinedDeep({ supportConfig: data.config.supportConfig, updatedAt: Math.max(secTs.supportConfig || 0, timestamp) }), { merge: true }));
+    }
+
+    if (Array.isArray(data.supportTickets)) {
+      const stRef = doc(db, 'system_config', 'support_tickets');
+      tasks.push(setDoc(stRef, stripUndefinedDeep({ tickets: data.supportTickets, updatedAt: Math.max(secTs.supportTickets || 0, timestamp) }), { merge: true }));
     }
 
     await Promise.allSettled(tasks);
@@ -2318,6 +2426,31 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         }
       }, () => {})
     );
+
+    const scRef = doc(db, 'system_config', 'support_config');
+    unsubs.push(
+      onSnapshot(scRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const cfg = d?.supportConfig || d;
+          if (cfg && typeof cfg === 'object') {
+            onUpdate('supportConfig', { value: cfg, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
+
+    const stRef = doc(db, 'system_config', 'support_tickets');
+    unsubs.push(
+      onSnapshot(stRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (Array.isArray(d?.tickets)) {
+            onUpdate('supportTickets', { value: d.tickets, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -2477,6 +2610,16 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.loanPositions = Number(cloudSecTs.loanPositions || cloudTs || 0);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.supportConfig && shouldTakeSection('supportConfig')) {
+          serverConfig.supportConfig = { ...serverConfig.supportConfig, ...cloudState.config.supportConfig };
+          serverSectionTimestamps.supportConfig = Number(cloudSecTs.supportConfig || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
+        if (Array.isArray(cloudState.supportTickets) && shouldTakeSection('supportTickets')) {
+          serverSupportTickets = mergeSupportTicketsList(cloudState.supportTickets, serverSupportTickets);
+          serverSectionTimestamps.supportTickets = Number(cloudSecTs.supportTickets || cloudTs || 0);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
@@ -2509,6 +2652,7 @@ async function syncFromCloudFirestore() {
           botConfig: serverBotConfig,
           earnPositions: serverEarnPositions,
           loanPositions: serverLoanPositions,
+          supportTickets: serverSupportTickets,
           config: serverConfig,
           tokenCreationFees: serverConfig.tokenCreationFees,
           sectionTimestamps: serverSectionTimestamps
@@ -2528,6 +2672,7 @@ async function syncFromCloudFirestore() {
         botConfig: serverBotConfig,
         earnPositions: serverEarnPositions,
         loanPositions: serverLoanPositions,
+        supportTickets: serverSupportTickets,
         config: serverConfig,
         tokenCreationFees: serverConfig.tokenCreationFees,
         sectionTimestamps: serverSectionTimestamps
@@ -2564,7 +2709,9 @@ async function syncFromCloudFirestore() {
         earnConfig: 'earnConfig',
         earnPositions: 'earnPositions',
         loanConfig: 'loanConfig',
-        loanPositions: 'loanPositions'
+        loanPositions: 'loanPositions',
+        supportConfig: 'supportConfig',
+        supportTickets: 'supportTickets'
       };
 
       let changed = false;
@@ -2720,6 +2867,18 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.loanPositions = Number(incomingSecTs.loanPositions || incomingTs);
           changed = true;
         }
+        if (val.supportConfig && typeof val.supportConfig === 'object' && allowDevSection('supportConfig')) {
+          serverConfig.supportConfig = { ...serverConfig.supportConfig, ...val.supportConfig };
+          serverSectionTimestamps.supportConfig = Number(incomingSecTs.supportConfig || incomingTs);
+          broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: incomingTs });
+          changed = true;
+        }
+        if (Array.isArray(val.supportTickets) && allowDevSection('supportTickets')) {
+          serverSupportTickets = mergeSupportTicketsList(val.supportTickets, serverSupportTickets);
+          serverSectionTimestamps.supportTickets = Number(incomingSecTs.supportTickets || incomingTs);
+          broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: incomingTs });
+          changed = true;
+        }
         if (changed) {
           serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
         }
@@ -2806,6 +2965,14 @@ async function syncFromCloudFirestore() {
         } else if (field === 'loanPositions' && Array.isArray(val)) {
           serverLoanPositions = val;
           changed = true;
+        } else if (field === 'supportConfig' && typeof val === 'object') {
+          serverConfig.supportConfig = { ...serverConfig.supportConfig, ...val };
+          broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: incomingTs });
+          changed = true;
+        } else if (field === 'supportTickets' && Array.isArray(val)) {
+          serverSupportTickets = mergeSupportTicketsList(val, serverSupportTickets);
+          broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: incomingTs });
+          changed = true;
         }
 
         if (changed) {
@@ -2888,6 +3055,9 @@ function loadDatabase() {
         if (Array.isArray(parsed.loanPositions)) {
           serverLoanPositions = parsed.loanPositions;
         }
+        if (Array.isArray(parsed.supportTickets)) {
+          serverSupportTickets = parsed.supportTickets;
+        }
         if (parsed.config && typeof parsed.config === 'object') {
           const mergedEarnCfg = parsed.config.earnConfig
             ? {
@@ -2924,6 +3094,9 @@ function loadDatabase() {
             futuresMarketConfig: parsed.config.futuresMarketConfig
               ? { ...serverConfig.futuresMarketConfig, ...parsed.config.futuresMarketConfig }
               : serverConfig.futuresMarketConfig,
+            supportConfig: parsed.config.supportConfig
+              ? { ...serverConfig.supportConfig, ...parsed.config.supportConfig }
+              : serverConfig.supportConfig,
             updatedAt: diskTs
           };
         } else if (diskTs > 0) {
@@ -3020,6 +3193,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       futuresStats: serverFuturesStats,
       earnPositions: serverEarnPositions,
       loanPositions: serverLoanPositions,
+      supportTickets: serverSupportTickets,
       config: serverConfig,
       liquidityPools: serverLiquidityPools,
       userLiquidityPositions: serverUserLiquidityPositions,
@@ -3035,6 +3209,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       tokenCreationFees: serverConfig.tokenCreationFees,
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
+      supportConfig: serverConfig.supportConfig,
       savedAt: serverConfig.updatedAt
     };
     atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2));
@@ -3051,6 +3226,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         futuresConfig: serverConfig.futuresConfig,
         earnConfig: serverConfig.earnConfig,
         loanConfig: serverConfig.loanConfig,
+        supportConfig: serverConfig.supportConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
         activeCampaignId: serverActiveCampaignId,
@@ -3061,6 +3237,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         botConfig: serverBotConfig,
         depositOrders: serverDepositOrders,
         withdrawalOrders: serverWithdrawalOrders,
+        supportTickets: serverSupportTickets,
         accountBalances: serverAccountBalances,
         verifiedMerchants: serverVerifiedMerchants,
         tokenCreationFees: serverConfig.tokenCreationFees,
@@ -4376,6 +4553,8 @@ async function startServer() {
       loanConfig: serverConfig.loanConfig,
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
+      supportConfig: serverConfig.supportConfig,
+      supportTickets: serverSupportTickets,
       qrisConfig: serverConfig.qrisConfig,
       hideDeveloperMode: serverConfig.hideDeveloperMode,
       masterDeveloperPin: serverConfig.masterDeveloperPin,
@@ -4484,7 +4663,9 @@ async function startServer() {
       loanConfig,
       loanPositions,
       stockMarketConfig,
-      futuresMarketConfig
+      futuresMarketConfig,
+      supportConfig,
+      supportTickets
     } = req.body;
 
     const nowTs = Date.now();
@@ -4557,6 +4738,20 @@ async function startServer() {
         updatedAt: nowTs
       };
       markSectionUpdated('futuresMarketConfig', nowTs);
+    }
+    if (supportConfig && typeof supportConfig === 'object') {
+      serverConfig.supportConfig = {
+        ...serverConfig.supportConfig,
+        ...supportConfig,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('supportConfig', nowTs);
+      broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: nowTs });
+    }
+    if (Array.isArray(supportTickets)) {
+      serverSupportTickets = mergeSupportTicketsList(supportTickets, serverSupportTickets);
+      markSectionUpdated('supportTickets', nowTs);
+      broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
     }
     if (tokenCreationFees && typeof tokenCreationFees === 'object') {
       serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...tokenCreationFees };
@@ -4633,6 +4828,8 @@ async function startServer() {
       loanConfig: serverConfig.loanConfig,
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
+      supportConfig: serverConfig.supportConfig,
+      supportTickets: serverSupportTickets,
       campaigns: serverCampaigns,
       activeCampaignId: serverActiveCampaignId,
       verifiedMerchants: serverVerifiedMerchants,
@@ -4645,6 +4842,173 @@ async function startServer() {
       updatedAt: serverConfig.updatedAt
     });
   };
+
+  // Dedicated 24/7 Global Support Endpoints + Real-Time SSE Stream
+  app.get('/api/support', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({
+      success: true,
+      supportConfig: serverConfig.supportConfig,
+      supportTickets: serverSupportTickets,
+      serverTime: Date.now(),
+      updatedAt: Math.max(
+        Number(serverSectionTimestamps.supportConfig || 0),
+        Number(serverSectionTimestamps.supportTickets || 0),
+        Number(serverConfig.updatedAt || 0)
+      )
+    });
+  });
+
+  app.get('/api/support/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    supportStreamClients.add(res);
+    res.write(
+      `event: init\ndata: ${JSON.stringify({
+        supportConfig: serverConfig.supportConfig,
+        supportTickets: serverSupportTickets,
+        serverTime: Date.now()
+      })}\n\n`
+    );
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+        supportStreamClients.delete(res);
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      supportStreamClients.delete(res);
+    });
+  });
+
+  app.post('/api/support/config', (req, res) => {
+    const incoming = req.body?.supportConfig || req.body;
+    if (!incoming || typeof incoming !== 'object') {
+      return res.status(400).json({ success: false, error: 'Invalid supportConfig payload' });
+    }
+    const nowTs = Date.now();
+    serverConfig.supportConfig = {
+      ...serverConfig.supportConfig,
+      ...incoming,
+      updatedAt: nowTs
+    };
+    markSectionUpdated('supportConfig', nowTs);
+    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
+    saveDatabase(true, true);
+    broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: nowTs });
+    return res.json({ success: true, supportConfig: serverConfig.supportConfig, updatedAt: nowTs });
+  });
+
+  app.post('/api/support/tickets', (req, res) => {
+    const incomingTicket = req.body?.ticket || req.body;
+    if (!incomingTicket || !incomingTicket.id || !incomingTicket.subject) {
+      return res.status(400).json({ success: false, error: 'Invalid support ticket payload' });
+    }
+    const nowTs = Date.now();
+    serverSupportTickets = mergeSupportTicketsList([incomingTicket], serverSupportTickets);
+    markSectionUpdated('supportTickets', nowTs);
+    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
+    saveDatabase(true, true);
+    broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
+    return res.json({
+      success: true,
+      ticket: serverSupportTickets.find((t) => t.id === incomingTicket.id) || incomingTicket,
+      supportTickets: serverSupportTickets,
+      updatedAt: nowTs
+    });
+  });
+
+  app.post('/api/support/tickets/:id/reply', (req, res) => {
+    const ticketId = String(req.params.id || '').trim();
+    const msgObj = req.body?.messageObj;
+    const messageText = String(msgObj?.message || req.body?.message || '').trim();
+    const sender = (msgObj?.sender || req.body?.sender) === 'developer' ? 'developer' : 'user';
+    const senderName = String(msgObj?.senderName || req.body?.senderName || (sender === 'developer' ? 'Tim Support 24/7' : 'User'));
+    if (!ticketId || !messageText) {
+      return res.status(400).json({ success: false, error: 'Ticket ID and message are required' });
+    }
+
+    const nowTs = Date.now();
+    const idx = serverSupportTickets.findIndex((t) => t.id === ticketId);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: 'Ticket not found' });
+    }
+
+    const cur = serverSupportTickets[idx];
+    const replyMsg = {
+      id: msgObj?.id || `msg_${nowTs}_${sender}`,
+      sender,
+      senderName,
+      message: messageText,
+      timestamp: Number(msgObj?.timestamp || nowTs)
+    };
+    const existingMsgs = Array.isArray(cur.messages) ? cur.messages : [];
+    const nextMessages = existingMsgs.some((m: any) => m?.id === replyMsg.id)
+      ? existingMsgs
+      : [...existingMsgs, replyMsg].sort((a: any, b: any) => Number(a?.timestamp || 0) - Number(b?.timestamp || 0));
+
+    const updatedTicket = {
+      ...cur,
+      updatedAt: nowTs,
+      status: sender === 'developer' && cur.status === 'open' ? 'in_progress' : cur.status,
+      unreadByAdmin: sender === 'user',
+      unreadByUser: sender === 'developer',
+      messages: nextMessages
+    };
+
+    serverSupportTickets[idx] = updatedTicket;
+    markSectionUpdated('supportTickets', nowTs);
+    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
+    saveDatabase(true, true);
+    broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
+    return res.json({ success: true, ticket: updatedTicket, supportTickets: serverSupportTickets, updatedAt: nowTs });
+  });
+
+  app.patch('/api/support/tickets/:id', (req, res) => {
+    const ticketId = String(req.params.id || '').trim();
+    const idx = serverSupportTickets.findIndex((t) => t.id === ticketId);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: 'Ticket not found' });
+    }
+    const nowTs = Date.now();
+    const patch: any = {};
+    if (typeof req.body?.status === 'string') patch.status = req.body.status;
+    if (typeof req.body?.unreadByAdmin === 'boolean') patch.unreadByAdmin = req.body.unreadByAdmin;
+    if (typeof req.body?.unreadByUser === 'boolean') patch.unreadByUser = req.body.unreadByUser;
+    serverSupportTickets[idx] = {
+      ...serverSupportTickets[idx],
+      ...patch,
+      updatedAt: nowTs
+    };
+    markSectionUpdated('supportTickets', nowTs);
+    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
+    saveDatabase(true, true);
+    broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
+    return res.json({ success: true, ticket: serverSupportTickets[idx], supportTickets: serverSupportTickets, updatedAt: nowTs });
+  });
+
+  app.delete('/api/support/tickets/:id', (req, res) => {
+    const ticketId = String(req.params.id || '').trim();
+    const nextList = serverSupportTickets.filter((t) => t.id !== ticketId);
+    if (nextList.length === serverSupportTickets.length) {
+      return res.status(404).json({ success: false, error: 'Ticket not found' });
+    }
+    const nowTs = Date.now();
+    serverSupportTickets = nextList;
+    markSectionUpdated('supportTickets', nowTs);
+    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
+    saveDatabase(true, true);
+    broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
+    return res.json({ success: true, supportTickets: serverSupportTickets, updatedAt: nowTs });
+  });
 
   app.post('/api/admin/config', handlePostConfig);
   app.post('/api/config', handlePostConfig);

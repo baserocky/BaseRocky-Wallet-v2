@@ -8901,10 +8901,26 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+          res.setHeader('Pragma', 'no-cache');
+        }
+      }
+    }));
+    app.get('*', (req, res) => {
+      // Never serve HTML fallback for missing JS/CSS/asset requests (prevents MIME-type crashes after deploys)
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(js|mjs|css|map|png|jpg|jpeg|webp|svg|ico|json|woff2?|ttf)$/i.test(req.path)
+      ) {
+        return res.status(404).type('text/plain').send('Asset not found');
+      }
       const indexPath = path.join(distPath, 'index.html');
       if (fs.existsSync(indexPath)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
         res.sendFile(indexPath);
       } else {
         res.status(200).send('BaseRocky Wallet is running.');

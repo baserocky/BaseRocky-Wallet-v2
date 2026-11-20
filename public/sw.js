@@ -1,7 +1,6 @@
-const CACHE_NAME = 'baserocky-wallet-v13-fullscreen-pwa';
+const CACHE_NAME = 'baserocky-wallet-v14-network-safe';
+// Never precache '/' or '/index.html' eagerly so users never get trapped on stale HTML pointing to old hashed JS chunks.
 const STATIC_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/splash.png',
   '/notification-logo.png',
@@ -22,8 +21,10 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(STATIC_ASSETS).catch(() => {});
-    })
+      return Promise.all(
+        STATIC_ASSETS.map((asset) => cache.add(asset).catch(() => {}))
+      );
+    }).catch(() => {})
   );
 });
 
@@ -37,6 +38,7 @@ self.addEventListener('activate', (event) => {
             if (key !== CACHE_NAME) {
               return caches.delete(key);
             }
+            return Promise.resolve(true);
           })
         );
       })
@@ -44,30 +46,92 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-First with Cache Fallback for dynamic Web3 App
-self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
+function isNavigationRequest(request) {
+  return (
+    request.mode === 'navigate' ||
+    (request.headers.get('accept') || '').includes('text/html')
+  );
+}
 
-  // Jangan cache panggilan API internal & RPC Web3
-  if (url.pathname.startsWith('/api/') || event.request.method !== 'GET') {
+function shouldBypassServiceWorker(url, request) {
+  if (request.method !== 'GET') return true;
+  if (url.origin !== self.location.origin) return true;
+
+  const p = url.pathname;
+  // Bypass API calls, Vite dev/HMR endpoints, source modules, and immutable hashed JS/CSS chunks
+  if (
+    p.startsWith('/api/') ||
+    p.startsWith('/@') ||
+    p.startsWith('/src/') ||
+    p.startsWith('/node_modules/') ||
+    p.startsWith('/assets/') ||
+    p === '/sw.js' ||
+    /\.(js|mjs|ts|tsx|jsx|css|map)(\?.*)?$/i.test(p)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+self.addEventListener('fetch', (event) => {
+  let url;
+  try {
+    url = new URL(event.request.url);
+  } catch {
     return;
   }
 
+  if (shouldBypassServiceWorker(url, event.request)) {
+    return;
+  }
+
+  // 1. HTML Navigations: Always hit network first with no-store; never cache stale HTML or return HTML for non-HTML assets
+  if (isNavigationRequest(event.request)) {
+    event.respondWith(
+      fetch(new Request(event.request, { cache: 'no-store' }))
+        .then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const ct = response.headers.get('content-type') || '';
+            if (ct.includes('text/html')) {
+              const responseToCache = response.clone();
+              caches.open(CACHE_NAME).then((cache) => {
+                cache.put('/index.html', responseToCache).catch(() => {});
+              });
+            }
+          }
+          return response;
+        })
+        .catch(() => {
+          return caches.match('/index.html').then((cached) => {
+            return (
+              cached ||
+              new Response(
+                '<!doctype html><html><body style="background:#0c0e12;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px;"><div><h2>Koneksi Terputus</h2><p>Pastikan internet aktif lalu muat ulang aplikasi.</p><button onclick="location.reload()" style="padding:12px 20px;border-radius:12px;border:none;background:#0052fe;color:#fff;font-weight:bold;cursor:pointer;">Muat Ulang</button></div></body></html>',
+                { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+              )
+            );
+          });
+        })
+    );
+    return;
+  }
+
+  // 2. Non-HTML static assets (images, icons, manifest): network-first, ONLY match exact request (never '/' HTML)
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // Simpan salinan di cache jika respons valid
         if (response && response.status === 200 && response.type === 'basic') {
           const responseToCache = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
+            cache.put(event.request, responseToCache).catch(() => {});
           });
         }
         return response;
       })
       .catch(() => {
         return caches.match(event.request).then((cached) => {
-          return cached || caches.match('/');
+          return cached || Response.error();
         });
       })
   );
@@ -120,8 +184,8 @@ self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'baserocky-background-check') {
     event.waitUntil(
       fetch('/api/push/pending-alerts')
-        .then(res => res.json())
-        .then(data => {
+        .then((res) => res.json())
+        .then((data) => {
           if (data && data.alerts && data.alerts.length > 0) {
             const alert = data.alerts[0];
             return self.registration.showNotification(alert.title, {
@@ -139,6 +203,11 @@ self.addEventListener('periodicsync', (event) => {
 
 // Listener untuk pesan internal dari aplikasi (misal: Tes Notifikasi Latar Belakang / Status Bar HP)
 self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+
   if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
     const { title, options } = event.data;
     const finalTitle = title || 'BaseRocky Wallet';
@@ -146,8 +215,6 @@ self.addEventListener('message', (event) => {
     const badgeUrl = new URL(options?.badge || '/notification-badge-96.png', self.location.origin).href;
 
     const finalOptions = {
-      icon: iconUrl,
-      badge: badgeUrl,
       vibrate: [200, 100, 200],
       silent: false,
       requireInteraction: true,
@@ -178,7 +245,6 @@ self.addEventListener('notificationclick', (event) => {
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // Jika ada jendela aplikasi yang terbuka, fokuskan
       for (const client of clientList) {
         if ('focus' in client) {
           if (event.action === 'snipe') {
@@ -187,7 +253,6 @@ self.addEventListener('notificationclick', (event) => {
           return client.focus();
         }
       }
-      // Jika aplikasi tertutup, buka jendela baru
       if (clients.openWindow) {
         return clients.openWindow(targetUrl);
       }

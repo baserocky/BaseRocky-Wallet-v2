@@ -579,7 +579,7 @@ export const LandingLanguageProvider: React.FC<{ children: React.ReactNode }> = 
       value={{
         language,
         setLanguage,
-        t: translations[language]
+        t: translations[language] || translations.id
       }}
     >
       {children}

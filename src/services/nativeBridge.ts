@@ -152,7 +152,7 @@ export const NativeBridge = {
 
     // 4. Standalone Display Mode (Installed PWA / WebAPK / TWA)
     const isStandalone =
-      (window.navigator as any).standalone === true ||
+      (window.navigator as any)?.standalone === true ||
       (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
     if (isStandalone) {
       return true;

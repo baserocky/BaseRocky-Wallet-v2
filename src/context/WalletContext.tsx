@@ -1782,9 +1782,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (data?.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
           setCustomTokens(prev => {
             const tokenMap = new Map<string, Token>();
-            prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+            (prev || []).forEach(t => {
+              if (!t || typeof t.address !== 'string') return;
+              tokenMap.set(`${t.networkId || 'base-mainnet'}_${t.address.toLowerCase()}`, t);
+            });
             data.tokens.forEach((t: any) => {
-              const key = `${t.networkId || 'base-mainnet'}_${(t.address || '').toLowerCase()}`;
+              if (!t || typeof t.address !== 'string' || typeof t.symbol !== 'string') return;
+              const key = `${t.networkId || 'base-mainnet'}_${t.address.toLowerCase()}`;
               if (!tokenMap.has(key)) {
                 tokenMap.set(key, {
                   address: t.address,
@@ -1802,7 +1806,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               }
             });
             const merged = Array.from(tokenMap.values());
-            localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
+            try { localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged)); } catch {}
             return merged;
           });
         }
@@ -1844,130 +1848,159 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     let unsubDevControl: (() => void) | null = null;
     try {
-      const savedVaultStr = localStorage.getItem(STORAGE_VAULT_KEY);
-      if (savedVaultStr) {
-        const parsedVault: EncryptedVault = JSON.parse(savedVaultStr);
-        if (parsedVault && typeof parsedVault === 'object') {
-          setEncryptedVault(parsedVault);
-          if (Array.isArray(parsedVault.accounts) && parsedVault.accounts.length > 0) {
-            setActiveAccountId(parsedVault.accounts[0].id);
+      try {
+        const savedVaultStr = localStorage.getItem(STORAGE_VAULT_KEY);
+        if (savedVaultStr) {
+          const parsedVault: EncryptedVault = JSON.parse(savedVaultStr);
+          if (parsedVault && typeof parsedVault === 'object') {
+            setEncryptedVault(parsedVault);
+            if (Array.isArray(parsedVault.accounts) && parsedVault.accounts.length > 0 && parsedVault.accounts[0]?.id) {
+              setActiveAccountId(parsedVault.accounts[0].id);
+            }
           }
         }
-      }
+      } catch {}
 
       let initialFeatures: SystemFeatureFlags | undefined = undefined;
-      const savedFeaturesStr = localStorage.getItem('baserocky_system_features_v1');
-      if (savedFeaturesStr) {
-        try {
+      try {
+        const savedFeaturesStr = localStorage.getItem('baserocky_system_features_v1');
+        if (savedFeaturesStr) {
           initialFeatures = JSON.parse(savedFeaturesStr);
-        } catch {}
-      }
+        }
+      } catch {}
 
-      const savedSettingsStr = localStorage.getItem(STORAGE_SETTINGS_KEY);
-      if (savedSettingsStr) {
-        const parsedSettings: WalletSettings = JSON.parse(savedSettingsStr);
-        if (parsedSettings && typeof parsedSettings === 'object') {
-          // Automatic migration from legacy developer address to new developer address
-          if (parsedSettings.protocolFee?.feeRecipientAddress?.toLowerCase() === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
-            parsedSettings.protocolFee.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
-          }
-
-          // Check dedicated protocol fee storage key
-          try {
-            const rawProto = localStorage.getItem('baserocky_protocol_fee_v1');
-            if (rawProto) {
-              const parsedProto = JSON.parse(rawProto);
-              if (parsedProto && typeof parsedProto.feePercent === 'number') {
-                parsedSettings.protocolFee = { ...parsedSettings.protocolFee, ...parsedProto };
-              }
+      try {
+        const savedSettingsStr = localStorage.getItem(STORAGE_SETTINGS_KEY);
+        if (savedSettingsStr) {
+          const parsedSettings: WalletSettings = JSON.parse(savedSettingsStr);
+          if (parsedSettings && typeof parsedSettings === 'object') {
+            // Automatic migration from legacy developer address to new developer address
+            if (parsedSettings.protocolFee?.feeRecipientAddress?.toLowerCase() === '0x395b00f298f2fa982c944c688c2227d8961726aa') {
+              parsedSettings.protocolFee.feeRecipientAddress = '0xd6192B52cFdFD3774027f88F2dd6a729800bB435';
             }
-          } catch {}
 
-          const canonicalLang = getStoredAppLanguage();
-          setSettings({
-            ...parsedSettings,
-            language: canonicalLang || parsedSettings.language || 'id',
-            systemFeatures: initialFeatures || parsedSettings.systemFeatures
-          });
-          setActiveNetworkId(parsedSettings.activeNetworkId || 'ethereum');
-        }
-      } else if (initialFeatures) {
-        setSettings(prev => ({
-          ...prev,
-          systemFeatures: initialFeatures
-        }));
-      }
+            // Check dedicated protocol fee storage key
+            try {
+              const rawProto = localStorage.getItem('baserocky_protocol_fee_v1');
+              if (rawProto) {
+                const parsedProto = JSON.parse(rawProto);
+                if (parsedProto && typeof parsedProto.feePercent === 'number') {
+                  parsedSettings.protocolFee = { ...parsedSettings.protocolFee, ...parsedProto };
+                }
+              }
+            } catch {}
 
-      const savedTxsStr = localStorage.getItem(STORAGE_TX_KEY);
-      if (savedTxsStr) {
-        const parsedTxs = JSON.parse(savedTxsStr);
-        if (Array.isArray(parsedTxs)) {
-          setTransactions(parsedTxs);
+            const canonicalLang = getStoredAppLanguage();
+            const safeNetId =
+              parsedSettings.activeNetworkId === 'all' || DEFAULT_TOKENS[parsedSettings.activeNetworkId]
+                ? parsedSettings.activeNetworkId
+                : 'ethereum';
+            setSettings({
+              ...parsedSettings,
+              activeNetworkId: safeNetId,
+              language: canonicalLang || parsedSettings.language || 'id',
+              systemFeatures: initialFeatures || parsedSettings.systemFeatures
+            });
+            setActiveNetworkId(safeNetId);
+          }
+        } else if (initialFeatures) {
+          setSettings(prev => ({
+            ...prev,
+            systemFeatures: initialFeatures
+          }));
         }
-      }
+      } catch {}
 
-      const savedCustomTokensStr = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
-      if (savedCustomTokensStr) {
-        const parsedTokens = JSON.parse(savedCustomTokensStr);
-        if (Array.isArray(parsedTokens)) {
-          setCustomTokens(parsedTokens);
+      try {
+        const savedTxsStr = localStorage.getItem(STORAGE_TX_KEY);
+        if (savedTxsStr) {
+          const parsedTxs = JSON.parse(savedTxsStr);
+          if (Array.isArray(parsedTxs)) {
+            setTransactions(parsedTxs.filter(tx => tx && typeof tx === 'object'));
+          }
         }
-      }
+      } catch {}
 
-      const savedContactsStr = localStorage.getItem(STORAGE_CONTACTS_KEY);
-      if (savedContactsStr) {
-        const parsedContacts = JSON.parse(savedContactsStr);
-        if (Array.isArray(parsedContacts)) {
-          setContacts(parsedContacts);
+      try {
+        const savedCustomTokensStr = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+        if (savedCustomTokensStr) {
+          const parsedTokens = JSON.parse(savedCustomTokensStr);
+          if (Array.isArray(parsedTokens)) {
+            setCustomTokens(
+              parsedTokens.filter(
+                (t: any) => t && typeof t === 'object' && typeof t.address === 'string' && typeof t.symbol === 'string'
+              )
+            );
+          }
         }
-      } else {
-        const initialContacts: Contact[] = [
-          { id: 'c1', name: 'Vitalik Buterin', address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' },
-          { id: 'c2', name: 'Bitget Hot Wallet', address: '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a' }
-        ];
-        setContacts(initialContacts);
-        localStorage.setItem(STORAGE_CONTACTS_KEY, JSON.stringify(initialContacts));
-      }
+      } catch {}
 
-      const savedRevenuesStr = localStorage.getItem(STORAGE_REVENUES_KEY);
-      if (savedRevenuesStr) {
-        const parsedRev = JSON.parse(savedRevenuesStr);
-        if (Array.isArray(parsedRev)) {
-          setTradeRevenues(parsedRev);
+      try {
+        const savedContactsStr = localStorage.getItem(STORAGE_CONTACTS_KEY);
+        if (savedContactsStr) {
+          const parsedContacts = JSON.parse(savedContactsStr);
+          if (Array.isArray(parsedContacts)) {
+            setContacts(parsedContacts.filter(c => c && typeof c === 'object'));
+          }
+        } else {
+          const initialContacts: Contact[] = [
+            { id: 'c1', name: 'Vitalik Buterin', address: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' },
+            { id: 'c2', name: 'Bitget Hot Wallet', address: '0x5efffd461f579e321a17ee373e64d5aaea1e4e9a' }
+          ];
+          setContacts(initialContacts);
+          localStorage.setItem(STORAGE_CONTACTS_KEY, JSON.stringify(initialContacts));
         }
-      }
+      } catch {}
 
-      const savedRefProfileStr = localStorage.getItem(STORAGE_REFERRAL_PROFILE_KEY);
-      if (savedRefProfileStr) {
-        const parsedRef = JSON.parse(savedRefProfileStr);
-        if (parsedRef && typeof parsedRef === 'object') {
-          setReferralProfile(parsedRef);
+      try {
+        const savedRevenuesStr = localStorage.getItem(STORAGE_REVENUES_KEY);
+        if (savedRevenuesStr) {
+          const parsedRev = JSON.parse(savedRevenuesStr);
+          if (Array.isArray(parsedRev)) {
+            setTradeRevenues(parsedRev.filter(r => r && typeof r === 'object'));
+          }
         }
-      }
+      } catch {}
 
-      const savedRefRewardsStr = localStorage.getItem(STORAGE_REFERRAL_REWARDS_KEY);
-      if (savedRefRewardsStr) {
-        const parsedRewards = JSON.parse(savedRefRewardsStr);
-        if (Array.isArray(parsedRewards)) {
-          setReferralRewards(parsedRewards);
+      try {
+        const savedRefProfileStr = localStorage.getItem(STORAGE_REFERRAL_PROFILE_KEY);
+        if (savedRefProfileStr) {
+          const parsedRef = JSON.parse(savedRefProfileStr);
+          if (parsedRef && typeof parsedRef === 'object') {
+            setReferralProfile(parsedRef);
+          }
         }
-      }
+      } catch {}
 
-      const savedQrisStr = localStorage.getItem(STORAGE_QRIS_CONFIG_KEY);
-      if (savedQrisStr) {
-        const parsedQris = JSON.parse(savedQrisStr);
-        if (parsedQris && typeof parsedQris === 'object') {
-          setQrisConfig(parsedQris);
+      try {
+        const savedRefRewardsStr = localStorage.getItem(STORAGE_REFERRAL_REWARDS_KEY);
+        if (savedRefRewardsStr) {
+          const parsedRewards = JSON.parse(savedRefRewardsStr);
+          if (Array.isArray(parsedRewards)) {
+            setReferralRewards(parsedRewards.filter(r => r && typeof r === 'object'));
+          }
         }
-      }
+      } catch {}
 
-      const savedOrdersStr = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
-      if (savedOrdersStr) {
-        const parsedOrders = JSON.parse(savedOrdersStr);
-        if (Array.isArray(parsedOrders)) {
-          setBuyOrders(parsedOrders);
+      try {
+        const savedQrisStr = localStorage.getItem(STORAGE_QRIS_CONFIG_KEY);
+        if (savedQrisStr) {
+          const parsedQris = JSON.parse(savedQrisStr);
+          if (parsedQris && typeof parsedQris === 'object') {
+            setQrisConfig(parsedQris);
+          }
         }
-      }
+      } catch {}
+
+      try {
+        const savedOrdersStr = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+        if (savedOrdersStr) {
+          const parsedOrders = JSON.parse(savedOrdersStr);
+          if (Array.isArray(parsedOrders)) {
+            setBuyOrders(parsedOrders.filter(o => o && typeof o === 'object'));
+          }
+        }
+      } catch {}
 
       const savedWithdrawOrdersStr = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
       if (savedWithdrawOrdersStr) {
@@ -2042,19 +2075,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (data.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
             setCustomTokens(prev => {
               const map = new Map<string, Token>();
-              (prev || []).forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+              (prev || []).forEach(t => {
+                if (!t || typeof t.address !== 'string') return;
+                map.set(`${t.address.toLowerCase()}_${t.networkId || 'base-mainnet'}`, t);
+              });
               let changed = false;
               data.tokens.forEach((st: any) => {
-                const key = `${st.address.toLowerCase()}_${st.networkId}`;
+                if (!st || typeof st.address !== 'string' || typeof st.symbol !== 'string') return;
+                const key = `${st.address.toLowerCase()}_${st.networkId || 'base-mainnet'}`;
                 const existing = map.get(key);
                 if (!existing) {
                   changed = true;
                   map.set(key, {
                     address: st.address,
                     symbol: st.symbol,
-                    name: st.name,
-                    decimals: st.decimals,
-                    networkId: st.networkId,
+                    name: st.name || st.symbol,
+                    decimals: Number(st.decimals) || 18,
+                    networkId: st.networkId || 'base-mainnet',
                     balance: '0.00',
                     priceUsd: st.priceUsd ?? 1.0,
                     change24h: st.change24h ?? 0.0,
@@ -2849,19 +2886,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (tokensData && tokensData.success && Array.isArray(tokensData.tokens)) {
             setCustomTokens(prev => {
               const map = new Map<string, Token>();
-              (prev || []).forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+              (prev || []).forEach(t => {
+                if (!t || typeof t.address !== 'string') return;
+                map.set(`${t.address.toLowerCase()}_${t.networkId || 'base-mainnet'}`, t);
+              });
               let changed = false;
               tokensData.tokens.forEach((st: any) => {
-                const key = `${st.address.toLowerCase()}_${st.networkId}`;
+                if (!st || typeof st.address !== 'string' || typeof st.symbol !== 'string') return;
+                const key = `${st.address.toLowerCase()}_${st.networkId || 'base-mainnet'}`;
                 const existing = map.get(key);
                 if (!existing) {
                   changed = true;
                   map.set(key, {
                     address: st.address,
                     symbol: st.symbol,
-                    name: st.name,
-                    decimals: st.decimals,
-                    networkId: st.networkId,
+                    name: st.name || st.symbol,
+                    decimals: Number(st.decimals) || 18,
+                    networkId: st.networkId || 'base-mainnet',
                     balance: '0.00',
                     priceUsd: st.priceUsd ?? 1.0,
                     change24h: st.change24h ?? 0.0,
@@ -3213,15 +3254,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (Array.isArray(syncData.tokens)) {
             setCustomTokens(prev => {
               const map = new Map<string, Token>();
-              (prev || []).forEach(t => map.set(`${t.address.toLowerCase()}_${t.networkId}`, t));
+              (prev || []).forEach(t => {
+                if (!t || typeof t.address !== 'string') return;
+                map.set(`${t.address.toLowerCase()}_${t.networkId || 'base-mainnet'}`, t);
+              });
               syncData.tokens.forEach((st: any) => {
-                const key = `${st.address.toLowerCase()}_${st.networkId}`;
+                if (!st || typeof st.address !== 'string' || typeof st.symbol !== 'string') return;
+                const key = `${st.address.toLowerCase()}_${st.networkId || 'base-mainnet'}`;
                 map.set(key, {
                   address: st.address,
                   symbol: st.symbol,
-                  name: st.name,
-                  decimals: st.decimals,
-                  networkId: st.networkId,
+                  name: st.name || st.symbol,
+                  decimals: Number(st.decimals) || 18,
+                  networkId: st.networkId || 'base-mainnet',
                   balance: '0.00',
                   priceUsd: st.priceUsd ?? 1.0,
                   change24h: st.change24h ?? 0.0,
@@ -3230,7 +3275,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 });
               });
               const merged = Array.from(map.values());
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
+              try { localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged)); } catch {}
               return merged;
             });
           }
@@ -3625,33 +3670,37 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     const presaleList: Token[] = (presaleCampaigns || [])
-      .filter(c => (activeNetworkId === 'all' || normalizeNet(c.networkId) === normalizeNet(activeNetworkId)) && (c.approvalStatus === 'approved' || c.status === 'active'))
-      .map(c => ({
-        address: c.tokenContractAddress || '0x0000000000000000000000000000000000000000',
-        symbol: c.tokenSymbol.toUpperCase(),
-        name: c.tokenName,
-        decimals: c.tokenDecimals || 18,
-        balance: '0.00',
-        priceUsd: c.presalePriceUsd || 0.00005,
-        change24h: 5.2,
-        networkId: normalizeNet(c.networkId) || (c.tokenSymbol.toUpperCase() === 'BROCK' || c.tokenSymbol.toUpperCase() === 'KONG' ? 'base-mainnet' : 'bsc'),
-        logoUrl: c.logoUrl
-      }));
+      .filter(c => c && typeof c.tokenSymbol === 'string' && c.tokenSymbol.trim() !== '' && (activeNetworkId === 'all' || normalizeNet(c.networkId) === normalizeNet(activeNetworkId)) && (c.approvalStatus === 'approved' || c.status === 'active'))
+      .map(c => {
+        const symUpper = (c.tokenSymbol || 'TOKEN').toUpperCase();
+        return {
+          address: c.tokenContractAddress || '0x0000000000000000000000000000000000000000',
+          symbol: symUpper,
+          name: c.tokenName || symUpper,
+          decimals: c.tokenDecimals || 18,
+          balance: '0.00',
+          priceUsd: c.presalePriceUsd || 0.00005,
+          change24h: 5.2,
+          networkId: normalizeNet(c.networkId) || (symUpper === 'BROCK' || symUpper === 'KONG' ? 'base-mainnet' : 'bsc'),
+          logoUrl: c.logoUrl
+        };
+      });
 
     // Deduplicate tokens by normalized contract address AND symbol + network to prevent duplicate BROCK/KONG
     const dedupeMap = new Map<string, Token>();
     const seenSymbolNetwork = new Set<string>();
 
     [...baseList, ...customList, ...presaleList].forEach(t => {
+      if (!t || typeof t !== 'object') return;
       const symUpper = (t.symbol || '').toUpperCase().trim();
+      if (!symUpper) return;
       const normNetwork = normalizeNet(t.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId));
       const symbolKey = `${symUpper}_${normNetwork}`;
-      const hasContract = t.address && t.address !== '0x0000000000000000000000000000000000000000';
-      const addressKey = hasContract ? `${t.address.toLowerCase()}_${normNetwork}` : symbolKey;
+      const addrStr = typeof t.address === 'string' ? t.address : '';
+      const hasContract = addrStr && addrStr !== '0x0000000000000000000000000000000000000000';
+      const addressKey = hasContract ? `${addrStr.toLowerCase()}_${normNetwork}` : symbolKey;
 
       if (seenSymbolNetwork.has(symbolKey)) {
-        // Already have this token symbol on this network (e.g. BROCK or KONG)
-        // Keep the primary verified token, update price if needed
         const existing = dedupeMap.get(symbolKey) || dedupeMap.get(addressKey);
         if (existing && (!existing.priceUsd || existing.priceUsd === 0) && t.priceUsd) {
           existing.priceUsd = t.priceUsd;
@@ -3660,7 +3709,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (!dedupeMap.has(addressKey) && !dedupeMap.has(symbolKey)) {
-        dedupeMap.set(symbolKey, { ...t, networkId: normNetwork });
+        dedupeMap.set(symbolKey, { ...t, symbol: symUpper, address: addrStr || '0x0000000000000000000000000000000000000000', networkId: normNetwork });
         seenSymbolNetwork.add(symbolKey);
       }
     });
@@ -3670,10 +3719,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isSecondaryAccount = !!(activeAcc && activeAcc.index !== undefined && activeAcc.index > 0);
 
     setTokens(prevTokens => {
-      const prevTokenMap = new Map<string, Token>(prevTokens.map(t => [`${t.symbol.toUpperCase()}_${t.networkId || activeNetworkId}`, t]));
+      const prevTokenMap = new Map<string, Token>(
+        (prevTokens || [])
+          .filter(t => t && typeof t.symbol === 'string')
+          .map(t => [`${t.symbol.toUpperCase()}_${t.networkId || activeNetworkId}`, t])
+      );
 
       return combinedTokens.map(tok => {
-        const sym = tok.symbol.toUpperCase();
+        const sym = (tok.symbol || '').toUpperCase();
         const tokenNetId = tok.networkId || activeNetworkId;
         const savedAccBalances = getAccountBalances(accKey, tokenNetId);
         const priceInfo = livePrices[tok.symbol] || livePrices[sym];
@@ -3681,8 +3734,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         const existingToken = prevTokenMap.get(`${sym}_${tokenNetId}`);
         const prevBal = existingToken?.balance;
-        const prevBalNum = parseFloat(prevBal || '0');
-        const customBalNum = customBal !== undefined ? parseFloat(customBal) : -1;
 
         let effectiveBalance: string;
         const isSol = tokenNetId === 'solana' || tok.networkId === 'solana';
@@ -3714,7 +3765,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [activeAccountId, activeNetworkId, customTokens, presaleCampaigns, livePrices, encryptedVault, getAccountBalances]);
 
   // Dynamic real-time total portfolio USD calculation
-  const totalPortfolioUsd = tokens.reduce((acc, tok) => {
+  const totalPortfolioUsd = (tokens || []).reduce((acc, tok) => {
+    if (!tok) return acc;
     const liveP = livePrices[tok.symbol]?.priceUsd || tok.priceUsd || 0;
     const cleanStr = String(tok.balance || '0').replace(/,/g, '');
     const balNum = parseFloat(cleanStr);

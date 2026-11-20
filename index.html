@@ -100,6 +100,86 @@
       }
     </style>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var recoveryShown = false;
+        function clearCachesAndReload() {
+          try {
+            if (sessionStorage.getItem('baserocky_boot_recovery_attempted')) return false;
+            sessionStorage.setItem('baserocky_boot_recovery_attempted', '1');
+          } catch (e) {}
+          var tasks = [];
+          try {
+            if ('serviceWorker' in navigator) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+          } catch (e) {}
+          try {
+            if ('caches' in window) {
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+              );
+            }
+          } catch (e) {}
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
+          return true;
+        }
+
+        function showBootFallback(reason) {
+          if (window.__BASEROCKY_APP_MOUNTED__ || recoveryShown) return;
+          recoveryShown = true;
+          var root = document.getElementById('root');
+          if (!root) return;
+          root.innerHTML =
+            '<div style="position:fixed;inset:0;background:#0c0e12;color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:24px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;">' +
+              '<div style="max-width:380px;width:100%;background:#141922;border:1px solid #252e3e;border-radius:24px;padding:24px;text-align:center;">' +
+                '<img src="/baserocky-192.png" alt="BaseRocky" style="width:64px;height:64px;border-radius:50%;margin:0 auto 16px;display:block;border:2px solid #0052fe;" />' +
+                '<h2 style="margin:0 0 8px;font-size:18px;font-weight:800;">Gagal Memuat Aplikasi</h2>' +
+                '<p style="margin:0 0 16px;font-size:13px;color:#94a3b8;line-height:1.5;">Cache lama atau koneksi lambat menghambat pemuatan modul. Data dompet Anda tetap aman.</p>' +
+                (reason ? '<div style="margin:0 0 16px;padding:8px 10px;background:#0c0e12;border-radius:12px;font-family:monospace;font-size:11px;color:#fda4af;word-break:break-word;">' + String(reason).replace(/</g, '&lt;') + '</div>' : '') +
+                '<button id="br-boot-retry" style="width:100%;padding:13px 16px;border:none;border-radius:14px;background:#0052fe;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">Bersihkan Cache &amp; Muat Ulang</button>' +
+              '</div>' +
+            '</div>';
+          var btn = document.getElementById('br-boot-retry');
+          if (btn) {
+            btn.onclick = function () {
+              try { sessionStorage.removeItem('baserocky_boot_recovery_attempted'); } catch (e) {}
+              clearCachesAndReload();
+            };
+          }
+        }
+
+        window.addEventListener('error', function (ev) {
+          if (window.__BASEROCKY_APP_MOUNTED__) return;
+          var msg = (ev && (ev.message || (ev.target && ev.target.src))) || 'Script load error';
+          if (String(msg).indexOf('ChunkLoadError') !== -1 || String(msg).indexOf('Failed to fetch dynamically imported module') !== -1 || (ev.target && ev.target.tagName === 'SCRIPT')) {
+            if (!clearCachesAndReload()) {
+              showBootFallback(msg);
+            }
+          }
+        }, true);
+
+        setTimeout(function () {
+          if (!window.__BASEROCKY_APP_MOUNTED__) {
+            var root = document.getElementById('root');
+            var isBlankRoot = root && root.children.length === 0;
+            if (isBlankRoot || document.getElementById('bitget-preloader')) {
+              if (!clearCachesAndReload()) {
+                showBootFallback(isBlankRoot ? 'Empty root container' : 'Startup timeout');
+              }
+            }
+          }
+        }, 12000);
+      })();
+    </script>
   </body>
 </html>
 

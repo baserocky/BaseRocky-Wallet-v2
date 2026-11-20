@@ -45,6 +45,7 @@ import { Token } from './types';
 import { NativeBridge } from './services/nativeBridge';
 import { BaseRockyLogo } from './components/BaseRockyLogo';
 import { BitgetLoadingScreen } from './components/BitgetLoadingScreen';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import {
   Compass,
   TrendingUp,
@@ -667,27 +668,47 @@ const MainAppRouter: React.FC = () => {
   const isNative = NativeBridge.isNativeApp();
   const isDevWallet = typeof window !== 'undefined' && window.location.search.includes('dev_wallet=true');
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      (window as any).__BASEROCKY_APP_MOUNTED__ = true;
+    }
+  }, []);
+
   // Developer portal is accessible if route is developer
   if (currentRoute === 'developer') {
-    return <DeveloperPortalView />;
+    return (
+      <AppErrorBoundary scopeName="developer">
+        <DeveloperPortalView />
+      </AppErrorBoundary>
+    );
   }
 
   // Wallet is accessible inside Native Android APK, PWA standalone, or directly via /wallet
   if (isNative || currentRoute === 'wallet' || isDevWallet) {
-    return <WalletAppContent />;
+    return (
+      <AppErrorBoundary scopeName="wallet">
+        <WalletAppContent />
+      </AppErrorBoundary>
+    );
   }
 
   // Web visitors see the Landing Page & Direct APK Download Modal
-  return <LandingPageView />;
+  return (
+    <AppErrorBoundary scopeName="landing">
+      <LandingPageView />
+    </AppErrorBoundary>
+  );
 };
 
 export default function App() {
   return (
-    <RouterProvider>
-      <WalletProvider>
-        <GlobalToastManager />
-        <MainAppRouter />
-      </WalletProvider>
-    </RouterProvider>
+    <AppErrorBoundary scopeName="app">
+      <RouterProvider>
+        <WalletProvider>
+          <GlobalToastManager />
+          <MainAppRouter />
+        </WalletProvider>
+      </RouterProvider>
+    </AppErrorBoundary>
   );
 }

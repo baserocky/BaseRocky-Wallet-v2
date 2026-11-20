@@ -234,9 +234,19 @@ const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v
 const STORAGE_DELETED_FUTURES_PAIRS_KEY = 'baserocky_deleted_futures_pairs_v1';
 
 const FIRESTORE_QUOTA_UNTIL_KEY = 'baserocky_firestore_quota_until_v1';
-const FIRESTORE_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+export const FIRESTORE_CONSOLE_UPGRADE_URL =
+  'https://console.firebase.google.com/project/ai-studio-baserockywallet-ca9e1749-4981-4833-b281-65e87c03c072/firestore/databases/ai-studio-baserockywallet-ca9e1749-4981-4833-b281-65e87c03c072/data?openUpgradeDialog=true';
 let lastQuotaWarnLogAt = 0;
 const lastClientFirestoreHashes: Record<string, string> = {};
+
+export const getNextFirestoreQuotaResetMs = (): number => {
+  const now = new Date();
+  let resetUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 8, 5, 0);
+  if (resetUtc <= now.getTime() + 60 * 60 * 1000) {
+    resetUtc += 24 * 60 * 60 * 1000;
+  }
+  return resetUtc;
+};
 
 export const isFirestoreQuotaError = (err: any): boolean => {
   if (!err) return false;
@@ -249,23 +259,49 @@ export const isFirestoreQuotaError = (err: any): boolean => {
   );
 };
 
-export const isFirestoreWritePaused = (): boolean => {
+export const getFirestoreQuotaPausedUntil = (): number => {
   try {
     const until = Number(localStorage.getItem(FIRESTORE_QUOTA_UNTIL_KEY) || 0);
-    return until > Date.now();
+    return until > Date.now() ? until : 0;
   } catch {
-    return false;
+    return 0;
   }
 };
 
-export const markFirestoreQuotaExhausted = (cooldownMs: number = FIRESTORE_QUOTA_COOLDOWN_MS): void => {
+export const isFirestoreWritePaused = (): boolean => {
+  return getFirestoreQuotaPausedUntil() > Date.now();
+};
+
+export const syncServerFirestoreQuotaStatus = (untilMs?: number): void => {
   try {
-    const until = Date.now() + cooldownMs;
+    const numUntil = Number(untilMs || 0);
+    if (numUntil > Date.now()) {
+      const current = getFirestoreQuotaPausedUntil();
+      if (numUntil > current) {
+        localStorage.setItem(FIRESTORE_QUOTA_UNTIL_KEY, String(numUntil));
+        window.dispatchEvent(
+          new CustomEvent('baserocky-firestore-quota-status', {
+            detail: { paused: true, until: numUntil, consoleUrl: FIRESTORE_CONSOLE_UPGRADE_URL }
+          })
+        );
+      }
+    }
+  } catch {}
+};
+
+export const markFirestoreQuotaExhausted = (customUntilMs?: number): void => {
+  const until = customUntilMs && customUntilMs > Date.now() ? customUntilMs : getNextFirestoreQuotaResetMs();
+  try {
     localStorage.setItem(FIRESTORE_QUOTA_UNTIL_KEY, String(until));
+    window.dispatchEvent(
+      new CustomEvent('baserocky-firestore-quota-status', {
+        detail: { paused: true, until, consoleUrl: FIRESTORE_CONSOLE_UPGRADE_URL }
+      })
+    );
   } catch {}
   if (Date.now() - lastQuotaWarnLogAt > 300_000) {
     lastQuotaWarnLogAt = Date.now();
-    console.warn('[Global Dev Sync] Firestore daily write quota reached; using server & local persistence seamlessly.');
+    console.warn('[Global Dev Sync] Firestore daily write quota exceeded; pausing cloud writes until tomorrow reset. Local & server persistence remain active.');
   }
 };
 
@@ -1041,6 +1077,9 @@ export const subscribeToDeveloperControl = (
           const data = safeParseJson(text);
           if (data && (data.success || data.qrisConfig || data.systemFeatures || data.campaigns || data.accountBalances || data.supportConfig || data.supportTickets)) {
             loadedFromServer = true;
+            if (data.firestoreQuotaUntil) {
+              syncServerFirestoreQuotaStatus(data.firestoreQuotaUntil);
+            }
             const incomingUpdatedAt = Number(data.updatedAt || 0);
 
             // Guard: Only skip if user made an in-flight local edit within the last 2 minutes and server data is older or unversioned
@@ -1758,7 +1797,7 @@ export const broadcastDeveloperControlGlobally = async (
         return;
       }
       try {
-        const writeTasks: Array<{ key: string; hash: string; promise: Promise<any> }> = [];
+        const writeTasks: Array<{ key: string; hash: string; execute: () => Promise<any> }> = [];
         const queueClientDoc = (key: string, docId: string, hashData: any, docPayload: any) => {
           let nextHash = '';
           try {
@@ -1770,7 +1809,7 @@ export const broadcastDeveloperControlGlobally = async (
           writeTasks.push({
             key,
             hash: nextHash,
-            promise: setDoc(doc(db, 'system_config', docId), stripUndefinedDeep(docPayload), { merge: true })
+            execute: () => setDoc(doc(db, 'system_config', docId), stripUndefinedDeep(docPayload), { merge: true })
           });
         };
 
@@ -1915,23 +1954,26 @@ export const broadcastDeveloperControlGlobally = async (
           writeTasks.unshift({
             key: '__main__',
             hash: '',
-            promise: setDoc(docRef, stripUndefinedDeep(fullPayload), { merge: true })
+            execute: () => setDoc(docRef, stripUndefinedDeep(fullPayload), { merge: true })
           });
         }
 
         if (writeTasks.length === 0) return;
 
-        const settled = await Promise.allSettled(writeTasks.map(t => t.promise));
-        settled.forEach((res, idx) => {
-          const t = writeTasks[idx];
-          if (res.status === 'fulfilled') {
-            if (t.key !== '__main__') {
-              lastClientFirestoreHashes[t.key] = t.hash;
+        for (const task of writeTasks) {
+          if (isFirestoreWritePaused()) break;
+          try {
+            await task.execute();
+            if (task.key !== '__main__') {
+              lastClientFirestoreHashes[task.key] = task.hash;
             }
-          } else if (isFirestoreQuotaError(res.reason)) {
-            markFirestoreQuotaExhausted();
+          } catch (err) {
+            if (isFirestoreQuotaError(err)) {
+              markFirestoreQuotaExhausted();
+              break;
+            }
           }
-        });
+        }
       } catch (e) {
         if (isFirestoreQuotaError(e)) {
           markFirestoreQuotaExhausted();

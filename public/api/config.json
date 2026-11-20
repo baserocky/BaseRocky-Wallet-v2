@@ -267,16 +267,23 @@
     "updatedAt": 1794810098474
   },
   "stockMarketConfig": {
+    "usdIdrOverride": 0,
     "maxLeverage": 50,
     "tradingFeePercent": 0.08,
+    "updatedAt": 1795096921306,
+    "customStocks": [],
+    "enabled": true,
+    "globalAutoSyncEnabled": true,
     "overrides": {
-      "TSLA": {
+      "XAU": {
+        "updatedAt": 1795079011256,
+        "manualPriceIdr": 5490502,
+        "manualPriceUsd": 3742,
         "is24x7": true,
+        "change24h": -5.78,
+        "symbol": "XAU",
         "mode": "live",
-        "updatedAt": 1794946787958,
-        "manualPriceUsd": 390.22,
-        "symbol": "TSLA",
-        "change24h": 3.85
+        "isPopular": true
       },
       "XAUUSD": {
         "is24x7": true,
@@ -288,13 +295,6 @@
         "symbol": "XAUUSD",
         "isPopular": true
       },
-      "V": {
-        "isPopular": false,
-        "mode": "live",
-        "symbol": "V",
-        "is24x7": true,
-        "updatedAt": 1795096897918
-      },
       "ANT": {
         "symbol": "ANT",
         "updatedAt": 1795096921306,
@@ -305,15 +305,12 @@
         "manualPriceUsd": 83,
         "manualPriceIdr": 3
       },
-      "XAU": {
-        "updatedAt": 1795079011256,
-        "manualPriceIdr": 5490502,
-        "manualPriceUsd": 3742,
-        "is24x7": true,
-        "change24h": -5.78,
-        "symbol": "XAU",
+      "V": {
+        "isPopular": false,
         "mode": "live",
-        "isPopular": true
+        "symbol": "V",
+        "is24x7": true,
+        "updatedAt": 1795096897918
       },
       "QQQ": {
         "symbol": "QQQ",
@@ -321,39 +318,44 @@
         "change24h": 0.63,
         "mode": "live",
         "updatedAt": 1794922336943
+      },
+      "TSLA": {
+        "is24x7": true,
+        "mode": "live",
+        "updatedAt": 1794946787958,
+        "manualPriceUsd": 390.22,
+        "symbol": "TSLA",
+        "change24h": 3.85
       }
-    },
-    "usdIdrOverride": 0,
-    "customStocks": [],
-    "enabled": true,
-    "globalAutoSyncEnabled": true,
-    "updatedAt": 1795096921306
+    }
   },
   "futuresMarketConfig": {
-    "updatedAt": 1795168784220,
     "globalAutoSyncEnabled": true,
     "overrides": {
-      "ETH": {
-        "mode": "live",
-        "updatedAt": 1795077868005,
-        "verificationBadge": "gold",
-        "symbol": "ETH",
-        "isPopular": true
-      },
-      "SUI": {
-        "globalSource": "binance",
-        "updatedAt": 1795095995066,
+      "ZEC": {
+        "symbol": "ZEC",
+        "verificationBadge": "green",
+        "updatedAt": 1795095974806,
         "isPopular": false,
         "mode": "live",
-        "symbol": "SUI"
+        "globalSource": "binance"
       },
-      "ANTHROPIC": {
-        "verificationBadge": "none",
+      "TRON": {
         "mode": "live",
+        "isPopular": false,
+        "symbol": "TRON",
+        "verificationBadge": "green",
+        "change24h": 7.52,
+        "manualPriceUsd": 0.3333,
+        "globalSource": "binance",
+        "updatedAt": 1795096003950
+      },
+      "BNB": {
+        "updatedAt": 1795077859969,
+        "symbol": "BNB",
+        "verificationBadge": "gold",
         "isPopular": true,
-        "symbol": "ANTHROPIC",
-        "globalSource": "auto",
-        "updatedAt": 1795095068719
+        "mode": "live"
       },
       "WOJ": {
         "symbol": "WOJ",
@@ -369,72 +371,18 @@
         "mode": "live",
         "isPopular": true
       },
-      "POL": {
-        "updatedAt": 1795095967691,
-        "globalSource": "auto",
-        "verificationBadge": "none",
-        "symbol": "POL",
-        "mode": "live",
-        "isPopular": false
-      },
-      "LTC": {
-        "mode": "live",
-        "verificationBadge": "green",
-        "updatedAt": 1795095970817,
-        "symbol": "LTC",
+      "AVAX": {
+        "symbol": "AVAX",
         "isPopular": false,
-        "globalSource": "binance"
-      },
-      "GTA6SOL": {
-        "updatedAt": 1794933393164,
-        "mode": "live",
-        "isPopular": true,
-        "globalSource": "auto",
-        "symbol": "GTA6SOL"
-      },
-      "USDC": {
-        "updatedAt": 1795077827673,
-        "symbol": "USDC",
-        "globalSource": "binance",
-        "mode": "live",
-        "isPopular": true,
-        "verificationBadge": "gold"
-      },
-      "DOGE": {
-        "mode": "live",
-        "isPopular": false,
-        "symbol": "DOGE",
-        "updatedAt": 1795095981199,
-        "verificationBadge": "gold"
-      },
-      "GTA6": {
-        "updatedAt": 1795100830889,
-        "change24h": 0,
-        "symbol": "GTA6",
-        "globalSource": "coingecko",
-        "mode": "live",
-        "manualPriceUsd": 0.0184,
-        "isPopular": false
-      },
-      "TSLA": {
-        "isPopular": false,
-        "mode": "live",
-        "symbol": "TSLA",
-        "updatedAt": 1795096000217
-      },
-      "BTC": {
-        "verificationBadge": "gold",
-        "isPopular": true,
-        "mode": "live",
-        "updatedAt": 1795077870415,
-        "symbol": "BTC"
-      },
-      "BNB": {
-        "updatedAt": 1795077859969,
-        "symbol": "BNB",
-        "verificationBadge": "gold",
-        "isPopular": true,
+        "updatedAt": 1795095996580,
         "mode": "live"
+      },
+      "BROCK": {
+        "isPopular": true,
+        "symbol": "BROCK",
+        "verificationBadge": "gold",
+        "mode": "live",
+        "updatedAt": 1795077862668
       },
       "PIPI": {
         "isPopular": true,
@@ -447,6 +395,53 @@
         "change24h": 50.6,
         "mode": "live"
       },
+      "ETH": {
+        "mode": "live",
+        "updatedAt": 1795077868005,
+        "verificationBadge": "gold",
+        "symbol": "ETH",
+        "isPopular": true
+      },
+      "GTA6SOL": {
+        "updatedAt": 1794933393164,
+        "mode": "live",
+        "isPopular": true,
+        "globalSource": "auto",
+        "symbol": "GTA6SOL"
+      },
+      "SUI": {
+        "globalSource": "binance",
+        "updatedAt": 1795095995066,
+        "isPopular": false,
+        "mode": "live",
+        "symbol": "SUI"
+      },
+      "HYPE": {
+        "isPopular": false,
+        "symbol": "HYPE",
+        "verificationBadge": "none",
+        "updatedAt": 1795169057506,
+        "globalSource": "auto",
+        "globalSymbol": "HYPE",
+        "mode": "live"
+      },
+      "GTA6": {
+        "updatedAt": 1795100830889,
+        "change24h": 0,
+        "symbol": "GTA6",
+        "globalSource": "coingecko",
+        "mode": "live",
+        "manualPriceUsd": 0.0184,
+        "isPopular": false
+      },
+      "USDC": {
+        "updatedAt": 1795077827673,
+        "symbol": "USDC",
+        "globalSource": "binance",
+        "mode": "live",
+        "isPopular": true,
+        "verificationBadge": "gold"
+      },
       "FROGG": {
         "isPopular": false,
         "symbol": "FROGG",
@@ -454,37 +449,33 @@
         "mode": "live",
         "updatedAt": 1795096008297
       },
-      "AVAX": {
-        "symbol": "AVAX",
-        "isPopular": false,
-        "updatedAt": 1795095996580,
-        "mode": "live"
-      },
-      "TRON": {
+      "DOGE": {
         "mode": "live",
         "isPopular": false,
-        "symbol": "TRON",
-        "verificationBadge": "green",
-        "change24h": 7.52,
-        "manualPriceUsd": 0.3333,
-        "globalSource": "binance",
-        "updatedAt": 1795096003950
+        "symbol": "DOGE",
+        "updatedAt": 1795095981199,
+        "verificationBadge": "gold"
       },
-      "BROCK": {
-        "isPopular": true,
-        "symbol": "BROCK",
-        "verificationBadge": "gold",
-        "mode": "live",
-        "updatedAt": 1795077862668
-      },
-      "HYPE": {
-        "isPopular": false,
-        "symbol": "HYPE",
+      "ANTHROPIC": {
         "verificationBadge": "none",
-        "updatedAt": 1795168784220,
+        "mode": "live",
+        "isPopular": true,
+        "symbol": "ANTHROPIC",
         "globalSource": "auto",
-        "globalSymbol": "HYPE",
-        "mode": "live"
+        "updatedAt": 1795095068719
+      },
+      "BTC": {
+        "verificationBadge": "gold",
+        "isPopular": true,
+        "mode": "live",
+        "updatedAt": 1795077870415,
+        "symbol": "BTC"
+      },
+      "TSLA": {
+        "isPopular": false,
+        "mode": "live",
+        "symbol": "TSLA",
+        "updatedAt": 1795096000217
       },
       "SEGO": {
         "isPopular": false,
@@ -495,15 +486,24 @@
         "symbol": "SEGO",
         "verificationBadge": "none"
       },
-      "ZEC": {
-        "symbol": "ZEC",
-        "verificationBadge": "green",
-        "updatedAt": 1795095974806,
-        "isPopular": false,
+      "LTC": {
         "mode": "live",
+        "verificationBadge": "green",
+        "updatedAt": 1795095970817,
+        "symbol": "LTC",
+        "isPopular": false,
         "globalSource": "binance"
+      },
+      "POL": {
+        "updatedAt": 1795095967691,
+        "globalSource": "auto",
+        "verificationBadge": "none",
+        "symbol": "POL",
+        "mode": "live",
+        "isPopular": false
       }
-    }
+    },
+    "updatedAt": 1795169057506
   },
   "supportConfig": {
     "telegramUsername": "@xpbased",
@@ -1063,75 +1063,82 @@
     }
   ],
   "priceOverrides": {
-    "KONG": {
-      "isLocked": false,
-      "updatedAt": 1795095867422,
-      "isPriceLocked": false,
-      "change24h": 8.5,
-      "priceUsd": 0.00005
-    },
-    "SG": {
-      "isPriceLocked": false,
-      "change24h": 0,
-      "updatedAt": 1795095867422,
-      "isLocked": false,
-      "priceUsd": 0.005
-    },
-    "FROGG": {
-      "priceUsd": 0.03948462923532111,
-      "updatedAt": 1795095867422,
-      "isLocked": false,
-      "change24h": -9.76,
-      "isPriceLocked": false
-    },
-    "WOJ": {
-      "isPriceLocked": false,
-      "isLocked": false,
-      "priceUsd": 0.10018457062726446,
-      "change24h": 3.49,
-      "updatedAt": 1795095867422
-    },
-    "SEGO": {
-      "isPriceLocked": false,
-      "updatedAt": 1795095867422,
-      "change24h": -90.21,
-      "priceUsd": 0.0000010345450462392632,
-      "isLocked": false
-    },
-    "TRON": {
-      "isPriceLocked": false,
-      "isLocked": false,
-      "priceUsd": 0.31,
-      "change24h": 0,
-      "updatedAt": 1795095867422
-    },
-    "HASH": {
-      "isLocked": false,
-      "isPriceLocked": false,
-      "updatedAt": 1795095867422,
-      "priceUsd": 0.00005,
-      "change24h": 5.2
-    },
     "AVAX": {
-      "isPriceLocked": false,
-      "change24h": 0,
       "updatedAt": 1795095867422,
       "isLocked": false,
-      "priceUsd": 7.21
+      "priceUsd": 7.21,
+      "isPriceLocked": false,
+      "change24h": 0
     },
     "ANT": {
-      "isPriceLocked": true,
       "change24h": 0,
-      "isLocked": true,
+      "isPriceLocked": true,
+      "priceUsd": 83,
       "updatedAt": 1795095867422,
-      "priceUsd": 83
+      "isLocked": true
     },
-    "BROCK": {
-      "priceUsd": 0.0000612459661650505,
+    "SG": {
+      "updatedAt": 1795095867422,
       "isPriceLocked": false,
+      "isLocked": false,
+      "change24h": 0,
+      "priceUsd": 0.005
+    },
+    "HYPE": {
+      "isLocked": true,
+      "priceUsd": 68.7,
+      "change24h": 0,
+      "updatedAt": 1795095862485,
+      "isPriceLocked": true
+    },
+    "KONG": {
+      "isPriceLocked": false,
+      "change24h": 8.5,
+      "isLocked": false,
+      "updatedAt": 1795095867422,
+      "priceUsd": 0.00005
+    },
+    "TRON": {
       "updatedAt": 1795095867422,
       "isLocked": false,
-      "change24h": 24.86
+      "isPriceLocked": false,
+      "priceUsd": 0.31,
+      "change24h": 0
+    },
+    "SEGO": {
+      "updatedAt": 1795095867422,
+      "priceUsd": 0.0000010345450462392632,
+      "change24h": -90.21,
+      "isPriceLocked": false,
+      "isLocked": false
+    },
+    "WOJ": {
+      "updatedAt": 1795095867422,
+      "isPriceLocked": false,
+      "isLocked": false,
+      "change24h": 3.49,
+      "priceUsd": 0.10018457062726446
+    },
+    "BROCK": {
+      "change24h": 24.86,
+      "isPriceLocked": false,
+      "isLocked": false,
+      "updatedAt": 1795095867422,
+      "priceUsd": 0.0000612459661650505
+    },
+    "FROGG": {
+      "change24h": -9.76,
+      "priceUsd": 0.03948462923532111,
+      "isPriceLocked": false,
+      "updatedAt": 1795095867422,
+      "isLocked": false
+    },
+    "HASH": {
+      "isPriceLocked": false,
+      "isLocked": false,
+      "priceUsd": 0.00005,
+      "updatedAt": 1795095867422,
+      "change24h": 5.2
     }
   },
   "dapps": [

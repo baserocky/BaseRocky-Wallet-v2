@@ -59,6 +59,14 @@ import {
   atomicUpdatePriceOverrides,
   atomicSaveDeveloperControl
 } from '../../services/adminFirestoreAtomicService';
+import {
+  isFirestoreWritePaused,
+  getFirestoreQuotaPausedUntil,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExhausted,
+  syncServerFirestoreQuotaStatus,
+  FIRESTORE_CONSOLE_UPGRADE_URL
+} from '../../services/globalDeveloperSyncService';
 
 const DEV_AUTH_SESSION_KEY = 'baserocky_developer_session_auth';
 const DEV_LOCKOUT_UNTIL_KEY = 'baserocky_dev_lockout_until';
@@ -117,6 +125,22 @@ export const DeveloperPortalView: React.FC = () => {
   const [lastTxError, setLastTxError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isTestingConn, setIsTestingConn] = useState<boolean>(false);
+  const [quotaPausedUntil, setQuotaPausedUntil] = useState<number>(() => getFirestoreQuotaPausedUntil());
+
+  useEffect(() => {
+    const syncQuota = () => setQuotaPausedUntil(getFirestoreQuotaPausedUntil());
+    window.addEventListener('baserocky-firestore-quota-status', syncQuota);
+    fetch('/api/config')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data?.firestoreQuotaUntil) {
+          syncServerFirestoreQuotaStatus(data.firestoreQuotaUntil);
+          syncQuota();
+        }
+      })
+      .catch(() => {});
+    return () => window.removeEventListener('baserocky-firestore-quota-status', syncQuota);
+  }, []);
 
   // Direct Firestore Snapshot Listener for Real-time Developer Portal State
   useEffect(() => {
@@ -141,7 +165,12 @@ export const DeveloperPortalView: React.FC = () => {
         }
       },
       (err) => {
-        console.warn('[DeveloperPortalView] Firestore snapshot listener warning:', err);
+        if (isFirestoreQuotaError(err)) {
+          markFirestoreQuotaExhausted();
+          setQuotaPausedUntil(getFirestoreQuotaPausedUntil());
+        } else {
+          console.warn('[DeveloperPortalView] Firestore snapshot listener warning:', err);
+        }
         setFirestoreStatus('offline');
       }
     );
@@ -161,9 +190,19 @@ export const DeveloperPortalView: React.FC = () => {
     try {
       await getDoc(doc(db, 'system_config', 'developer_control'));
       setFirestoreStatus('connected');
-      showToast('Koneksi Cloud Firestore Terverifikasi Aktif (ACID Transactions Ready)', 'success');
+      if (isFirestoreWritePaused()) {
+        showToast('Pembacaan Firestore aktif, namun kuota tulis harian gratis habis (reset besok). Penyimpanan server lokal tetap aktif.', 'info');
+      } else {
+        showToast('Koneksi Cloud Firestore Terverifikasi Aktif (ACID Transactions Ready)', 'success');
+      }
       return true;
     } catch (err: any) {
+      if (isFirestoreQuotaError(err)) {
+        markFirestoreQuotaExhausted();
+        setQuotaPausedUntil(getFirestoreQuotaPausedUntil());
+        showToast('Kuota tulis harian Firestore gratis telah habis (reset besok). Penyimpanan server lokal tetap aktif.', 'info');
+        return false;
+      }
       setFirestoreStatus('offline');
       showToast('Gagal memvalidasi koneksi Firestore: ' + (err?.message || 'Error'), 'error');
       return false;
@@ -903,17 +942,31 @@ export const DeveloperPortalView: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-white">Firestore Atomic Persistence Engine</span>
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                        firestoreStatus === 'connected'
+                        quotaPausedUntil > Date.now()
+                          ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                          : firestoreStatus === 'connected'
                           ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
                           : firestoreStatus === 'syncing'
                           ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 animate-pulse'
                           : 'bg-red-500/10 text-red-400 border-red-500/30'
                       }`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${
-                          firestoreStatus === 'connected' ? 'bg-emerald-400' : firestoreStatus === 'syncing' ? 'bg-amber-400' : 'bg-red-400'
+                          quotaPausedUntil > Date.now()
+                            ? 'bg-amber-400'
+                            : firestoreStatus === 'connected'
+                            ? 'bg-emerald-400'
+                            : firestoreStatus === 'syncing'
+                            ? 'bg-amber-400'
+                            : 'bg-red-400'
                         }`} />
                         <span>
-                          {firestoreStatus === 'connected' ? 'Online ACID Active' : firestoreStatus === 'syncing' ? 'Atomically Writing...' : 'Offline Fallback'}
+                          {quotaPausedUntil > Date.now()
+                            ? 'Server Local Mode (Kuota Harian Penuh)'
+                            : firestoreStatus === 'connected'
+                            ? 'Online ACID Active'
+                            : firestoreStatus === 'syncing'
+                            ? 'Atomically Writing...'
+                            : 'Offline Fallback'}
                         </span>
                       </span>
                       {activeTxCount > 0 && (
@@ -947,6 +1000,30 @@ export const DeveloperPortalView: React.FC = () => {
                 </div>
               </div>
 
+              {quotaPausedUntil > Date.now() && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-amber-200">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold text-amber-300 block">
+                        Kuota tulis harian gratis Firestore (Spark plan) telah tercapai hari ini & otomatis reset besok.
+                      </span>
+                      <span className="text-amber-200/80">
+                        Semua perubahan Admin tetap tersimpan permanen di server disk & cache lokal tanpa kehilangan data. Cloud sync otomatis aktif kembali pada {new Date(quotaPausedUntil).toLocaleString()}.
+                      </span>
+                    </div>
+                  </div>
+                  <a
+                    href={FIRESTORE_CONSOLE_UPGRADE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-200 font-bold text-center transition-colors"
+                  >
+                    Buka Konsol Firebase
+                  </a>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                 <div className="p-2.5 rounded-xl bg-[#101722] border border-[#1a2332] flex items-center gap-2">
                   <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -968,7 +1045,7 @@ export const DeveloperPortalView: React.FC = () => {
                   <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <div>
                     <span className="font-semibold text-slate-200 block">Dual Redundancy</span>
-                    <span className="text-[10px] text-slate-500">Firestore + Local Storage Cache</span>
+                    <span className="text-[10px] text-slate-500">Server Disk + Firestore + Local Storage</span>
                   </div>
                 </div>
               </div>

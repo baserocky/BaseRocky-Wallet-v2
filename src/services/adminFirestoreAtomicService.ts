@@ -4,9 +4,6 @@ import {
   doc,
   runTransaction,
   writeBatch,
-  onSnapshot,
-  getDoc,
-  setDoc,
   Firestore
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -18,7 +15,6 @@ import {
   FuturesConfig,
   PresaleCampaign,
   FuturesMarketPair,
-  BotDevFeeConfig,
   Token,
   EarnGlobalConfig,
   LoanGlobalConfig,
@@ -29,7 +25,8 @@ import {
   GlobalDeveloperControlPayload,
   isFirestoreQuotaError,
   isFirestoreWritePaused,
-  markFirestoreQuotaExhausted
+  markFirestoreQuotaExhausted,
+  syncServerFirestoreQuotaStatus
 } from './globalDeveloperSyncService';
 import { applyStockMarketAdminConfig } from './stockMarketService';
 import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
@@ -100,11 +97,11 @@ const STORAGE_FUTURES_PAIRS_LOCAL_KEY = 'baserocky_custom_futures_pairs';
 const STORAGE_PRESALE_CAMPAIGNS_KEY = 'baserocky_presale_campaigns_v2';
 const STORAGE_PROTOCOL_FEE_KEY = 'baserocky_protocol_fee_v1';
 const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
-const STORAGE_BOT_DEV_FEE_KEY = 'baserocky_bot_dev_fee_v1';
 const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
 const STORAGE_EARN_CONFIG_KEY = 'baserocky_earn_config_v1';
 const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
-
+const STORAGE_CUSTOM_TOKENS_KEY = 'baserocky_custom_tokens_v2';
+const STORAGE_DAPPS_KEY = 'baserocky_custom_dapps_v2';
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
 
 function stripUndefinedDeep<T>(input: T): T {
@@ -124,8 +121,15 @@ function stripUndefinedDeep<T>(input: T): T {
   return input;
 }
 
-// Helper to notify Express backend & broadcast locally
-async function syncServerAndLocal(patch: Partial<GlobalDeveloperControlPayload>, nowTs: number) {
+/**
+ * Notify Express backend (primary authoritative persistence + coalesced Firestore sync)
+ * and broadcast locally. Returns true if the Express server persisted the update.
+ */
+async function syncServerAndLocal(
+  patch: Partial<GlobalDeveloperControlPayload>,
+  nowTs: number
+): Promise<boolean> {
+  let serverSaved = false;
   try {
     const cleanPatch = stripUndefinedDeep(patch);
     localStorage.setItem(STORAGE_DEV_TS_KEY, nowTs.toString());
@@ -134,16 +138,24 @@ async function syncServerAndLocal(patch: Partial<GlobalDeveloperControlPayload>,
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { ...cleanPatch, updatedAt: nowTs } }));
 
-    // Send to Express server in background
-    fetch('/api/admin/config', {
+    const res = await fetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...cleanPatch, updatedAt: nowTs }),
       keepalive: true
-    }).catch(() => {});
+    });
+    if (res.ok) {
+      serverSaved = true;
+      try {
+        const data = await res.json();
+        if (data?.firestoreQuotaUntil) {
+          syncServerFirestoreQuotaStatus(data.firestoreQuotaUntil);
+        }
+      } catch {}
+    }
 
     if (Array.isArray(cleanPatch.customFuturesPairs)) {
-      fetch('/api/admin/futures-pairs/bulk', {
+      await fetch('/api/admin/futures-pairs/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pairs: cleanPatch.customFuturesPairs }),
@@ -151,13 +163,11 @@ async function syncServerAndLocal(patch: Partial<GlobalDeveloperControlPayload>,
       }).catch(() => {});
     }
   } catch {}
+  return serverSaved;
 }
 
 /**
  * 1. ATOMIC FEATURE FLAG TOGGLE
- * Performs an atomic Firestore transaction to read the current state directly
- * from Cloud Firestore, inverts or updates the requested flag, and writes it back atomically.
- * This mathematically eliminates update gaps, race conditions, and polling reverts.
  */
 export async function atomicToggleFeatureFlag(
   key: keyof SystemFeatureFlags,
@@ -167,21 +177,21 @@ export async function atomicToggleFeatureFlag(
   const nowTs = Date.now();
   const path = 'system_config/system_features';
 
-  const fallbackLocal = async (): Promise<SystemFeatureFlags> => {
-    let curFeatures: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
-    try {
-      const stored = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
-      if (stored) curFeatures = { ...curFeatures, ...JSON.parse(stored) };
-    } catch {}
-    curFeatures[key] = explicitValue !== undefined ? explicitValue : !curFeatures[key];
+  let curFeatures: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
+  try {
+    const stored = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
+    if (stored) curFeatures = { ...curFeatures, ...JSON.parse(stored) };
+  } catch {}
+  curFeatures[key] = explicitValue !== undefined ? explicitValue : !curFeatures[key];
+
+  try {
     localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(curFeatures));
     window.dispatchEvent(new CustomEvent('system-features-updated', { detail: curFeatures }));
-    await syncServerAndLocal({ systemFeatures: curFeatures }, nowTs);
-    return curFeatures;
-  };
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ systemFeatures: curFeatures }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return curFeatures;
   }
 
   try {
@@ -193,7 +203,6 @@ export async function atomicToggleFeatureFlag(
       const devSnap = await transaction.get(devDocRef);
 
       let currentFeatures: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
-
       if (featSnap.exists()) {
         const data = featSnap.data();
         const existing = (data.features || data) as Partial<SystemFeatureFlags>;
@@ -211,7 +220,6 @@ export async function atomicToggleFeatureFlag(
         [key]: nextVal
       };
 
-      // Atomic multi-doc write inside the transaction
       transaction.set(
         featRef,
         stripUndefinedDeep({
@@ -235,18 +243,15 @@ export async function atomicToggleFeatureFlag(
       return nextFeatures;
     });
 
-    // Mirror to local cache and server
     try {
       localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(updatedFeatures));
       window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updatedFeatures }));
     } catch {}
-    await syncServerAndLocal({ systemFeatures: updatedFeatures }, nowTs);
-
     return updatedFeatures;
   } catch (error) {
     if (isFirestoreQuotaError(error)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return curFeatures;
     }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -254,7 +259,6 @@ export async function atomicToggleFeatureFlag(
 
 /**
  * 2. ATOMIC FULL FEATURE FLAGS UPDATE
- * Writes the whole feature flags record atomically across both system_features and developer_control.
  */
 export async function atomicUpdateFeatureFlags(
   features: Partial<SystemFeatureFlags>
@@ -263,21 +267,21 @@ export async function atomicUpdateFeatureFlags(
   const nowTs = Date.now();
   const path = 'system_config/system_features';
 
-  const fallbackLocal = async (): Promise<SystemFeatureFlags> => {
-    let cur: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
-    try {
-      const stored = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
-      if (stored) cur = { ...cur, ...JSON.parse(stored) };
-    } catch {}
-    const merged = { ...cur, ...features };
+  let cur: SystemFeatureFlags = { ...DEFAULT_SYSTEM_FEATURES };
+  try {
+    const stored = localStorage.getItem(STORAGE_SYSTEM_FEATURES_KEY);
+    if (stored) cur = { ...cur, ...JSON.parse(stored) };
+  } catch {}
+  const merged: SystemFeatureFlags = { ...cur, ...features };
+
+  try {
     localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(merged));
     window.dispatchEvent(new CustomEvent('system-features-updated', { detail: merged }));
-    await syncServerAndLocal({ systemFeatures: merged }, nowTs);
-    return merged;
-  };
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ systemFeatures: merged }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return merged;
   }
 
   try {
@@ -294,28 +298,26 @@ export async function atomicUpdateFeatureFlags(
         currentFeatures = { ...currentFeatures, ...existing };
       }
 
-      const merged: SystemFeatureFlags = {
+      const nextMerged: SystemFeatureFlags = {
         ...currentFeatures,
         ...features
       };
 
-      tx.set(featRef, stripUndefinedDeep({ features: merged, ...merged, updatedAt: nowTs }), { merge: true });
-      tx.set(devDocRef, stripUndefinedDeep({ systemFeatures: merged, sectionTimestamps: { systemFeatures: nowTs }, updatedAt: nowTs }), { merge: true });
+      tx.set(featRef, stripUndefinedDeep({ features: nextMerged, ...nextMerged, updatedAt: nowTs }), { merge: true });
+      tx.set(devDocRef, stripUndefinedDeep({ systemFeatures: nextMerged, sectionTimestamps: { systemFeatures: nowTs }, updatedAt: nowTs }), { merge: true });
 
-      return merged;
+      return nextMerged;
     });
 
     try {
       localStorage.setItem(STORAGE_SYSTEM_FEATURES_KEY, JSON.stringify(result));
       window.dispatchEvent(new CustomEvent('system-features-updated', { detail: result }));
     } catch {}
-    await syncServerAndLocal({ systemFeatures: result }, nowTs);
-
     return result;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return merged;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -323,7 +325,6 @@ export async function atomicUpdateFeatureFlags(
 
 /**
  * 3. ATOMIC QRIS CONFIGURATION UPDATE
- * Atomic write to system_config/qris and system_config/developer_control
  */
 export async function atomicUpdateQRISConfig(
   qrisConfig: QRISMerchantConfig
@@ -332,15 +333,14 @@ export async function atomicUpdateQRISConfig(
   const nowTs = Date.now();
   const path = 'system_config/qris';
 
-  const fallbackLocal = async (): Promise<QRISMerchantConfig> => {
+  try {
     localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(qrisConfig));
     window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qrisConfig }));
-    await syncServerAndLocal({ qrisConfig }, nowTs);
-    return qrisConfig;
-  };
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ qrisConfig }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return qrisConfig;
   }
 
   try {
@@ -352,17 +352,11 @@ export async function atomicUpdateQRISConfig(
     batch.set(devDocRef, stripUndefinedDeep({ qrisConfig, sectionTimestamps: { qrisConfig: nowTs }, updatedAt: nowTs }), { merge: true });
     await batch.commit();
 
-    try {
-      localStorage.setItem(STORAGE_QRIS_KEY, JSON.stringify(qrisConfig));
-      window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qrisConfig }));
-    } catch {}
-    await syncServerAndLocal({ qrisConfig }, nowTs);
-
     return qrisConfig;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return qrisConfig;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -370,7 +364,6 @@ export async function atomicUpdateQRISConfig(
 
 /**
  * 4. ATOMIC CUSTOM FUTURES PAIR ADDITION
- * Reads system_config/futures_pairs atomically, unshifts or updates the pair, and commits atomically.
  */
 export async function atomicAddCustomFuturesPair(
   pair: FuturesMarketPair
@@ -406,27 +399,26 @@ export async function atomicAddCustomFuturesPair(
     }
   };
 
-  const fallbackLocal = async (): Promise<FuturesMarketPair[]> => {
-    const current = getLocalNonDeletedPairs();
-    const filtered = current.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanPairSym);
-    filtered.unshift(cleanPair);
-    const json = JSON.stringify(filtered);
+  const localPairs = getLocalNonDeletedPairs();
+  const nextLocalPairs = localPairs.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanPairSym);
+  nextLocalPairs.unshift(cleanPair);
+
+  try {
+    const json = JSON.stringify(nextLocalPairs);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
     localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
-    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: filtered }));
-    await syncServerAndLocal({ customFuturesPairs: filtered }, nowTs);
-    return filtered;
-  };
+    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: nextLocalPairs }));
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ customFuturesPairs: nextLocalPairs }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return nextLocalPairs;
   }
 
   try {
     const pairsRef = doc(db, 'system_config', 'futures_pairs');
     const devDocRef = doc(db, 'system_config', 'developer_control');
-    const localPairs = getLocalNonDeletedPairs();
 
     const resultPairs = await runTransaction(db, async (tx) => {
       const [snap, devSnap] = await Promise.all([tx.get(pairsRef), tx.get(devDocRef)]);
@@ -442,14 +434,13 @@ export async function atomicAddCustomFuturesPair(
         }
       }
 
-      // Preserve any locally added pairs that haven't been saved to Firestore yet
       const map = new Map<string, FuturesMarketPair>();
       currentPairs.forEach(p => {
         const cleaned = stripUndefinedDeep(p);
         const sym = (cleaned?.symbol || '').toUpperCase().trim();
         if (sym) map.set(sym, cleaned);
       });
-      localPairs.forEach(lp => {
+      nextLocalPairs.forEach(lp => {
         const sym = (lp?.symbol || '').toUpperCase().trim();
         if (sym && !map.has(sym)) {
           map.set(sym, lp);
@@ -479,13 +470,11 @@ export async function atomicAddCustomFuturesPair(
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
     } catch {}
-    await syncServerAndLocal({ customFuturesPairs: resultPairs }, nowTs);
-
     return resultPairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return nextLocalPairs;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -493,7 +482,6 @@ export async function atomicAddCustomFuturesPair(
 
 /**
  * 5. ATOMIC CUSTOM FUTURES PAIR DELETION
- * Atomically removes a pair from Firestore.
  */
 export async function atomicDeleteCustomFuturesPair(
   pairSymbol: string
@@ -511,24 +499,24 @@ export async function atomicDeleteCustomFuturesPair(
     return pSym === cleanSym || pSym === withoutUsdt || pSym === withUsdt || pBase === cleanSym || pBase === withoutUsdt;
   };
 
-  const fallbackLocal = async (): Promise<FuturesMarketPair[]> => {
-    let current: FuturesMarketPair[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const filtered = stripUndefinedDeep(current.filter(p => !matchesTarget(p)));
-    const json = JSON.stringify(filtered);
+  let current: FuturesMarketPair[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY);
+    if (raw) current = JSON.parse(raw);
+  } catch {}
+  const nextLocalPairs = stripUndefinedDeep(current.filter(p => !matchesTarget(p)));
+
+  try {
+    const json = JSON.stringify(nextLocalPairs);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
     localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
-    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: filtered }));
-    await syncServerAndLocal({ customFuturesPairs: filtered }, nowTs);
-    return filtered;
-  };
+    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: nextLocalPairs }));
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ customFuturesPairs: nextLocalPairs }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return nextLocalPairs;
   }
 
   try {
@@ -568,13 +556,11 @@ export async function atomicDeleteCustomFuturesPair(
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
     } catch {}
-    await syncServerAndLocal({ customFuturesPairs: resultPairs }, nowTs);
-
     return resultPairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return nextLocalPairs;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -582,7 +568,6 @@ export async function atomicDeleteCustomFuturesPair(
 
 /**
  * 6. ATOMIC PRESALE CAMPAIGN SAVE
- * Atomically merges or inserts a campaign record into presale_campaigns.
  */
 export async function atomicSavePresaleCampaign(
   campaign: PresaleCampaign,
@@ -592,23 +577,27 @@ export async function atomicSavePresaleCampaign(
   const nowTs = Date.now();
   const path = 'system_config/presale_campaigns';
 
-  const fallbackLocal = async (): Promise<PresaleCampaign[]> => {
-    let current: PresaleCampaign[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const idx = current.findIndex(c => c.id === campaign.id);
-    if (idx >= 0) current[idx] = campaign;
-    else current.unshift(campaign);
-    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(current));
-    window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: current }));
-    await syncServerAndLocal({ presaleCampaigns: current, activeCampaignId: makeActive ? campaign.id : undefined }, nowTs);
-    return current;
-  };
+  let localList: PresaleCampaign[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+    if (raw) localList = JSON.parse(raw);
+  } catch {}
+  const idx = localList.findIndex(c => c.id === campaign.id);
+  const stampedCampaign = { ...campaign, updatedAt: nowTs };
+  if (idx >= 0) localList[idx] = { ...localList[idx], ...stampedCampaign };
+  else localList.unshift(stampedCampaign);
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  try {
+    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(localList));
+    window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: localList }));
+  } catch {}
+
+  const serverSaved = await syncServerAndLocal(
+    { presaleCampaigns: localList, activeCampaignId: makeActive ? campaign.id : undefined },
+    nowTs
+  );
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return localList;
   }
 
   try {
@@ -624,9 +613,9 @@ export async function atomicSavePresaleCampaign(
         if (Array.isArray(d.campaigns)) current = d.campaigns;
       }
 
-      const idx = current.findIndex(c => c.id === campaign.id);
-      if (idx >= 0) {
-        current[idx] = { ...current[idx], ...campaign, updatedAt: nowTs };
+      const foundIdx = current.findIndex(c => c.id === campaign.id);
+      if (foundIdx >= 0) {
+        current[foundIdx] = { ...current[foundIdx], ...campaign, updatedAt: nowTs };
       } else {
         current.unshift({ ...campaign, updatedAt: nowTs });
       }
@@ -634,13 +623,13 @@ export async function atomicSavePresaleCampaign(
       const payload: any = { campaigns: current, updatedAt: nowTs };
       if (makeActive) payload.activeCampaignId = campaign.id;
 
-      tx.set(presaleRef, payload, { merge: true });
-      tx.set(devDocRef, {
+      tx.set(presaleRef, stripUndefinedDeep(payload), { merge: true });
+      tx.set(devDocRef, stripUndefinedDeep({
         campaigns: current,
         presaleCampaigns: current,
         ...(makeActive ? { activeCampaignId: campaign.id } : {}),
         updatedAt: nowTs
-      }, { merge: true });
+      }), { merge: true });
 
       return current;
     });
@@ -649,13 +638,11 @@ export async function atomicSavePresaleCampaign(
       localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(resultCampaigns));
       window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: resultCampaigns }));
     } catch {}
-    await syncServerAndLocal({ presaleCampaigns: resultCampaigns, activeCampaignId: makeActive ? campaign.id : undefined }, nowTs);
-
     return resultCampaigns;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return localList;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -671,15 +658,14 @@ export async function atomicUpdateProtocolFee(
   const nowTs = Date.now();
   const path = 'system_config/protocol_fee';
 
-  const fallbackLocal = async (): Promise<ProtocolFeeConfig> => {
+  try {
     localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(protocolFee));
     window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: protocolFee }));
-    await syncServerAndLocal({ protocolFee }, nowTs);
-    return protocolFee;
-  };
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ protocolFee }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return protocolFee;
   }
 
   try {
@@ -687,21 +673,15 @@ export async function atomicUpdateProtocolFee(
     const devDocRef = doc(db, 'system_config', 'developer_control');
 
     const batch = writeBatch(db);
-    batch.set(feeRef, { protocolFee, fee: protocolFee, updatedAt: nowTs }, { merge: true });
-    batch.set(devDocRef, { protocolFee, updatedAt: nowTs }, { merge: true });
+    batch.set(feeRef, stripUndefinedDeep({ protocolFee, fee: protocolFee, updatedAt: nowTs }), { merge: true });
+    batch.set(devDocRef, stripUndefinedDeep({ protocolFee, updatedAt: nowTs }), { merge: true });
     await batch.commit();
-
-    try {
-      localStorage.setItem(STORAGE_PROTOCOL_FEE_KEY, JSON.stringify(protocolFee));
-      window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: protocolFee }));
-    } catch {}
-    await syncServerAndLocal({ protocolFee }, nowTs);
 
     return protocolFee;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return protocolFee;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -717,15 +697,14 @@ export async function atomicUpdateFuturesConfig(
   const nowTs = Date.now();
   const path = 'system_config/futures_config';
 
-  const fallbackLocal = async (): Promise<FuturesConfig> => {
+  try {
     localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(futuresConfig));
     window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: futuresConfig }));
-    await syncServerAndLocal({ futuresConfig }, nowTs);
-    return futuresConfig;
-  };
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ futuresConfig }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return futuresConfig;
   }
 
   try {
@@ -733,21 +712,15 @@ export async function atomicUpdateFuturesConfig(
     const devDocRef = doc(db, 'system_config', 'developer_control');
 
     const batch = writeBatch(db);
-    batch.set(futRef, { futuresConfig, updatedAt: nowTs }, { merge: true });
-    batch.set(devDocRef, { futuresConfig, updatedAt: nowTs }, { merge: true });
+    batch.set(futRef, stripUndefinedDeep({ futuresConfig, updatedAt: nowTs }), { merge: true });
+    batch.set(devDocRef, stripUndefinedDeep({ futuresConfig, updatedAt: nowTs }), { merge: true });
     await batch.commit();
-
-    try {
-      localStorage.setItem(STORAGE_FUTURES_CONFIG_KEY, JSON.stringify(futuresConfig));
-      window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: futuresConfig }));
-    } catch {}
-    await syncServerAndLocal({ futuresConfig }, nowTs);
 
     return futuresConfig;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return futuresConfig;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -763,15 +736,14 @@ export async function atomicUpdateTokenCreationFees(
   const nowTs = Date.now();
   const path = 'system_config/token_creation_fees';
 
-  const fallbackLocal = async (): Promise<Record<string, any>> => {
+  try {
     localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
     window.dispatchEvent(new CustomEvent('token_creation_fees_updated', { detail: fees }));
-    await syncServerAndLocal({ tokenCreationFees: fees }, nowTs);
-    return fees;
-  };
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const serverSaved = await syncServerAndLocal({ tokenCreationFees: fees }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return fees;
   }
 
   try {
@@ -779,21 +751,15 @@ export async function atomicUpdateTokenCreationFees(
     const devDocRef = doc(db, 'system_config', 'developer_control');
 
     const batch = writeBatch(db);
-    batch.set(feeRef, { fees, tokenCreationFees: fees, updatedAt: nowTs }, { merge: true });
-    batch.set(devDocRef, { tokenCreationFees: fees, updatedAt: nowTs }, { merge: true });
+    batch.set(feeRef, stripUndefinedDeep({ fees, tokenCreationFees: fees, updatedAt: nowTs }), { merge: true });
+    batch.set(devDocRef, stripUndefinedDeep({ tokenCreationFees: fees, updatedAt: nowTs }), { merge: true });
     await batch.commit();
-
-    try {
-      localStorage.setItem(STORAGE_TOKEN_CREATION_FEES_KEY, JSON.stringify(fees));
-      window.dispatchEvent(new CustomEvent('token_creation_fees_updated', { detail: fees }));
-    } catch {}
-    await syncServerAndLocal({ tokenCreationFees: fees }, nowTs);
 
     return fees;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return fees;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -801,7 +767,6 @@ export async function atomicUpdateTokenCreationFees(
 
 /**
  * 10. ATOMIC GENERAL DEVELOPER CONTROL BATCH / TRANSACTION
- * Commits a comprehensive multi-field atomic write across Firestore documents
  */
 export async function atomicSaveDeveloperControl(
   payload: Partial<GlobalDeveloperControlPayload>
@@ -809,16 +774,16 @@ export async function atomicSaveDeveloperControl(
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
   const path = 'system_config/developer_control';
+  const cleanPayload = stripUndefinedDeep(payload);
 
-  if (!db || isFirestoreWritePaused()) {
-    await syncServerAndLocal(payload, nowTs);
+  const serverSaved = await syncServerAndLocal(cleanPayload, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
     return;
   }
 
   try {
     const devDocRef = doc(db, 'system_config', 'developer_control');
     const batch = writeBatch(db);
-    const cleanPayload = stripUndefinedDeep(payload);
     const secTs: Record<string, number> = {};
     if (cleanPayload.systemFeatures) secTs.systemFeatures = nowTs;
     if (cleanPayload.qrisConfig) secTs.qrisConfig = nowTs;
@@ -872,46 +837,39 @@ export async function atomicSaveDeveloperControl(
     }
 
     await batch.commit();
-    await syncServerAndLocal(cleanPayload, nowTs);
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      await syncServerAndLocal(payload, nowTs);
       return;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
-const STORAGE_CUSTOM_TOKENS_KEY = 'baserocky_custom_tokens_v2';
-const STORAGE_DAPPS_KEY = 'baserocky_custom_dapps_v2';
-
 /**
  * 11. ATOMIC CUSTOM TOKEN ADD / UPDATE
- * Commits token directly to Cloud Firestore system_config/custom_tokens and developer_control.
- * This guarantees the token (e.g. SG) appears globally across all user devices.
  */
 export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
   const path = 'system_config/custom_tokens';
 
-  const fallbackLocal = async (): Promise<Token[]> => {
-    let current: Token[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const filtered = current.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
-    const next = [...filtered, token];
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: next }));
-    await syncServerAndLocal({ customTokens: next }, nowTs);
-    return next;
-  };
+  let current: Token[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+    if (raw) current = JSON.parse(raw);
+  } catch {}
+  const filtered = current.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
+  const nextLocal = [...filtered, token];
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  try {
+    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(nextLocal));
+    window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: nextLocal }));
+  } catch {}
+
+  const serverSaved = await syncServerAndLocal({ customTokens: nextLocal }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return nextLocal;
   }
 
   try {
@@ -920,13 +878,13 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
 
     const resultTokens = await runTransaction(db, async (tx) => {
       const snap = await tx.get(tokensRef);
-      let current: Token[] = [];
+      let cloudCurrent: Token[] = [];
       if (snap.exists()) {
         const d = snap.data();
-        if (Array.isArray(d.tokens)) current = d.tokens;
+        if (Array.isArray(d.tokens)) cloudCurrent = d.tokens;
       }
-      const filtered = current.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
-      const next = [...filtered, token];
+      const cloudFiltered = cloudCurrent.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
+      const next = stripUndefinedDeep([...cloudFiltered, token]);
 
       tx.set(tokensRef, { tokens: next, updatedAt: nowTs }, { merge: true });
       tx.set(devDocRef, { customTokens: next, updatedAt: nowTs }, { merge: true });
@@ -938,13 +896,11 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
       localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(resultTokens));
       window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: resultTokens }));
     } catch {}
-    await syncServerAndLocal({ customTokens: resultTokens }, nowTs);
-
     return resultTokens;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return nextLocal;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -958,21 +914,21 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
   const nowTs = Date.now();
   const path = 'system_config/custom_tokens';
 
-  const fallbackLocal = async (): Promise<Token[]> => {
-    let current: Token[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const next = current.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId));
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: next }));
-    await syncServerAndLocal({ customTokens: next }, nowTs);
-    return next;
-  };
+  let current: Token[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+    if (raw) current = JSON.parse(raw);
+  } catch {}
+  const nextLocal = current.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId));
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  try {
+    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(nextLocal));
+    window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: nextLocal }));
+  } catch {}
+
+  const serverSaved = await syncServerAndLocal({ customTokens: nextLocal }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return nextLocal;
   }
 
   try {
@@ -981,12 +937,14 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
 
     const resultTokens = await runTransaction(db, async (tx) => {
       const snap = await tx.get(tokensRef);
-      let current: Token[] = [];
+      let cloudCurrent: Token[] = [];
       if (snap.exists()) {
         const d = snap.data();
-        if (Array.isArray(d.tokens)) current = d.tokens;
+        if (Array.isArray(d.tokens)) cloudCurrent = d.tokens;
       }
-      const next = current.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId));
+      const next = stripUndefinedDeep(
+        cloudCurrent.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId))
+      );
 
       tx.set(tokensRef, { tokens: next, updatedAt: nowTs }, { merge: true });
       tx.set(devDocRef, { customTokens: next, updatedAt: nowTs }, { merge: true });
@@ -998,13 +956,11 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
       localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(resultTokens));
       window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: resultTokens }));
     } catch {}
-    await syncServerAndLocal({ customTokens: resultTokens }, nowTs);
-
     return resultTokens;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return nextLocal;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -1018,21 +974,21 @@ export async function atomicDeletePresaleCampaign(id: string): Promise<PresaleCa
   const nowTs = Date.now();
   const path = 'system_config/presale_campaigns';
 
-  const fallbackLocal = async (): Promise<PresaleCampaign[]> => {
-    let current: PresaleCampaign[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const next = current.filter(c => c.id !== id);
-    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: next }));
-    await syncServerAndLocal({ presaleCampaigns: next }, nowTs);
-    return next;
-  };
+  let current: PresaleCampaign[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_PRESALE_CAMPAIGNS_KEY);
+    if (raw) current = JSON.parse(raw);
+  } catch {}
+  const nextLocal = current.filter(c => c.id !== id);
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  try {
+    localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(nextLocal));
+    window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: nextLocal }));
+  } catch {}
+
+  const serverSaved = await syncServerAndLocal({ presaleCampaigns: nextLocal }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return nextLocal;
   }
 
   try {
@@ -1041,12 +997,12 @@ export async function atomicDeletePresaleCampaign(id: string): Promise<PresaleCa
 
     const result = await runTransaction(db, async (tx) => {
       const snap = await tx.get(presaleRef);
-      let current: PresaleCampaign[] = [];
+      let cloudCurrent: PresaleCampaign[] = [];
       if (snap.exists()) {
         const d = snap.data();
-        if (Array.isArray(d.campaigns)) current = d.campaigns;
+        if (Array.isArray(d.campaigns)) cloudCurrent = d.campaigns;
       }
-      const next = current.filter(c => c.id !== id);
+      const next = stripUndefinedDeep(cloudCurrent.filter(c => c.id !== id));
       tx.set(presaleRef, { campaigns: next, updatedAt: nowTs }, { merge: true });
       tx.set(devDocRef, { campaigns: next, presaleCampaigns: next, updatedAt: nowTs }, { merge: true });
       return next;
@@ -1056,12 +1012,11 @@ export async function atomicDeletePresaleCampaign(id: string): Promise<PresaleCa
       localStorage.setItem(STORAGE_PRESALE_CAMPAIGNS_KEY, JSON.stringify(result));
       window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: result }));
     } catch {}
-    await syncServerAndLocal({ presaleCampaigns: result }, nowTs);
     return result;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return nextLocal;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -1075,21 +1030,21 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
   const nowTs = Date.now();
   const path = 'system_config/dapps';
 
-  const fallbackLocal = async (): Promise<any[]> => {
-    let current: any[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_DAPPS_KEY);
-      if (raw) current = JSON.parse(raw);
-    } catch {}
-    const filtered = current.filter(d => d.id !== dapp.id);
-    const next = [...filtered, dapp];
-    localStorage.setItem(STORAGE_DAPPS_KEY, JSON.stringify(next));
-    await syncServerAndLocal({ customDApps: next }, nowTs);
-    return next;
-  };
+  let current: any[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_DAPPS_KEY);
+    if (raw) current = JSON.parse(raw);
+  } catch {}
+  const filtered = current.filter(d => d.id !== dapp.id);
+  const nextLocal = [...filtered, dapp];
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  try {
+    localStorage.setItem(STORAGE_DAPPS_KEY, JSON.stringify(nextLocal));
+  } catch {}
+
+  const serverSaved = await syncServerAndLocal({ customDApps: nextLocal }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return nextLocal;
   }
 
   try {
@@ -1098,13 +1053,13 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
 
     const result = await runTransaction(db, async (tx) => {
       const snap = await tx.get(dappsRef);
-      let current: any[] = [];
+      let cloudCurrent: any[] = [];
       if (snap.exists()) {
         const d = snap.data();
-        if (Array.isArray(d.dapps)) current = d.dapps;
+        if (Array.isArray(d.dapps)) cloudCurrent = d.dapps;
       }
-      const filtered = current.filter(d => d.id !== dapp.id);
-      const next = [...filtered, dapp];
+      const cloudFiltered = cloudCurrent.filter(d => d.id !== dapp.id);
+      const next = stripUndefinedDeep([...cloudFiltered, dapp]);
       tx.set(dappsRef, { dapps: next, updatedAt: nowTs }, { merge: true });
       tx.set(devDocRef, { customDApps: next, dapps: next, updatedAt: nowTs }, { merge: true });
       return next;
@@ -1113,12 +1068,11 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
     try {
       localStorage.setItem(STORAGE_DAPPS_KEY, JSON.stringify(result));
     } catch {}
-    await syncServerAndLocal({ customDApps: result }, nowTs);
     return result;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return nextLocal;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -1153,19 +1107,30 @@ export async function atomicUpdatePriceOverrides(
     };
   });
 
-  const fallbackLocal = async (): Promise<Record<string, any>> => {
-    fetch('/api/prices/overrides', {
+  let finalMap: Record<string, any> = normalized;
+  let serverSaved = false;
+  try {
+    const res = await fetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ overrides: normalized, replaceAll }),
       keepalive: true
-    }).catch(() => {});
-    await syncServerAndLocal({ priceOverrides: normalized }, nowTs);
-    return normalized;
-  };
+    });
+    if (res.ok) {
+      serverSaved = true;
+      try {
+        const data = await res.json();
+        const srvMap = data?.overrides || data?.priceOverrides;
+        if (srvMap && typeof srvMap === 'object') {
+          finalMap = srvMap;
+        }
+      } catch {}
+    }
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const configSaved = await syncServerAndLocal({ priceOverrides: finalMap }, nowTs);
+  if (serverSaved || configSaved || !db || isFirestoreWritePaused()) {
+    return finalMap;
   }
 
   try {
@@ -1173,40 +1138,36 @@ export async function atomicUpdatePriceOverrides(
     const devDocRef = doc(db, 'system_config', 'developer_control');
 
     const resultMap = await runTransaction(db, async (tx) => {
-      let finalMap: Record<string, any> = {};
+      let mergedMap: Record<string, any> = {};
       if (!replaceAll) {
         const snap = await tx.get(poRef);
         if (snap.exists()) {
           const d = snap.data();
           const cur = d?.overrides || d?.priceOverrides;
           if (cur && typeof cur === 'object') {
-            finalMap = { ...cur };
+            mergedMap = { ...cur };
           }
         }
       }
-      finalMap = { ...finalMap, ...normalized };
-      tx.set(poRef, stripUndefinedDeep({ overrides: finalMap, updatedAt: nowTs }), { merge: !replaceAll });
-      tx.set(devDocRef, stripUndefinedDeep({ priceOverrides: finalMap, sectionTimestamps: { priceOverrides: nowTs }, updatedAt: nowTs }), { merge: true });
-      return finalMap;
+      mergedMap = { ...mergedMap, ...normalized };
+      tx.set(poRef, stripUndefinedDeep({ overrides: mergedMap, updatedAt: nowTs }), { merge: !replaceAll });
+      tx.set(devDocRef, stripUndefinedDeep({ priceOverrides: mergedMap, sectionTimestamps: { priceOverrides: nowTs }, updatedAt: nowTs }), { merge: true });
+      return mergedMap;
     });
 
-    fetch('/api/prices/overrides', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: resultMap, replaceAll }),
-      keepalive: true
-    }).catch(() => {});
-    await syncServerAndLocal({ priceOverrides: resultMap }, nowTs);
     return resultMap;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return finalMap;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
+/**
+ * 16. ATOMIC EARN CONFIG UPDATE
+ */
 export async function atomicUpdateEarnConfig(
   earnConfig: EarnGlobalConfig
 ): Promise<EarnGlobalConfig> {
@@ -1215,21 +1176,25 @@ export async function atomicUpdateEarnConfig(
   const path = 'system_config/earn_config';
   const cleanCfg = stripUndefinedDeep({ ...earnConfig, updatedAt: nowTs });
 
-  const fallbackLocal = async (): Promise<EarnGlobalConfig> => {
+  try {
     localStorage.setItem(STORAGE_EARN_CONFIG_KEY, JSON.stringify(cleanCfg));
     window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: cleanCfg }));
-    fetch('/api/admin/earn/config', {
+  } catch {}
+
+  let serverSaved = false;
+  try {
+    const res = await fetch('/api/admin/earn/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ earnConfig: cleanCfg }),
       keepalive: true
-    }).catch(() => {});
-    await syncServerAndLocal({ earnConfig: cleanCfg }, nowTs);
-    return cleanCfg;
-  };
+    });
+    if (res.ok) serverSaved = true;
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const configSaved = await syncServerAndLocal({ earnConfig: cleanCfg }, nowTs);
+  if (serverSaved || configSaved || !db || isFirestoreWritePaused()) {
+    return cleanCfg;
   }
 
   try {
@@ -1241,29 +1206,19 @@ export async function atomicUpdateEarnConfig(
     batch.set(devDocRef, { earnConfig: cleanCfg, sectionTimestamps: { earnConfig: nowTs }, updatedAt: nowTs }, { merge: true });
     await batch.commit();
 
-    try {
-      localStorage.setItem(STORAGE_EARN_CONFIG_KEY, JSON.stringify(cleanCfg));
-      window.dispatchEvent(new CustomEvent('earn-config-updated', { detail: cleanCfg }));
-    } catch {}
-
-    fetch('/api/admin/earn/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ earnConfig: cleanCfg }),
-      keepalive: true
-    }).catch(() => {});
-    await syncServerAndLocal({ earnConfig: cleanCfg }, nowTs);
-
     return cleanCfg;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return cleanCfg;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
+/**
+ * 17. ATOMIC LOAN CONFIG UPDATE
+ */
 export async function atomicUpdateLoanConfig(
   loanConfig: LoanGlobalConfig
 ): Promise<LoanGlobalConfig> {
@@ -1272,21 +1227,25 @@ export async function atomicUpdateLoanConfig(
   const path = 'system_config/loan_config';
   const cleanCfg = stripUndefinedDeep({ ...loanConfig, updatedAt: nowTs });
 
-  const fallbackLocal = async (): Promise<LoanGlobalConfig> => {
+  try {
     localStorage.setItem(STORAGE_LOAN_CONFIG_KEY, JSON.stringify(cleanCfg));
     window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: cleanCfg }));
-    fetch('/api/admin/loan/config', {
+  } catch {}
+
+  let serverSaved = false;
+  try {
+    const res = await fetch('/api/admin/loan/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ loanConfig: cleanCfg }),
       keepalive: true
-    }).catch(() => {});
-    await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
-    return cleanCfg;
-  };
+    });
+    if (res.ok) serverSaved = true;
+  } catch {}
 
-  if (!db || isFirestoreWritePaused()) {
-    return fallbackLocal();
+  const configSaved = await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
+  if (serverSaved || configSaved || !db || isFirestoreWritePaused()) {
+    return cleanCfg;
   }
 
   try {
@@ -1298,29 +1257,19 @@ export async function atomicUpdateLoanConfig(
     batch.set(devDocRef, { loanConfig: cleanCfg, sectionTimestamps: { loanConfig: nowTs }, updatedAt: nowTs }, { merge: true });
     await batch.commit();
 
-    try {
-      localStorage.setItem(STORAGE_LOAN_CONFIG_KEY, JSON.stringify(cleanCfg));
-      window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: cleanCfg }));
-    } catch {}
-
-    fetch('/api/admin/loan/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ loanConfig: cleanCfg }),
-      keepalive: true
-    }).catch(() => {});
-    await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
-
     return cleanCfg;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return fallbackLocal();
+      return cleanCfg;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
+/**
+ * 18. ATOMIC STOCK MARKET CONFIG UPDATE
+ */
 export async function atomicUpdateStockMarketConfig(
   stockMarketConfig: StockMarketAdminConfig
 ): Promise<StockMarketAdminConfig> {
@@ -1329,11 +1278,10 @@ export async function atomicUpdateStockMarketConfig(
   const path = 'system_config/stock_market_config';
   const cleanCfg = stripUndefinedDeep({ ...stockMarketConfig, updatedAt: nowTs });
 
-  // Apply immediately to local stock service & live market price locks
   applyStockMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: true });
 
-  if (!db || isFirestoreWritePaused()) {
-    await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
+  const serverSaved = await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
     return cleanCfg;
   }
 
@@ -1346,18 +1294,19 @@ export async function atomicUpdateStockMarketConfig(
     batch.set(devDocRef, { stockMarketConfig: cleanCfg, sectionTimestamps: { stockMarketConfig: nowTs }, updatedAt: nowTs }, { merge: true });
     await batch.commit();
 
-    await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
     return cleanCfg;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
       return cleanCfg;
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
+/**
+ * 19. ATOMIC FUTURES MARKET CONFIG UPDATE
+ */
 export async function atomicUpdateFuturesMarketConfig(
   futuresMarketConfig: FuturesMarketAdminConfig
 ): Promise<FuturesMarketAdminConfig> {
@@ -1368,8 +1317,8 @@ export async function atomicUpdateFuturesMarketConfig(
 
   applyFuturesMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: cleanCfg.globalAutoSyncEnabled });
 
-  if (!db || isFirestoreWritePaused()) {
-    await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
+  const serverSaved = await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
+  if (serverSaved || !db || isFirestoreWritePaused()) {
     return cleanCfg;
   }
 
@@ -1382,12 +1331,10 @@ export async function atomicUpdateFuturesMarketConfig(
     batch.set(devDocRef, { futuresMarketConfig: cleanCfg, sectionTimestamps: { futuresMarketConfig: nowTs }, updatedAt: nowTs }, { merge: true });
     await batch.commit();
 
-    await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
     return cleanCfg;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
       return cleanCfg;
     }
     handleFirestoreError(err, OperationType.WRITE, path);

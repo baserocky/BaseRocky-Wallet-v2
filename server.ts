@@ -2137,10 +2137,60 @@ async function loadStateFromFirestore(): Promise<any | null> {
   }
 }
 
+const FIRESTORE_QUOTA_FILE_PATH = path.join(DATA_DIR, 'firestore_quota.json');
 let firestoreQuotaExhaustedUntil = 0;
 let lastFirestoreQuotaWarnAt = 0;
-const FIRESTORE_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
 const lastFirestoreSectionHashes: Record<string, string> = {};
+
+function getNextFirestoreQuotaResetMs(): number {
+  // Firestore Spark daily free-tier quota resets once per day (midnight US Pacific ~ 08:00 UTC)
+  const now = new Date();
+  let resetUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 8, 5, 0);
+  if (resetUtc <= now.getTime() + 60 * 60 * 1000) {
+    resetUtc += 24 * 60 * 60 * 1000;
+  }
+  return resetUtc;
+}
+
+function loadPersistedFirestoreQuota(): void {
+  try {
+    if (fs.existsSync(FIRESTORE_QUOTA_FILE_PATH)) {
+      const raw = fs.readFileSync(FIRESTORE_QUOTA_FILE_PATH, 'utf-8');
+      const parsed = JSON.parse(raw);
+      const until = Number(parsed?.until || 0);
+      if (until > Date.now()) {
+        firestoreQuotaExhaustedUntil = until;
+      }
+    }
+  } catch {}
+}
+loadPersistedFirestoreQuota();
+
+function isServerFirestoreWritePaused(): boolean {
+  return Date.now() < firestoreQuotaExhaustedUntil;
+}
+
+function markServerFirestoreQuotaExhausted(): void {
+  const nextReset = getNextFirestoreQuotaResetMs();
+  firestoreQuotaExhaustedUntil = Math.max(firestoreQuotaExhaustedUntil, nextReset);
+  pendingCloudSaveData = null;
+  if (saveCloudDebounceTimeout) {
+    clearTimeout(saveCloudDebounceTimeout);
+    saveCloudDebounceTimeout = null;
+  }
+  try {
+    atomicWriteFileSync(
+      FIRESTORE_QUOTA_FILE_PATH,
+      JSON.stringify({ until: firestoreQuotaExhaustedUntil, markedAt: Date.now() })
+    );
+  } catch {}
+  if (Date.now() - lastFirestoreQuotaWarnAt > 300_000) {
+    lastFirestoreQuotaWarnAt = Date.now();
+    console.warn(
+      '[Server Firestore] Free daily write quota reached; pausing cloud writes until next daily reset (local disk persistence remains active).'
+    );
+  }
+}
 
 function isFirestoreQuotaError(err: any): boolean {
   if (!err) return false;
@@ -2162,11 +2212,11 @@ function stableSectionHash(value: any): string {
 }
 
 async function saveStateToFirestore(data: any): Promise<void> {
-  if (Date.now() < firestoreQuotaExhaustedUntil) return;
+  if (isServerFirestoreWritePaused()) return;
   const db = getDb();
   if (!db) return;
   try {
-    const tasks: Array<{ key: string; hash: string; promise: Promise<any> }> = [];
+    const tasks: Array<{ key: string; hash: string; execute: () => Promise<any> }> = [];
     const timestamp = Number(data.config?.updatedAt || data.savedAt || Date.now());
     const secTs = data.sectionTimestamps || serverSectionTimestamps;
 
@@ -2193,7 +2243,7 @@ async function saveStateToFirestore(data: any): Promise<void> {
       tasks.push({
         key,
         hash: nextHash,
-        promise: setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()), { merge: true })
+        execute: () => setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()), { merge: true })
       });
     };
 
@@ -2450,46 +2500,35 @@ async function saveStateToFirestore(data: any): Promise<void> {
     tasks.push({
       key: '__main__',
       hash: stableSectionHash(mainPayload),
-      promise: setDoc(mainRef, stripUndefinedDeep(mainPayload), { merge: true })
+      execute: () => setDoc(mainRef, stripUndefinedDeep(mainPayload), { merge: true })
     });
 
-    const settled = await Promise.allSettled(tasks.map(t => t.promise));
-    let hitQuota = false;
     let firstOtherErr: any = null;
-
-    settled.forEach((res, idx) => {
-      const task = tasks[idx];
-      if (res.status === 'fulfilled') {
+    for (const task of tasks) {
+      if (isServerFirestoreWritePaused()) break;
+      try {
+        await task.execute();
         if (task.key !== '__main__') {
           lastFirestoreSectionHashes[task.key] = task.hash;
         } else if (lastFirestoreSectionHashes.coreConfig !== coreHash) {
           lastFirestoreSectionHashes.coreConfig = coreHash;
         }
-      } else {
-        if (isFirestoreQuotaError(res.reason)) {
-          hitQuota = true;
+      } catch (err) {
+        if (isFirestoreQuotaError(err)) {
+          markServerFirestoreQuotaExhausted();
+          break;
         } else if (!firstOtherErr) {
-          firstOtherErr = res.reason;
+          firstOtherErr = err;
         }
       }
-    });
+    }
 
-    if (hitQuota) {
-      firestoreQuotaExhaustedUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
-      if (Date.now() - lastFirestoreQuotaWarnAt > 300_000) {
-        lastFirestoreQuotaWarnAt = Date.now();
-        console.warn('[Server Firestore] Daily write quota exhausted; pausing cloud writes for 30m (local disk persistence remains active).');
-      }
-    } else if (firstOtherErr) {
+    if (firstOtherErr && !isServerFirestoreWritePaused()) {
       console.warn('[Server Firestore] Partial save warning:', firstOtherErr?.message || firstOtherErr);
     }
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
-      firestoreQuotaExhaustedUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
-      if (Date.now() - lastFirestoreQuotaWarnAt > 300_000) {
-        lastFirestoreQuotaWarnAt = Date.now();
-        console.warn('[Server Firestore] Daily write quota exhausted; pausing cloud writes for 30m.');
-      }
+      markServerFirestoreQuotaExhausted();
     } else {
       console.warn('[Server Firestore] Save state error:', err);
     }
@@ -2975,47 +3014,10 @@ async function syncFromCloudFirestore() {
         serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, cloudTs);
         serverDbInitialized = true;
         console.log(`[Database] Cloud Firestore state merged cleanly (cloudTs=${cloudTs}, localTs=${localTs}).`);
-        saveDatabase(localNewerThanCloud, localNewerThanCloud);
+        saveDatabase(false, false);
       } else if (localTs > cloudTs || localNewerThanCloud) {
-        console.log(`[Database] Local disk data is newer (${localTs} > ${cloudTs}). Uploading local state to Cloud Firestore.`);
-        await saveStateToFirestore({
-          campaigns: serverCampaigns,
-          activeCampaignId: serverActiveCampaignId,
-          customTokens: serverCustomTokens,
-          depositOrders: serverDepositOrders,
-          withdrawalOrders: serverWithdrawalOrders,
-          customFuturesPairs: serverCustomFuturesPairs,
-          accountBalances: serverAccountBalances,
-          priceOverrides: serverPriceOverrides,
-          dapps: serverDapps,
-          botConfig: serverBotConfig,
-          earnPositions: serverEarnPositions,
-          loanPositions: serverLoanPositions,
-          supportTickets: serverSupportTickets,
-          config: serverConfig,
-          tokenCreationFees: serverConfig.tokenCreationFees,
-          sectionTimestamps: serverSectionTimestamps
-        });
+        console.log(`[Database] Local disk data is newer (${localTs} > ${cloudTs}); serving persisted disk state cleanly without startup cloud write burst.`);
       }
-    } else if (serverDbInitialized && localTs > 0) {
-      await saveStateToFirestore({
-        campaigns: serverCampaigns,
-        activeCampaignId: serverActiveCampaignId,
-        customTokens: serverCustomTokens,
-        depositOrders: serverDepositOrders,
-        withdrawalOrders: serverWithdrawalOrders,
-        customFuturesPairs: serverCustomFuturesPairs,
-        accountBalances: serverAccountBalances,
-        priceOverrides: serverPriceOverrides,
-        dapps: serverDapps,
-        botConfig: serverBotConfig,
-        earnPositions: serverEarnPositions,
-        loanPositions: serverLoanPositions,
-        supportTickets: serverSupportTickets,
-        config: serverConfig,
-        tokenCreationFees: serverConfig.tokenCreationFees,
-        sectionTimestamps: serverSectionTimestamps
-      });
     }
   } catch (err) {
     console.warn('[Database] Cloud Firestore initial sync error:', err);
@@ -3608,16 +3610,18 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
     } catch {}
 
     // Persist to Cloud Firestore (coalesced to prevent redundant quota-exhausting bursts)
-    if (syncToCloud && Date.now() >= firestoreQuotaExhaustedUntil) {
+    if (syncToCloud && !isServerFirestoreWritePaused()) {
       pendingCloudSaveData = data;
       if (saveCloudDebounceTimeout) clearTimeout(saveCloudDebounceTimeout);
-      const delayMs = immediateCloud ? 350 : 1200;
+      const delayMs = immediateCloud ? 2500 : 5000;
       saveCloudDebounceTimeout = setTimeout(() => {
         const snapshotData = pendingCloudSaveData;
         pendingCloudSaveData = null;
-        if (!snapshotData) return;
+        if (!snapshotData || isServerFirestoreWritePaused()) return;
         saveStateToFirestore(snapshotData).catch(err => {
-          if (!isFirestoreQuotaError(err)) {
+          if (isFirestoreQuotaError(err)) {
+            markServerFirestoreQuotaExhausted();
+          } else {
             console.warn('[Database] Background save to Firestore failed:', err);
           }
         });
@@ -4933,6 +4937,8 @@ async function startServer() {
       p2pVerifiedMerchants: serverVerifiedMerchants,
       tokenCreationFees: serverConfig.tokenCreationFees,
       sectionTimestamps: serverSectionTimestamps,
+      firestoreWritePaused: isServerFirestoreWritePaused(),
+      firestoreQuotaUntil: firestoreQuotaExhaustedUntil,
       updatedAt: serverConfig.updatedAt || Date.now()
     });
   };
@@ -5254,6 +5260,8 @@ async function startServer() {
       dapps: serverDapps,
       botConfig: serverBotConfig,
       accountBalances: serverAccountBalances,
+      firestoreWritePaused: isServerFirestoreWritePaused(),
+      firestoreQuotaUntil: firestoreQuotaExhaustedUntil,
       updatedAt: serverConfig.updatedAt
     });
   };

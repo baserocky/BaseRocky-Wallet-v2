@@ -233,6 +233,46 @@ export const safeMergeSupportTickets = (incoming: SupportTicket[], current: Supp
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
 const STORAGE_DELETED_FUTURES_PAIRS_KEY = 'baserocky_deleted_futures_pairs_v1';
 
+const FIRESTORE_QUOTA_UNTIL_KEY = 'baserocky_firestore_quota_until_v1';
+const FIRESTORE_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+let lastQuotaWarnLogAt = 0;
+const lastClientFirestoreHashes: Record<string, string> = {};
+
+export const isFirestoreQuotaError = (err: any): boolean => {
+  if (!err) return false;
+  const code = err?.code;
+  const msg = String(err?.message || err || '');
+  return (
+    code === 'resource-exhausted' ||
+    code === 8 ||
+    /resource[_-]?exhausted|quota limit exceeded|free daily write units/i.test(msg)
+  );
+};
+
+export const isFirestoreWritePaused = (): boolean => {
+  try {
+    const until = Number(localStorage.getItem(FIRESTORE_QUOTA_UNTIL_KEY) || 0);
+    return until > Date.now();
+  } catch {
+    return false;
+  }
+};
+
+export const markFirestoreQuotaExhausted = (cooldownMs: number = FIRESTORE_QUOTA_COOLDOWN_MS): void => {
+  try {
+    const until = Date.now() + cooldownMs;
+    localStorage.setItem(FIRESTORE_QUOTA_UNTIL_KEY, String(until));
+  } catch {}
+  if (Date.now() - lastQuotaWarnLogAt > 300_000) {
+    lastQuotaWarnLogAt = Date.now();
+    console.warn('[Global Dev Sync] Firestore daily write quota reached; using server & local persistence seamlessly.');
+  }
+};
+
+const isReservedFirestoreKey = (k: string): boolean => {
+  return k.length >= 4 && k.startsWith('__') && k.endsWith('__');
+};
+
 const stripUndefinedDeep = <T,>(input: T): T => {
   if (Array.isArray(input)) {
     return input.map(item => stripUndefinedDeep(item)) as unknown as T;
@@ -240,6 +280,7 @@ const stripUndefinedDeep = <T,>(input: T): T => {
   if (input && typeof input === 'object') {
     const out: Record<string, any> = {};
     Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (isReservedFirestoreKey(k)) return;
       if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
         out[k] = stripUndefinedDeep(v);
       }
@@ -1658,41 +1699,28 @@ export const broadcastDeveloperControlGlobally = async (
     }).catch(() => null);
   };
 
-  // 2. Parallel Lightweight Save to PHP and Server REST APIs
+  // 2. Lightweight Save to Server REST API (which also handles server-side coalesced Firestore sync)
+  let restSucceeded = false;
   const restPromise = (async () => {
     try {
       const postRequests: Promise<any>[] = [];
       const jsonPayload = JSON.stringify(fullPayload);
 
-      // Always post directly to backend server endpoints with keepalive: true
-      postRequests.push(
-        fastFetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: jsonPayload,
-          keepalive: true
-        }),
-        fastFetch('/api/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: jsonPayload,
-          keepalive: true
-        })
-      );
+      const primarySavePromise = fastFetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: jsonPayload,
+        keepalive: true
+      }).then((res) => {
+        if (res && res.ok) restSucceeded = true;
+        return res;
+      });
+      postRequests.push(primarySavePromise);
 
       // Dedicated presale sync endpoint
       if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
         postRequests.push(
           fastFetch('/api/presale/campaigns', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              campaigns: fullPayload.presaleCampaigns,
-              activeCampaignId: payload.activeCampaignId
-            }),
-            keepalive: true
-          }),
-          fastFetch('/api/admin/presale/bulk', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1722,200 +1750,197 @@ export const broadcastDeveloperControlGlobally = async (
   })();
   syncTasks.push(restPromise);
 
-  // 3. Parallel Save to Firestore (Real-time Cloud Push to all external APKs & devices)
+  // 3. Fallback Cloud Push to Firestore ONLY when backend REST is unreachable/offline and quota is not paused
   if (db) {
-    const firestorePromise = (async () => {
+    const firestoreFallbackPromise = (async () => {
+      await restPromise.catch(() => {});
+      if (restSucceeded || isFirestoreWritePaused()) {
+        return;
+      }
       try {
-        const docRef = doc(db, 'system_config', 'developer_control');
-        const setDocPromise = setDoc(docRef, stripUndefinedDeep(fullPayload), { merge: true });
-
-        const secondaryPromises: Promise<any>[] = [setDocPromise];
+        const writeTasks: Array<{ key: string; hash: string; promise: Promise<any> }> = [];
+        const queueClientDoc = (key: string, docId: string, hashData: any, docPayload: any) => {
+          let nextHash = '';
+          try {
+            nextHash = JSON.stringify(stripUndefinedDeep(hashData)) || '';
+          } catch {
+            nextHash = String(nowTs);
+          }
+          if (lastClientFirestoreHashes[key] === nextHash) return;
+          writeTasks.push({
+            key,
+            hash: nextHash,
+            promise: setDoc(doc(db, 'system_config', docId), stripUndefinedDeep(docPayload), { merge: true })
+          });
+        };
 
         if (fullPayload.protocolFee) {
-          const feeRef = doc(db, 'system_config', 'protocol_fee');
-          secondaryPromises.push(setDoc(feeRef, stripUndefinedDeep({
+          queueClientDoc('protocolFee', 'protocol_fee', fullPayload.protocolFee, {
             protocolFee: fullPayload.protocolFee,
             fee: fullPayload.protocolFee,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.futuresConfig) {
-          const futRef = doc(db, 'system_config', 'futures_config');
-          secondaryPromises.push(setDoc(futRef, stripUndefinedDeep({
+          queueClientDoc('futuresConfig', 'futures_config', fullPayload.futuresConfig, {
             futuresConfig: fullPayload.futuresConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.qrisConfig) {
-          const qrisRef = doc(db, 'system_config', 'qris');
-          secondaryPromises.push(setDoc(qrisRef, stripUndefinedDeep({
+          queueClientDoc('qrisConfig', 'qris', fullPayload.qrisConfig, {
             ...fullPayload.qrisConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.systemFeatures) {
-          const featRef = doc(db, 'system_config', 'system_features');
-          secondaryPromises.push(setDoc(featRef, stripUndefinedDeep({
+          queueClientDoc('systemFeatures', 'system_features', fullPayload.systemFeatures, {
             features: fullPayload.systemFeatures,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.presaleCampaigns && Array.isArray(fullPayload.presaleCampaigns)) {
-          const presaleRef = doc(db, 'system_config', 'presale_campaigns');
-          secondaryPromises.push(setDoc(presaleRef, stripUndefinedDeep({
+          queueClientDoc('campaigns', 'presale_campaigns', { campaigns: fullPayload.presaleCampaigns, activeCampaignId: fullPayload.activeCampaignId }, {
             campaigns: fullPayload.presaleCampaigns,
             ...(fullPayload.activeCampaignId ? { activeCampaignId: fullPayload.activeCampaignId } : {}),
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.customDApps && Array.isArray(fullPayload.customDApps)) {
-          const dappsRef = doc(db, 'system_config', 'dapps');
-          secondaryPromises.push(setDoc(dappsRef, stripUndefinedDeep({
+          queueClientDoc('dapps', 'dapps', fullPayload.customDApps, {
             dapps: fullPayload.customDApps,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.customTokens && Array.isArray(fullPayload.customTokens)) {
-          const tokensRef = doc(db, 'system_config', 'custom_tokens');
-          secondaryPromises.push(setDoc(tokensRef, stripUndefinedDeep({
+          queueClientDoc('customTokens', 'custom_tokens', fullPayload.customTokens, {
             tokens: fullPayload.customTokens,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.botDevFeeConfig) {
-          const botRef = doc(db, 'system_config', 'bot_config');
-          secondaryPromises.push(setDoc(botRef, stripUndefinedDeep({
+          queueClientDoc('botConfig', 'bot_config', fullPayload.botDevFeeConfig, {
             ...fullPayload.botDevFeeConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.customFuturesPairs && Array.isArray(fullPayload.customFuturesPairs)) {
-          const fpRef = doc(db, 'system_config', 'futures_pairs');
-          secondaryPromises.push(setDoc(fpRef, stripUndefinedDeep({
+          queueClientDoc('customFuturesPairs', 'futures_pairs', fullPayload.customFuturesPairs, {
             pairs: fullPayload.customFuturesPairs,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.depositOrders && Array.isArray(fullPayload.depositOrders)) {
-          const depRef = doc(db, 'system_config', 'deposit_orders');
-          secondaryPromises.push(setDoc(depRef, stripUndefinedDeep({
+          queueClientDoc('depositOrders', 'deposit_orders', fullPayload.depositOrders, {
             orders: fullPayload.depositOrders,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.withdrawalOrders && Array.isArray(fullPayload.withdrawalOrders)) {
-          const wdRef = doc(db, 'system_config', 'withdrawal_orders');
-          secondaryPromises.push(setDoc(wdRef, stripUndefinedDeep({
+          queueClientDoc('withdrawalOrders', 'withdrawal_orders', fullPayload.withdrawalOrders, {
             orders: fullPayload.withdrawalOrders,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.accountBalances && typeof fullPayload.accountBalances === 'object') {
-          const balRef = doc(db, 'system_config', 'account_balances');
-          secondaryPromises.push(setDoc(balRef, stripUndefinedDeep({
+          queueClientDoc('accountBalances', 'account_balances', fullPayload.accountBalances, {
             balances: fullPayload.accountBalances,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.tokenCreationFees && typeof fullPayload.tokenCreationFees === 'object') {
-          const feesRef = doc(db, 'system_config', 'token_creation_fees');
-          secondaryPromises.push(setDoc(feesRef, stripUndefinedDeep({
+          queueClientDoc('tokenCreationFees', 'token_creation_fees', fullPayload.tokenCreationFees, {
             fees: fullPayload.tokenCreationFees,
             tokenCreationFees: fullPayload.tokenCreationFees,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.priceOverrides && typeof fullPayload.priceOverrides === 'object') {
-          const poRef = doc(db, 'system_config', 'price_overrides');
-          secondaryPromises.push(setDoc(poRef, stripUndefinedDeep({
+          queueClientDoc('priceOverrides', 'price_overrides', fullPayload.priceOverrides, {
             overrides: fullPayload.priceOverrides,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.earnConfig && typeof fullPayload.earnConfig === 'object') {
-          const ecRef = doc(db, 'system_config', 'earn_config');
-          secondaryPromises.push(setDoc(ecRef, stripUndefinedDeep({
+          queueClientDoc('earnConfig', 'earn_config', fullPayload.earnConfig, {
             earnConfig: fullPayload.earnConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.earnPositions && Array.isArray(fullPayload.earnPositions)) {
-          const epRef = doc(db, 'system_config', 'earn_positions');
-          secondaryPromises.push(setDoc(epRef, stripUndefinedDeep({
+          queueClientDoc('earnPositions', 'earn_positions', fullPayload.earnPositions, {
             positions: fullPayload.earnPositions,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.loanConfig && typeof fullPayload.loanConfig === 'object') {
-          const lcRef = doc(db, 'system_config', 'loan_config');
-          secondaryPromises.push(setDoc(lcRef, stripUndefinedDeep({
+          queueClientDoc('loanConfig', 'loan_config', fullPayload.loanConfig, {
             loanConfig: fullPayload.loanConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.loanPositions && Array.isArray(fullPayload.loanPositions)) {
-          const lpRef = doc(db, 'system_config', 'loan_positions');
-          secondaryPromises.push(setDoc(lpRef, stripUndefinedDeep({
+          queueClientDoc('loanPositions', 'loan_positions', fullPayload.loanPositions, {
             positions: fullPayload.loanPositions,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.stockMarketConfig && typeof fullPayload.stockMarketConfig === 'object') {
-          const smRef = doc(db, 'system_config', 'stock_market_config');
-          secondaryPromises.push(setDoc(smRef, stripUndefinedDeep({
+          queueClientDoc('stockMarketConfig', 'stock_market_config', fullPayload.stockMarketConfig, {
             stockMarketConfig: fullPayload.stockMarketConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.futuresMarketConfig && typeof fullPayload.futuresMarketConfig === 'object') {
-          const fmRef = doc(db, 'system_config', 'futures_market_config');
-          secondaryPromises.push(setDoc(fmRef, stripUndefinedDeep({
+          queueClientDoc('futuresMarketConfig', 'futures_market_config', fullPayload.futuresMarketConfig, {
             futuresMarketConfig: fullPayload.futuresMarketConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.supportConfig && typeof fullPayload.supportConfig === 'object') {
-          const scRef = doc(db, 'system_config', 'support_config');
-          secondaryPromises.push(setDoc(scRef, stripUndefinedDeep({
+          queueClientDoc('supportConfig', 'support_config', fullPayload.supportConfig, {
             supportConfig: fullPayload.supportConfig,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
-
         if (fullPayload.supportTickets && Array.isArray(fullPayload.supportTickets)) {
-          const stRef = doc(db, 'system_config', 'support_tickets');
-          secondaryPromises.push(setDoc(stRef, stripUndefinedDeep({
+          queueClientDoc('supportTickets', 'support_tickets', fullPayload.supportTickets, {
             tickets: fullPayload.supportTickets,
             updatedAt: nowTs
-          }), { merge: true }));
+          });
         }
 
-        await Promise.allSettled(secondaryPromises);
+        if (writeTasks.length > 0 || typeof fullPayload.hideDeveloperMode === 'boolean' || fullPayload.masterDeveloperPin || fullPayload.activeCampaignId) {
+          const docRef = doc(db, 'system_config', 'developer_control');
+          writeTasks.unshift({
+            key: '__main__',
+            hash: '',
+            promise: setDoc(docRef, stripUndefinedDeep(fullPayload), { merge: true })
+          });
+        }
+
+        if (writeTasks.length === 0) return;
+
+        const settled = await Promise.allSettled(writeTasks.map(t => t.promise));
+        settled.forEach((res, idx) => {
+          const t = writeTasks[idx];
+          if (res.status === 'fulfilled') {
+            if (t.key !== '__main__') {
+              lastClientFirestoreHashes[t.key] = t.hash;
+            }
+          } else if (isFirestoreQuotaError(res.reason)) {
+            markFirestoreQuotaExhausted();
+          }
+        });
       } catch (e) {
-        console.warn('[Global Dev Sync] Firestore save failed:', e);
+        if (isFirestoreQuotaError(e)) {
+          markFirestoreQuotaExhausted();
+        } else {
+          console.warn('[Global Dev Sync] Firestore save failed:', e);
+        }
       }
     })();
-    syncTasks.push(firestorePromise);
+    syncTasks.push(firestoreFallbackPromise);
   }
 
   // 4. Ensure network sync has sufficient time to complete (up to 2500ms) before UI returns

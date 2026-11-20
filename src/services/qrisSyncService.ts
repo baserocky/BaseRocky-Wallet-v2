@@ -2,6 +2,11 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getFirestore, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { QRISMerchantConfig } from '../types';
+import {
+  isFirestoreQuotaError,
+  isFirestoreWritePaused,
+  markFirestoreQuotaExhausted
+} from './globalDeveloperSyncService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -124,31 +129,31 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
     window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: config }));
   } catch {}
 
-  // Save to Firestore (Real-time cloud database across all devices and domains like baserocky.com)
-  if (db) {
+  // Save to Express Server API first (which coalesces server-side persistence)
+  let serverSaved = false;
+  try {
+    const res = await fetch('/api/admin/qris/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ qrisConfig: config }),
+      keepalive: true
+    });
+    if (res && res.ok) serverSaved = true;
+  } catch (err) {
+    console.warn('[QRIS Sync] Failed to post to Express backend:', err);
+  }
+
+  // Fallback direct Firestore push only if backend REST failed and quota is not exhausted
+  if (!serverSaved && db && !isFirestoreWritePaused()) {
     try {
       const qrisDocRef = doc(db, 'system_config', 'qris');
       await setDoc(qrisDocRef, config, { merge: true });
     } catch (e) {
-      console.warn('[QRIS Sync] Failed to save config to Firestore:', e);
+      if (isFirestoreQuotaError(e)) {
+        markFirestoreQuotaExhausted();
+      } else {
+        console.warn('[QRIS Sync] Failed to save config to Firestore:', e);
+      }
     }
-  }
-
-  // Save to Express Server APIs
-  try {
-    await Promise.all([
-      fetch('/api/admin/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrisConfig: config })
-      }),
-      fetch('/api/admin/qris/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qrisConfig: config })
-      })
-    ]);
-  } catch (err) {
-    console.warn('[QRIS Sync] Failed to post to Express backend:', err);
   }
 };

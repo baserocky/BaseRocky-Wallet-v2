@@ -103,6 +103,9 @@ const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
 const STORAGE_CUSTOM_TOKENS_KEY = 'baserocky_custom_tokens_v2';
 const STORAGE_DAPPS_KEY = 'baserocky_custom_dapps_v2';
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
+const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
+const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
+const STORAGE_FUTURES_ADMIN_CONFIG_KEY = 'baserocky_futures_market_admin_config_v1';
 
 function stripUndefinedDeep<T>(input: T): T {
   if (Array.isArray(input)) {
@@ -164,6 +167,214 @@ async function syncServerAndLocal(
     }
   } catch {}
   return serverSaved;
+}
+
+/**
+ * UNIFIED ATOMIC MARKET & PRICE CONTROL PERSISTENCE
+ * Saves priceOverrides, futuresMarketConfig, stockMarketConfig, customFuturesPairs, and customTokens
+ * in ONE single sequential server request without parallel Promise.all race conditions.
+ */
+export async function atomicSaveMarketPriceControl(payload: {
+  priceOverrides?: Record<string, any>;
+  priceOverridesReplaceAll?: boolean;
+  futuresMarketConfig?: FuturesMarketAdminConfig;
+  stockMarketConfig?: StockMarketAdminConfig;
+  customFuturesPairs?: FuturesMarketPair[];
+  customTokens?: Token[];
+}): Promise<boolean> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const maxAllowedTs = nowTs + 3600_000;
+  const cleanPayload = stripUndefinedDeep(payload);
+
+  const normalizedOverrides: Record<string, any> | undefined = cleanPayload.priceOverrides
+    ? (() => {
+        const out: Record<string, any> = {};
+        Object.entries(cleanPayload.priceOverrides).forEach(([sym, val]: [string, any]) => {
+          const cleanSym = (sym || '').toUpperCase().trim();
+          if (!cleanSym || !val || typeof val !== 'object') return;
+          const isLocked = val.isLocked !== undefined
+            ? Boolean(val.isLocked)
+            : val.isPriceLocked !== undefined
+              ? Boolean(val.isPriceLocked)
+              : false;
+          const rawTs = Number(val.updatedAt || 0);
+          const safeTs = Number.isFinite(rawTs) && rawTs > 0 && rawTs <= maxAllowedTs ? rawTs : nowTs;
+          out[cleanSym] = {
+            priceUsd: typeof val.priceUsd === 'number' ? val.priceUsd : (Number(val.priceUsd) || 0),
+            change24h: typeof val.change24h === 'number' ? val.change24h : (Number(val.change24h) || 0),
+            isLocked,
+            isPriceLocked: isLocked,
+            updatedAt: safeTs
+          };
+        });
+        return out;
+      })()
+    : undefined;
+
+  const sectionTimestamps: Record<string, number> = {};
+  if (normalizedOverrides) sectionTimestamps.priceOverrides = nowTs;
+  if (cleanPayload.futuresMarketConfig) {
+    cleanPayload.futuresMarketConfig = { ...cleanPayload.futuresMarketConfig, updatedAt: nowTs };
+    sectionTimestamps.futuresMarketConfig = nowTs;
+  }
+  if (cleanPayload.stockMarketConfig) {
+    cleanPayload.stockMarketConfig = { ...cleanPayload.stockMarketConfig, updatedAt: nowTs };
+    sectionTimestamps.stockMarketConfig = nowTs;
+  }
+  if (Array.isArray(cleanPayload.customFuturesPairs)) {
+    sectionTimestamps.customFuturesPairs = nowTs;
+  }
+  if (Array.isArray(cleanPayload.customTokens)) {
+    sectionTimestamps.customTokens = nowTs;
+  }
+
+  try {
+    localStorage.setItem(STORAGE_DEV_TS_KEY, String(nowTs));
+    if (normalizedOverrides) {
+      localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(normalizedOverrides));
+    }
+    if (cleanPayload.futuresMarketConfig) {
+      localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(cleanPayload.futuresMarketConfig));
+    }
+    if (cleanPayload.stockMarketConfig) {
+      localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(cleanPayload.stockMarketConfig));
+    }
+    if (Array.isArray(cleanPayload.customFuturesPairs)) {
+      const pairsJson = JSON.stringify(cleanPayload.customFuturesPairs);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
+      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, pairsJson);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+    }
+    if (Array.isArray(cleanPayload.customTokens)) {
+      const tokensJson = JSON.stringify(cleanPayload.customTokens);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tokensJson);
+      localStorage.setItem('baserocky_custom_tokens', tokensJson);
+    }
+    window.dispatchEvent(
+      new CustomEvent('developer-control-synced', {
+        detail: {
+          ...(normalizedOverrides ? { priceOverrides: normalizedOverrides } : {}),
+          ...(cleanPayload.futuresMarketConfig ? { futuresMarketConfig: cleanPayload.futuresMarketConfig } : {}),
+          ...(cleanPayload.stockMarketConfig ? { stockMarketConfig: cleanPayload.stockMarketConfig } : {}),
+          ...(cleanPayload.customFuturesPairs ? { customFuturesPairs: cleanPayload.customFuturesPairs } : {}),
+          ...(cleanPayload.customTokens ? { customTokens: cleanPayload.customTokens } : {}),
+          updatedAt: nowTs
+        }
+      })
+    );
+  } catch {}
+
+  const requestBody: Record<string, any> = {
+    updatedAt: nowTs,
+    sectionTimestamps
+  };
+  if (normalizedOverrides) {
+    requestBody.priceOverrides = normalizedOverrides;
+    if (cleanPayload.priceOverridesReplaceAll) {
+      requestBody.priceOverridesReplaceAll = true;
+    }
+  }
+  if (cleanPayload.futuresMarketConfig) requestBody.futuresMarketConfig = cleanPayload.futuresMarketConfig;
+  if (cleanPayload.stockMarketConfig) requestBody.stockMarketConfig = cleanPayload.stockMarketConfig;
+  if (Array.isArray(cleanPayload.customFuturesPairs)) requestBody.customFuturesPairs = cleanPayload.customFuturesPairs;
+  if (Array.isArray(cleanPayload.customTokens)) requestBody.customTokens = cleanPayload.customTokens;
+
+  let serverSaved = false;
+  try {
+    const res = await fetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+      keepalive: true
+    });
+    if (res.ok) {
+      serverSaved = true;
+      try {
+        const resJson = await res.json();
+        if (resJson?.firestoreQuotaUntil) {
+          syncServerFirestoreQuotaStatus(resJson.firestoreQuotaUntil);
+        }
+      } catch {}
+    }
+
+    if (Array.isArray(cleanPayload.customFuturesPairs)) {
+      await fetch('/api/admin/futures-pairs/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairs: cleanPayload.customFuturesPairs }),
+        keepalive: true
+      }).catch(() => {});
+    }
+  } catch {}
+
+  if (serverSaved) {
+    return true;
+  }
+
+  if (!db || isFirestoreWritePaused()) {
+    return false;
+  }
+
+  try {
+    const batch = writeBatch(db);
+    const devDocRef = doc(db, 'system_config', 'developer_control');
+    batch.set(
+      devDocRef,
+      stripUndefinedDeep({
+        ...(normalizedOverrides ? { priceOverrides: normalizedOverrides } : {}),
+        ...(cleanPayload.futuresMarketConfig ? { futuresMarketConfig: cleanPayload.futuresMarketConfig } : {}),
+        ...(cleanPayload.stockMarketConfig ? { stockMarketConfig: cleanPayload.stockMarketConfig } : {}),
+        ...(Array.isArray(cleanPayload.customFuturesPairs) ? { customFuturesPairs: cleanPayload.customFuturesPairs } : {}),
+        ...(Array.isArray(cleanPayload.customTokens) ? { customTokens: cleanPayload.customTokens } : {}),
+        sectionTimestamps,
+        updatedAt: nowTs
+      }),
+      { merge: true }
+    );
+    if (normalizedOverrides) {
+      batch.set(
+        doc(db, 'system_config', 'price_overrides'),
+        stripUndefinedDeep({ overrides: normalizedOverrides, updatedAt: nowTs }),
+        { merge: !cleanPayload.priceOverridesReplaceAll }
+      );
+    }
+    if (cleanPayload.futuresMarketConfig) {
+      batch.set(
+        doc(db, 'system_config', 'futures_market_config'),
+        stripUndefinedDeep({ futuresMarketConfig: cleanPayload.futuresMarketConfig, updatedAt: nowTs }),
+        { merge: true }
+      );
+    }
+    if (cleanPayload.stockMarketConfig) {
+      batch.set(
+        doc(db, 'system_config', 'stock_market_config'),
+        stripUndefinedDeep({ stockMarketConfig: cleanPayload.stockMarketConfig, updatedAt: nowTs }),
+        { merge: true }
+      );
+    }
+    if (Array.isArray(cleanPayload.customFuturesPairs)) {
+      batch.set(
+        doc(db, 'system_config', 'futures_pairs'),
+        stripUndefinedDeep({ pairs: cleanPayload.customFuturesPairs, updatedAt: nowTs }),
+        { merge: true }
+      );
+    }
+    if (Array.isArray(cleanPayload.customTokens)) {
+      batch.set(
+        doc(db, 'system_config', 'custom_tokens'),
+        stripUndefinedDeep({ tokens: cleanPayload.customTokens, updatedAt: nowTs }),
+        { merge: true }
+      );
+    }
+    await batch.commit();
+    return true;
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      markFirestoreQuotaExhausted();
+    }
+    return false;
+  }
 }
 
 /**
@@ -1082,11 +1293,12 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
  * 15. ATOMIC PRICE OVERRIDES UPDATE
  */
 export async function atomicUpdatePriceOverrides(
-  overrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; isPriceLocked?: boolean }>,
+  overrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; isPriceLocked?: boolean; updatedAt?: number }>,
   replaceAll: boolean = false
 ): Promise<Record<string, any>> {
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
+  const maxAllowedTs = nowTs + 3600_000;
   const path = 'system_config/price_overrides';
 
   const normalized: Record<string, any> = {};
@@ -1098,12 +1310,14 @@ export async function atomicUpdatePriceOverrides(
       : val.isPriceLocked !== undefined
         ? Boolean(val.isPriceLocked)
         : false;
+    const rawTs = Number(val.updatedAt || 0);
+    const safeTs = Number.isFinite(rawTs) && rawTs > 0 && rawTs <= maxAllowedTs ? rawTs : nowTs;
     normalized[cleanSym] = {
       priceUsd: typeof val.priceUsd === 'number' ? val.priceUsd : (Number(val.priceUsd) || 0),
       change24h: typeof val.change24h === 'number' ? val.change24h : (Number(val.change24h) || 0),
       isLocked,
       isPriceLocked: isLocked,
-      updatedAt: nowTs
+      updatedAt: safeTs
     };
   });
 
@@ -1128,8 +1342,18 @@ export async function atomicUpdatePriceOverrides(
     }
   } catch {}
 
+  try {
+    localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(finalMap));
+    localStorage.setItem(STORAGE_DEV_TS_KEY, String(nowTs));
+    window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { priceOverrides: finalMap, updatedAt: nowTs } }));
+  } catch {}
+
+  if (serverSaved || !db || isFirestoreWritePaused()) {
+    return finalMap;
+  }
+
   const configSaved = await syncServerAndLocal({ priceOverrides: finalMap }, nowTs);
-  if (serverSaved || configSaved || !db || isFirestoreWritePaused()) {
+  if (configSaved) {
     return finalMap;
   }
 

@@ -3836,7 +3836,8 @@ export function initTradingBotEngines() {
               symbol: bot.symbol,
               newPrice,
               changePct: pctChange * 100,
-              mode: bot.mode
+              mode: bot.mode,
+              volumeUsd: bot.volumePerTickUsd || 0
             }
           })
         );

@@ -475,6 +475,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         upsertRealTimeDexQuote(baseSym, {
           priceUsd: dexPair.priceUsd,
           change24h: dexPair.change24h,
+          volume24h: dexPair.volume24hUsd || 0,
           marketCapUsd: dexPair.marketCapUsd || dexPair.fdv || 0,
           liquidityUsd: dexPair.liquidityUsd || 0,
           pairAddress: dexPair.pairAddress,
@@ -519,89 +520,68 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return price.toFixed(8);
   };
 
-  // Dynamic Live 24h Volume that automatically increments in real-time
+  // Authentic 24h Volume synced from real global feeds / DexScreener / pair config (no synthetic drift)
   const [liveVolumeUsd, setLiveVolumeUsd] = useState<number>(() => {
-    const sym = currentPairMeta?.symbol || 'BTC/USDT';
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem(`baserocky_pair_vol_${sym}`);
-        if (saved) {
-          const parsed = parseFloat(saved);
-          if (!isNaN(parsed) && parsed > 0) return parsed;
-        }
-      } catch {}
-    }
     return parseVolumeToNumber(currentPairMeta?.volume24hUsd, currentPrice);
   });
 
-  // Re-sync base volume when user switches trading pair
+  // One-time cleanup of legacy synthetic baserocky_pair_vol_* localStorage entries
   useEffect(() => {
-    const sym = currentPairMeta?.symbol || 'BTC/USDT';
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem(`baserocky_pair_vol_${sym}`);
-        if (saved) {
-          const parsed = parseFloat(saved);
-          if (!isNaN(parsed) && parsed > 0) {
-            setLiveVolumeUsd(parsed);
-            return;
-          }
+    if (typeof window === 'undefined') return;
+    try {
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('baserocky_pair_vol_')) {
+          keysToDelete.push(k);
         }
-      } catch {}
+      }
+      keysToDelete.forEach((k) => localStorage.removeItem(k));
+    } catch {}
+  }, []);
+
+  // Re-sync volume cleanly when switching pairs or receiving authentic feed updates
+  useEffect(() => {
+    const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    if (resolvedDexMeta?.symbol === baseSym && Number(resolvedDexMeta.volume24hUsd) > 0) {
+      setLiveVolumeUsd(Number(resolvedDexMeta.volume24hUsd));
+      return;
+    }
+    const isAuthenticFeed =
+      basePriceData.source === 'binance' ||
+      basePriceData.source === 'dexscreener' ||
+      basePriceData.source === 'coingecko' ||
+      basePriceData.source === 'yahoo';
+    if (isAuthenticFeed && Number(basePriceData.volume24h) > 0) {
+      setLiveVolumeUsd(Number(basePriceData.volume24h));
+      return;
     }
     setLiveVolumeUsd(parseVolumeToNumber(currentPairMeta?.volume24hUsd, currentPrice));
-  }, [currentPairMeta?.symbol]);
+  }, [
+    currentPairMeta?.symbol,
+    currentPairMeta?.baseSymbol,
+    currentPairMeta?.volume24hUsd,
+    resolvedDexMeta?.symbol,
+    resolvedDexMeta?.volume24hUsd,
+    basePriceData.source,
+    basePriceData.volume24h
+  ]);
 
-  const currentPriceRef = useRef<number>(currentPrice);
-  currentPriceRef.current = currentPrice;
-
-  // Real-time automatic volume ticker: uses refs so interval never tears down on 1.5s price ticks
+  // Only reflect explicit Chart Bot volume ticks when a configured bot emits volumeUsd > 0
   useEffect(() => {
-    const pairSym = currentPairMeta.symbol;
     const baseSym = currentPairMeta.baseSymbol;
-
-    const persistVol = (val: number) => {
-      try {
-        localStorage.setItem(`baserocky_pair_vol_${pairSym}`, String(val));
-      } catch {}
-    };
-
-    const volInterval = setInterval(() => {
-      const p = currentPriceRef.current;
-      const baseTick = p > 10000
-        ? Math.floor(Math.random() * 8500 + 1500)
-        : p > 100
-        ? Math.floor(Math.random() * 2500 + 400)
-        : p > 1
-        ? Math.floor(Math.random() * 850 + 120)
-        : Math.floor(Math.random() * 350 + 50);
-
-      setLiveVolumeUsd(prev => {
-        const next = prev + baseTick;
-        persistVol(next);
-        return next;
-      });
-    }, 2500);
-
-    // Also listen to chart-bot-tick events
     const handleBotTick = (e: Event) => {
       const detail = (e as CustomEvent).detail;
-      if (detail && detail.symbol === baseSym) {
-        const botVol = Math.floor(Math.random() * 1500 + 300);
-        setLiveVolumeUsd(prev => {
-          const next = prev + botVol;
-          persistVol(next);
-          return next;
-        });
+      const tickVol = Number(detail?.volumeUsd || 0);
+      if (detail && detail.botId && detail.symbol === baseSym && Number.isFinite(tickVol) && tickVol > 0) {
+        setLiveVolumeUsd((prev) => prev + tickVol);
       }
     };
     window.addEventListener('chart-bot-tick', handleBotTick);
-
     return () => {
-      clearInterval(volInterval);
       window.removeEventListener('chart-bot-tick', handleBotTick);
     };
-  }, [currentPairMeta.symbol, currentPairMeta.baseSymbol]);
+  }, [currentPairMeta.baseSymbol]);
 
   // Real-time animated orderbook generation based on current market price
   const [orderBookTicks, setOrderBookTicks] = useState<{ asks: OrderBookRow[]; bids: OrderBookRow[] }>({
@@ -652,6 +632,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   }, [currentPairMeta.baseSymbol]);
 
   // Generate realistic order book depth using refs so interval never tears down on price ticks
+  const currentPriceRef = useRef<number>(currentPrice);
+  currentPriceRef.current = currentPrice;
   const currentPairMetaRef = useRef(currentPairMeta);
   currentPairMetaRef.current = currentPairMeta;
   const currentPairTokenSupplyRef = useRef(currentPairTokenSupply);

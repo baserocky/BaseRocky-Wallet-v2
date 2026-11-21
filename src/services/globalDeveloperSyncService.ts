@@ -328,6 +328,32 @@ const stripUndefinedDeep = <T,>(input: T): T => {
 
 const LOCAL_EDIT_GUARD_WINDOW_MS = 120000; // 2-minute lock protects against stale background overwrite
 
+const sanitizeSyncTimestamp = (ts: unknown): number => {
+  const num = Number(ts || 0);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const maxAllowed = Date.now() + 3600_000;
+  if (num > maxAllowed) {
+    return Date.now();
+  }
+  return num;
+};
+
+const readClampedLocalTimestamp = (key: string): number => {
+  try {
+    const raw = Number(localStorage.getItem(key) || 0);
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    const maxAllowed = Date.now() + 3600_000;
+    if (raw > maxAllowed) {
+      const clamped = Date.now();
+      localStorage.setItem(key, String(clamped));
+      return clamped;
+    }
+    return raw;
+  } catch {
+    return 0;
+  }
+};
+
 export const subscribeToDeveloperControl = (
   onUpdate: (data: GlobalDeveloperControlPayload) => void
 ): (() => void) => {
@@ -355,13 +381,13 @@ export const subscribeToDeveloperControl = (
 
   // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
-    const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-    const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+    const lastLocalDevChange = readClampedLocalTimestamp('baserocky_dev_control_local_timestamp_v1');
+    const lastPresaleSave = readClampedLocalTimestamp('baserocky_presale_last_saved_timestamp');
     const effectiveLocalTs = Math.max(lastLocalDevChange, lastPresaleSave);
     if (!effectiveLocalTs) return false;
     const isRecentLocal = Date.now() - effectiveLocalTs < LOCAL_EDIT_GUARD_WINDOW_MS;
     if (!isRecentLocal) return false;
-    const incTs = Number(incomingUpdatedAt || 0);
+    const incTs = sanitizeSyncTimestamp(incomingUpdatedAt);
     if (incTs === 0 || incTs <= effectiveLocalTs) {
       return true;
     }
@@ -400,10 +426,11 @@ export const subscribeToDeveloperControl = (
   ): FuturesMarketPair[] | undefined => {
     if (!Array.isArray(incomingPairs)) return undefined;
 
-    const localPairsTs = Number(localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY) || 0);
+    const localPairsTs = readClampedLocalTimestamp(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY);
+    const clampedIncomingPairsTs = sanitizeSyncTimestamp(incomingPairsTs);
 
     // If local timestamp is strictly newer than incoming, reject stale incoming snapshot
-    if (localPairsTs > 0 && (incomingPairsTs === 0 || incomingPairsTs < localPairsTs)) {
+    if (localPairsTs > 0 && (clampedIncomingPairsTs === 0 || clampedIncomingPairsTs < localPairsTs)) {
       return undefined;
     }
     // If update came from monolithic developer_control WITHOUT an explicit customFuturesPairs sectionTimestamp
@@ -553,10 +580,10 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: data.loanConfig }));
               }
               if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object' && hasSectionChanged('dev_stock_market', data.stockMarketConfig)) {
-                applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+                applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
               }
               if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('dev_futures_market', data.futuresMarketConfig)) {
-                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
               }
               if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
                 window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
@@ -953,7 +980,7 @@ export const subscribeToDeveloperControl = (
             const cfg = (sData?.stockMarketConfig || sData) as StockMarketAdminConfig;
             if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(sData?.updatedAt)) {
               if (hasSectionChanged('snap_stock_market', cfg)) {
-                applyStockMarketAdminConfig(cfg, { saveLocal: true, resyncLive: true });
+                applyStockMarketAdminConfig(cfg, { saveLocal: true, resyncLive: true, isRemoteSync: true });
                 onUpdate({ stockMarketConfig: cfg, updatedAt: sData?.updatedAt || Date.now() });
               }
             }
@@ -972,7 +999,7 @@ export const subscribeToDeveloperControl = (
             const cfg = (fmData?.futuresMarketConfig || fmData) as FuturesMarketAdminConfig;
             if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(fmData?.updatedAt)) {
               if (hasSectionChanged('snap_futures_market', cfg)) {
-                applyFuturesMarketAdminConfig(cfg, { saveLocal: true, resyncLive: true });
+                applyFuturesMarketAdminConfig(cfg, { saveLocal: true, resyncLive: true, isRemoteSync: true });
                 onUpdate({ futuresMarketConfig: cfg, updatedAt: fmData?.updatedAt || Date.now() });
               }
             }
@@ -1051,7 +1078,7 @@ export const subscribeToDeveloperControl = (
 
     try {
       // Check if the user has locally modified Developer Control settings on this device
-      const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+      const lastLocalDevChange = readClampedLocalTimestamp('baserocky_dev_control_local_timestamp_v1');
 
       const ts = Date.now();
       const endpointsToTry = [
@@ -1181,10 +1208,10 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('loan-config-updated', { detail: data.loanConfig }));
             }
             if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object' && hasSectionChanged('poll_stock_market', data.stockMarketConfig)) {
-              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             }
             if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('poll_futures_market', data.futuresMarketConfig)) {
-              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             }
             if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
               window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
@@ -1285,7 +1312,7 @@ export const subscribeToDeveloperControl = (
               applyServerPriceOverrides(data.priceOverrides);
             }
             if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
-              applyFuturesMarketAdminConfig(data.futuresMarketConfig);
+              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             }
             let sanitizedData = data;
             if (Array.isArray(data.customFuturesPairs)) {
@@ -1451,7 +1478,7 @@ export const subscribeToDeveloperControl = (
           const fmData = futMarketSnap.data();
           const fmCfg = fmData?.futuresMarketConfig || fmData;
           if (fmCfg && typeof fmCfg === 'object' && !shouldDiscardIncomingUpdate(fmData.updatedAt)) {
-            applyFuturesMarketAdminConfig(fmCfg);
+            applyFuturesMarketAdminConfig(fmCfg, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             onUpdate({ futuresMarketConfig: fmCfg as any, updatedAt: fmData.updatedAt || Date.now() });
           }
         }
@@ -1459,7 +1486,7 @@ export const subscribeToDeveloperControl = (
           const smData = stockMarketSnap.data();
           const smCfg = smData?.stockMarketConfig || smData;
           if (smCfg && typeof smCfg === 'object' && !shouldDiscardIncomingUpdate(smData.updatedAt)) {
-            applyStockMarketAdminConfig(smCfg);
+            applyStockMarketAdminConfig(smCfg, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             onUpdate({ stockMarketConfig: smCfg as any, updatedAt: smData.updatedAt || Date.now() });
           }
         }
@@ -1715,11 +1742,11 @@ export const broadcastDeveloperControlGlobally = async (
     }
     if (payload.stockMarketConfig && typeof payload.stockMarketConfig === 'object') {
       localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(payload.stockMarketConfig));
-      applyStockMarketAdminConfig(payload.stockMarketConfig, { saveLocal: true, resyncLive: false });
+      applyStockMarketAdminConfig(payload.stockMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
     }
     if (payload.futuresMarketConfig && typeof payload.futuresMarketConfig === 'object') {
       localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(payload.futuresMarketConfig));
-      applyFuturesMarketAdminConfig(payload.futuresMarketConfig, { saveLocal: true, resyncLive: false });
+      applyFuturesMarketAdminConfig(payload.futuresMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}

@@ -14,6 +14,13 @@ const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
 const STORAGE_STOCK_LIVE_QUOTES_KEY = 'baserocky_stock_live_quotes_cache_v1';
 const STORAGE_STOCK_LOGO_CACHE_KEY = 'baserocky_stock_logo_cache_v1';
 
+const sanitizeClientTimestamp = (ts: unknown): number => {
+  const num = Number(ts || 0);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const maxAllowed = Date.now() + 3600_000;
+  return num > maxAllowed ? Date.now() : num;
+};
+
 export const STOCK_LOGO_UPDATED_EVENT = 'stock-logo-updated';
 
 export const STOCK_TV_SLUG_MAP: Record<string, string> = {
@@ -1435,13 +1442,16 @@ function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
 
 export function applyStockMarketAdminConfig(
   incomingCfg: Partial<StockMarketAdminConfig> | null | undefined,
-  options: { saveLocal?: boolean; resyncLive?: boolean } = {}
+  options: { saveLocal?: boolean; resyncLive?: boolean; isRemoteSync?: boolean } = {}
 ): StockMarketAdminConfig {
-  const { saveLocal = true, resyncLive = true } = options;
+  const { saveLocal = true, resyncLive = true, isRemoteSync = false } = options;
   const normalized = normalizeStockMarketConfig(incomingCfg);
+  if (isRemoteSync && JSON.stringify(normalized) === JSON.stringify(stockAdminConfig)) {
+    return stockAdminConfig;
+  }
   const prevOverrides = stockAdminConfig.overrides || {};
   const existingPoMap = getCustomPriceOverrides();
-  const cfgTs = Number(normalized.updatedAt || 0);
+  const cfgTs = sanitizeClientTimestamp(normalized.updatedAt);
   stockAdminConfig = normalized;
 
   // Unlock any symbol that transitioned back from 'locked' to 'live' or disappeared from overrides
@@ -1449,17 +1459,19 @@ export function applyStockMarketAdminConfig(
     const wasLocked = prevOverrides[sym]?.mode === 'locked';
     const nextOv = normalized.overrides[sym];
     const isNowLocked = nextOv?.mode === 'locked';
-    const localPoTs = Number(existingPoMap[sym]?.updatedAt || 0);
-    const ovTs = Number(nextOv?.updatedAt || cfgTs || 0);
+    const localPoTs = sanitizeClientTimestamp(existingPoMap[sym]?.updatedAt);
+    const ovTs = sanitizeClientTimestamp(nextOv?.updatedAt) || cfgTs;
     if (wasLocked && !isNowLocked && (ovTs === 0 || ovTs >= localPoTs)) {
-      removeCustomTokenPrice(sym);
+      removeCustomTokenPrice(sym, { skipServerSync: true, skipLocalTimestamp: isRemoteSync, skipResync: true });
     }
   });
 
   if (saveLocal && typeof window !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_STOCK_ADMIN_CONFIG_KEY, JSON.stringify(normalized));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
+      if (!isRemoteSync) {
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
+      }
     } catch {}
   }
 

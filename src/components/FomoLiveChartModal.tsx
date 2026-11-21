@@ -45,6 +45,7 @@ import { getExplorerAccountUrl, getExplorerTxUrl, fetchLiveOnChainHistory } from
 import { deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
 import { callSolanaRpc } from '../services/solana';
 import { DEFAULT_TOKENS, fetchNativeBalance, fetchTokenBalance } from '../services/tokens';
+import { isTokenPriceLocked } from '../services/liveMarket';
 import {
   findDexPair,
   fetchRealDexTrades,
@@ -283,6 +284,9 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     });
 
     // 3. HARGA & MARKET CAP (FDV): Mengikuti hukum slippage AMM pool dengan pergerakan wajar (0.05% - 0.3%)
+    if (token?.symbol && isTokenPriceLocked(token.symbol)) {
+      return;
+    }
     setLivePrice(prevPrice => {
       const currentLiq = liveLiquidityRef.current > 0 ? liveLiquidityRef.current : baseLiquidity;
       const impactRatio = Math.min(0.008, Math.max(0.0003, (amt / currentLiq) * 0.15));
@@ -319,7 +323,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
       return nextPrice;
     });
-  }, [baseLiquidity, impliedSupply]);
+  }, [baseLiquidity, impliedSupply, token?.symbol]);
 
   // Synchronously update on render when token prop or open state changes (prevents layout flash before tick fetch completes)
   if (token && token.symbol !== prevTokenSymbol) {
@@ -380,20 +384,23 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
           if (isSanityChecked) {
             setDexPairInfo(pair);
-            if (pair.priceUsd > 0) {
-              verifiedPoolPriceRef.current = pair.priceUsd;
-              setLivePrice(prev => {
-                if (Math.abs(prev - pair.priceUsd) > 1e-12) {
-                  setPriceFlash(pair.priceUsd > prev ? 'up' : 'down');
-                  setTimeout(() => setPriceFlash(null), 650);
-                }
-                return pair.priceUsd;
-              });
+            const priceLocked = isTokenPriceLocked(token.symbol);
+            if (!priceLocked) {
+              if (pair.priceUsd > 0) {
+                verifiedPoolPriceRef.current = pair.priceUsd;
+                setLivePrice(prev => {
+                  if (Math.abs(prev - pair.priceUsd) > 1e-12) {
+                    setPriceFlash(pair.priceUsd > prev ? 'up' : 'down');
+                    setTimeout(() => setPriceFlash(null), 650);
+                  }
+                  return pair.priceUsd;
+                });
+              }
+              if (pair.change24h !== undefined) setLiveChange24h(pair.change24h);
+              if (pair.fdv > 0) setLiveMarketCap(pair.fdv);
             }
-            if (pair.change24h !== undefined) setLiveChange24h(pair.change24h);
             if (pair.liquidityUsd > 0) setLiveLiquidity(pair.liquidityUsd);
             if (pair.volume24hUsd > 0) setLiveVolume24h(pair.volume24hUsd);
-            if (pair.fdv > 0) setLiveMarketCap(pair.fdv);
           }
 
           // 2. Fetch authentic on-chain trades from GeckoTerminal pool
@@ -462,6 +469,16 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     let tickCount = 0;
 
     const orderflowTimer = setInterval(() => {
+      if (isTokenPriceLocked(token.symbol)) {
+        const lockedPrice = typeof token.priceUsd === 'number' && token.priceUsd >= 0 ? token.priceUsd : livePriceRef.current;
+        if (Math.abs(lockedPrice - livePriceRef.current) > 1e-12) {
+          setLivePrice(lockedPrice);
+          livePriceRef.current = lockedPrice;
+          verifiedPoolPriceRef.current = lockedPrice;
+          setLiveMarketCap(lockedPrice > 0 ? Math.max(1000, Math.round(lockedPrice * impliedSupply)) : 0);
+        }
+        return;
+      }
       tickCount += 1;
       const anchor = verifiedPoolPriceRef.current > 0 ? verifiedPoolPriceRef.current : livePriceRef.current;
       if (!anchor || anchor <= 0) return;
@@ -483,7 +500,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
     }, 850);
 
     return () => clearInterval(orderflowTimer);
-  }, [isOpen, token?.symbol, isLoadingDexTrades, impliedSupply]);
+  }, [isOpen, token?.symbol, token?.priceUsd, isLoadingDexTrades, impliedSupply]);
 
   // Real-Time On-Chain RPC Block/Slot Height Fetcher (Supports Solana + ALL EVM + Custom Networks via failover)
   useEffect(() => {

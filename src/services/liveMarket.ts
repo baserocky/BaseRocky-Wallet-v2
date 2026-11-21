@@ -359,7 +359,8 @@ export function setCustomTokenPrice(
   symbol: string,
   price: number,
   change24h: number = 0,
-  lock: boolean = true
+  lock: boolean = true,
+  options?: { skipServerSync?: boolean; skipLocalTimestamp?: boolean; updatedAt?: number }
 ): void {
   const sym = (symbol || '').toUpperCase().trim();
   if (!sym) return;
@@ -367,7 +368,7 @@ export function setCustomTokenPrice(
   const validPrice = typeof price === 'number' && !isNaN(price) && price >= 0 ? price : 0;
   const validChange = typeof change24h === 'number' && !isNaN(change24h) ? change24h : 0;
   const isLocked = lock !== false;
-  const nowTs = Date.now();
+  const nowTs = options?.updatedAt && Number.isFinite(options.updatedAt) ? options.updatedAt : Date.now();
 
   lockedPrices[sym] = isLocked;
   pairLockedPrices[sym] = isLocked;
@@ -405,14 +406,16 @@ export function setCustomTokenPrice(
         updatedAt: nowTs
       };
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      if (!options?.skipLocalTimestamp) {
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      }
     } catch (err) {
       console.error('Error saving custom price override:', err);
     }
   }
 
-  // Sync to server backend with keepalive so closing the app immediately does not drop the edit
-  if (typeof fetch !== 'undefined') {
+  // Sync to server backend with keepalive unless caller coordinates a single unified atomic save
+  if (!options?.skipServerSync && typeof fetch !== 'undefined') {
     fetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -424,7 +427,10 @@ export function setCustomTokenPrice(
   notifySubscribers();
 }
 
-export function removeCustomTokenPrice(symbol: string): void {
+export function removeCustomTokenPrice(
+  symbol: string,
+  options?: { skipServerSync?: boolean; skipLocalTimestamp?: boolean; skipResync?: boolean }
+): void {
   const sym = (symbol || '').toUpperCase().trim();
   if (!sym) return;
 
@@ -451,11 +457,13 @@ export function removeCustomTokenPrice(symbol: string): void {
       const overrides = getCustomPriceOverrides();
       delete overrides[sym];
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      if (!options?.skipLocalTimestamp) {
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      }
     } catch {}
   }
 
-  if (typeof fetch !== 'undefined') {
+  if (!options?.skipServerSync && typeof fetch !== 'undefined') {
     fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
       method: 'DELETE',
       keepalive: true
@@ -498,9 +506,13 @@ export function applyServerPriceOverrides(
     if (!Number.isFinite(priceNum) || priceNum < 0) return;
     const changeNum = Number(item.change24h);
     const validChange = Number.isFinite(changeNum) ? Number(changeNum.toFixed(2)) : 0;
-    const serverItemTs = Number(item.updatedAt || 0);
+    const now = Date.now();
+    const maxValidTs = now + 3600_000;
+    const rawSrvTs = Number(item.updatedAt || 0);
+    const serverItemTs = rawSrvTs > maxValidTs ? now : rawSrvTs;
     const localItem = existingOverrides[upperSym];
-    const localItemTs = Number(localItem?.updatedAt || 0);
+    const rawLocalTs = Number(localItem?.updatedAt || 0);
+    const localItemTs = rawLocalTs > maxValidTs ? 0 : rawLocalTs;
 
     // Protect fresher local admin manual price edit against stale snapshot responses
     if (!replaceAll && localItem && localItemTs > 0 && serverItemTs > 0 && serverItemTs < localItemTs) {
@@ -620,7 +632,8 @@ export function syncFuturesPairLocks(
 
 export function adjustTokenPriceByPercent(
   symbol: string,
-  deltaPercent: number
+  deltaPercent: number,
+  options?: { skipServerSync?: boolean }
 ): { newPrice: number; newChange: number } {
   const sym = (symbol || '').toUpperCase().trim();
   const current = currentLivePrices[sym] || DEFAULT_PRICES[sym] || { symbol: sym, priceUsd: 1.0, change24h: 0 };
@@ -628,18 +641,27 @@ export function adjustTokenPriceByPercent(
   const currentChange = current.change24h || 0;
 
   const multiplier = 1 + deltaPercent / 100;
-  const newPrice = Number(Math.max(0, currentPrice * multiplier).toFixed(currentPrice < 1 ? 6 : 2));
+  const rawNext = Math.max(0, currentPrice * multiplier);
+  const newPrice = rawNext === 0
+    ? 0
+    : currentPrice < 0.0001
+      ? Number(rawNext.toPrecision(8))
+      : Number(rawNext.toFixed(currentPrice < 1 ? 6 : 2));
   const newChange = Number((currentChange + deltaPercent).toFixed(2));
 
-  setCustomTokenPrice(sym, newPrice, newChange, true);
+  setCustomTokenPrice(sym, newPrice, newChange, true, options);
   return { newPrice, newChange };
 }
 
-export function setTokenPriceLock(symbol: string, locked: boolean): void {
+export function setTokenPriceLock(
+  symbol: string,
+  locked: boolean,
+  options?: { skipServerSync?: boolean; skipResync?: boolean; skipLocalTimestamp?: boolean; updatedAt?: number }
+): void {
   const sym = (symbol || '').toUpperCase().trim();
   if (!sym) return;
 
-  const nowTs = Date.now();
+  const nowTs = options?.updatedAt && Number.isFinite(options.updatedAt) ? options.updatedAt : Date.now();
   lockedPrices[sym] = locked;
   pairLockedPrices[sym] = locked;
 
@@ -670,12 +692,16 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
         const overrides = getCustomPriceOverrides();
         delete overrides[sym];
         localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
-        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+        if (!options?.skipLocalTimestamp) {
+          localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+        }
 
-        fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
-          method: 'DELETE',
-          keepalive: true
-        }).catch(() => {});
+        if (!options?.skipServerSync) {
+          fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
+            method: 'DELETE',
+            keepalive: true
+          }).catch(() => {});
+        }
 
         window.dispatchEvent(new CustomEvent('price-lock-changed', {
           detail: { symbol: sym, isLocked: false, timestamp: nowTs }
@@ -686,7 +712,7 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
     }
 
     notifySubscribers();
-    if (syncAutoSyncFlagFromStorage()) {
+    if (!options?.skipResync && syncAutoSyncFlagFromStorage()) {
       void fetchLiveCryptoPrices(true);
     }
     return;
@@ -719,22 +745,26 @@ export function setTokenPriceLock(symbol: string, locked: boolean): void {
         };
       }
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      if (!options?.skipLocalTimestamp) {
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      }
 
-      // 3. Immediately sync to server backend with keepalive so server never reverts lock on reboot/exit
-      fetch('/api/prices/overrides', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbol: sym,
-          priceUsd: currentPrice,
-          change24h: currentChange,
-          isLocked: true,
-          isPriceLocked: true,
-          updatedAt: nowTs
-        }),
-        keepalive: true
-      }).catch(e => console.warn('Failed to sync price lock to server:', e));
+      // 3. Immediately sync to server backend unless caller coordinates a single unified atomic save
+      if (!options?.skipServerSync) {
+        fetch('/api/prices/overrides', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            symbol: sym,
+            priceUsd: currentPrice,
+            change24h: currentChange,
+            isLocked: true,
+            isPriceLocked: true,
+            updatedAt: nowTs
+          }),
+          keepalive: true
+        }).catch(e => console.warn('Failed to sync price lock to server:', e));
+      }
 
       // 4. Dispatch event for instant multi-component reactivity
       window.dispatchEvent(new CustomEvent('price-lock-changed', {
@@ -1097,7 +1127,6 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     item.lastUpdated = Date.now();
     item.high24h = Math.max(item.high24h || roundedPrice, roundedPrice);
     item.low24h = item.low24h && item.low24h > 0 ? Math.min(item.low24h, roundedPrice) : roundedPrice;
-    item.volume24h = (item.volume24h || 1000000) + Math.round(Math.abs(deltaRatio) * (item.volume24h || 1000000) * 0.15 + 250);
   });
 
   notifySubscribers();
@@ -1164,6 +1193,7 @@ export function upsertRealTimeDexQuote(
     if (prev) {
       currentLivePrices[upper] = {
         ...prev,
+        ...(quote.volume24h && quote.volume24h > 0 ? { volume24h: quote.volume24h } : {}),
         ...(quoteObj.marketCapUsd ? { marketCapUsd: quoteObj.marketCapUsd } : {}),
         ...(quoteObj.liquidityUsd ? { liquidityUsd: quoteObj.liquidityUsd } : {}),
         ...(quoteObj.pairAddress ? { pairAddress: quoteObj.pairAddress } : {}),

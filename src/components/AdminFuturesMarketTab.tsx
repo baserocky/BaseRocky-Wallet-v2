@@ -60,8 +60,13 @@ import {
   atomicDeleteCustomFuturesPair,
   atomicUpdateFuturesConfig,
   atomicUpdateFuturesMarketConfig,
-  atomicUpdatePriceOverrides
+  atomicUpdatePriceOverrides,
+  atomicSaveMarketPriceControl
 } from '../services/adminFirestoreAtomicService';
+
+const parseLocaleNumber = (raw: string | number | null | undefined): number => {
+  return parseFloat(String(raw ?? '').trim().replace(',', '.'));
+};
 import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
 import { compressImageFile } from '../services/imageCompressor';
 import { NativeBridge } from '../services/nativeBridge';
@@ -212,13 +217,14 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
       // Sync customFuturesPairs entries that match overrides so pair initialPriceUsd / lock state stay aligned
       const customPairs = getCustomFuturesPairs();
+      let pairsModified = false;
       customPairs.forEach((cp) => {
         const base = (cp.baseSymbol || cp.symbol || '').toUpperCase().replace('/USDT', '').trim();
         const ov = normalized.overrides[base];
         if (!ov) return;
         const nextLocked = ov.mode === 'locked';
         const nextPrice =
-          ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0
+          ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0
             ? ov.manualPriceUsd
             : cp.initialPriceUsd;
         const nextMoveMode = nextLocked ? 'locked' : 'organic';
@@ -227,6 +233,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
           cp.initialPriceUsd !== nextPrice ||
           cp.priceMovementMode !== nextMoveMode
         ) {
+          pairsModified = true;
           updateCustomFuturesPair(
             cp.symbol,
             {
@@ -240,10 +247,14 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       });
 
       const currentPo = getCustomPriceOverrides();
-      await Promise.all([
-        atomicUpdateFuturesMarketConfig(normalized),
-        atomicUpdatePriceOverrides(currentPo)
-      ]);
+      const saved = await atomicSaveMarketPriceControl({
+        priceOverrides: currentPo,
+        futuresMarketConfig: normalized,
+        ...(pairsModified ? { customFuturesPairs: getCustomFuturesPairs() } : {})
+      });
+      if (!saved) {
+        throw new Error('Server belum mengonfirmasi penyimpanan konfigurasi futures.');
+      }
       setPairs([...getAllFuturesPairs(true)]);
       setSavedFeedback(true);
       setTimeout(() => setSavedFeedback(false), 1800);
@@ -352,15 +363,15 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
   const handleSetPairMode = async (pair: FuturesMarketPair, mode: 'live' | 'locked') => {
     NativeBridge.hapticFeedback('medium');
     const base = pair.baseSymbol.toUpperCase();
-    const curPrice = livePrices[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 1;
+    const curPrice = livePrices[base]?.priceUsd ?? pair.initialPriceUsd ?? DEFAULT_PRICES[base]?.priceUsd ?? 1;
     const curChange = livePrices[base]?.change24h ?? 0;
 
-    const draftP = parseFloat(priceDrafts[base] || '');
-    const draftC = parseFloat(changeDrafts[base] || '');
+    const draftP = parseLocaleNumber(priceDrafts[base]);
+    const draftC = parseLocaleNumber(changeDrafts[base]);
 
     const manualInput = mode === 'locked'
       ? {
-          priceUsd: Number.isFinite(draftP) && draftP > 0 ? draftP : curPrice,
+          priceUsd: Number.isFinite(draftP) && draftP >= 0 ? draftP : curPrice,
           change24h: Number.isFinite(draftC) ? draftC : curChange
         }
       : undefined;
@@ -395,13 +406,13 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
   const handleApplyManualPrice = async (pair: FuturesMarketPair) => {
     const base = pair.baseSymbol.toUpperCase();
-    const curPrice = livePrices[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 1;
+    const curPrice = livePrices[base]?.priceUsd ?? pair.initialPriceUsd ?? DEFAULT_PRICES[base]?.priceUsd ?? 1;
     const curChange = livePrices[base]?.change24h ?? 0;
 
-    const rawP = parseFloat(priceDrafts[base] ?? '');
-    const rawC = parseFloat(changeDrafts[base] ?? '');
+    const rawP = parseLocaleNumber(priceDrafts[base]);
+    const rawC = parseLocaleNumber(changeDrafts[base]);
 
-    const effectivePrice = Number.isFinite(rawP) && rawP > 0 ? rawP : curPrice;
+    const effectivePrice = Number.isFinite(rawP) && rawP >= 0 ? rawP : curPrice;
     const effectiveChange = Number.isFinite(rawC) ? rawC : curChange;
 
     const nextCfg = buildUpdatedFuturesPairModeConfig(base, 'locked', {
@@ -421,9 +432,10 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     const base = pair.baseSymbol.toUpperCase();
     const curPrice = livePrices[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 1;
     const curChange = livePrices[base]?.change24h ?? 0;
-    const factor = 1 + deltaPct / 100;
-    const precision = curPrice < 0.0001 ? 8 : curPrice < 0.01 ? 6 : curPrice < 1 ? 4 : 2;
-    const nextUsd = Number(Math.max(0.00000001, curPrice * factor).toFixed(precision));
+    const rawNext = Math.max(0.00000001, curPrice * (1 + deltaPct / 100));
+    const nextUsd = rawNext < 0.0001
+      ? Number(rawNext.toPrecision(8))
+      : Number(rawNext.toFixed(rawNext < 0.01 ? 6 : rawNext < 1 ? 4 : 2));
     const nextChange = Number((curChange + deltaPct).toFixed(2));
 
     setPriceDrafts((prev) => ({ ...prev, [base]: String(nextUsd) }));

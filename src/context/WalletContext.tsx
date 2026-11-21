@@ -44,6 +44,21 @@ import {
 } from '../types';
 import { applyStockMarketAdminConfig } from '../services/stockMarketService';
 import { applyFuturesMarketAdminConfig, initFuturesMarketControlService } from '../services/futuresMarketControlService';
+
+const readClampedLocalDevTs = (key: string): number => {
+  try {
+    const n = Number(localStorage.getItem(key) || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    if (n > Date.now() + 3600_000) {
+      const clamped = Date.now();
+      localStorage.setItem(key, String(clamped));
+      return clamped;
+    }
+    return n;
+  } catch {
+    return 0;
+  }
+};
 import {
   createNewMnemonicWallet,
   createSocialDerivedWallet,
@@ -2120,7 +2135,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .then(data => {
           if (data && data.success) {
             const serverTs = Number(data.updatedAt || 0);
-            const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+            const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
             const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
             if (!isRecentLocal || (serverTs > 0 && serverTs >= lastLocalDevChange)) {
               if (data.systemFeatures) {
@@ -2149,10 +2164,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               applyServerPriceOverrides(data.priceOverrides);
             }
             if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object') {
-              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             }
             if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
-              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             }
             if (Array.isArray(data.campaigns) && data.campaigns.length > 0) {
               setPresaleCampaigns(data.campaigns);
@@ -2235,8 +2250,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
-        const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-        const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+        const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
+        const lastPresaleSave = readClampedLocalDevTs('baserocky_presale_last_saved_timestamp');
         const effectiveLocal = Math.max(lastLocalDevChange, lastPresaleSave, lastLocalUserModificationTimestampRef.current || 0);
         const isRecentLocalEdit = effectiveLocal > 0 && (Date.now() - effectiveLocal < 120000);
 
@@ -2349,10 +2364,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         if ((latest as any).stockMarketConfig) {
-          applyStockMarketAdminConfig((latest as any).stockMarketConfig, { saveLocal: true, resyncLive: true });
+          applyStockMarketAdminConfig((latest as any).stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
         }
         if ((latest as any).futuresMarketConfig) {
-          applyFuturesMarketAdminConfig((latest as any).futuresMarketConfig, { saveLocal: true, resyncLive: true });
+          applyFuturesMarketAdminConfig((latest as any).futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
         }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides);
@@ -2493,7 +2508,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const data = robustJsonParse(text);
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
                 const serverTs = data.updatedAt || 0;
-                const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
                 const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
                 if (isRecentLocal && (serverTs === 0 || serverTs <= lastLocalDevChange)) {
                   continue;
@@ -2545,10 +2560,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     saveLocalLoanConfig(normalizedLoan);
                   }
                   if (data.stockMarketConfig) {
-                    applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true });
+                    applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
                   }
                   if (data.futuresMarketConfig) {
-                    applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true });
+                    applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
                   }
                   if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                     applyServerPriceOverrides(data.priceOverrides);
@@ -2580,8 +2595,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   incomingPresale = presaleTs >= genericTs ? presaleList : genericList;
                 }
 
-                const lastLocalDevChangeForPresale = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-                const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+                const lastLocalDevChangeForPresale = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
+                const lastPresaleSave = readClampedLocalDevTs('baserocky_presale_last_saved_timestamp');
                 const isRecentPresaleLocal = (lastLocalDevChangeForPresale > 0 && Date.now() - lastLocalDevChangeForPresale < 120000) ||
                                              (lastPresaleSave > 0 && Date.now() - lastPresaleSave < 120000);
 
@@ -2934,8 +2949,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const genericList = Array.isArray(campData?.campaigns) && campData.campaigns.length > 0 ? campData.campaigns : null;
             const incomingList: PresaleCampaign[] = Array.isArray(campData) ? campData : (presaleList || genericList || []);
 
-            const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
-            const lastPresaleSave = Number(localStorage.getItem('baserocky_presale_last_saved_timestamp') || 0);
+            const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
+            const lastPresaleSave = readClampedLocalDevTs('baserocky_presale_last_saved_timestamp');
             const isRecentLocal = (lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000) ||
                                   (lastPresaleSave > 0 && Date.now() - lastPresaleSave < 120000);
 
@@ -2991,7 +3006,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const cfgData = robustJsonParse(rawText);
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = Number(cfgData.updatedAt || 0);
-                  const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                  const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
                   const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
                   if (serverTs > 0 && serverTs < lastDeveloperControlTimestampRef.current) {
                     continue;
@@ -3111,13 +3126,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       applyServerPriceOverrides(cfgData.priceOverrides);
                     }
                     if (cfgData.stockMarketConfig && typeof cfgData.stockMarketConfig === 'object') {
-                      applyStockMarketAdminConfig(cfgData.stockMarketConfig, { saveLocal: true, resyncLive: false });
+                      applyStockMarketAdminConfig(cfgData.stockMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
                     }
                     if (cfgData.futuresMarketConfig && typeof cfgData.futuresMarketConfig === 'object') {
-                      applyFuturesMarketAdminConfig(cfgData.futuresMarketConfig, { saveLocal: true, resyncLive: false });
+                      applyFuturesMarketAdminConfig(cfgData.futuresMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
                     }
                     if (cfgData.presaleCampaigns && Array.isArray(cfgData.presaleCampaigns) && cfgData.presaleCampaigns.length > 0) {
-                      const lastLocalDevChange = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+                      const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
                       const isRecentLocal = lastLocalDevChange > 0 && Date.now() - lastLocalDevChange < 120000;
                       if (!isRecentLocal) {
                         setPresaleCampaigns(prev => {

@@ -28,13 +28,20 @@ export const DEFAULT_FUTURES_MARKET_ADMIN_CONFIG: FuturesMarketAdminConfig = {
   updatedAt: 0
 };
 
+function sanitizeClientTimestamp(ts: any, fallback = 0): number {
+  const num = Number(ts);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const maxAllowed = Date.now() + 3600_000;
+  return num > maxAllowed ? Date.now() : num;
+}
+
 function roundFuturesPrice(price: number): number {
   if (!Number.isFinite(price) || price <= 0) return 0;
   if (price >= 100) return Number(price.toFixed(2));
   if (price >= 1) return Number(price.toFixed(4));
   if (price >= 0.01) return Number(price.toFixed(5));
   if (price >= 0.0001) return Number(price.toFixed(6));
-  return Number(price.toFixed(8));
+  return Number(price.toPrecision(8));
 }
 
 export function normalizeFuturesMarketConfig(
@@ -66,7 +73,7 @@ export function normalizeFuturesMarketConfig(
       cleanOverrides[sym] = {
         symbol: sym,
         mode: v.mode === 'locked' ? 'locked' : 'live',
-        ...(typeof v.manualPriceUsd === 'number' && Number.isFinite(v.manualPriceUsd) && v.manualPriceUsd > 0
+        ...(typeof v.manualPriceUsd === 'number' && Number.isFinite(v.manualPriceUsd) && v.manualPriceUsd >= 0
           ? { manualPriceUsd: v.manualPriceUsd }
           : {}),
         ...(typeof v.change24h === 'number' && Number.isFinite(v.change24h)
@@ -79,7 +86,7 @@ export function normalizeFuturesMarketConfig(
         ...(typeof v.isPopular === 'boolean' ? { isPopular: v.isPopular } : {}),
         ...(validBadge ? { verificationBadge: validBadge } : {}),
         ...(typeof v.hidden === 'boolean' ? { hidden: v.hidden } : {}),
-        ...(typeof v.updatedAt === 'number' ? { updatedAt: v.updatedAt } : {})
+        ...(typeof v.updatedAt === 'number' ? { updatedAt: sanitizeClientTimestamp(v.updatedAt, Date.now()) } : {})
       };
     });
   }
@@ -87,7 +94,7 @@ export function normalizeFuturesMarketConfig(
   return {
     globalAutoSyncEnabled: src.globalAutoSyncEnabled !== false,
     overrides: cleanOverrides,
-    updatedAt: typeof src.updatedAt === 'number' ? src.updatedAt : 0
+    updatedAt: typeof src.updatedAt === 'number' ? sanitizeClientTimestamp(src.updatedAt, 0) : 0
   };
 }
 
@@ -224,24 +231,24 @@ export async function syncFuturesGlobalMarketNow(): Promise<void> {
 
 export function applyFuturesMarketAdminConfig(
   incomingCfg: Partial<FuturesMarketAdminConfig> | null | undefined,
-  options: { saveLocal?: boolean; resyncLive?: boolean } = {}
+  options: { saveLocal?: boolean; resyncLive?: boolean; isRemoteSync?: boolean } = {}
 ): FuturesMarketAdminConfig {
-  const { saveLocal = true, resyncLive = true } = options;
+  const { saveLocal = true, resyncLive = true, isRemoteSync = false } = options;
   const normalized = normalizeFuturesMarketConfig(incomingCfg);
   const prevOverrides = futuresAdminConfig.overrides || {};
   const existingOverrides = getCustomPriceOverrides();
-  const cfgFallbackTs = Number(normalized.updatedAt || 0);
+  const cfgFallbackTs = sanitizeClientTimestamp(normalized.updatedAt, 0);
 
   // Guard against stale futuresMarketConfig overriding fresher manual priceOverrides edits
   Object.entries(normalized.overrides).forEach(([sym, ov]) => {
     const localPo = existingOverrides[sym];
-    const localPoTs = Number(localPo?.updatedAt || 0);
-    const ovTs = Number(ov.updatedAt || cfgFallbackTs || 0);
+    const localPoTs = sanitizeClientTimestamp(localPo?.updatedAt, 0);
+    const ovTs = sanitizeClientTimestamp(ov.updatedAt, cfgFallbackTs);
     if (localPo && localPo.isLocked && localPoTs > ovTs && ov.mode === 'live') {
       normalized.overrides[sym] = {
         ...ov,
         mode: 'locked',
-        manualPriceUsd: localPo.priceUsd > 0 ? roundFuturesPrice(localPo.priceUsd) : ov.manualPriceUsd,
+        manualPriceUsd: localPo.priceUsd >= 0 ? localPo.priceUsd : ov.manualPriceUsd,
         change24h: Number.isFinite(localPo.change24h) ? localPo.change24h : ov.change24h,
         updatedAt: localPoTs
       };
@@ -256,39 +263,67 @@ export function applyFuturesMarketAdminConfig(
     const wasLocked = prevOverrides[sym]?.mode === 'locked';
     const nextOv = normalized.overrides[sym];
     const isNowLocked = nextOv?.mode === 'locked';
-    const localPoTs = Number(existingOverrides[sym]?.updatedAt || 0);
-    const nextOvTs = Number(nextOv?.updatedAt || cfgFallbackTs || 0);
+    const localPoTs = sanitizeClientTimestamp(existingOverrides[sym]?.updatedAt, 0);
+    const nextOvTs = sanitizeClientTimestamp(nextOv?.updatedAt, cfgFallbackTs);
     if (wasLocked && !isNowLocked && (nextOvTs === 0 || nextOvTs >= localPoTs)) {
-      setTokenPriceLock(sym, false);
+      setTokenPriceLock(sym, false, {
+        skipServerSync: true,
+        skipResync: true,
+        skipLocalTimestamp: isRemoteSync,
+        updatedAt: nextOvTs || Date.now()
+      });
     }
   });
 
   // Apply explicit overrides to liveMarket
   Object.entries(normalized.overrides).forEach(([sym, ov]) => {
     const localPo = existingOverrides[sym];
-    const localPoTs = Number(localPo?.updatedAt || 0);
-    const ovTs = Number(ov.updatedAt || cfgFallbackTs || 0);
+    const localPoTs = sanitizeClientTimestamp(localPo?.updatedAt, 0);
+    const ovTs = sanitizeClientTimestamp(ov.updatedAt, cfgFallbackTs);
 
     if (ov.mode === 'locked') {
-      if (localPo && localPo.isLocked && localPoTs > ovTs && localPo.priceUsd > 0) {
+      if (localPo && localPo.isLocked && localPoTs > ovTs && localPo.priceUsd >= 0) {
         return;
       }
+      const cachedQuote = getCachedPrice(sym);
       const fallbackPrice =
-        getCachedPrice(sym)?.priceUsd ||
-        DEFAULT_PRICES[sym]?.priceUsd ||
+        cachedQuote?.priceUsd ??
+        DEFAULT_PRICES[sym]?.priceUsd ??
         1;
       const targetPrice =
-        typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0
-          ? roundFuturesPrice(ov.manualPriceUsd)
+        typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0
+          ? ov.manualPriceUsd
           : fallbackPrice;
       const targetChange =
         typeof ov.change24h === 'number' && Number.isFinite(ov.change24h)
           ? ov.change24h
-          : (getCachedPrice(sym)?.change24h || 0);
-      setCustomTokenPrice(sym, targetPrice, targetChange, true);
+          : (cachedQuote?.change24h || 0);
+
+      // Avoid redundant writes during passive polling when nothing changed
+      if (
+        isRemoteSync &&
+        isTokenPriceLocked(sym) &&
+        localPo?.isLocked &&
+        localPo.priceUsd === targetPrice &&
+        Number(localPo.change24h || 0) === Number(targetChange || 0) &&
+        cachedQuote?.priceUsd === targetPrice
+      ) {
+        return;
+      }
+
+      setCustomTokenPrice(sym, targetPrice, targetChange, true, {
+        skipServerSync: true,
+        skipLocalTimestamp: isRemoteSync,
+        updatedAt: ovTs || Date.now()
+      });
     } else if (ov.mode === 'live') {
       if (isTokenPriceLocked(sym) && (ovTs === 0 || ovTs >= localPoTs)) {
-        setTokenPriceLock(sym, false);
+        setTokenPriceLock(sym, false, {
+          skipServerSync: true,
+          skipResync: true,
+          skipLocalTimestamp: isRemoteSync,
+          updatedAt: ovTs || Date.now()
+        });
       }
     }
   });
@@ -296,7 +331,9 @@ export function applyFuturesMarketAdminConfig(
   if (saveLocal && typeof window !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(stripUndefinedDeep(normalized)));
-      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
+      if (!isRemoteSync) {
+        localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
+      }
     } catch {}
   }
 
@@ -322,21 +359,25 @@ export function buildUpdatedFuturesPairModeConfig(
   const prevOv = futuresAdminConfig.overrides[sym] || { symbol: sym, mode: 'live' as const };
   const cached = getCachedPrice(sym);
   const cachedGlobal = getLastGlobalLivePrice(sym);
+  const nowTs = Date.now();
 
   let nextOv: FuturesOverrideControl = {
     ...prevOv,
     ...(metadataPatch || {}),
     symbol: sym,
     mode,
-    updatedAt: Date.now()
+    updatedAt: nowTs
   };
 
   if (mode === 'locked') {
-    const rawUsd =
-      manualInput?.priceUsd && manualInput.priceUsd > 0
-        ? manualInput.priceUsd
-        : (cached?.priceUsd || cachedGlobal?.priceUsd || DEFAULT_PRICES[sym]?.priceUsd || 1);
-    const usdVal = roundFuturesPrice(rawUsd);
+    const hasExplicitPrice =
+      manualInput?.priceUsd !== undefined &&
+      Number.isFinite(manualInput.priceUsd) &&
+      manualInput.priceUsd >= 0;
+    const rawUsd = hasExplicitPrice
+      ? Number(manualInput!.priceUsd)
+      : (cached?.priceUsd ?? cachedGlobal?.priceUsd ?? DEFAULT_PRICES[sym]?.priceUsd ?? 1);
+    const usdVal = hasExplicitPrice ? rawUsd : roundFuturesPrice(rawUsd);
     const c24 =
       manualInput?.change24h !== undefined && Number.isFinite(manualInput.change24h)
         ? Number(manualInput.change24h.toFixed(2))
@@ -354,7 +395,7 @@ export function buildUpdatedFuturesPairModeConfig(
 
   const nextCfg: FuturesMarketAdminConfig = {
     ...futuresAdminConfig,
-    updatedAt: Date.now(),
+    updatedAt: nowTs,
     overrides: {
       ...futuresAdminConfig.overrides,
       [sym]: nextOv

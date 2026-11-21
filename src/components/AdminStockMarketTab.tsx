@@ -34,9 +34,14 @@ import {
   normalizeStockMarketConfig,
   syncStocksFromMarketApi
 } from '../services/stockMarketService';
-import { atomicUpdateFeatureFlags, atomicUpdateStockMarketConfig } from '../services/adminFirestoreAtomicService';
+import { atomicUpdateFeatureFlags, atomicUpdateStockMarketConfig, atomicSaveMarketPriceControl } from '../services/adminFirestoreAtomicService';
+import { getCustomPriceOverrides } from '../services/liveMarket';
 import { compressImageFile } from '../services/imageCompressor';
 import { NativeBridge } from '../services/nativeBridge';
+
+const parseLocaleNumber = (raw: string | number | null | undefined): number => {
+  return parseFloat(String(raw ?? '').trim().replace(',', '.'));
+};
 
 interface AdminStockMarketTabProps {
   onToast?: (opts: { type: 'success' | 'error' | 'info'; title: string; message?: string }) => void;
@@ -127,7 +132,14 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     try {
       const normalized = normalizeStockMarketConfig(nextCfg);
       setConfig(normalized);
-      await atomicUpdateStockMarketConfig(normalized);
+      applyStockMarketAdminConfig(normalized, { saveLocal: true, resyncLive: false });
+      const saved = await atomicSaveMarketPriceControl({
+        stockMarketConfig: normalized,
+        priceOverrides: getCustomPriceOverrides()
+      });
+      if (!saved) {
+        throw new Error('Server belum mengonfirmasi penyimpanan konfigurasi saham.');
+      }
       await atomicUpdateFeatureFlags({ stocksEnabled: normalized.enabled });
       setStocks([...getAllStocksForAdmin()]);
       setSavedFeedback(true);
@@ -166,9 +178,9 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
 
   const handleSaveGlobalSettings = async () => {
     NativeBridge.hapticFeedback('medium');
-    const feeParsed = Math.max(0, Math.min(5, parseFloat(feeInput) || 0.08));
-    const levParsed = Math.max(1, Math.min(200, Math.round(parseFloat(maxLevInput) || 50)));
-    const fxParsed = parseFloat(fxOverrideInput);
+    const feeParsed = Math.max(0, Math.min(5, parseLocaleNumber(feeInput) || 0.08));
+    const levParsed = Math.max(1, Math.min(200, Math.round(parseLocaleNumber(maxLevInput) || 50)));
+    const fxParsed = parseLocaleNumber(fxOverrideInput);
     const fxOverride = Number.isFinite(fxParsed) && fxParsed > 1000 ? Math.round(fxParsed) : 0;
 
     const nextCfg: StockMarketAdminConfig = {
@@ -219,14 +231,14 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
     NativeBridge.hapticFeedback('medium');
     const sym = stock.symbol.toUpperCase();
     const isIndo = stock.region === 'indonesia';
-    const draftPrice = parseFloat(priceDrafts[sym] || '');
-    const draftChange = parseFloat(changeDrafts[sym] || '');
+    const draftPrice = parseLocaleNumber(priceDrafts[sym]);
+    const draftChange = parseLocaleNumber(changeDrafts[sym]);
 
     const manualInput = mode === 'locked'
       ? {
           ...(isIndo
-            ? { priceIdr: Number.isFinite(draftPrice) && draftPrice > 0 ? draftPrice : (stock.priceIdr || Math.round(stock.priceUsd * liveFxRate)) }
-            : { priceUsd: Number.isFinite(draftPrice) && draftPrice > 0 ? draftPrice : stock.priceUsd }),
+            ? { priceIdr: Number.isFinite(draftPrice) && draftPrice >= 0 ? draftPrice : (stock.priceIdr || Math.round(stock.priceUsd * liveFxRate)) }
+            : { priceUsd: Number.isFinite(draftPrice) && draftPrice >= 0 ? draftPrice : stock.priceUsd }),
           change24h: Number.isFinite(draftChange) ? draftChange : stock.change24h
         }
       : undefined;
@@ -260,10 +272,10 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
   const handleApplyManualPrice = async (stock: StockAsset) => {
     const sym = stock.symbol.toUpperCase();
     const isIndo = stock.region === 'indonesia';
-    const rawP = parseFloat(priceDrafts[sym] ?? '');
-    const rawC = parseFloat(changeDrafts[sym] ?? '');
+    const rawP = parseLocaleNumber(priceDrafts[sym]);
+    const rawC = parseLocaleNumber(changeDrafts[sym]);
 
-    const effectivePrice = Number.isFinite(rawP) && rawP > 0
+    const effectivePrice = Number.isFinite(rawP) && rawP >= 0
       ? rawP
       : (isIndo ? (stock.priceIdr || Math.round(stock.priceUsd * liveFxRate)) : stock.priceUsd);
     const effectiveChange = Number.isFinite(rawC) ? rawC : stock.change24h;

@@ -160,8 +160,13 @@ import {
   atomicUpdateEarnConfig,
   atomicUpdateLoanConfig,
   atomicUpdateStockMarketConfig,
-  atomicUpdateFuturesMarketConfig
+  atomicUpdateFuturesMarketConfig,
+  atomicSaveMarketPriceControl
 } from '../services/adminFirestoreAtomicService';
+
+const parseLocaleNumber = (raw: string | number | null | undefined): number => {
+  return parseFloat(String(raw ?? '').trim().replace(',', '.'));
+};
 
 interface AdminPanelProps {
   isOpen: boolean;
@@ -1113,6 +1118,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const handlePairs = () => {
       setListedPairs(getAllFuturesPairs(true));
       setFuturesMarketCfgState(getFuturesMarketAdminConfig());
+      setPriceOverridesMap({ ...getCustomPriceOverrides() });
+    };
+    const handlePriceOverridesRefresh = () => {
+      setPriceOverridesMap({ ...getCustomPriceOverrides() });
+      setFuturesMarketCfgState(getFuturesMarketAdminConfig());
     };
     const handleBots = () => setChartBotsList(getChartBots());
     const handleFee = () => {
@@ -1124,6 +1134,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     window.addEventListener('futures-pairs-updated', handlePairs);
     window.addEventListener('futures-market-config-updated', handlePairs);
+    window.addEventListener('price-lock-changed', handlePriceOverridesRefresh);
+    window.addEventListener('developer-control-synced', handlePriceOverridesRefresh);
     window.addEventListener('chart-bots-updated', handleBots);
     window.addEventListener('bot-dev-fee-updated', handleFee);
 
@@ -1135,6 +1147,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       unsubPrices();
       window.removeEventListener('futures-pairs-updated', handlePairs);
       window.removeEventListener('futures-market-config-updated', handlePairs);
+      window.removeEventListener('price-lock-changed', handlePriceOverridesRefresh);
+      window.removeEventListener('developer-control-synced', handlePriceOverridesRefresh);
       window.removeEventListener('chart-bots-updated', handleBots);
       window.removeEventListener('bot-dev-fee-updated', handleFee);
     };
@@ -1177,7 +1191,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     }
   };
 
-  const handleAddPairSubmit = (e: React.FormEvent) => {
+  const handleAddPairSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!listingForm.baseSymbol.trim()) {
       showToast?.('Symbol koin wajib diisi!', 'error');
@@ -1213,7 +1227,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     const added = addCustomFuturesPair(pairPayload, { skipFirestoreBroadcast: true });
 
-    // Persist Live Global vs Manual override alongside custom pair
+    // Persist Live Global vs Manual override alongside custom pair in ONE unified save
     const initialMode: 'live' | 'locked' = pairPayload.isPriceLocked ? 'locked' : 'live';
     const nextMarketCfg = buildUpdatedFuturesPairModeConfig(
       cleanBase,
@@ -1225,17 +1239,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       }
     );
     setFuturesMarketCfgState(nextMarketCfg);
-    atomicUpdateFuturesMarketConfig(nextMarketCfg).catch(() => {});
-
-    // Single authoritative ACID transaction to Cloud Firestore (both futures_pairs & developer_control)
-    const atomicPromise = atomicController
-      ? atomicController.addFuturesPairAtomic(added)
-      : atomicAddCustomFuturesPair(added);
-    atomicPromise.catch((err) => {
-      console.warn('[AdminPanel] Atomic add futures pair fallback to global broadcast:', err);
-      broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    const saved = await atomicSaveMarketPriceControl({
+      futuresMarketConfig: nextMarketCfg,
+      customFuturesPairs: getCustomFuturesPairs(),
+      priceOverrides: getCustomPriceOverrides()
     });
+    if (!saved) {
+      await (atomicController
+        ? atomicController.addFuturesPairAtomic(added)
+        : atomicAddCustomFuturesPair(added)
+      ).catch(() => {});
+    }
 
+    setPriceOverridesMap({ ...getCustomPriceOverrides() });
     setListedPairs(getAllFuturesPairs(true));
     setIsListingFormOpen(false);
     setListingForm({
@@ -1270,12 +1286,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     NativeBridge.hapticFeedback('medium');
     const base = pair.baseSymbol.toUpperCase();
     const liveInfo = liveMarketPrices[base];
-    const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
+    const curPrice = liveInfo?.priceUsd ?? priceOverridesMap[base]?.priceUsd ?? pair.initialPriceUsd ?? DEFAULT_PRICES[base]?.priceUsd ?? 0.01;
     const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
 
-    const draftP = parseFloat(inlinePairPriceDrafts[base] || '');
-    const draftC = parseFloat(inlinePairChangeDrafts[base] || '');
-    const lockedPrice = Number.isFinite(draftP) && draftP > 0 ? draftP : curPrice;
+    const draftP = parseLocaleNumber(inlinePairPriceDrafts[base]);
+    const draftC = parseLocaleNumber(inlinePairChangeDrafts[base]);
+    const lockedPrice = Number.isFinite(draftP) && draftP >= 0 ? draftP : curPrice;
     const lockedChange = Number.isFinite(draftC) ? draftC : curChange;
 
     const nextCfg = buildUpdatedFuturesPairModeConfig(
@@ -1294,7 +1310,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       setInlinePairChangeDrafts(prev => { const c = { ...prev }; delete c[base]; return c; });
     }
     const updatedPo = getCustomPriceOverrides();
-    if (getCustomFuturesPairs().some(cp => (cp.baseSymbol || '').toUpperCase() === base || (cp.symbol || '').toUpperCase() === `${base}/USDT`)) {
+    const hasCustomPair = getCustomFuturesPairs().some(
+      cp => (cp.baseSymbol || '').toUpperCase() === base || (cp.symbol || '').toUpperCase() === `${base}/USDT`
+    );
+    if (hasCustomPair) {
       updateCustomFuturesPair(
         pair.symbol,
         {
@@ -1305,25 +1324,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         { skipFirestoreBroadcast: true }
       );
     }
-    await Promise.all([
-      (atomicController
-        ? atomicController.updateFuturesMarketConfigAtomic(nextCfg)
-        : atomicUpdateFuturesMarketConfig(nextCfg)
-      ).catch(() => {}),
-      (atomicController
-        ? atomicController.updatePriceOverridesAtomic(updatedPo)
-        : atomicUpdatePriceOverrides(updatedPo)
-      ).catch(() => {})
-    ]);
-    broadcastDeveloperControlGlobally({
+    const saved = await atomicSaveMarketPriceControl({
       priceOverrides: updatedPo,
-      futuresMarketConfig: nextCfg
-    }).catch(() => {});
+      futuresMarketConfig: nextCfg,
+      ...(hasCustomPair ? { customFuturesPairs: getCustomFuturesPairs() } : {})
+    });
     if (mode === 'live') {
       await syncFuturesGlobalMarketNow();
     }
     setPriceOverridesMap({ ...getCustomPriceOverrides() });
     setListedPairs(getAllFuturesPairs(true));
+    if (!saved) {
+      showToast?.('Perubahan disimpan lokal, namun gagal menyinkronkan ke server.', 'error');
+      return;
+    }
     showToast?.(
       mode === 'live'
         ? `${pair.symbol} mengikuti Harga Global (${getFuturesGlobalFeedLabel(pair, nextCfg)}).`
@@ -1336,13 +1350,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     NativeBridge.hapticFeedback('light');
     const base = pair.baseSymbol.toUpperCase();
     const liveInfo = liveMarketPrices[base];
-    const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
+    const curPrice = liveInfo?.priceUsd ?? priceOverridesMap[base]?.priceUsd ?? pair.initialPriceUsd ?? DEFAULT_PRICES[base]?.priceUsd ?? 0.01;
     const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
 
-    const draftP = parseFloat(inlinePairPriceDrafts[base] ?? '');
-    const draftC = parseFloat(inlinePairChangeDrafts[base] ?? '');
+    const draftP = parseLocaleNumber(inlinePairPriceDrafts[base]);
+    const draftC = parseLocaleNumber(inlinePairChangeDrafts[base]);
 
-    const targetPrice = Number.isFinite(draftP) && draftP > 0 ? draftP : curPrice;
+    const targetPrice = Number.isFinite(draftP) && draftP >= 0 ? draftP : curPrice;
     const targetChange = Number.isFinite(draftC) ? draftC : curChange;
 
     const nextCfg = buildUpdatedFuturesPairModeConfig(base, 'locked', {
@@ -1351,7 +1365,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
     setFuturesMarketCfgState(nextCfg);
     const updatedPo = getCustomPriceOverrides();
-    if (getCustomFuturesPairs().some(cp => (cp.baseSymbol || '').toUpperCase() === base || (cp.symbol || '').toUpperCase() === `${base}/USDT`)) {
+    const hasCustomPair = getCustomFuturesPairs().some(
+      cp => (cp.baseSymbol || '').toUpperCase() === base || (cp.symbol || '').toUpperCase() === `${base}/USDT`
+    );
+    if (hasCustomPair) {
       updateCustomFuturesPair(
         pair.symbol,
         {
@@ -1362,23 +1379,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         { skipFirestoreBroadcast: true }
       );
     }
-    await Promise.all([
-      (atomicController
-        ? atomicController.updateFuturesMarketConfigAtomic(nextCfg)
-        : atomicUpdateFuturesMarketConfig(nextCfg)
-      ).catch(() => {}),
-      (atomicController
-        ? atomicController.updatePriceOverridesAtomic(updatedPo)
-        : atomicUpdatePriceOverrides(updatedPo)
-      ).catch(() => {})
-    ]);
-    broadcastDeveloperControlGlobally({
+    const saved = await atomicSaveMarketPriceControl({
       priceOverrides: updatedPo,
-      futuresMarketConfig: nextCfg
-    }).catch(() => {});
+      futuresMarketConfig: nextCfg,
+      ...(hasCustomPair ? { customFuturesPairs: getCustomFuturesPairs() } : {})
+    });
     setPriceOverridesMap({ ...getCustomPriceOverrides() });
     setListedPairs(getAllFuturesPairs(true));
-    showToast?.(`Harga manual ${pair.symbol} diset ke $${targetPrice} (${targetChange >= 0 ? '+' : ''}${targetChange.toFixed(2)}%).`, 'success');
+    if (!saved) {
+      showToast?.(`Harga ${pair.symbol} gagal disimpan ke server. Periksa koneksi server.`, 'error');
+      return;
+    }
+    showToast?.(`Harga manual ${pair.symbol} diset & tersimpan ke $${targetPrice} (${targetChange >= 0 ? '+' : ''}${targetChange.toFixed(2)}%).`, 'success');
   };
 
   const handleInlineQuickAdjustPair = async (pair: FuturesMarketPair, deltaPct: number) => {
@@ -1387,8 +1399,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const liveInfo = liveMarketPrices[base];
     const curPrice = liveInfo?.priceUsd || priceOverridesMap[base]?.priceUsd || pair.initialPriceUsd || DEFAULT_PRICES[base]?.priceUsd || 0.01;
     const curChange = liveInfo?.change24h ?? priceOverridesMap[base]?.change24h ?? 0;
-    const precision = curPrice < 0.0001 ? 8 : curPrice < 0.01 ? 6 : curPrice < 1 ? 4 : 2;
-    const nextPrice = Number(Math.max(0.00000001, curPrice * (1 + deltaPct / 100)).toFixed(precision));
+    const rawNext = Math.max(0.00000001, curPrice * (1 + deltaPct / 100));
+    const nextPrice = rawNext < 0.0001
+      ? Number(rawNext.toPrecision(8))
+      : Number(rawNext.toFixed(rawNext < 0.01 ? 6 : rawNext < 1 ? 4 : 2));
     const nextChange = Number((curChange + deltaPct).toFixed(2));
 
     setInlinePairPriceDrafts(prev => ({ ...prev, [base]: String(nextPrice) }));
@@ -1400,7 +1414,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
     setFuturesMarketCfgState(nextCfg);
     const updatedPo = getCustomPriceOverrides();
-    if (getCustomFuturesPairs().some(cp => (cp.baseSymbol || '').toUpperCase() === base || (cp.symbol || '').toUpperCase() === `${base}/USDT`)) {
+    const hasCustomPair = getCustomFuturesPairs().some(
+      cp => (cp.baseSymbol || '').toUpperCase() === base || (cp.symbol || '').toUpperCase() === `${base}/USDT`
+    );
+    if (hasCustomPair) {
       updateCustomFuturesPair(
         pair.symbol,
         {
@@ -1411,22 +1428,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         { skipFirestoreBroadcast: true }
       );
     }
-    await Promise.all([
-      (atomicController
-        ? atomicController.updateFuturesMarketConfigAtomic(nextCfg)
-        : atomicUpdateFuturesMarketConfig(nextCfg)
-      ).catch(() => {}),
-      (atomicController
-        ? atomicController.updatePriceOverridesAtomic(updatedPo)
-        : atomicUpdatePriceOverrides(updatedPo)
-      ).catch(() => {})
-    ]);
-    broadcastDeveloperControlGlobally({
+    const saved = await atomicSaveMarketPriceControl({
       priceOverrides: updatedPo,
-      futuresMarketConfig: nextCfg
-    }).catch(() => {});
+      futuresMarketConfig: nextCfg,
+      ...(hasCustomPair ? { customFuturesPairs: getCustomFuturesPairs() } : {})
+    });
     setPriceOverridesMap({ ...getCustomPriceOverrides() });
     setListedPairs(getAllFuturesPairs(true));
+    if (!saved) {
+      showToast?.(`Penyesuaian harga ${pair.symbol} gagal tersimpan ke server.`, 'error');
+    }
   };
 
   const handleSavePairCreator = (symbol: string, newWallet: string, newPercent: number) => {
@@ -2620,30 +2631,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         tokenFormLogoUrl.trim() || undefined
       );
 
+      let nextCustomTokensList: Token[] | undefined;
       if (savedTok) {
-        if (atomicController) {
-          atomicController.addCustomTokenAtomic(savedTok).catch(() => {});
-        } else {
-          atomicAddCustomToken(savedTok).catch(() => {});
-        }
-        setPanelCustomTokens(prev => {
-          const filtered = prev.filter(t => !(t.address.toLowerCase() === savedTok.address.toLowerCase() && t.networkId === savedTok.networkId));
-          const next = [...filtered, savedTok];
-          localStorage.setItem('baserocky_custom_tokens_v2', JSON.stringify(next));
-          return next;
+        const mergedMap = new Map<string, Token>();
+        [...(panelCustomTokens || []), ...(customTokens || [])].forEach(t => {
+          mergedMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t);
         });
+        mergedMap.set(`${savedTok.networkId}_${savedTok.address.toLowerCase()}`, savedTok);
+        nextCustomTokensList = Array.from(mergedMap.values());
+        setPanelCustomTokens(nextCustomTokensList);
+        try {
+          localStorage.setItem('baserocky_custom_tokens_v2', JSON.stringify(nextCustomTokensList));
+        } catch {}
       }
 
-      // Set custom price or 0 for unlisted token with price lock
-      setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, tokenFormPriceLock);
+      // Set custom price or 0 for unlisted token with price lock and persist atomically
+      setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, tokenFormPriceLock, { skipServerSync: true });
       const overrides = getCustomPriceOverrides();
-      setPriceOverridesMap(overrides);
-      if (atomicController) {
-        atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
-      } else {
-        atomicUpdatePriceOverrides(overrides).catch(() => {});
-      }
-      broadcastDeveloperControlGlobally({ priceOverrides: overrides }).catch(() => {});
+      setPriceOverridesMap({ ...overrides });
+      await atomicSaveMarketPriceControl({
+        priceOverrides: overrides,
+        ...(nextCustomTokensList ? { customTokens: nextCustomTokensList } : {})
+      });
 
       // Reset form
       setTokenFormAddress('');
@@ -2698,22 +2707,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       );
       setFuturesMarketCfgState(nextFutCfg);
       globalPatch.futuresMarketConfig = nextFutCfg;
-      if (atomicController) {
-        atomicController.updateFuturesMarketConfigAtomic(nextFutCfg).catch(() => {});
-      } else {
-        atomicUpdateFuturesMarketConfig(nextFutCfg).catch(() => {});
-      }
 
-      if (getCustomFuturesPairs().some(cp => (cp.baseSymbol || '').toUpperCase() === sym || (cp.symbol || '').toUpperCase() === `${sym}/USDT`)) {
+      const customPairsList = getCustomFuturesPairs();
+      const matchingCustomPair = customPairsList.find(
+        cp => (cp.baseSymbol || '').toUpperCase() === sym || (cp.symbol || '').toUpperCase() === `${sym}/USDT`
+      );
+      if (matchingCustomPair) {
         updateCustomFuturesPair(
-          `${sym}/USDT`,
+          matchingCustomPair.symbol,
           {
             isPriceLocked: mode === 'locked',
             priceMovementMode: mode === 'locked' ? 'locked' : 'organic',
-            ...(mode === 'locked' && priceUsd !== undefined && priceUsd > 0 ? { initialPriceUsd: priceUsd } : {})
+            ...(mode === 'locked' && priceUsd !== undefined && priceUsd >= 0 ? { initialPriceUsd: priceUsd } : {})
           },
           { skipFirestoreBroadcast: true }
         );
+        globalPatch.customFuturesPairs = getCustomFuturesPairs();
       }
       setListedPairs(getAllFuturesPairs(true));
     }
@@ -2726,10 +2735,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       );
       applyStockMarketAdminConfig(nextStockCfg, { saveLocal: true, resyncLive: mode === 'live' });
       globalPatch.stockMarketConfig = nextStockCfg;
-      atomicUpdateStockMarketConfig(nextStockCfg).catch(() => {});
     }
 
-    if (mode === 'locked' && priceUsd !== undefined) {
+    if (mode === 'locked' && priceUsd !== undefined && priceUsd >= 0) {
       const matchingCustomTokens = [...(panelCustomTokens || []), ...(customTokens || [])].filter(
         t => (t.symbol || '').toUpperCase().trim() === sym
       );
@@ -2744,13 +2752,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         });
       });
       if (seenKeys.size > 0) {
-        setPanelCustomTokens(prev =>
-          prev.map(ct =>
-            (ct.symbol || '').toUpperCase().trim() === sym
-              ? { ...ct, priceUsd, ...(change24h !== undefined ? { change24h } : {}) }
-              : ct
-          )
-        );
+        const nextMap = new Map<string, Token>();
+        [...(panelCustomTokens || []), ...(customTokens || [])].forEach(ct => {
+          const key = `${ct.networkId}_${ct.address.toLowerCase()}`;
+          const updatedCt = (ct.symbol || '').toUpperCase().trim() === sym
+            ? { ...ct, priceUsd, ...(change24h !== undefined ? { change24h } : {}) }
+            : ct;
+          nextMap.set(key, updatedCt);
+        });
+        const nextCustomTokens = Array.from(nextMap.values());
+        setPanelCustomTokens(nextCustomTokens);
+        globalPatch.customTokens = nextCustomTokens;
       }
     }
 
@@ -2758,7 +2770,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   // Set manual custom token price (atur harga semau developer)
-  const handleApplyPriceOverride = (symbol: string, priceStr: string, changeStr: string) => {
+  const handleApplyPriceOverride = async (symbol: string, priceStr: string, changeStr: string) => {
     const sym = (symbol || '').toUpperCase().trim();
     if (!sym) {
       showToast({
@@ -2768,46 +2780,73 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       });
       return;
     }
-    const priceNum = parseFloat(priceStr);
-    const validPrice = isNaN(priceNum) || priceNum < 0 ? 0 : priceNum;
-    const changeNum = parseFloat(changeStr) || 0;
+    const priceNum = parseLocaleNumber(priceStr);
+    if (!Number.isFinite(priceNum) || priceNum < 0) {
+      showToast({
+        type: 'error',
+        title: 'Nominal Tidak Valid',
+        message: 'Masukkan nominal harga USD yang valid (contoh: 0.005 atau 0).'
+      });
+      return;
+    }
+    const validPrice = priceNum;
+    const changeParsed = parseLocaleNumber(changeStr);
+    const changeNum = Number.isFinite(changeParsed) ? changeParsed : 0;
 
-    setCustomTokenPrice(sym, validPrice, changeNum, true);
+    setCustomTokenPrice(sym, validPrice, changeNum, true, { skipServerSync: true });
     const globalPatch = syncPriceChangeToRelatedRegistries(sym, 'locked', validPrice, changeNum);
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap({ ...overrides });
     setPriceEditorModal(null);
-    if (atomicController) {
-      atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
-    } else {
-      atomicUpdatePriceOverrides(overrides).catch(() => {});
+
+    const saved = await atomicSaveMarketPriceControl({
+      priceOverrides: overrides,
+      ...globalPatch
+    });
+
+    if (!saved) {
+      showToast({
+        type: 'error',
+        title: 'Sinkronisasi Server Gagal',
+        message: `Harga $${sym} berubah lokal namun gagal disimpan ke server.`
+      });
+      return;
     }
-    broadcastDeveloperControlGlobally({ priceOverrides: overrides, ...globalPatch }).catch(() => {});
 
     confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
     showToast({
       type: 'success',
-      title: 'Harga Token Diperbarui!',
-      message: `Harga token $${sym} berhasil diatur menjadi $${validPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} (${changeNum >= 0 ? '+' : ''}${changeNum}%). Harga terkunci permanen.`
+      title: 'Harga Token Diperbarui & Tersimpan!',
+      message: `Harga token $${sym} berhasil diatur menjadi $${validPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 })} (${changeNum >= 0 ? '+' : ''}${changeNum}%). Harga terkunci permanen.`
     });
   };
 
   // Reset custom price to default / market
-  const handleResetPriceOverride = (symbol: string) => {
+  const handleResetPriceOverride = async (symbol: string) => {
     const sym = (symbol || '').toUpperCase().trim();
-    removeCustomTokenPrice(sym);
+    removeCustomTokenPrice(sym, { skipServerSync: true });
     const globalPatch = syncPriceChangeToRelatedRegistries(sym, 'live');
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap({ ...overrides });
-    if (atomicController) {
-      atomicController.updatePriceOverridesAtomic(overrides, true).catch(() => {});
-    } else {
-      atomicUpdatePriceOverrides(overrides, true).catch(() => {});
-    }
-    broadcastDeveloperControlGlobally({ priceOverrides: overrides, ...globalPatch }).catch(() => {});
     if (priceEditorModal?.symbol === sym) {
       setPriceEditorModal(null);
     }
+
+    const saved = await atomicSaveMarketPriceControl({
+      priceOverrides: overrides,
+      priceOverridesReplaceAll: true,
+      ...globalPatch
+    });
+
+    if (!saved) {
+      showToast({
+        type: 'error',
+        title: 'Sinkronisasi Server Gagal',
+        message: `Reset harga $${sym} gagal dikirim ke server.`
+      });
+      return;
+    }
+
     showToast({
       type: 'info',
       title: 'Harga Direset',
@@ -2816,27 +2855,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   // Set price to zero ($0.00) for unlisted token
-  const handleQuickSetZeroPrice = (symbol: string) => {
+  const handleQuickSetZeroPrice = async (symbol: string) => {
     const sym = (symbol || '').toUpperCase().trim();
-    setCustomTokenPrice(sym, 0, 0, true);
+    setCustomTokenPrice(sym, 0, 0, true, { skipServerSync: true });
     const globalPatch = syncPriceChangeToRelatedRegistries(sym, 'locked', 0, 0);
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap({ ...overrides });
-    if (atomicController) {
-      atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
-    } else {
-      atomicUpdatePriceOverrides(overrides).catch(() => {});
+
+    const saved = await atomicSaveMarketPriceControl({
+      priceOverrides: overrides,
+      ...globalPatch
+    });
+
+    if (!saved) {
+      showToast({
+        type: 'error',
+        title: 'Sinkronisasi Server Gagal',
+        message: `Gagal menyimpan harga $0.00 untuk $${sym} ke server.`
+      });
+      return;
     }
-    broadcastDeveloperControlGlobally({ priceOverrides: overrides, ...globalPatch }).catch(() => {});
+
     showToast({
       type: 'info',
       title: 'Token Belum Listing ($0.00)',
-      message: `Harga token $${sym} telah diatur menjadi $0.00.`
+      message: `Harga token $${sym} telah diatur menjadi $0.00 dan tersimpan.`
     });
   };
 
   // Adjust token price by significant percentage (+10%, +25%, +50%, +100%, -20%, -50%, etc.)
-  const handleAdjustPricePercent = (symbol: string, delta: number) => {
+  const handleAdjustPricePercent = async (symbol: string, delta: number) => {
     const sym = (symbol || '').toUpperCase().trim();
     if (!sym) {
       showToast({
@@ -2846,35 +2894,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       });
       return;
     }
-    const { newPrice, newChange } = adjustTokenPriceByPercent(sym, delta);
+    const { newPrice, newChange } = adjustTokenPriceByPercent(sym, delta, { skipServerSync: true });
     const globalPatch = syncPriceChangeToRelatedRegistries(sym, 'locked', newPrice, newChange);
     const overrides = getCustomPriceOverrides();
     setPriceOverridesMap({ ...overrides });
-    if (atomicController) {
-      atomicController.updatePriceOverridesAtomic(overrides).catch(() => {});
-    } else {
-      atomicUpdatePriceOverrides(overrides).catch(() => {});
-    }
-    broadcastDeveloperControlGlobally({ priceOverrides: overrides, ...globalPatch }).catch(() => {});
     setQuickPriceUsd(newPrice.toString());
     setQuickPriceChange(newChange.toString());
+
+    const saved = await atomicSaveMarketPriceControl({
+      priceOverrides: overrides,
+      ...globalPatch
+    });
+
+    if (!saved) {
+      showToast({
+        type: 'error',
+        title: 'Sinkronisasi Server Gagal',
+        message: `Gagal menyimpan penyesuaian harga $${sym} ke server.`
+      });
+      return;
+    }
+
     confetti({ particleCount: 40, spread: 65, origin: { y: 0.6 } });
     showToast({
       type: 'success',
       title: delta >= 0 ? `🚀 PUMP +${delta}% Sukses!` : `📉 DUMP ${delta}% Sukses!`,
-      message: `Harga token $${sym} berhasil diubah menjadi $${newPrice} (${newChange >= 0 ? '+' : ''}${newChange}%). Perubahan aktif real-time.`
+      message: `Harga token $${sym} berhasil diubah & tersimpan menjadi $${newPrice} (${newChange >= 0 ? '+' : ''}${newChange}%). Perubahan aktif real-time.`
     });
   };
 
   // Toggle price lock on/off with persistent atomic sync across backend & Firestore
-  const handleTogglePriceLock = (symbol: string) => {
+  const handleTogglePriceLock = async (symbol: string) => {
     const sym = (symbol || '').toUpperCase().trim();
     if (!sym) return;
     const currentlyLocked = isTokenPriceLocked(sym);
     const newLockedState = !currentlyLocked;
 
-    // 1. Update live market service state and persist to localStorage + backend
-    setTokenPriceLock(sym, newLockedState);
+    setTokenPriceLock(sym, newLockedState, { skipServerSync: true });
     const currentOv = getCustomPriceOverrides()[sym];
     const globalPatch = syncPriceChangeToRelatedRegistries(
       sym,
@@ -2885,21 +2941,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     const updatedOverrides = getCustomPriceOverrides();
     setPriceOverridesMap({ ...updatedOverrides });
 
-    // 2. Broadcast to Firestore and server database so exiting/reopening app never resets lock state
-    try {
-      if (atomicController) {
-        atomicController.updatePriceOverridesAtomic(updatedOverrides).catch(() => {});
-      } else {
-        atomicUpdatePriceOverrides(updatedOverrides).catch(() => {});
-      }
-      if (typeof broadcastDeveloperControlGlobally === 'function') {
-        broadcastDeveloperControlGlobally({
-          priceOverrides: updatedOverrides,
-          ...globalPatch
-        });
-      }
-    } catch (err) {
-      console.warn('Failed to broadcast updated price overrides:', err);
+    const saved = await atomicSaveMarketPriceControl({
+      priceOverrides: updatedOverrides,
+      ...globalPatch
+    });
+
+    if (!saved) {
+      showToast({
+        type: 'error',
+        title: 'Sinkronisasi Server Gagal',
+        message: `Status kunci $${sym} gagal disimpan ke server.`
+      });
+      return;
     }
 
     showToast({

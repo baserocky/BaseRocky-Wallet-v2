@@ -652,10 +652,38 @@ let serverConfig = {
 let serverDbInitialized = false;
 let serverSectionTimestamps: Record<string, number> = {};
 
+function sanitizeServerTimestamp(ts: any, fallback = Date.now()): number {
+  const num = Number(ts);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const maxAllowed = Date.now() + 3600_000;
+  return num > maxAllowed ? fallback : num;
+}
+
+// Cloud documents with future sentinel timestamps (e.g. 1999999999999) are downgraded to 1
+// so they never override newer valid disk timestamps during cloud sync or snapshot listeners.
+function sanitizeCloudSectionTs(ts: any): number {
+  const num = Number(ts);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const maxAllowed = Date.now() + 3600_000;
+  return num > maxAllowed ? 1 : num;
+}
+
+function sanitizeSectionTimestampsMap(rawMap: Record<string, any> | undefined | null, fallback = Date.now()): Record<string, number> {
+  const cleaned: Record<string, number> = {};
+  if (!rawMap || typeof rawMap !== 'object') return cleaned;
+  Object.entries(rawMap).forEach(([k, v]) => {
+    cleaned[k] = sanitizeServerTimestamp(v, fallback);
+  });
+  return cleaned;
+}
+
 function markSectionUpdated(section: string, ts = Date.now()) {
-  const safeTs = Number(ts) || Date.now();
-  serverSectionTimestamps[section] = Math.max(serverSectionTimestamps[section] || 0, safeTs);
-  serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, safeTs);
+  const now = Date.now();
+  const safeTs = sanitizeServerTimestamp(ts, now);
+  const currentSecTs = sanitizeServerTimestamp(serverSectionTimestamps[section], 0);
+  const currentCfgTs = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
+  serverSectionTimestamps[section] = Math.max(currentSecTs, safeTs);
+  serverConfig.updatedAt = Math.max(currentCfgTs, safeTs);
 }
 
 function atomicWriteFileSync(targetPath: string, content: string) {
@@ -1584,16 +1612,21 @@ function mergePriceOverridesMaps(
   incoming: Record<string, any>
 ): Record<string, any> {
   const merged: Record<string, any> = {};
+  const now = Date.now();
   Object.entries(base || {}).forEach(([k, v]) => {
-    if (!isReservedFirestoreKey(String(k || ''))) merged[k] = v;
+    if (!isReservedFirestoreKey(String(k || ''))) {
+      merged[k] = v && typeof v === 'object'
+        ? { ...v, ...(v.updatedAt !== undefined ? { updatedAt: sanitizeServerTimestamp(v.updatedAt, now) } : {}) }
+        : v;
+    }
   });
   if (!incoming || typeof incoming !== 'object') return merged;
   Object.entries(incoming).forEach(([rawSym, val]: [string, any]) => {
     const sym = String(rawSym || '').toUpperCase().trim();
     if (!sym || isReservedFirestoreKey(sym) || !val || typeof val !== 'object') return;
     const prev = merged[sym];
-    const prevTs = Number(prev?.updatedAt || 0);
-    const nextTs = Number(val?.updatedAt || 0);
+    const prevTs = sanitizeServerTimestamp(prev?.updatedAt, 0);
+    const nextTs = sanitizeServerTimestamp(val?.updatedAt, 0);
     if (!prev || nextTs >= prevTs) {
       merged[sym] = {
         ...prev,
@@ -1613,11 +1646,16 @@ function mergeMarketConfigObjects<T extends Record<string, any>>(
   baseCfg: T,
   incomingCfg: Partial<T> | undefined | null
 ): T {
+  const now = Date.now();
   const baseOv: Record<string, any> = (baseCfg?.overrides && typeof baseCfg.overrides === 'object') ? baseCfg.overrides : {};
   const incOv: Record<string, any> = (incomingCfg?.overrides && typeof incomingCfg.overrides === 'object') ? incomingCfg.overrides : {};
   const mergedOv: Record<string, any> = {};
   Object.entries(baseOv).forEach(([k, v]) => {
-    if (!isReservedFirestoreKey(String(k || ''))) mergedOv[k] = v;
+    if (!isReservedFirestoreKey(String(k || ''))) {
+      mergedOv[k] = v && typeof v === 'object'
+        ? { ...v, ...(v.updatedAt !== undefined ? { updatedAt: sanitizeServerTimestamp(v.updatedAt, now) } : {}) }
+        : v;
+    }
   });
   if (!incomingCfg || typeof incomingCfg !== 'object') {
     return { ...baseCfg, overrides: mergedOv } as T;
@@ -1626,8 +1664,8 @@ function mergeMarketConfigObjects<T extends Record<string, any>>(
     const k = String(rawKey || '').toUpperCase().replace('/USDT', '').trim();
     if (!k || isReservedFirestoreKey(k) || !val || typeof val !== 'object') return;
     const prev = mergedOv[k];
-    const prevTs = Number(prev?.updatedAt || 0);
-    const nextTs = Number(val?.updatedAt || 0);
+    const prevTs = sanitizeServerTimestamp(prev?.updatedAt, 0);
+    const nextTs = sanitizeServerTimestamp(val?.updatedAt, 0);
     if (!prev || nextTs >= prevTs) {
       mergedOv[k] = {
         ...val,
@@ -1643,7 +1681,7 @@ function mergeMarketConfigObjects<T extends Record<string, any>>(
     ...incomingCfg,
     overrides: mergedOv,
     ...(incCustom !== undefined ? { customStocks: incCustom } : (baseCustom !== undefined ? { customStocks: baseCustom } : {})),
-    updatedAt: Math.max(Number(baseCfg?.updatedAt || 0), Number(incomingCfg?.updatedAt || 0))
+    updatedAt: Math.max(sanitizeServerTimestamp(baseCfg?.updatedAt, 0), sanitizeServerTimestamp(incomingCfg?.updatedAt, 0))
   } as T;
 }
 
@@ -1754,16 +1792,16 @@ async function loadStateFromFirestore(): Promise<any | null> {
     let hasCloudData = false;
 
     const devData = devDocSnap.exists() ? devDocSnap.data() : null;
-    const devTs = Number(devData?.updatedAt || devData?.savedAt || 0);
+    const devTs = sanitizeCloudSectionTs(devData?.updatedAt || devData?.savedAt || 0);
     const devSecTs: Record<string, number> = (devData?.sectionTimestamps && typeof devData.sectionTimestamps === 'object')
       ? devData.sectionTimestamps
       : {};
     const hasDevSecTsMap = Object.keys(devSecTs).length > 0;
     const getDevSecTs = (sec: string) => {
       if (hasDevSecTsMap) {
-        return Number(devSecTs[sec] || 0);
+        return sanitizeCloudSectionTs(devSecTs[sec]);
       }
-      return Number(devTs || 0);
+      return devTs;
     };
 
     if (devData) {
@@ -1798,7 +1836,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
         secTs.accountBalances = getDevSecTs('accountBalances');
       }
       if (devData.priceOverrides && typeof devData.priceOverrides === 'object') {
-        result.priceOverrides = devData.priceOverrides;
+        result.priceOverrides = mergePriceOverridesMaps({}, devData.priceOverrides);
         secTs.priceOverrides = getDevSecTs('priceOverrides');
       }
       const incomingDapps = devData.customDApps || devData.dapps;
@@ -1824,7 +1862,12 @@ async function loadStateFromFirestore(): Promise<any | null> {
         secTs.futuresConfig = getDevSecTs('futuresConfig');
       }
       if (devData.qrisConfig) {
-        result.config.qrisConfig = devData.qrisConfig;
+        result.config.qrisConfig = {
+          ...devData.qrisConfig,
+          ...(devData.qrisConfig.updatedAt !== undefined
+            ? { updatedAt: sanitizeCloudSectionTs(devData.qrisConfig.updatedAt) }
+            : {})
+        };
         secTs.qrisConfig = getDevSecTs('qrisConfig');
       }
       if (devData.tokenCreationFees) {
@@ -1856,15 +1899,21 @@ async function loadStateFromFirestore(): Promise<any | null> {
         secTs.supportTickets = getDevSecTs('supportTickets');
       }
       if (devData.stockMarketConfig && typeof devData.stockMarketConfig === 'object') {
-        result.config.stockMarketConfig = devData.stockMarketConfig;
+        result.config.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, devData.stockMarketConfig);
         secTs.stockMarketConfig = getDevSecTs('stockMarketConfig');
       }
       if (devData.futuresMarketConfig && typeof devData.futuresMarketConfig === 'object') {
-        result.config.futuresMarketConfig = devData.futuresMarketConfig;
+        result.config.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, devData.futuresMarketConfig);
         secTs.futuresMarketConfig = getDevSecTs('futuresMarketConfig');
       }
       if (devData.config && typeof devData.config === 'object') {
-        result.config = { ...result.config, ...devData.config };
+        result.config = {
+          ...result.config,
+          ...devData.config,
+          ...(devData.config.updatedAt !== undefined
+            ? { updatedAt: sanitizeCloudSectionTs(devData.config.updatedAt) }
+            : {})
+        };
       }
       if (typeof devData.hideDeveloperMode === 'boolean') {
         result.config.hideDeveloperMode = devData.hideDeveloperMode;
@@ -1880,7 +1929,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (presaleSnap.exists()) {
       hasCloudData = true;
       const pData = presaleSnap.data();
-      const subTs = Number(pData?.updatedAt || pData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(pData?.updatedAt || pData?.savedAt || 0);
       if (Array.isArray(pData.campaigns) && pData.campaigns.length > 0 && (!result.campaigns || subTs >= (secTs.campaigns || 0))) {
         result.campaigns = pData.campaigns;
         if (pData.activeCampaignId) result.activeCampaignId = pData.activeCampaignId;
@@ -1891,7 +1940,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (depSnap.exists()) {
       hasCloudData = true;
       const depData = depSnap.data();
-      const subTs = Number(depData?.updatedAt || depData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(depData?.updatedAt || depData?.savedAt || 0);
       if (Array.isArray(depData.orders) && (!result.depositOrders || subTs >= (secTs.depositOrders || 0))) {
         result.depositOrders = depData.orders;
         secTs.depositOrders = Math.max(secTs.depositOrders || 0, subTs);
@@ -1901,7 +1950,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (wdSnap.exists()) {
       hasCloudData = true;
       const wdData = wdSnap.data();
-      const subTs = Number(wdData?.updatedAt || wdData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(wdData?.updatedAt || wdData?.savedAt || 0);
       if (Array.isArray(wdData.orders) && (!result.withdrawalOrders || subTs >= (secTs.withdrawalOrders || 0))) {
         result.withdrawalOrders = wdData.orders;
         secTs.withdrawalOrders = Math.max(secTs.withdrawalOrders || 0, subTs);
@@ -1911,7 +1960,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (tokensSnap.exists()) {
       hasCloudData = true;
       const tData = tokensSnap.data();
-      const subTs = Number(tData?.updatedAt || tData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(tData?.updatedAt || tData?.savedAt || 0);
       if (Array.isArray(tData.tokens) && (!result.customTokens || subTs >= (secTs.customTokens || 0))) {
         result.customTokens = tData.tokens;
         secTs.customTokens = Math.max(secTs.customTokens || 0, subTs);
@@ -1921,7 +1970,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (futuresPairsSnap && futuresPairsSnap.exists()) {
       hasCloudData = true;
       const fpData = futuresPairsSnap.data();
-      const subTs = Number(fpData?.updatedAt || fpData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(fpData?.updatedAt || fpData?.savedAt || 0);
       if (Array.isArray(fpData.pairs) && (!result.customFuturesPairs || subTs >= (secTs.customFuturesPairs || 0))) {
         result.customFuturesPairs = fpData.pairs;
         secTs.customFuturesPairs = Math.max(secTs.customFuturesPairs || 0, subTs);
@@ -1931,7 +1980,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (balSnap && balSnap.exists()) {
       hasCloudData = true;
       const bData = balSnap.data();
-      const subTs = Number(bData?.updatedAt || bData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(bData?.updatedAt || bData?.savedAt || 0);
       if (bData?.balances && typeof bData.balances === 'object' && (!result.accountBalances || subTs >= (secTs.accountBalances || 0))) {
         result.accountBalances = bData.balances;
         secTs.accountBalances = Math.max(secTs.accountBalances || 0, subTs);
@@ -1941,14 +1990,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (priceOverridesSnap && priceOverridesSnap.exists()) {
       hasCloudData = true;
       const poData = priceOverridesSnap.data();
-      const subTs = Number(poData?.updatedAt || poData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(poData?.updatedAt || poData?.savedAt || 0);
       const poMap = poData?.overrides || poData?.priceOverrides;
       if (poMap && typeof poMap === 'object') {
         result.priceOverrides = result.priceOverrides
           ? (subTs >= (secTs.priceOverrides || 0)
               ? mergePriceOverridesMaps(result.priceOverrides, poMap)
               : mergePriceOverridesMaps(poMap, result.priceOverrides))
-          : poMap;
+          : mergePriceOverridesMaps({}, poMap);
         secTs.priceOverrides = Math.max(secTs.priceOverrides || 0, subTs);
       }
     }
@@ -1956,7 +2005,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (dappsSnap && dappsSnap.exists()) {
       hasCloudData = true;
       const dData = dappsSnap.data();
-      const subTs = Number(dData?.updatedAt || dData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(dData?.updatedAt || dData?.savedAt || 0);
       if (Array.isArray(dData.dapps) && (!result.dapps || subTs >= (secTs.dapps || 0))) {
         result.dapps = dData.dapps;
         secTs.dapps = Math.max(secTs.dapps || 0, subTs);
@@ -1966,7 +2015,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (botConfigSnap && botConfigSnap.exists()) {
       hasCloudData = true;
       const bcData = botConfigSnap.data();
-      const subTs = Number(bcData?.updatedAt || bcData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(bcData?.updatedAt || bcData?.savedAt || 0);
       if (bcData && (!result.botConfig || subTs >= (secTs.botConfig || 0))) {
         const { updatedAt: _u, savedAt: _s, ...restBot } = bcData;
         result.botConfig = restBot;
@@ -1977,9 +2026,12 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (qrisSnap.exists()) {
       hasCloudData = true;
       const qData = qrisSnap.data();
-      const subTs = Number(qData?.updatedAt || qData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(qData?.updatedAt || qData?.savedAt || 0);
       if (qData && qData.merchantName && (!result.config.qrisConfig || subTs >= (secTs.qrisConfig || 0))) {
-        result.config.qrisConfig = qData;
+        result.config.qrisConfig = {
+          ...qData,
+          ...(qData.updatedAt !== undefined ? { updatedAt: sanitizeCloudSectionTs(qData.updatedAt) } : {})
+        };
         secTs.qrisConfig = Math.max(secTs.qrisConfig || 0, subTs);
       }
     }
@@ -1987,7 +2039,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (featSnap.exists()) {
       hasCloudData = true;
       const fData = featSnap.data();
-      const subTs = Number(fData?.updatedAt || fData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(fData?.updatedAt || fData?.savedAt || 0);
       const features = fData.features || fData;
       if (features && (features.depositEnabled !== undefined || features.withdrawEnabled !== undefined || features.features !== undefined)) {
         if (!result.config.systemFeatures || subTs >= (secTs.systemFeatures || 0)) {
@@ -2000,7 +2052,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (tokenFeesSnap.exists()) {
       hasCloudData = true;
       const tfData = tokenFeesSnap.data();
-      const subTs = Number(tfData?.updatedAt || tfData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(tfData?.updatedAt || tfData?.savedAt || 0);
       const fees = tfData.fees || tfData.tokenCreationFees;
       if (fees && (!result.config.tokenCreationFees || subTs >= (secTs.tokenCreationFees || 0))) {
         result.tokenCreationFees = fees;
@@ -2012,7 +2064,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (protoFeeSnap.exists()) {
       hasCloudData = true;
       const pfData = protoFeeSnap.data();
-      const subTs = Number(pfData?.updatedAt || pfData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(pfData?.updatedAt || pfData?.savedAt || 0);
       const fee = pfData.protocolFee || pfData.fee;
       if (fee && (!result.config.protocolFee || subTs >= (secTs.protocolFee || 0))) {
         result.config.protocolFee = fee;
@@ -2023,7 +2075,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (futConfigSnap && futConfigSnap.exists()) {
       hasCloudData = true;
       const futData = futConfigSnap.data();
-      const subTs = Number(futData?.updatedAt || futData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(futData?.updatedAt || futData?.savedAt || 0);
       const cfg = futData.futuresConfig || futData;
       if (cfg && cfg.maxLeverage && (!result.config.futuresConfig || subTs >= (secTs.futuresConfig || 0))) {
         result.config.futuresConfig = cfg;
@@ -2034,7 +2086,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (earnConfigSnap && earnConfigSnap.exists()) {
       hasCloudData = true;
       const ecData = earnConfigSnap.data();
-      const subTs = Number(ecData?.updatedAt || ecData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(ecData?.updatedAt || ecData?.savedAt || 0);
       const cfg = ecData?.earnConfig || ecData;
       if (cfg && cfg.pools && (!result.config.earnConfig || subTs >= (secTs.earnConfig || 0))) {
         result.config.earnConfig = cfg;
@@ -2045,7 +2097,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (earnPositionsSnap && earnPositionsSnap.exists()) {
       hasCloudData = true;
       const epData = earnPositionsSnap.data();
-      const subTs = Number(epData?.updatedAt || epData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(epData?.updatedAt || epData?.savedAt || 0);
       if (Array.isArray(epData?.positions) && (!result.earnPositions || subTs >= (secTs.earnPositions || 0))) {
         result.earnPositions = epData.positions;
         secTs.earnPositions = Math.max(secTs.earnPositions || 0, subTs);
@@ -2055,7 +2107,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (loanConfigSnap && loanConfigSnap.exists()) {
       hasCloudData = true;
       const lcData = loanConfigSnap.data();
-      const subTs = Number(lcData?.updatedAt || lcData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(lcData?.updatedAt || lcData?.savedAt || 0);
       const cfg = lcData?.loanConfig || lcData;
       if (cfg && cfg.borrowAssets && (!result.config.loanConfig || subTs >= (secTs.loanConfig || 0))) {
         result.config.loanConfig = cfg;
@@ -2066,7 +2118,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (loanPositionsSnap && loanPositionsSnap.exists()) {
       hasCloudData = true;
       const lpData = loanPositionsSnap.data();
-      const subTs = Number(lpData?.updatedAt || lpData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(lpData?.updatedAt || lpData?.savedAt || 0);
       if (Array.isArray(lpData?.positions) && (!result.loanPositions || subTs >= (secTs.loanPositions || 0))) {
         result.loanPositions = lpData.positions;
         secTs.loanPositions = Math.max(secTs.loanPositions || 0, subTs);
@@ -2076,7 +2128,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (supportConfigSnap && supportConfigSnap.exists()) {
       hasCloudData = true;
       const scData = supportConfigSnap.data();
-      const subTs = Number(scData?.updatedAt || scData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(scData?.updatedAt || scData?.savedAt || 0);
       const cfg = scData?.supportConfig || scData;
       if (cfg && typeof cfg === 'object' && (!result.config.supportConfig || subTs >= (secTs.supportConfig || 0))) {
         result.config.supportConfig = cfg;
@@ -2087,7 +2139,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (supportTicketsSnap && supportTicketsSnap.exists()) {
       hasCloudData = true;
       const stData = supportTicketsSnap.data();
-      const subTs = Number(stData?.updatedAt || stData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(stData?.updatedAt || stData?.savedAt || 0);
       if (Array.isArray(stData?.tickets) && (!result.supportTickets || subTs >= (secTs.supportTickets || 0))) {
         result.supportTickets = stData.tickets;
         secTs.supportTickets = Math.max(secTs.supportTickets || 0, subTs);
@@ -2097,14 +2149,14 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (stockMarketSnap && stockMarketSnap.exists()) {
       hasCloudData = true;
       const smData = stockMarketSnap.data();
-      const subTs = Number(smData?.updatedAt || smData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(smData?.updatedAt || smData?.savedAt || 0);
       const cfg = smData?.stockMarketConfig || smData;
       if (cfg && typeof cfg === 'object') {
         result.config.stockMarketConfig = result.config.stockMarketConfig
           ? (subTs >= (secTs.stockMarketConfig || 0)
               ? mergeMarketConfigObjects(result.config.stockMarketConfig, cfg)
               : mergeMarketConfigObjects(cfg, result.config.stockMarketConfig))
-          : cfg;
+          : mergeMarketConfigObjects(serverConfig.stockMarketConfig, cfg);
         secTs.stockMarketConfig = Math.max(secTs.stockMarketConfig || 0, subTs);
       }
     }
@@ -2112,19 +2164,19 @@ async function loadStateFromFirestore(): Promise<any | null> {
     if (futuresMarketSnap && futuresMarketSnap.exists()) {
       hasCloudData = true;
       const fmData = futuresMarketSnap.data();
-      const subTs = Number(fmData?.updatedAt || fmData?.savedAt || 0);
+      const subTs = sanitizeCloudSectionTs(fmData?.updatedAt || fmData?.savedAt || 0);
       const cfg = fmData?.futuresMarketConfig || fmData;
       if (cfg && typeof cfg === 'object') {
         result.config.futuresMarketConfig = result.config.futuresMarketConfig
           ? (subTs >= (secTs.futuresMarketConfig || 0)
               ? mergeMarketConfigObjects(result.config.futuresMarketConfig, cfg)
               : mergeMarketConfigObjects(cfg, result.config.futuresMarketConfig))
-          : cfg;
+          : mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cfg);
         secTs.futuresMarketConfig = Math.max(secTs.futuresMarketConfig || 0, subTs);
       }
     }
 
-    result.updatedAt = Math.max(0, ...Object.values(secTs).map(Number), result.updatedAt || 0);
+    result.updatedAt = Math.max(0, ...Object.values(secTs).map(sanitizeCloudSectionTs), sanitizeCloudSectionTs(result.updatedAt || 0));
 
     if (hasCloudData) {
       console.log(`[Server Firestore] Restored cloud state successfully (ts: ${result.updatedAt}).`);
@@ -2539,7 +2591,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
   const db = getDb();
   if (!db) return () => {};
   const unsubs: (() => void)[] = [];
-  const docTs = (d: any) => Number(d?.updatedAt || d?.savedAt || 0);
+  const docTs = (d: any) => sanitizeCloudSectionTs(d?.updatedAt || d?.savedAt || 0);
   try {
     const devDocRef = doc(db, 'system_config', 'developer_control');
     unsubs.push(
@@ -2824,9 +2876,14 @@ async function syncFromCloudFirestore() {
   firestoreSyncStarted = true;
   try {
     const cloudState = await loadStateFromFirestore();
-    const localTs = Number(serverConfig.updatedAt || 0);
-    const cloudTs = Number(cloudState?.updatedAt || 0);
+    const nowSync = Date.now();
+    const localTs = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
+    const cloudTs = sanitizeCloudSectionTs(cloudState?.updatedAt || 0);
     const cloudSecTs: Record<string, number> = cloudState?.sectionTimestamps || {};
+    const safeAdoptedTs = (rawSecTs: any) => {
+      const cleaned = sanitizeCloudSectionTs(rawSecTs || cloudTs || 0);
+      return cleaned <= 1 ? nowSync : cleaned;
+    };
 
     console.log(`[Database] Cloud sync comparison: diskInitialized=${serverDbInitialized}, localTs=${localTs}, cloudTs=${cloudTs}`);
 
@@ -2834,8 +2891,8 @@ async function syncFromCloudFirestore() {
       let adoptedFromCloud = false;
       let localNewerThanCloud = false;
       const shouldTakeSection = (sec: string) => {
-        const cTs = Number(cloudSecTs[sec] || cloudTs || 0);
-        const lTs = Number(serverSectionTimestamps[sec] || localTs || 0);
+        const cTs = sanitizeCloudSectionTs(cloudSecTs[sec] || cloudTs || 0);
+        const lTs = sanitizeServerTimestamp(serverSectionTimestamps[sec], localTs);
         if (!serverDbInitialized) return true;
         if (cTs > lTs) return true;
         if (lTs > cTs) localNewerThanCloud = true;
@@ -2845,38 +2902,38 @@ async function syncFromCloudFirestore() {
       if (Array.isArray(cloudState.campaigns) && cloudState.campaigns.length > 0 && shouldTakeSection('campaigns')) {
         serverCampaigns = sanitizeCampaigns(cloudState.campaigns);
         if (cloudState.activeCampaignId) serverActiveCampaignId = cloudState.activeCampaignId;
-        serverSectionTimestamps.campaigns = Number(cloudSecTs.campaigns || cloudTs || 0);
+        serverSectionTimestamps.campaigns = safeAdoptedTs(cloudSecTs.campaigns);
         adoptedFromCloud = true;
       }
 
       if (Array.isArray(cloudState.customTokens) && shouldTakeSection('customTokens')) {
         serverCustomTokens = cloudState.customTokens;
-        serverSectionTimestamps.customTokens = Number(cloudSecTs.customTokens || cloudTs || 0);
+        serverSectionTimestamps.customTokens = safeAdoptedTs(cloudSecTs.customTokens);
         adoptedFromCloud = true;
       }
 
       if (Array.isArray(cloudState.depositOrders) && shouldTakeSection('depositOrders')) {
         serverDepositOrders = cloudState.depositOrders;
-        serverSectionTimestamps.depositOrders = Number(cloudSecTs.depositOrders || cloudTs || 0);
+        serverSectionTimestamps.depositOrders = safeAdoptedTs(cloudSecTs.depositOrders);
         adoptedFromCloud = true;
       }
 
       if (Array.isArray(cloudState.withdrawalOrders) && shouldTakeSection('withdrawalOrders')) {
         serverWithdrawalOrders = cloudState.withdrawalOrders;
-        serverSectionTimestamps.withdrawalOrders = Number(cloudSecTs.withdrawalOrders || cloudTs || 0);
+        serverSectionTimestamps.withdrawalOrders = safeAdoptedTs(cloudSecTs.withdrawalOrders);
         adoptedFromCloud = true;
       }
 
       if (Array.isArray(cloudState.customFuturesPairs) && shouldTakeSection('customFuturesPairs')) {
         serverCustomFuturesPairs = cloudState.customFuturesPairs;
-        serverSectionTimestamps.customFuturesPairs = Number(cloudSecTs.customFuturesPairs || cloudTs || 0);
+        serverSectionTimestamps.customFuturesPairs = safeAdoptedTs(cloudSecTs.customFuturesPairs);
         adoptedFromCloud = true;
       }
 
       if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object') {
         if (shouldTakeSection('priceOverrides')) {
           serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, cloudState.priceOverrides);
-          serverSectionTimestamps.priceOverrides = Number(cloudSecTs.priceOverrides || cloudTs || 0);
+          serverSectionTimestamps.priceOverrides = safeAdoptedTs(cloudSecTs.priceOverrides);
           adoptedFromCloud = true;
         } else {
           // Still merge any symbols that are strictly newer or missing on disk without downgrading existing disk overrides
@@ -2887,26 +2944,30 @@ async function syncFromCloudFirestore() {
 
       if (Array.isArray(cloudState.dapps) && shouldTakeSection('dapps')) {
         serverDapps = cloudState.dapps;
-        serverSectionTimestamps.dapps = Number(cloudSecTs.dapps || cloudTs || 0);
+        serverSectionTimestamps.dapps = safeAdoptedTs(cloudSecTs.dapps);
         adoptedFromCloud = true;
       }
 
       if (cloudState.botConfig && typeof cloudState.botConfig === 'object' && shouldTakeSection('botConfig')) {
         serverBotConfig = { ...serverBotConfig, ...cloudState.botConfig };
-        serverSectionTimestamps.botConfig = Number(cloudSecTs.botConfig || cloudTs || 0);
+        serverSectionTimestamps.botConfig = safeAdoptedTs(cloudSecTs.botConfig);
         adoptedFromCloud = true;
       }
 
       if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object' && shouldTakeSection('accountBalances')) {
         serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...cloudState.accountBalances });
-        serverSectionTimestamps.accountBalances = Number(cloudSecTs.accountBalances || cloudTs || 0);
+        serverSectionTimestamps.accountBalances = safeAdoptedTs(cloudSecTs.accountBalances);
         adoptedFromCloud = true;
       }
 
       if (cloudState.config && typeof cloudState.config === 'object') {
         if (cloudState.config.qrisConfig && shouldTakeSection('qrisConfig')) {
-          serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...cloudState.config.qrisConfig };
-          serverSectionTimestamps.qrisConfig = Number(cloudSecTs.qrisConfig || cloudTs || 0);
+          serverConfig.qrisConfig = {
+            ...serverConfig.qrisConfig,
+            ...cloudState.config.qrisConfig,
+            updatedAt: sanitizeServerTimestamp(cloudState.config.qrisConfig.updatedAt, nowSync)
+          };
+          serverSectionTimestamps.qrisConfig = safeAdoptedTs(cloudSecTs.qrisConfig);
           adoptedFromCloud = true;
         }
         if (cloudState.config.systemFeatures && shouldTakeSection('systemFeatures')) {
@@ -2914,22 +2975,22 @@ async function syncFromCloudFirestore() {
           if (Array.isArray(cloudState.config.systemFeatures.p2pVerifiedMerchants)) {
             serverVerifiedMerchants = cloudState.config.systemFeatures.p2pVerifiedMerchants;
           }
-          serverSectionTimestamps.systemFeatures = Number(cloudSecTs.systemFeatures || cloudTs || 0);
+          serverSectionTimestamps.systemFeatures = safeAdoptedTs(cloudSecTs.systemFeatures);
           adoptedFromCloud = true;
         }
         if (cloudState.config.protocolFee && shouldTakeSection('protocolFee')) {
           serverConfig.protocolFee = { ...serverConfig.protocolFee, ...cloudState.config.protocolFee };
-          serverSectionTimestamps.protocolFee = Number(cloudSecTs.protocolFee || cloudTs || 0);
+          serverSectionTimestamps.protocolFee = safeAdoptedTs(cloudSecTs.protocolFee);
           adoptedFromCloud = true;
         }
         if (cloudState.config.futuresConfig && shouldTakeSection('futuresConfig')) {
           serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...cloudState.config.futuresConfig };
-          serverSectionTimestamps.futuresConfig = Number(cloudSecTs.futuresConfig || cloudTs || 0);
+          serverSectionTimestamps.futuresConfig = safeAdoptedTs(cloudSecTs.futuresConfig);
           adoptedFromCloud = true;
         }
         if (cloudState.config.tokenCreationFees && shouldTakeSection('tokenCreationFees')) {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...cloudState.config.tokenCreationFees };
-          serverSectionTimestamps.tokenCreationFees = Number(cloudSecTs.tokenCreationFees || cloudTs || 0);
+          serverSectionTimestamps.tokenCreationFees = safeAdoptedTs(cloudSecTs.tokenCreationFees);
           adoptedFromCloud = true;
         }
         if (cloudState.config.earnConfig && shouldTakeSection('earnConfig')) {
@@ -2941,12 +3002,12 @@ async function syncFromCloudFirestore() {
               ...(cloudState.config.earnConfig.pools || {})
             }
           };
-          serverSectionTimestamps.earnConfig = Number(cloudSecTs.earnConfig || cloudTs || 0);
+          serverSectionTimestamps.earnConfig = safeAdoptedTs(cloudSecTs.earnConfig);
           adoptedFromCloud = true;
         }
         if (Array.isArray(cloudState.earnPositions) && shouldTakeSection('earnPositions')) {
           serverEarnPositions = cloudState.earnPositions;
-          serverSectionTimestamps.earnPositions = Number(cloudSecTs.earnPositions || cloudTs || 0);
+          serverSectionTimestamps.earnPositions = safeAdoptedTs(cloudSecTs.earnPositions);
           adoptedFromCloud = true;
         }
         if (cloudState.config.loanConfig && shouldTakeSection('loanConfig')) {
@@ -2962,28 +3023,28 @@ async function syncFromCloudFirestore() {
               ...(cloudState.config.loanConfig.collateralAssets || {})
             }
           };
-          serverSectionTimestamps.loanConfig = Number(cloudSecTs.loanConfig || cloudTs || 0);
+          serverSectionTimestamps.loanConfig = safeAdoptedTs(cloudSecTs.loanConfig);
           adoptedFromCloud = true;
         }
         if (Array.isArray(cloudState.loanPositions) && shouldTakeSection('loanPositions')) {
           serverLoanPositions = cloudState.loanPositions;
-          serverSectionTimestamps.loanPositions = Number(cloudSecTs.loanPositions || cloudTs || 0);
+          serverSectionTimestamps.loanPositions = safeAdoptedTs(cloudSecTs.loanPositions);
           adoptedFromCloud = true;
         }
         if (cloudState.config.supportConfig && shouldTakeSection('supportConfig')) {
           serverConfig.supportConfig = { ...serverConfig.supportConfig, ...cloudState.config.supportConfig };
-          serverSectionTimestamps.supportConfig = Number(cloudSecTs.supportConfig || cloudTs || 0);
+          serverSectionTimestamps.supportConfig = safeAdoptedTs(cloudSecTs.supportConfig);
           adoptedFromCloud = true;
         }
         if (Array.isArray(cloudState.supportTickets) && shouldTakeSection('supportTickets')) {
           serverSupportTickets = mergeSupportTicketsList(cloudState.supportTickets, serverSupportTickets);
-          serverSectionTimestamps.supportTickets = Number(cloudSecTs.supportTickets || cloudTs || 0);
+          serverSectionTimestamps.supportTickets = safeAdoptedTs(cloudSecTs.supportTickets);
           adoptedFromCloud = true;
         }
         if (cloudState.config.stockMarketConfig && typeof cloudState.config.stockMarketConfig === 'object') {
           if (shouldTakeSection('stockMarketConfig')) {
             serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, cloudState.config.stockMarketConfig);
-            serverSectionTimestamps.stockMarketConfig = Number(cloudSecTs.stockMarketConfig || cloudTs || 0);
+            serverSectionTimestamps.stockMarketConfig = safeAdoptedTs(cloudSecTs.stockMarketConfig);
             adoptedFromCloud = true;
           } else {
             serverConfig.stockMarketConfig = mergeMarketConfigObjects(cloudState.config.stockMarketConfig, serverConfig.stockMarketConfig);
@@ -2992,7 +3053,7 @@ async function syncFromCloudFirestore() {
         if (cloudState.config.futuresMarketConfig && typeof cloudState.config.futuresMarketConfig === 'object') {
           if (shouldTakeSection('futuresMarketConfig')) {
             serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cloudState.config.futuresMarketConfig);
-            serverSectionTimestamps.futuresMarketConfig = Number(cloudSecTs.futuresMarketConfig || cloudTs || 0);
+            serverSectionTimestamps.futuresMarketConfig = safeAdoptedTs(cloudSecTs.futuresMarketConfig);
             adoptedFromCloud = true;
           } else {
             serverConfig.futuresMarketConfig = mergeMarketConfigObjects(cloudState.config.futuresMarketConfig, serverConfig.futuresMarketConfig);
@@ -3000,18 +3061,18 @@ async function syncFromCloudFirestore() {
         }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
-          serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
+          serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
           adoptedFromCloud = true;
         }
         if (cloudState.config.masterDeveloperPin && shouldTakeSection('coreConfig')) {
           serverConfig.masterDeveloperPin = cloudState.config.masterDeveloperPin;
-          serverSectionTimestamps.coreConfig = Number(cloudSecTs.coreConfig || cloudTs || 0);
+          serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
           adoptedFromCloud = true;
         }
       }
 
       if (adoptedFromCloud) {
-        serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, cloudTs);
+        serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), cloudTs <= 1 ? nowSync : cloudTs);
         serverDbInitialized = true;
         console.log(`[Database] Cloud Firestore state merged cleanly (cloudTs=${cloudTs}, localTs=${localTs}).`);
         saveDatabase(false, false);
@@ -3026,11 +3087,16 @@ async function syncFromCloudFirestore() {
   try {
     setupFirestoreServerListener((field, payload) => {
       const val = payload?.value;
-      const incomingTs = Number(payload?.updatedAt || 0);
-      // Never allow timestamp-less snapshots to overwrite persisted disk state
+      const incomingTs = sanitizeCloudSectionTs(payload?.updatedAt || 0);
+      // Never allow timestamp-less or future-sentinel snapshots to overwrite persisted disk state
       if (incomingTs <= 0 || val === undefined || val === null) {
         return;
       }
+      const nowSnap = Date.now();
+      const safeSnapTs = (rawTs: any) => {
+        const cleaned = sanitizeCloudSectionTs(rawTs || incomingTs);
+        return cleaned <= 1 ? nowSnap : cleaned;
+      };
 
       const sectionMap: Record<string, string> = {
         systemFeatures: 'systemFeatures',
@@ -3059,8 +3125,8 @@ async function syncFromCloudFirestore() {
 
       let changed = false;
       if (field === 'developer_control') {
-        const currentFloor = Number(serverConfig.updatedAt || 0);
-        if (incomingTs <= currentFloor) {
+        const currentFloor = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
+        if (incomingTs <= currentFloor || (incomingTs <= 1 && serverDbInitialized)) {
           return;
         }
         const incomingSecTs: Record<string, number> = (val.sectionTimestamps && typeof val.sectionTimestamps === 'object')
@@ -3068,8 +3134,8 @@ async function syncFromCloudFirestore() {
           : {};
         const hasSecTsMap = Object.keys(incomingSecTs).length > 0;
         const allowDevSection = (sec: string) => {
-          const sCurrent = Number(serverSectionTimestamps[sec] || 0);
-          const explicitSecTs = Number(incomingSecTs[sec] || 0);
+          const sCurrent = sanitizeServerTimestamp(serverSectionTimestamps[sec], 0);
+          const explicitSecTs = sanitizeCloudSectionTs(incomingSecTs[sec]);
           if (explicitSecTs > 0) {
             return explicitSecTs > sCurrent;
           }
@@ -3087,89 +3153,93 @@ async function syncFromCloudFirestore() {
           if (Array.isArray(val.systemFeatures.p2pVerifiedMerchants)) {
             serverVerifiedMerchants = val.systemFeatures.p2pVerifiedMerchants;
           }
-          serverSectionTimestamps.systemFeatures = Number(incomingSecTs.systemFeatures || incomingTs);
+          serverSectionTimestamps.systemFeatures = safeSnapTs(incomingSecTs.systemFeatures);
           changed = true;
         }
         if (val.protocolFee && allowDevSection('protocolFee')) {
           serverConfig.protocolFee = { ...serverConfig.protocolFee, ...val.protocolFee };
-          serverSectionTimestamps.protocolFee = Number(incomingSecTs.protocolFee || incomingTs);
+          serverSectionTimestamps.protocolFee = safeSnapTs(incomingSecTs.protocolFee);
           changed = true;
         }
         if (val.futuresConfig && allowDevSection('futuresConfig')) {
           serverConfig.futuresConfig = { ...serverConfig.futuresConfig, ...val.futuresConfig };
-          serverSectionTimestamps.futuresConfig = Number(incomingSecTs.futuresConfig || incomingTs);
+          serverSectionTimestamps.futuresConfig = safeSnapTs(incomingSecTs.futuresConfig);
           changed = true;
         }
         if (val.qrisConfig && allowDevSection('qrisConfig')) {
-          serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...val.qrisConfig };
-          serverSectionTimestamps.qrisConfig = Number(incomingSecTs.qrisConfig || incomingTs);
+          serverConfig.qrisConfig = {
+            ...serverConfig.qrisConfig,
+            ...val.qrisConfig,
+            updatedAt: sanitizeServerTimestamp(val.qrisConfig.updatedAt, nowSnap)
+          };
+          serverSectionTimestamps.qrisConfig = safeSnapTs(incomingSecTs.qrisConfig);
           changed = true;
         }
         if (val.tokenCreationFees && allowDevSection('tokenCreationFees')) {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...val.tokenCreationFees };
-          serverSectionTimestamps.tokenCreationFees = Number(incomingSecTs.tokenCreationFees || incomingTs);
+          serverSectionTimestamps.tokenCreationFees = safeSnapTs(incomingSecTs.tokenCreationFees);
           changed = true;
         }
         if (typeof val.hideDeveloperMode === 'boolean' && allowDevSection('coreConfig')) {
           serverConfig.hideDeveloperMode = val.hideDeveloperMode;
-          serverSectionTimestamps.coreConfig = Number(incomingSecTs.coreConfig || incomingTs);
+          serverSectionTimestamps.coreConfig = safeSnapTs(incomingSecTs.coreConfig);
           changed = true;
         }
         if (val.masterDeveloperPin && allowDevSection('coreConfig')) {
           serverConfig.masterDeveloperPin = val.masterDeveloperPin;
-          serverSectionTimestamps.coreConfig = Number(incomingSecTs.coreConfig || incomingTs);
+          serverSectionTimestamps.coreConfig = safeSnapTs(incomingSecTs.coreConfig);
           changed = true;
         }
         if (Array.isArray(val.campaigns) && val.campaigns.length > 0 && allowDevSection('campaigns')) {
           serverCampaigns = sanitizeCampaigns(val.campaigns);
           if (val.activeCampaignId) serverActiveCampaignId = val.activeCampaignId;
-          serverSectionTimestamps.campaigns = Number(incomingSecTs.campaigns || incomingTs);
+          serverSectionTimestamps.campaigns = safeSnapTs(incomingSecTs.campaigns);
           changed = true;
         } else if (val.activeCampaignId && allowDevSection('campaigns')) {
           serverActiveCampaignId = val.activeCampaignId;
-          serverSectionTimestamps.campaigns = Number(incomingSecTs.campaigns || incomingTs);
+          serverSectionTimestamps.campaigns = safeSnapTs(incomingSecTs.campaigns);
           changed = true;
         }
         if (Array.isArray(val.depositOrders) && allowDevSection('depositOrders')) {
           serverDepositOrders = val.depositOrders;
-          serverSectionTimestamps.depositOrders = Number(incomingSecTs.depositOrders || incomingTs);
+          serverSectionTimestamps.depositOrders = safeSnapTs(incomingSecTs.depositOrders);
           changed = true;
         }
         if (Array.isArray(val.withdrawalOrders) && allowDevSection('withdrawalOrders')) {
           serverWithdrawalOrders = val.withdrawalOrders;
-          serverSectionTimestamps.withdrawalOrders = Number(incomingSecTs.withdrawalOrders || incomingTs);
+          serverSectionTimestamps.withdrawalOrders = safeSnapTs(incomingSecTs.withdrawalOrders);
           changed = true;
         }
         if (Array.isArray(val.customTokens) && allowDevSection('customTokens')) {
           serverCustomTokens = val.customTokens;
-          serverSectionTimestamps.customTokens = Number(incomingSecTs.customTokens || incomingTs);
+          serverSectionTimestamps.customTokens = safeSnapTs(incomingSecTs.customTokens);
           changed = true;
         }
         if (Array.isArray(val.customFuturesPairs) && allowDevSection('customFuturesPairs')) {
           serverCustomFuturesPairs = stripUndefinedDeep(val.customFuturesPairs);
-          serverSectionTimestamps.customFuturesPairs = Number(incomingSecTs.customFuturesPairs || incomingTs);
+          serverSectionTimestamps.customFuturesPairs = safeSnapTs(incomingSecTs.customFuturesPairs);
           changed = true;
         }
         if (val.priceOverrides && typeof val.priceOverrides === 'object' && allowDevSection('priceOverrides')) {
           serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, val.priceOverrides);
-          serverSectionTimestamps.priceOverrides = Number(incomingSecTs.priceOverrides || incomingTs);
+          serverSectionTimestamps.priceOverrides = safeSnapTs(incomingSecTs.priceOverrides);
           changed = true;
         }
         const devDapps = val.customDApps || val.dapps;
         if (Array.isArray(devDapps) && allowDevSection('dapps')) {
           serverDapps = devDapps;
-          serverSectionTimestamps.dapps = Number(incomingSecTs.dapps || incomingTs);
+          serverSectionTimestamps.dapps = safeSnapTs(incomingSecTs.dapps);
           changed = true;
         }
         const devBotCfg = val.botDevFeeConfig || val.botConfig;
         if (devBotCfg && typeof devBotCfg === 'object' && allowDevSection('botConfig')) {
           serverBotConfig = { ...serverBotConfig, ...devBotCfg };
-          serverSectionTimestamps.botConfig = Number(incomingSecTs.botConfig || incomingTs);
+          serverSectionTimestamps.botConfig = safeSnapTs(incomingSecTs.botConfig);
           changed = true;
         }
         if (val.accountBalances && allowDevSection('accountBalances')) {
           serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val.accountBalances });
-          serverSectionTimestamps.accountBalances = Number(incomingSecTs.accountBalances || incomingTs);
+          serverSectionTimestamps.accountBalances = safeSnapTs(incomingSecTs.accountBalances);
           changed = true;
         }
         if (val.earnConfig && typeof val.earnConfig === 'object' && allowDevSection('earnConfig')) {
@@ -3181,12 +3251,12 @@ async function syncFromCloudFirestore() {
               ...(val.earnConfig.pools || {})
             }
           };
-          serverSectionTimestamps.earnConfig = Number(incomingSecTs.earnConfig || incomingTs);
+          serverSectionTimestamps.earnConfig = safeSnapTs(incomingSecTs.earnConfig);
           changed = true;
         }
         if (Array.isArray(val.earnPositions) && allowDevSection('earnPositions')) {
           serverEarnPositions = val.earnPositions;
-          serverSectionTimestamps.earnPositions = Number(incomingSecTs.earnPositions || incomingTs);
+          serverSectionTimestamps.earnPositions = safeSnapTs(incomingSecTs.earnPositions);
           changed = true;
         }
         if (val.loanConfig && typeof val.loanConfig === 'object' && allowDevSection('loanConfig')) {
@@ -3202,43 +3272,43 @@ async function syncFromCloudFirestore() {
               ...(val.loanConfig.collateralAssets || {})
             }
           };
-          serverSectionTimestamps.loanConfig = Number(incomingSecTs.loanConfig || incomingTs);
+          serverSectionTimestamps.loanConfig = safeSnapTs(incomingSecTs.loanConfig);
           changed = true;
         }
         if (Array.isArray(val.loanPositions) && allowDevSection('loanPositions')) {
           serverLoanPositions = val.loanPositions;
-          serverSectionTimestamps.loanPositions = Number(incomingSecTs.loanPositions || incomingTs);
+          serverSectionTimestamps.loanPositions = safeSnapTs(incomingSecTs.loanPositions);
           changed = true;
         }
         if (val.supportConfig && typeof val.supportConfig === 'object' && allowDevSection('supportConfig')) {
           serverConfig.supportConfig = { ...serverConfig.supportConfig, ...val.supportConfig };
-          serverSectionTimestamps.supportConfig = Number(incomingSecTs.supportConfig || incomingTs);
-          broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: incomingTs });
+          serverSectionTimestamps.supportConfig = safeSnapTs(incomingSecTs.supportConfig);
+          broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: safeSnapTs(incomingSecTs.supportConfig) });
           changed = true;
         }
         if (Array.isArray(val.supportTickets) && allowDevSection('supportTickets')) {
           serverSupportTickets = mergeSupportTicketsList(val.supportTickets, serverSupportTickets);
-          serverSectionTimestamps.supportTickets = Number(incomingSecTs.supportTickets || incomingTs);
-          broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: incomingTs });
+          serverSectionTimestamps.supportTickets = safeSnapTs(incomingSecTs.supportTickets);
+          broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: safeSnapTs(incomingSecTs.supportTickets) });
           changed = true;
         }
         if (val.stockMarketConfig && typeof val.stockMarketConfig === 'object' && allowDevSection('stockMarketConfig')) {
           serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, val.stockMarketConfig);
-          serverSectionTimestamps.stockMarketConfig = Number(incomingSecTs.stockMarketConfig || incomingTs);
+          serverSectionTimestamps.stockMarketConfig = safeSnapTs(incomingSecTs.stockMarketConfig);
           changed = true;
         }
         if (val.futuresMarketConfig && typeof val.futuresMarketConfig === 'object' && allowDevSection('futuresMarketConfig')) {
           serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, val.futuresMarketConfig);
-          serverSectionTimestamps.futuresMarketConfig = Number(incomingSecTs.futuresMarketConfig || incomingTs);
+          serverSectionTimestamps.futuresMarketConfig = safeSnapTs(incomingSecTs.futuresMarketConfig);
           changed = true;
         }
         if (changed) {
-          serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
+          serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), safeSnapTs(incomingTs));
         }
       } else {
         const secName = sectionMap[field] || field;
-        const currentSecTs = Number(serverSectionTimestamps[secName] || serverConfig.updatedAt || 0);
-        if (incomingTs <= currentSecTs) {
+        const currentSecTs = sanitizeServerTimestamp(serverSectionTimestamps[secName], sanitizeServerTimestamp(serverConfig.updatedAt, 0));
+        if (incomingTs <= currentSecTs || (incomingTs <= 1 && serverDbInitialized)) {
           return;
         }
 
@@ -3265,7 +3335,11 @@ async function syncFromCloudFirestore() {
           serverWithdrawalOrders = val;
           changed = true;
         } else if (field === 'qris' && val?.merchantName) {
-          serverConfig.qrisConfig = { ...serverConfig.qrisConfig, ...val };
+          serverConfig.qrisConfig = {
+            ...serverConfig.qrisConfig,
+            ...val,
+            updatedAt: sanitizeServerTimestamp(val.updatedAt, nowSnap)
+          };
           changed = true;
         } else if (field === 'tokenCreationFees') {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...val };
@@ -3320,11 +3394,11 @@ async function syncFromCloudFirestore() {
           changed = true;
         } else if (field === 'supportConfig' && typeof val === 'object') {
           serverConfig.supportConfig = { ...serverConfig.supportConfig, ...val };
-          broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: incomingTs });
+          broadcastSupportStreamEvent('support_config', { supportConfig: serverConfig.supportConfig, updatedAt: safeSnapTs(incomingTs) });
           changed = true;
         } else if (field === 'supportTickets' && Array.isArray(val)) {
           serverSupportTickets = mergeSupportTicketsList(val, serverSupportTickets);
-          broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: incomingTs });
+          broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: safeSnapTs(incomingTs) });
           changed = true;
         } else if (field === 'stockMarketConfig' && typeof val === 'object') {
           serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, val);
@@ -3335,8 +3409,9 @@ async function syncFromCloudFirestore() {
         }
 
         if (changed) {
-          serverSectionTimestamps[secName] = incomingTs;
-          serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, incomingTs);
+          const acceptedTs = safeSnapTs(incomingTs);
+          serverSectionTimestamps[secName] = acceptedTs;
+          serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), acceptedTs);
         }
       }
 
@@ -3356,7 +3431,8 @@ function loadDatabase() {
       if (raw.trim()) {
         const parsed = JSON.parse(raw);
         serverDbInitialized = parsed.dbInitialized !== false;
-        const diskTs = Number(parsed.config?.updatedAt || parsed.updatedAt || parsed.savedAt || 0);
+        const now = Date.now();
+        const diskTs = sanitizeServerTimestamp(parsed.config?.updatedAt || parsed.updatedAt || parsed.savedAt || 0, now);
 
         if (Array.isArray(parsed.campaigns) && parsed.campaigns.length > 0) {
           serverCampaigns = parsed.campaigns;
@@ -3375,7 +3451,7 @@ function loadDatabase() {
           }
         }
         if (parsed.priceOverrides && typeof parsed.priceOverrides === 'object') {
-          serverPriceOverrides = parsed.priceOverrides;
+          serverPriceOverrides = mergePriceOverridesMaps({}, parsed.priceOverrides);
         }
         if (Array.isArray(parsed.dapps)) {
           if (serverDbInitialized) {
@@ -3447,6 +3523,13 @@ function loadDatabase() {
             ...parsed.config,
             earnConfig: mergedEarnCfg,
             loanConfig: mergedLoanCfg,
+            qrisConfig: parsed.config.qrisConfig
+              ? {
+                  ...serverConfig.qrisConfig,
+                  ...parsed.config.qrisConfig,
+                  updatedAt: sanitizeServerTimestamp(parsed.config.qrisConfig.updatedAt, now)
+                }
+              : serverConfig.qrisConfig,
             stockMarketConfig: parsed.config.stockMarketConfig
               ? mergeMarketConfigObjects(serverConfig.stockMarketConfig, parsed.config.stockMarketConfig)
               : serverConfig.stockMarketConfig,
@@ -3462,7 +3545,7 @@ function loadDatabase() {
           serverConfig.updatedAt = diskTs;
         }
         if (parsed.sectionTimestamps && typeof parsed.sectionTimestamps === 'object') {
-          serverSectionTimestamps = { ...parsed.sectionTimestamps };
+          serverSectionTimestamps = sanitizeSectionTimestampsMap(parsed.sectionTimestamps, now);
         }
         if (parsed.tokenCreationFees && typeof parsed.tokenCreationFees === 'object') {
           serverConfig.tokenCreationFees = { ...serverConfig.tokenCreationFees, ...parsed.tokenCreationFees };
@@ -3521,6 +3604,10 @@ function loadDatabase() {
         }
         serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
         console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverCustomFuturesPairs.length} futures pairs from disk cache (ts=${serverConfig.updatedAt}).`);
+        if (raw.includes('1999999999999')) {
+          console.log('[Database] Detected legacy future sentinel timestamp on disk; writing sanitized timestamps.');
+          saveDatabase(false, false);
+        }
       }
     }
   } catch (err) {
@@ -3533,11 +3620,21 @@ let pendingCloudSaveData: any = null;
 
 function saveDatabase(syncToCloud = true, immediateCloud = false) {
   try {
+    const now = Date.now();
     serverDbInitialized = true;
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
-    if (!serverConfig.updatedAt) {
-      serverConfig.updatedAt = Date.now();
+    serverConfig.updatedAt = sanitizeServerTimestamp(serverConfig.updatedAt, now);
+    serverSectionTimestamps = sanitizeSectionTimestampsMap(serverSectionTimestamps, now);
+    if (serverConfig.qrisConfig && (serverConfig.qrisConfig as any).updatedAt !== undefined) {
+      (serverConfig.qrisConfig as any).updatedAt = sanitizeServerTimestamp((serverConfig.qrisConfig as any).updatedAt, now);
     }
+    if (serverConfig.stockMarketConfig) {
+      serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, {});
+    }
+    if (serverConfig.futuresMarketConfig) {
+      serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, {});
+    }
+    serverPriceOverrides = mergePriceOverridesMaps({}, serverPriceOverrides);
     const data = {
       dbInitialized: true,
       sectionTimestamps: serverSectionTimestamps,
@@ -5090,18 +5187,31 @@ async function startServer() {
       serverLoanPositions = loanPositions;
       markSectionUpdated('loanPositions', nowTs);
     }
+    if (priceOverrides && typeof priceOverrides === 'object') {
+      serverPriceOverrides = (req.body?.replaceAll || req.body?.priceOverridesReplaceAll)
+        ? mergePriceOverridesMaps({}, priceOverrides)
+        : mergePriceOverridesMaps(serverPriceOverrides, priceOverrides);
+      markSectionUpdated('priceOverrides', nowTs);
+    }
     if (stockMarketConfig && typeof stockMarketConfig === 'object') {
       serverConfig.stockMarketConfig = {
-        ...mergeMarketConfigObjects(serverConfig.stockMarketConfig, stockMarketConfig),
+        ...mergeMarketConfigObjects(
+          req.body?.stockMarketConfigReplaceAll ? { ...serverConfig.stockMarketConfig, overrides: {} } : serverConfig.stockMarketConfig,
+          stockMarketConfig
+        ),
         updatedAt: nowTs
       };
       // Keep priceOverrides in sync with locked stockMarketConfig overrides
       Object.entries(serverConfig.stockMarketConfig.overrides || {}).forEach(([sKey, ov]: [string, any]) => {
         const sym = String(sKey || '').toUpperCase().trim();
         if (!sym || !ov || typeof ov !== 'object') return;
-        const ovTs = Number(ov.updatedAt || nowTs);
-        const poTs = Number(serverPriceOverrides[sym]?.updatedAt || 0);
-        if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd > 0 && ovTs >= poTs) {
+        if (ov.mode === 'locked' && req.body?.priceOverridesReplaceAll && !req.body?.priceOverrides?.[sym] && req.body?.stockMarketConfig?.overrides?.[sKey]?.mode !== 'locked') {
+          serverConfig.stockMarketConfig.overrides[sKey] = { ...ov, mode: 'live', updatedAt: nowTs };
+          return;
+        }
+        const ovTs = sanitizeServerTimestamp(ov.updatedAt, nowTs);
+        const poTs = sanitizeServerTimestamp(serverPriceOverrides[sym]?.updatedAt, 0);
+        if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0 && ovTs >= poTs) {
           serverPriceOverrides[sym] = {
             priceUsd: ov.manualPriceUsd,
             change24h: typeof ov.change24h === 'number' ? ov.change24h : (serverPriceOverrides[sym]?.change24h || 0),
@@ -5110,7 +5220,7 @@ async function startServer() {
             updatedAt: ovTs
           };
           markSectionUpdated('priceOverrides', nowTs);
-        } else if (ov.mode === 'live' && serverPriceOverrides[sym] && ovTs > poTs) {
+        } else if (ov.mode === 'live' && serverPriceOverrides[sym] && ovTs >= poTs) {
           delete serverPriceOverrides[sym];
           markSectionUpdated('priceOverrides', nowTs);
         }
@@ -5119,19 +5229,27 @@ async function startServer() {
     }
     if (futuresMarketConfig && typeof futuresMarketConfig === 'object') {
       serverConfig.futuresMarketConfig = {
-        ...mergeMarketConfigObjects(serverConfig.futuresMarketConfig, futuresMarketConfig),
+        ...mergeMarketConfigObjects(
+          req.body?.futuresMarketConfigReplaceAll ? { ...serverConfig.futuresMarketConfig, overrides: {} } : serverConfig.futuresMarketConfig,
+          futuresMarketConfig
+        ),
         updatedAt: nowTs
       };
-      // Keep priceOverrides & customFuturesPairs in sync with locked/live futuresMarketConfig overrides
+      // Keep priceOverrides, customFuturesPairs & customTokens in sync with locked/live futuresMarketConfig overrides
       Object.entries(serverConfig.futuresMarketConfig.overrides || {}).forEach(([sKey, ov]: [string, any]) => {
         const sym = String(sKey || '').toUpperCase().replace('/USDT', '').trim();
         if (!sym || !ov || typeof ov !== 'object') return;
-        const ovTs = Number(ov.updatedAt || nowTs);
-        const poTs = Number(serverPriceOverrides[sym]?.updatedAt || 0);
+        if (ov.mode === 'locked' && req.body?.priceOverridesReplaceAll && !req.body?.priceOverrides?.[sym] && req.body?.futuresMarketConfig?.overrides?.[sKey]?.mode !== 'locked') {
+          serverConfig.futuresMarketConfig.overrides[sKey] = { ...ov, mode: 'live', updatedAt: nowTs };
+          return;
+        }
+        const ovTs = sanitizeServerTimestamp(ov.updatedAt, nowTs);
+        const poTs = sanitizeServerTimestamp(serverPriceOverrides[sym]?.updatedAt, 0);
         if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0 && ovTs >= poTs) {
+          const targetChange = typeof ov.change24h === 'number' ? ov.change24h : (serverPriceOverrides[sym]?.change24h || 0);
           serverPriceOverrides[sym] = {
             priceUsd: ov.manualPriceUsd,
-            change24h: typeof ov.change24h === 'number' ? ov.change24h : (serverPriceOverrides[sym]?.change24h || 0),
+            change24h: targetChange,
             isLocked: true,
             isPriceLocked: true,
             updatedAt: ovTs
@@ -5143,8 +5261,13 @@ async function startServer() {
               ? { ...p, initialPriceUsd: ov.manualPriceUsd, isPriceLocked: true, priceMovementMode: 'locked' }
               : p;
           });
-        } else if (ov.mode === 'live' && ovTs > poTs) {
-          if (serverPriceOverrides[sym]) {
+          serverCustomTokens = serverCustomTokens.map((t: any) =>
+            String(t?.symbol || '').toUpperCase().trim() === sym
+              ? { ...t, priceUsd: ov.manualPriceUsd, change24h: targetChange }
+              : t
+          );
+        } else if (ov.mode === 'live' && ovTs >= poTs) {
+          if (serverPriceOverrides[sym] && !(req.body?.priceOverrides && req.body.priceOverrides[sym]?.isLocked)) {
             delete serverPriceOverrides[sym];
             markSectionUpdated('priceOverrides', nowTs);
           }
@@ -5203,12 +5326,6 @@ async function startServer() {
       serverActiveCampaignId = activeCampaignId;
       markSectionUpdated('campaigns', nowTs);
     }
-    if (priceOverrides && typeof priceOverrides === 'object') {
-      serverPriceOverrides = (req.body?.replaceAll || req.body?.priceOverridesReplaceAll)
-        ? mergePriceOverridesMaps({}, priceOverrides)
-        : mergePriceOverridesMaps(serverPriceOverrides, priceOverrides);
-      markSectionUpdated('priceOverrides', nowTs);
-    }
     const incomingDapps = customDApps || dapps;
     if (Array.isArray(incomingDapps)) {
       serverDapps = incomingDapps;
@@ -5240,7 +5357,7 @@ async function startServer() {
       markSectionUpdated('withdrawalOrders', nowTs);
     }
 
-    serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
     saveDatabase(true, true);
     res.json({
       success: true,
@@ -5683,7 +5800,7 @@ async function startServer() {
           : val?.isPriceLocked !== undefined
             ? Boolean(val.isPriceLocked)
             : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
-        const entryTs = Number(val?.updatedAt || nowTs);
+        const entryTs = sanitizeServerTimestamp(val?.updatedAt, nowTs);
         nextOverrides[sym] = {
           priceUsd: newPrice,
           change24h: newChange,
@@ -5711,14 +5828,15 @@ async function startServer() {
           ? Boolean(req.body.isPriceLocked)
           : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
 
+      const entryTs = sanitizeServerTimestamp(req.body?.updatedAt, nowTs);
       serverPriceOverrides[sym] = {
         priceUsd: newPrice,
         change24h: newChange,
         isLocked: newLocked,
         isPriceLocked: newLocked,
-        updatedAt: nowTs
+        updatedAt: entryTs
       };
-      syncRelatedStores(sym, newPrice, newChange, newLocked, nowTs);
+      syncRelatedStores(sym, newPrice, newChange, newLocked, entryTs);
       markSectionUpdated('priceOverrides', nowTs);
       saveDatabase(true, true);
     }

@@ -2930,16 +2930,10 @@ async function syncFromCloudFirestore() {
         adoptedFromCloud = true;
       }
 
-      if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object') {
-        if (shouldTakeSection('priceOverrides')) {
-          serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, cloudState.priceOverrides);
-          serverSectionTimestamps.priceOverrides = safeAdoptedTs(cloudSecTs.priceOverrides);
-          adoptedFromCloud = true;
-        } else {
-          // Still merge any symbols that are strictly newer or missing on disk without downgrading existing disk overrides
-          const mergedPo = mergePriceOverridesMaps(cloudState.priceOverrides, serverPriceOverrides);
-          serverPriceOverrides = mergedPo;
-        }
+      if (cloudState.priceOverrides && typeof cloudState.priceOverrides === 'object' && shouldTakeSection('priceOverrides')) {
+        serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, cloudState.priceOverrides);
+        serverSectionTimestamps.priceOverrides = safeAdoptedTs(cloudSecTs.priceOverrides);
+        adoptedFromCloud = true;
       }
 
       if (Array.isArray(cloudState.dapps) && shouldTakeSection('dapps')) {
@@ -3041,23 +3035,15 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.supportTickets = safeAdoptedTs(cloudSecTs.supportTickets);
           adoptedFromCloud = true;
         }
-        if (cloudState.config.stockMarketConfig && typeof cloudState.config.stockMarketConfig === 'object') {
-          if (shouldTakeSection('stockMarketConfig')) {
-            serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, cloudState.config.stockMarketConfig);
-            serverSectionTimestamps.stockMarketConfig = safeAdoptedTs(cloudSecTs.stockMarketConfig);
-            adoptedFromCloud = true;
-          } else {
-            serverConfig.stockMarketConfig = mergeMarketConfigObjects(cloudState.config.stockMarketConfig, serverConfig.stockMarketConfig);
-          }
+        if (cloudState.config.stockMarketConfig && typeof cloudState.config.stockMarketConfig === 'object' && shouldTakeSection('stockMarketConfig')) {
+          serverConfig.stockMarketConfig = mergeMarketConfigObjects(serverConfig.stockMarketConfig, cloudState.config.stockMarketConfig);
+          serverSectionTimestamps.stockMarketConfig = safeAdoptedTs(cloudSecTs.stockMarketConfig);
+          adoptedFromCloud = true;
         }
-        if (cloudState.config.futuresMarketConfig && typeof cloudState.config.futuresMarketConfig === 'object') {
-          if (shouldTakeSection('futuresMarketConfig')) {
-            serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cloudState.config.futuresMarketConfig);
-            serverSectionTimestamps.futuresMarketConfig = safeAdoptedTs(cloudSecTs.futuresMarketConfig);
-            adoptedFromCloud = true;
-          } else {
-            serverConfig.futuresMarketConfig = mergeMarketConfigObjects(cloudState.config.futuresMarketConfig, serverConfig.futuresMarketConfig);
-          }
+        if (cloudState.config.futuresMarketConfig && typeof cloudState.config.futuresMarketConfig === 'object' && shouldTakeSection('futuresMarketConfig')) {
+          serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cloudState.config.futuresMarketConfig);
+          serverSectionTimestamps.futuresMarketConfig = safeAdoptedTs(cloudSecTs.futuresMarketConfig);
+          adoptedFromCloud = true;
         }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
@@ -5191,6 +5177,49 @@ async function startServer() {
       serverPriceOverrides = (req.body?.replaceAll || req.body?.priceOverridesReplaceAll)
         ? mergePriceOverridesMaps({}, priceOverrides)
         : mergePriceOverridesMaps(serverPriceOverrides, priceOverrides);
+      // Keep matching customTokens & futuresMarketConfig synced when priceOverrides brings newer locked values
+      Object.entries(serverPriceOverrides).forEach(([sKey, po]: [string, any]) => {
+        const sym = String(sKey || '').toUpperCase().trim();
+        if (!sym || !po || typeof po !== 'object') return;
+        const poTs = sanitizeServerTimestamp(po.updatedAt, nowTs);
+        const futOv = serverConfig.futuresMarketConfig?.overrides?.[sym];
+        const futOvTs = sanitizeServerTimestamp(futOv?.updatedAt, 0);
+        const futOvModeInBody = req.body?.futuresMarketConfig?.overrides?.[sym]?.mode;
+        if (!po.isLocked && futOv?.mode === 'live' && !req.body?.priceOverrides?.[sym]?.isLocked && futOvTs >= poTs) {
+          delete serverPriceOverrides[sym];
+          return;
+        }
+        if (po.isLocked && futOvModeInBody !== 'live' && (!futOv || poTs >= futOvTs)) {
+          serverCustomTokens = serverCustomTokens.map((t: any) =>
+            String(t?.symbol || '').toUpperCase().trim() === sym
+              ? { ...t, priceUsd: po.priceUsd, change24h: po.change24h }
+              : t
+          );
+          if (futOv || serverCustomFuturesPairs.some((p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === sym)) {
+            serverConfig.futuresMarketConfig = {
+              ...serverConfig.futuresMarketConfig,
+              overrides: {
+                ...(serverConfig.futuresMarketConfig?.overrides || {}),
+                [sym]: {
+                  ...(futOv || {}),
+                  symbol: sym,
+                  mode: 'locked',
+                  manualPriceUsd: po.priceUsd,
+                  change24h: po.change24h,
+                  updatedAt: poTs
+                }
+              },
+              updatedAt: Math.max(sanitizeServerTimestamp(serverConfig.futuresMarketConfig?.updatedAt, 0), poTs)
+            };
+            serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+              const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+              return pBase === sym
+                ? { ...p, initialPriceUsd: po.priceUsd, isPriceLocked: true, priceMovementMode: 'locked' }
+                : p;
+            });
+          }
+        }
+      });
       markSectionUpdated('priceOverrides', nowTs);
     }
     if (stockMarketConfig && typeof stockMarketConfig === 'object') {
@@ -5211,6 +5240,7 @@ async function startServer() {
         }
         const ovTs = sanitizeServerTimestamp(ov.updatedAt, nowTs);
         const poTs = sanitizeServerTimestamp(serverPriceOverrides[sym]?.updatedAt, 0);
+        const bodyPoLocked = req.body?.priceOverrides?.[sym]?.isLocked === true && sanitizeServerTimestamp(req.body?.priceOverrides?.[sym]?.updatedAt, 0) > ovTs;
         if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0 && ovTs >= poTs) {
           serverPriceOverrides[sym] = {
             priceUsd: ov.manualPriceUsd,
@@ -5220,7 +5250,7 @@ async function startServer() {
             updatedAt: ovTs
           };
           markSectionUpdated('priceOverrides', nowTs);
-        } else if (ov.mode === 'live' && serverPriceOverrides[sym] && ovTs >= poTs) {
+        } else if (ov.mode === 'live' && serverPriceOverrides[sym] && ovTs >= poTs && !bodyPoLocked) {
           delete serverPriceOverrides[sym];
           markSectionUpdated('priceOverrides', nowTs);
         }
@@ -5245,6 +5275,7 @@ async function startServer() {
         }
         const ovTs = sanitizeServerTimestamp(ov.updatedAt, nowTs);
         const poTs = sanitizeServerTimestamp(serverPriceOverrides[sym]?.updatedAt, 0);
+        const bodyPoLocked = req.body?.priceOverrides?.[sym]?.isLocked === true && sanitizeServerTimestamp(req.body?.priceOverrides?.[sym]?.updatedAt, 0) > ovTs;
         if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0 && ovTs >= poTs) {
           const targetChange = typeof ov.change24h === 'number' ? ov.change24h : (serverPriceOverrides[sym]?.change24h || 0);
           serverPriceOverrides[sym] = {
@@ -5266,8 +5297,8 @@ async function startServer() {
               ? { ...t, priceUsd: ov.manualPriceUsd, change24h: targetChange }
               : t
           );
-        } else if (ov.mode === 'live' && ovTs >= poTs) {
-          if (serverPriceOverrides[sym] && !(req.body?.priceOverrides && req.body.priceOverrides[sym]?.isLocked)) {
+        } else if (ov.mode === 'live' && ovTs >= poTs && !bodyPoLocked) {
+          if (serverPriceOverrides[sym]) {
             delete serverPriceOverrides[sym];
             markSectionUpdated('priceOverrides', nowTs);
           }
@@ -5801,13 +5832,24 @@ async function startServer() {
             ? Boolean(val.isPriceLocked)
             : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
         const entryTs = sanitizeServerTimestamp(val?.updatedAt, nowTs);
-        nextOverrides[sym] = {
-          priceUsd: newPrice,
-          change24h: newChange,
-          isLocked: newLocked,
-          isPriceLocked: newLocked,
-          updatedAt: entryTs
-        };
+        const existingTs = sanitizeServerTimestamp(existing?.updatedAt, 0);
+        if (existing?.isLocked && !newLocked && existingTs > entryTs) {
+          return;
+        }
+        const futMode = serverConfig.futuresMarketConfig?.overrides?.[sym]?.mode;
+        const stockMode = serverConfig.stockMarketConfig?.overrides?.[sym]?.mode;
+        const isSwitchingOrLive = !newLocked && (futMode === 'live' || stockMode === 'live' || existing?.isLocked);
+        if (isSwitchingOrLive) {
+          delete nextOverrides[sym];
+        } else {
+          nextOverrides[sym] = {
+            priceUsd: newPrice,
+            change24h: newChange,
+            isLocked: newLocked,
+            isPriceLocked: newLocked,
+            updatedAt: entryTs
+          };
+        }
         syncRelatedStores(sym, newPrice, newChange, newLocked, entryTs);
       });
       serverPriceOverrides = nextOverrides;
@@ -5829,16 +5871,25 @@ async function startServer() {
           : (existing.isLocked !== undefined ? Boolean(existing.isLocked) : false);
 
       const entryTs = sanitizeServerTimestamp(req.body?.updatedAt, nowTs);
-      serverPriceOverrides[sym] = {
-        priceUsd: newPrice,
-        change24h: newChange,
-        isLocked: newLocked,
-        isPriceLocked: newLocked,
-        updatedAt: entryTs
-      };
-      syncRelatedStores(sym, newPrice, newChange, newLocked, entryTs);
-      markSectionUpdated('priceOverrides', nowTs);
-      saveDatabase(true, true);
+      const existingTs = sanitizeServerTimestamp(existing?.updatedAt, 0);
+      if (!(existing?.isLocked && !newLocked && existingTs > entryTs)) {
+        const futMode = serverConfig.futuresMarketConfig?.overrides?.[sym]?.mode;
+        const stockMode = serverConfig.stockMarketConfig?.overrides?.[sym]?.mode;
+        if (!newLocked && (futMode === 'live' || stockMode === 'live' || existing?.isLocked)) {
+          delete serverPriceOverrides[sym];
+        } else {
+          serverPriceOverrides[sym] = {
+            priceUsd: newPrice,
+            change24h: newChange,
+            isLocked: newLocked,
+            isPriceLocked: newLocked,
+            updatedAt: entryTs
+          };
+        }
+        syncRelatedStores(sym, newPrice, newChange, newLocked, entryTs);
+        markSectionUpdated('priceOverrides', nowTs);
+        saveDatabase(true, true);
+      }
     }
     res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverConfig.updatedAt });
   });

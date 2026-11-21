@@ -3820,8 +3820,11 @@ export function initTradingBotEngines() {
         const newPrice = Math.max(0.00000001, currentPrice * (1 + pctChange));
         const newChange = currentChange + pctChange * 100 * 0.2;
 
-        // Apply price update to live market
-        setCustomTokenPrice(bot.symbol, newPrice, parseFloat(newChange.toFixed(2)), false);
+        // Apply price update to live market without overwriting admin server locks or local edit guard
+        setCustomTokenPrice(bot.symbol, newPrice, parseFloat(newChange.toFixed(2)), false, {
+          skipServerSync: true,
+          skipLocalTimestamp: true
+        });
 
         bot.totalTicks += 1;
         bot.totalVolumeSimulatedUsd += bot.volumePerTickUsd || 1500;

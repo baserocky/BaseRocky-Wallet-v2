@@ -458,6 +458,13 @@ export async function fetchRealGeckoTerminalKline(
         break;
     }
 
+    const bucketMs =
+      tfType === 'minute'
+        ? aggregate * 60_000
+        : tfType === 'hour'
+          ? aggregate * 3_600_000
+          : aggregate * 86_400_000;
+
     const url = `https://api.geckoterminal.com/api/v2/networks/${networkSlug}/pools/${pairAddress}/ohlcv/${tfType}?aggregate=${aggregate}&limit=${limit}`;
     const res = await fetch(url, {
       signal: AbortSignal.timeout(4500),
@@ -471,30 +478,128 @@ export async function fetchRealGeckoTerminalKline(
     const ohlcvList = json?.data?.attributes?.ohlcv_list;
     if (!Array.isArray(ohlcvList) || ohlcvList.length === 0) return null;
 
-    // GeckoTerminal returns newest first -> reverse to chronological order
-    const sorted = [...ohlcvList].reverse();
+    // GeckoTerminal returns newest first -> parse, filter valid positive bars, sort chronological
+    const rawSorted = [...ohlcvList]
+      .reverse()
+      .map((item: any) => {
+        const ts = Number(item?.[0]) * 1000;
+        const open = parseFloat(item?.[1]);
+        const high = parseFloat(item?.[2]);
+        const low = parseFloat(item?.[3]);
+        const close = parseFloat(item?.[4]);
+        const volume = parseFloat(item?.[5]);
+        return {
+          ts,
+          open,
+          high,
+          low,
+          close,
+          volume: Number.isFinite(volume) && volume > 0 ? volume : 0
+        };
+      })
+      .filter(
+        (b) =>
+          Number.isFinite(b.ts) &&
+          b.ts > 0 &&
+          Number.isFinite(b.open) && b.open > 0 &&
+          Number.isFinite(b.high) && b.high > 0 &&
+          Number.isFinite(b.low) && b.low > 0 &&
+          Number.isFinite(b.close) && b.close > 0
+      )
+      .sort((a, b) => a.ts - b.ts);
 
-    const candles: ChartCandle[] = sorted.map((item: any) => {
-      const ts = item[0] * 1000;
-      const d = new Date(ts);
-      let timeLabel = '';
-      if (timeframe === '1H' || timeframe === '1D' || timeframe === '4H' || timeframe === '12H' || timeframe === '1m' || timeframe === '5m' || timeframe === '15m') {
-        timeLabel = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      } else {
-        timeLabel = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    if (rawSorted.length === 0) return null;
+
+    // Build a continuous uniform timeframe grid so low-volume DEX pools never render sparse edge bars
+    const targetBuckets = Math.max(36, Math.min(60, limit || 48));
+    const lastRawBucket = Math.floor(rawSorted[rawSorted.length - 1].ts / bucketMs) * bucketMs;
+    const alignedNowBucket = Math.floor(Date.now() / bucketMs) * bucketMs;
+    const endBucket = Math.max(lastRawBucket, alignedNowBucket);
+    const startBucket = endBucket - (targetBuckets - 1) * bucketMs;
+
+    const bucketMap = new Map<number, { open: number; high: number; low: number; close: number; volume: number }>();
+    let seedCloseBeforeWindow: number | null = null;
+
+    rawSorted.forEach((bar) => {
+      const bTs = Math.floor(bar.ts / bucketMs) * bucketMs;
+      if (bTs < startBucket) {
+        seedCloseBeforeWindow = bar.close;
+        return;
       }
-
-      return {
-        time: ts,
-        timestamp: ts,
-        timeLabel,
-        open: parseFloat(item[1]),
-        high: parseFloat(item[2]),
-        low: parseFloat(item[3]),
-        close: parseFloat(item[4]),
-        volume: parseFloat(item[5])
-      };
+      if (bTs > endBucket) return;
+      const existing = bucketMap.get(bTs);
+      if (existing) {
+        existing.high = Math.max(existing.high, bar.high);
+        existing.low = Math.min(existing.low, bar.low);
+        existing.close = bar.close;
+        existing.volume += bar.volume;
+      } else {
+        bucketMap.set(bTs, {
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume
+        });
+      }
     });
+
+    // If all real bars are older than startBucket, still preserve the latest bars smoothly inside the window
+    if (bucketMap.size === 0) {
+      const latestBar = rawSorted[rawSorted.length - 1];
+      const anchorPrice = latestBar.close;
+      const candles: ChartCandle[] = Array.from({ length: targetBuckets }, (_, idx) => {
+        const ts = startBucket + idx * bucketMs;
+        const isLast = idx === targetBuckets - 1;
+        return {
+          time: ts,
+          open: isLast ? latestBar.open : anchorPrice,
+          high: isLast ? latestBar.high : anchorPrice,
+          low: isLast ? latestBar.low : anchorPrice,
+          close: anchorPrice,
+          volume: isLast ? latestBar.volume : 0
+        };
+      });
+      return enrichWithIndicators(candles);
+    }
+
+    // Determine initial fill price from either prior swap or first swap in window
+    let firstInWindowOpen: number | null = null;
+    for (let i = 0; i < targetBuckets; i++) {
+      const b = bucketMap.get(startBucket + i * bucketMs);
+      if (b) {
+        firstInWindowOpen = b.open;
+        break;
+      }
+    }
+
+    let carryClose = seedCloseBeforeWindow ?? firstInWindowOpen ?? rawSorted[0].open;
+    const candles: ChartCandle[] = [];
+
+    for (let i = 0; i < targetBuckets; i++) {
+      const ts = startBucket + i * bucketMs;
+      const real = bucketMap.get(ts);
+      if (real) {
+        candles.push({
+          time: ts,
+          open: real.open,
+          high: real.high,
+          low: real.low,
+          close: real.close,
+          volume: real.volume
+        });
+        carryClose = real.close;
+      } else {
+        candles.push({
+          time: ts,
+          open: carryClose,
+          high: carryClose,
+          low: carryClose,
+          close: carryClose,
+          volume: 0
+        });
+      }
+    }
 
     return enrichWithIndicators(candles);
   } catch (err) {

@@ -317,7 +317,7 @@ export function applyFuturesMarketAdminConfig(
         updatedAt: ovTs || Date.now()
       });
     } else if (ov.mode === 'live') {
-      if (isTokenPriceLocked(sym) && (ovTs === 0 || ovTs >= localPoTs)) {
+      if ((isTokenPriceLocked(sym) || (localPo && !localPo.isLocked)) && (ovTs === 0 || ovTs >= localPoTs)) {
         setTokenPriceLock(sym, false, {
           skipServerSync: true,
           skipResync: true,
@@ -447,5 +447,5 @@ export function buildUpdatedFuturesPairMetadataConfig(
 export function initFuturesMarketControlService(): void {
   if (typeof window === 'undefined') return;
   futuresAdminConfig = loadLocalFuturesAdminConfig();
-  applyFuturesMarketAdminConfig(futuresAdminConfig, { saveLocal: false, resyncLive: true });
+  applyFuturesMarketAdminConfig(futuresAdminConfig, { saveLocal: false, resyncLive: true, isRemoteSync: true });
 }

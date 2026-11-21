@@ -242,6 +242,29 @@ export function getLastGlobalLivePrice(symbol: string): LivePriceData | null {
   return lastGlobalLivePrices[sym] || null;
 }
 
+function readFuturesAdminOverridesMap(): Record<string, { mode?: string; manualPriceUsd?: number; change24h?: number; updatedAt?: number }> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(STORAGE_FUTURES_MARKET_CFG_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && parsed.overrides && typeof parsed.overrides === 'object') ? parsed.overrides : {};
+  } catch {
+    return {};
+  }
+}
+
+function hasActiveLocalPendingEdit(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const ts = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+    if (!Number.isFinite(ts) || ts <= 0 || ts > Date.now() + 3600_000) return false;
+    return Date.now() - ts < 120_000;
+  } catch {
+    return false;
+  }
+}
+
 // Initialize state from localStorage with explicit persistent lock support
 function initFromStorage(overwriteExistingPrices: boolean = false): void {
   if (typeof window === 'undefined') return;
@@ -251,6 +274,7 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
       const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
       if (rawLocks) explicitLocks = JSON.parse(rawLocks) || {};
     } catch {}
+    const futuresOvMap = readFuturesAdminOverridesMap();
 
     const saved = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
     if (saved) {
@@ -260,6 +284,7 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
           const upperSym = sym.toUpperCase().trim();
           const price = typeof data?.priceUsd === 'number' ? data.priceUsd : Number(data) || 0;
           const change = typeof data?.change24h === 'number' ? Number(data.change24h.toFixed(2)) : 0;
+          const futOv = futuresOvMap[upperSym];
           const isLocked = explicitLocks[upperSym] !== undefined
             ? Boolean(explicitLocks[upperSym])
             : data?.isLocked !== undefined
@@ -267,6 +292,12 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
               : data?.isPriceLocked !== undefined
                 ? Boolean(data.isPriceLocked)
                 : false;
+
+          // If futures market explicitly switched this symbol to live mode and price override is unlocked, skip stale unlocked value
+          if (!isLocked && futOv?.mode === 'live') {
+            lockedPrices[upperSym] = false;
+            return;
+          }
 
           lockedPrices[upperSym] = isLocked;
           if (!baseAnchorPrices[upperSym] && price > 0) {
@@ -288,9 +319,28 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
       }
     }
 
-    // Apply any explicit unlock/lock preferences
+    // Apply any explicit unlock/lock preferences & locked futures overrides
     Object.entries(explicitLocks).forEach(([sym, lk]) => {
       lockedPrices[sym.toUpperCase().trim()] = Boolean(lk);
+    });
+    Object.entries(futuresOvMap).forEach(([sym, ov]) => {
+      const upperSym = sym.toUpperCase().trim();
+      if (!upperSym || !ov || typeof ov !== 'object') return;
+      if (ov.mode === 'locked' && typeof ov.manualPriceUsd === 'number' && ov.manualPriceUsd >= 0) {
+        lockedPrices[upperSym] = true;
+        pairLockedPrices[upperSym] = true;
+        if (overwriteExistingPrices || !storageInitialized || !currentLivePrices[upperSym]) {
+          currentLivePrices[upperSym] = {
+            ...(currentLivePrices[upperSym] || {}),
+            symbol: upperSym,
+            priceUsd: ov.manualPriceUsd,
+            change24h: typeof ov.change24h === 'number' ? Number(ov.change24h.toFixed(2)) : (currentLivePrices[upperSym]?.change24h || 0),
+            high24h: Math.max(ov.manualPriceUsd * 1.01, currentLivePrices[upperSym]?.high24h || ov.manualPriceUsd),
+            low24h: Math.min(ov.manualPriceUsd * 0.99, currentLivePrices[upperSym]?.low24h || ov.manualPriceUsd),
+            volume24h: currentLivePrices[upperSym]?.volume24h || 1000000
+          };
+        }
+      }
     });
     storageInitialized = true;
   } catch (err) {
@@ -479,23 +529,41 @@ export function applyServerPriceOverrides(
 ): void {
   if (!overrides || typeof overrides !== 'object') return;
 
-  let existingOverrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; updatedAt?: number }> = {};
-  let explicitLocks: Record<string, boolean> = {};
+  let prevStoredOverrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; updatedAt?: number }> = {};
+  let prevExplicitLocks: Record<string, boolean> = {};
   if (typeof window !== 'undefined') {
     try {
       const rawCustom = localStorage.getItem(STORAGE_CUSTOM_PRICES_KEY);
-      if (rawCustom && !replaceAll) existingOverrides = JSON.parse(rawCustom) || {};
+      if (rawCustom) prevStoredOverrides = JSON.parse(rawCustom) || {};
     } catch {}
     try {
       const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
-      if (rawLocks && !replaceAll) explicitLocks = JSON.parse(rawLocks) || {};
+      if (rawLocks) prevExplicitLocks = JSON.parse(rawLocks) || {};
     } catch {}
   }
 
-  if (replaceAll) {
+  const effectiveReplaceAll = replaceAll && !hasActiveLocalPendingEdit();
+  let existingOverrides: Record<string, { priceUsd: number; change24h: number; isLocked?: boolean; updatedAt?: number }> = effectiveReplaceAll ? {} : { ...prevStoredOverrides };
+  let explicitLocks: Record<string, boolean> = effectiveReplaceAll ? {} : { ...prevExplicitLocks };
+  const futuresOvMap = readFuturesAdminOverridesMap();
+
+  if (effectiveReplaceAll) {
     Object.keys(lockedPrices).forEach(k => delete lockedPrices[k]);
     Object.keys(pairLockedPrices).forEach(k => delete pairLockedPrices[k]);
     Object.keys(lastAppliedServerOverrides).forEach(k => delete lastAppliedServerOverrides[k]);
+    // Restore global or default prices for symbols removed from server overrides
+    Object.keys(prevStoredOverrides).forEach(k => {
+      const upperK = k.toUpperCase().trim();
+      if (!overrides[upperK]) {
+        if (lastGlobalLivePrices[upperK] && lastGlobalLivePrices[upperK].priceUsd > 0) {
+          currentLivePrices[upperK] = { ...lastGlobalLivePrices[upperK] };
+          baseAnchorPrices[upperK] = lastGlobalLivePrices[upperK].priceUsd;
+        } else if (DEFAULT_PRICES[upperK]) {
+          currentLivePrices[upperK] = { ...DEFAULT_PRICES[upperK] };
+          baseAnchorPrices[upperK] = DEFAULT_PRICES[upperK].priceUsd;
+        }
+      }
+    });
   }
 
   let changed = false;
@@ -510,20 +578,28 @@ export function applyServerPriceOverrides(
     const maxValidTs = now + 3600_000;
     const rawSrvTs = Number(item.updatedAt || 0);
     const serverItemTs = rawSrvTs > maxValidTs ? now : rawSrvTs;
-    const localItem = existingOverrides[upperSym];
+    const localItem = prevStoredOverrides[upperSym];
     const rawLocalTs = Number(localItem?.updatedAt || 0);
     const localItemTs = rawLocalTs > maxValidTs ? 0 : rawLocalTs;
 
-    // Protect fresher local admin manual price edit against stale snapshot responses
-    if (!replaceAll && localItem && localItemTs > 0 && serverItemTs > 0 && serverItemTs < localItemTs) {
+    // Only protect fresher local edit against stale snapshot when an active local pending edit exists
+    if (!effectiveReplaceAll && hasActiveLocalPendingEdit() && localItem && localItemTs > 0 && serverItemTs > 0 && serverItemTs < localItemTs) {
       return;
     }
 
+    const futOv = futuresOvMap[upperSym];
     const isItemLocked = item.isLocked !== undefined
       ? Boolean(item.isLocked)
       : item.isPriceLocked !== undefined
         ? Boolean(item.isPriceLocked)
-        : (explicitLocks[upperSym] !== undefined ? Boolean(explicitLocks[upperSym]) : Boolean(lockedPrices[upperSym]));
+        : (prevExplicitLocks[upperSym] !== undefined ? Boolean(prevExplicitLocks[upperSym]) : Boolean(lockedPrices[upperSym]));
+
+    // Do not let stale unlocked override entries fight with live futures market mode or live feeds
+    if (!isItemLocked && futOv?.mode === 'live' && (!localItem || !localItem.isLocked)) {
+      lockedPrices[upperSym] = false;
+      pairLockedPrices[upperSym] = false;
+      return;
+    }
 
     const prevServer = lastAppliedServerOverrides[upperSym];
     const serverChanged = !prevServer ||
@@ -553,10 +629,12 @@ export function applyServerPriceOverrides(
       ...(serverItemTs > 0 || localItemTs > 0 ? { updatedAt: Math.max(serverItemTs, localItemTs) } : {})
     };
 
-    // Only overwrite the running in-memory price if the server override actually changed,
-    // if the price is missing, if replaceAll is requested, or if the price is strictly locked.
     const existingPrice = currentLivePrices[upperSym];
-    const needsPriceUpdate = replaceAll || !existingPrice || serverChanged || isItemLocked;
+    const hasGlobalFeed = Boolean(lastGlobalLivePrices[upperSym] && lastGlobalLivePrices[upperSym].priceUsd > 0);
+    // Locked admin overrides ALWAYS apply; unlocked overrides never overwrite active real-time global feeds
+    const needsPriceUpdate = isItemLocked
+      ? true
+      : (!hasGlobalFeed && (effectiveReplaceAll || !existingPrice || serverChanged));
 
     if (needsPriceUpdate) {
       if (!existingPrice || existingPrice.priceUsd !== priceNum || existingPrice.change24h !== validChange || serverChanged) {
@@ -574,14 +652,14 @@ export function applyServerPriceOverrides(
     }
   });
 
-  if (typeof window !== 'undefined' && (changed || replaceAll)) {
+  if (typeof window !== 'undefined' && (changed || effectiveReplaceAll)) {
     try {
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(existingOverrides));
       localStorage.setItem(STORAGE_PRICE_LOCKS_KEY, JSON.stringify(explicitLocks));
     } catch {}
   }
 
-  if (changed || replaceAll) {
+  if (changed || effectiveReplaceAll) {
     notifySubscribers();
   }
 }
@@ -1029,7 +1107,7 @@ export async function fetchLiveCryptoPrices(
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
         if (data && data.overrides) {
-          applyServerPriceOverrides(data.overrides);
+          applyServerPriceOverrides(data.overrides, true);
         }
       }
     } catch {}
@@ -1144,7 +1222,7 @@ export async function syncServerPriceOverrides(): Promise<void> {
     if (!res.ok) return;
     const data = await res.json();
     if (data?.overrides) {
-      applyServerPriceOverrides(data.overrides);
+      applyServerPriceOverrides(data.overrides, true);
     }
   } catch {}
 }
@@ -1189,7 +1267,8 @@ export function upsertRealTimeDexQuote(
 
   lastGlobalLivePrices[upper] = quoteObj;
 
-  if (!syncAutoSyncFlagFromStorage() || lockedPrices[upper] || pairLockedPrices[upper] || isTokenPriceLocked(upper)) {
+  const futuresOvLocked = readFuturesAdminOverridesMap()[upper]?.mode === 'locked';
+  if (!syncAutoSyncFlagFromStorage() || lockedPrices[upper] || pairLockedPrices[upper] || isTokenPriceLocked(upper) || futuresOvLocked) {
     if (prev) {
       currentLivePrices[upper] = {
         ...prev,

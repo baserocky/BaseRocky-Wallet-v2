@@ -107,6 +107,19 @@ const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
 const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
 const STORAGE_FUTURES_ADMIN_CONFIG_KEY = 'baserocky_futures_market_admin_config_v1';
 
+const STORAGE_DEV_ACK_TS_KEY = 'baserocky_dev_control_acked_ts_v1';
+
+function markServerSyncAcknowledged(serverUpdatedAt?: unknown): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(STORAGE_DEV_TS_KEY);
+    const ackNum = Number(serverUpdatedAt || Date.now());
+    if (Number.isFinite(ackNum) && ackNum > 0) {
+      localStorage.setItem(STORAGE_DEV_ACK_TS_KEY, String(ackNum));
+    }
+  } catch {}
+}
+
 function stripUndefinedDeep<T>(input: T): T {
   if (Array.isArray(input)) {
     return input.map(item => stripUndefinedDeep(item)) as unknown as T;
@@ -149,12 +162,15 @@ async function syncServerAndLocal(
     });
     if (res.ok) {
       serverSaved = true;
+      let ackTs: unknown = nowTs;
       try {
         const data = await res.json();
+        if (data?.updatedAt) ackTs = data.updatedAt;
         if (data?.firestoreQuotaUntil) {
           syncServerFirestoreQuotaStatus(data.firestoreQuotaUntil);
         }
       } catch {}
+      markServerSyncAcknowledged(ackTs);
     }
 
     if (Array.isArray(cleanPatch.customFuturesPairs)) {
@@ -290,12 +306,15 @@ export async function atomicSaveMarketPriceControl(payload: {
     });
     if (res.ok) {
       serverSaved = true;
+      let ackTs: unknown = nowTs;
       try {
         const resJson = await res.json();
+        if (resJson?.updatedAt) ackTs = resJson.updatedAt;
         if (resJson?.firestoreQuotaUntil) {
           syncServerFirestoreQuotaStatus(resJson.firestoreQuotaUntil);
         }
       } catch {}
+      markServerSyncAcknowledged(ackTs);
     }
 
     if (Array.isArray(cleanPayload.customFuturesPairs)) {
@@ -1332,19 +1351,24 @@ export async function atomicUpdatePriceOverrides(
     });
     if (res.ok) {
       serverSaved = true;
+      let ackTs: unknown = nowTs;
       try {
         const data = await res.json();
+        if (data?.updatedAt) ackTs = data.updatedAt;
         const srvMap = data?.overrides || data?.priceOverrides;
         if (srvMap && typeof srvMap === 'object') {
           finalMap = srvMap;
         }
       } catch {}
+      markServerSyncAcknowledged(ackTs);
     }
   } catch {}
 
   try {
     localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(finalMap));
-    localStorage.setItem(STORAGE_DEV_TS_KEY, String(nowTs));
+    if (!serverSaved) {
+      localStorage.setItem(STORAGE_DEV_TS_KEY, String(nowTs));
+    }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { priceOverrides: finalMap, updatedAt: nowTs } }));
   } catch {}
 

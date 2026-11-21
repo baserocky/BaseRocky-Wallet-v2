@@ -572,6 +572,24 @@ export async function fetchTokenKlineData(
             }
           }
 
+          if (candles.length > 0 && candles.length < 36) {
+            const stepMs = getTimeframeDurationMs(timeframe);
+            const first = candles[0];
+            const padCount = 36 - candles.length;
+            const prefix: ChartCandle[] = [];
+            for (let i = padCount; i >= 1; i--) {
+              prefix.push({
+                time: first.time - i * stepMs,
+                open: first.open,
+                high: first.open,
+                low: first.open,
+                close: first.open,
+                volume: 0
+              });
+            }
+            candles = [...prefix, ...candles];
+          }
+
           return enrichWithIndicators(candles);
         }
       }
@@ -618,11 +636,28 @@ export async function fetchTokenKlineData(
       }
 
       if (resolvedPairAddress && resolvedNetworkId) {
-        const gtCandles = await fetchRealGeckoTerminalKline(resolvedNetworkId, resolvedPairAddress, timeframe);
+        let gtCandles = await fetchRealGeckoTerminalKline(resolvedNetworkId, resolvedPairAddress, timeframe);
         if (abortSignal?.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
         if (gtCandles && gtCandles.length > 0) {
+          if (gtCandles.length < 36) {
+            const stepMs = getTimeframeDurationMs(timeframe);
+            const first = gtCandles[0];
+            const padCount = 36 - gtCandles.length;
+            const prefix: ChartCandle[] = [];
+            for (let i = padCount; i >= 1; i--) {
+              prefix.push({
+                time: first.time - i * stepMs,
+                open: first.open,
+                high: first.open,
+                low: first.open,
+                close: first.open,
+                volume: 0
+              });
+            }
+            gtCandles = [...prefix, ...gtCandles];
+          }
           const isLocked = isTokenPriceLocked(sym);
           if (estPrice && estPrice > 0) {
             const last = gtCandles[gtCandles.length - 1];

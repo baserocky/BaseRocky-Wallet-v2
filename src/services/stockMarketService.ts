@@ -1403,7 +1403,11 @@ function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
         };
 
         if (!(existingPo && existingPo.isLocked && existingPoTs > ovTs && existingPo.priceUsd > 0)) {
-          setCustomTokenPrice(sym, lockedUsd, c24, true);
+          setCustomTokenPrice(sym, lockedUsd, c24, true, {
+            skipServerSync: true,
+            skipLocalTimestamp: true,
+            updatedAt: ovTs || stockAdminConfig.updatedAt || Date.now()
+          });
         }
       } else {
         const existingPo = getCustomPriceOverrides()[sym];
@@ -1413,8 +1417,12 @@ function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
           updated.isPriceLocked = true;
         } else {
           updated.isPriceLocked = false;
-          if (isTokenPriceLocked(sym) && (ovTs === 0 || ovTs >= existingPoTs)) {
-            removeCustomTokenPrice(sym);
+          if ((isTokenPriceLocked(sym) || existingPo) && (ovTs === 0 || ovTs >= existingPoTs)) {
+            removeCustomTokenPrice(sym, {
+              skipServerSync: true,
+              skipLocalTimestamp: true,
+              skipResync: true
+            });
           }
         }
       }

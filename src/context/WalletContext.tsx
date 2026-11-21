@@ -2137,7 +2137,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const serverTs = Number(data.updatedAt || 0);
             const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
             const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
-            if (!isRecentLocal || (serverTs > 0 && serverTs >= lastLocalDevChange)) {
+            const shouldAccept = !isRecentLocal || serverTs === 0 || serverTs >= lastLocalDevChange;
+            if (shouldAccept) {
               if (data.systemFeatures) {
                 setSettings(prev => {
                   const merged = { ...prev.systemFeatures, ...data.systemFeatures };
@@ -2147,27 +2148,41 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   return { ...prev, systemFeatures: merged };
                 });
               }
-            }
-            if (data.qrisConfig) {
-              setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
-              try {
-                localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(data.qrisConfig));
-              } catch {}
-            }
-            if (data.protocolFee) {
-              setSettings(prev => ({ ...prev, protocolFee: { ...prev.protocolFee, ...data.protocolFee } }));
-            }
-            if (data.futuresConfig) {
-              setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
-            }
-            if (data.priceOverrides && typeof data.priceOverrides === 'object') {
-              applyServerPriceOverrides(data.priceOverrides);
-            }
-            if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object') {
-              applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
-            }
-            if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
-              applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+              if (data.qrisConfig) {
+                setQrisConfig(prev => ({ ...prev, ...data.qrisConfig }));
+                try {
+                  localStorage.setItem(STORAGE_QRIS_CONFIG_KEY, JSON.stringify(data.qrisConfig));
+                } catch {}
+              }
+              if (data.protocolFee) {
+                setSettings(prev => ({ ...prev, protocolFee: { ...prev.protocolFee, ...data.protocolFee } }));
+              }
+              if (data.futuresConfig) {
+                setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
+              }
+              if (data.priceOverrides && typeof data.priceOverrides === 'object') {
+                applyServerPriceOverrides(data.priceOverrides, true);
+              }
+              if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object') {
+                applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+              }
+              if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
+                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+              }
+              if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
+                setCustomTokens(prev => {
+                  const tokenMap = new Map<string, Token>();
+                  prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                  data.customTokens.forEach((t: Token) => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                  const nextArr = Array.from(tokenMap.values());
+                  try {
+                    const nextStr = JSON.stringify(nextArr);
+                    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
+                    localStorage.setItem('baserocky_custom_tokens', nextStr);
+                  } catch {}
+                  return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
+                });
+              }
             }
             if (Array.isArray(data.campaigns) && data.campaigns.length > 0) {
               setPresaleCampaigns(data.campaigns);
@@ -2250,13 +2265,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Real-time Global Developer Control & QRIS Listener (Firestore, Local broadcast, and server)
       unsubDevControl = subscribeToDeveloperControl((latest) => {
         const updateTs = latest.updatedAt || 0;
+        const ackedTs = readClampedLocalDevTs('baserocky_dev_control_acked_ts_v1');
         const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
         const lastPresaleSave = readClampedLocalDevTs('baserocky_presale_last_saved_timestamp');
         const effectiveLocal = Math.max(lastLocalDevChange, lastPresaleSave, lastLocalUserModificationTimestampRef.current || 0);
         const isRecentLocalEdit = effectiveLocal > 0 && (Date.now() - effectiveLocal < 120000);
 
-        // Guard against stale incoming payload during active local editing window (120 seconds / 2 minutes)
-        if (isRecentLocalEdit && (updateTs === 0 || updateTs <= effectiveLocal)) {
+        if (ackedTs > 0 && updateTs > 0 && updateTs < ackedTs) {
+          return;
+        }
+        // Guard against stale incoming payload during active unsaved local editing window
+        if (isRecentLocalEdit && (updateTs === 0 || updateTs < effectiveLocal)) {
           return;
         }
         if (updateTs > 0) {
@@ -2370,7 +2389,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           applyFuturesMarketAdminConfig((latest as any).futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
         }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
-          applyServerPriceOverrides(latest.priceOverrides);
+          applyServerPriceOverrides(latest.priceOverrides, true);
         }
         if (latest.customTokens && Array.isArray(latest.customTokens) && latest.customTokens.length > 0) {
           setCustomTokens(prev => {
@@ -2379,6 +2398,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             latest.customTokens!.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
             const nextArr = Array.from(tokenMap.values());
             if (JSON.stringify(prev) === JSON.stringify(nextArr)) return prev;
+            try {
+              const nextStr = JSON.stringify(nextArr);
+              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
+              localStorage.setItem('baserocky_custom_tokens', nextStr);
+            } catch {}
             return nextArr;
           });
         }
@@ -2507,13 +2531,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const text = await res.text();
               const data = robustJsonParse(text);
               if (data && (data.success || data.systemFeatures || data.qrisConfig || data.accountBalances)) {
-                const serverTs = data.updatedAt || 0;
+                const serverTs = Number(data.updatedAt || 0);
+                const ackedTs = readClampedLocalDevTs('baserocky_dev_control_acked_ts_v1');
                 const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
                 const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
-                if (isRecentLocal && (serverTs === 0 || serverTs <= lastLocalDevChange)) {
+                if (ackedTs > 0 && serverTs > 0 && serverTs < ackedTs) {
                   continue;
                 }
-                // Guard: Only accept if server has a valid timestamp and is strictly newer than our last update
+                if (isRecentLocal && (serverTs === 0 || serverTs < lastLocalDevChange)) {
+                  continue;
+                }
+                // Guard: Only accept if server has a valid timestamp and is >= our last applied update
                 if (serverTs > 0 && serverTs >= lastDeveloperControlTimestampRef.current) {
                   lastDeveloperControlTimestampRef.current = serverTs;
                   if (data.systemFeatures) {
@@ -2566,7 +2594,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
                   }
                   if (data.priceOverrides && typeof data.priceOverrides === 'object') {
-                    applyServerPriceOverrides(data.priceOverrides);
+                    applyServerPriceOverrides(data.priceOverrides, true);
+                  }
+                  if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
+                    setCustomTokens(prev => {
+                      const tokenMap = new Map<string, Token>();
+                      prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                      data.customTokens.forEach((t: Token) => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                      const nextArr = Array.from(tokenMap.values());
+                      try {
+                        const nextStr = JSON.stringify(nextArr);
+                        localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
+                        localStorage.setItem('baserocky_custom_tokens', nextStr);
+                      } catch {}
+                      return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
+                    });
                   }
                   if (data.protocolFee || typeof data.hideDeveloperMode === 'boolean') {
                     setSettings(prev => ({
@@ -3006,12 +3048,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 const cfgData = robustJsonParse(rawText);
                 if (cfgData && (cfgData.success || cfgData.qrisConfig || cfgData.systemFeatures || cfgData.accountBalances || cfgData.depositOrders)) {
                   const serverTs = Number(cfgData.updatedAt || 0);
+                  const ackedTs = readClampedLocalDevTs('baserocky_dev_control_acked_ts_v1');
                   const lastLocalDevChange = readClampedLocalDevTs('baserocky_dev_control_local_timestamp_v1');
                   const isRecentLocal = lastLocalDevChange > 0 && (Date.now() - lastLocalDevChange < 120000);
+                  if (ackedTs > 0 && serverTs > 0 && serverTs < ackedTs) {
+                    continue;
+                  }
                   if (serverTs > 0 && serverTs < lastDeveloperControlTimestampRef.current) {
                     continue;
                   }
-                  if (isRecentLocal && (serverTs === 0 || serverTs <= lastLocalDevChange)) {
+                  if (isRecentLocal && (serverTs === 0 || serverTs < lastLocalDevChange)) {
                     continue;
                   }
                   if (serverTs > 0) {
@@ -3123,7 +3169,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       });
                     }
                     if (cfgData.priceOverrides && typeof cfgData.priceOverrides === 'object') {
-                      applyServerPriceOverrides(cfgData.priceOverrides);
+                      applyServerPriceOverrides(cfgData.priceOverrides, true);
+                    }
+                    if (Array.isArray(cfgData.customTokens) && cfgData.customTokens.length > 0) {
+                      setCustomTokens(prev => {
+                        const tokenMap = new Map<string, Token>();
+                        prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                        cfgData.customTokens.forEach((t: Token) => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                        const nextArr = Array.from(tokenMap.values());
+                        try {
+                          const nextStr = JSON.stringify(nextArr);
+                          localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
+                          localStorage.setItem('baserocky_custom_tokens', nextStr);
+                        } catch {}
+                        return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
+                      });
                     }
                     if (cfgData.stockMarketConfig && typeof cfgData.stockMarketConfig === 'object') {
                       applyStockMarketAdminConfig(cfgData.stockMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });

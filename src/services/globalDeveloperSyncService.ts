@@ -379,16 +379,20 @@ export const subscribeToDeveloperControl = (
   let unsubscribeSupportConfig = () => {};
   let unsubscribeSupportTickets = () => {};
 
-  // Monotonic helper: Safely discard stale incoming updates if admin edited locally within 2 minutes
+  // Monotonic helper: Safely discard stale incoming updates during unsaved local edits or strictly older snapshots
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
+    const incTs = sanitizeSyncTimestamp(incomingUpdatedAt);
+    const ackedTs = readClampedLocalTimestamp('baserocky_dev_control_acked_ts_v1');
+    if (ackedTs > 0 && incTs > 0 && incTs < ackedTs) {
+      return true;
+    }
     const lastLocalDevChange = readClampedLocalTimestamp('baserocky_dev_control_local_timestamp_v1');
     const lastPresaleSave = readClampedLocalTimestamp('baserocky_presale_last_saved_timestamp');
     const effectiveLocalTs = Math.max(lastLocalDevChange, lastPresaleSave);
     if (!effectiveLocalTs) return false;
     const isRecentLocal = Date.now() - effectiveLocalTs < LOCAL_EDIT_GUARD_WINDOW_MS;
     if (!isRecentLocal) return false;
-    const incTs = sanitizeSyncTimestamp(incomingUpdatedAt);
-    if (incTs === 0 || incTs <= effectiveLocalTs) {
+    if (incTs === 0 || incTs < effectiveLocalTs) {
       return true;
     }
     return false;
@@ -905,7 +909,7 @@ export const subscribeToDeveloperControl = (
               if (shouldDiscardIncomingUpdate(poData.updatedAt) || !hasSectionChanged('snap_price_overrides', poMap)) {
                 return;
               }
-              applyServerPriceOverrides(poMap);
+              applyServerPriceOverrides(poMap, true);
               onUpdate({ priceOverrides: poMap, updatedAt: poData.updatedAt || Date.now() });
             }
           }
@@ -1137,7 +1141,7 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: data.futuresConfig }));
             }
             if (data.priceOverrides) {
-              applyServerPriceOverrides(data.priceOverrides);
+              applyServerPriceOverrides(data.priceOverrides, true);
             }
             const presaleList = Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 ? data.presaleCampaigns : null;
             const genericList = Array.isArray(data.campaigns) && data.campaigns.length > 0 ? data.campaigns : null;
@@ -1494,7 +1498,7 @@ export const subscribeToDeveloperControl = (
           const poData = poSnap.data();
           const poMap = poData?.overrides || poData?.priceOverrides;
           if (poMap && typeof poMap === 'object' && !shouldDiscardIncomingUpdate(poData.updatedAt)) {
-            applyServerPriceOverrides(poMap);
+            applyServerPriceOverrides(poMap, true);
             onUpdate({ priceOverrides: poMap, updatedAt: poData.updatedAt || Date.now() });
           }
         }
@@ -1777,8 +1781,15 @@ export const broadcastDeveloperControlGlobally = async (
         headers: { 'Content-Type': 'application/json' },
         body: jsonPayload,
         keepalive: true
-      }).then((res) => {
-        if (res && res.ok) restSucceeded = true;
+      }).then(async (res) => {
+        if (res && res.ok) {
+          restSucceeded = true;
+          try {
+            const ackJson = await res.clone().json().catch(() => null);
+            localStorage.removeItem('baserocky_dev_control_local_timestamp_v1');
+            localStorage.setItem('baserocky_dev_control_acked_ts_v1', String(ackJson?.updatedAt || nowTs));
+          } catch {}
+        }
         return res;
       });
       postRequests.push(primarySavePromise);

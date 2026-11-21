@@ -551,9 +551,18 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const endVal = toDisplayValue(safeCandles[safeCandles.length - 1]?.close || currentTokenPrice);
     const pChange = startVal > 0 ? ((endVal - startVal) / startVal) * 100 : change24h;
 
-    const range = max - min || currentVal * 0.05 || 0.0001;
-    const paddedMin = Math.max(0, min - range * 0.06);
-    const paddedMax = max + range * 0.06;
+    const rawRange = Math.max(0, max - min);
+    const minVisualSpan = currentVal > 0 ? currentVal * 0.015 : 0.0001;
+    let effectiveMin = min;
+    let effectiveMax = max;
+    if (rawRange < minVisualSpan) {
+      const mid = (min + max) / 2;
+      effectiveMin = Math.max(0, mid - minVisualSpan / 2);
+      effectiveMax = effectiveMin + minVisualSpan;
+    }
+    const range = effectiveMax - effectiveMin || minVisualSpan;
+    const paddedMin = Math.max(0, effectiveMin - range * 0.06);
+    const paddedMax = effectiveMax + range * 0.06;
 
     return {
       minPrice: paddedMin,
@@ -579,7 +588,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     return safeCandles[safeCandles.length - 1] || null;
   }, [hoverIndex, candles]);
 
-  // Format price helper
+  // Format price helper (dynamic significant decimals for micro-cap tokens like $0.00000204)
   const formatPrice = (val: number) => {
     if (!val || val <= 0 || !Number.isFinite(val)) return '$0.00';
     if (priceMode === 'mcap') {
@@ -592,12 +601,14 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     if (val >= 1) return '$' + val.toFixed(2);
     if (val >= 0.01) return '$' + val.toFixed(4);
     if (val >= 0.0001) return '$' + val.toFixed(6);
-    return '$' + val.toFixed(8);
+    const leadingZeros = Math.max(0, Math.floor(-Math.log10(val)));
+    const decimals = Math.min(12, Math.max(8, leadingZeros + 4));
+    return '$' + val.toFixed(decimals);
   };
 
   // True 1:1 CSS Pixel Dimensions (eliminates preserveAspectRatio="none" distortion & overflow clipping)
   const canvasWidth = Math.max(260, measuredWidth);
-  const rightAxisWidth = canvasWidth < 440 ? 68 : 74;
+  const rightAxisWidth = canvasWidth < 440 ? 74 : 84;
   const chartAreaWidth = Math.max(160, canvasWidth - rightAxisWidth);
   const chartActualHeight = isFullscreen ? Math.max(height * 1.6, 420) : height;
   const canvasHeight = chartActualHeight;
@@ -619,9 +630,13 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const priceRange = maxPrice - minPrice || 1;
     const horizontalPad = 8;
     const usableWidth = Math.max(40, chartAreaWidth - horizontalPad * 2);
+    const totalSlots = count < 12 ? 24 : count;
+    const slotOffset = totalSlots - count;
 
     return safeCandles.map((c, i) => {
-      const x = count > 1 ? (i / (count - 1)) * usableWidth + horizontalPad : chartAreaWidth / 2;
+      const x = count === 1
+        ? chartAreaWidth - horizontalPad - 12
+        : ((i + slotOffset) / (totalSlots - 1)) * usableWidth + horizontalPad;
 
       const cClose = toDisplayValue(c.close);
       const cOpen = toDisplayValue(c.open);
@@ -868,7 +883,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       ctx.restore();
 
       ctx.fillStyle = '#64748b';
-      ctx.fillText(formatPrice(g.val), canvasWidth - 4, g.y);
+      ctx.fillText(formatPrice(g.val), canvasWidth - 4, g.y, rightAxisWidth - 6);
     });
 
     // Clip dynamic series to chartAreaWidth so candles/curves never bleed into price axis

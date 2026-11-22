@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, PulseIndexConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
@@ -55,6 +55,11 @@ import {
   DEFAULT_TOKEN_CREATION_FEES
 } from '../services/tokenDeployer';
 import { slotEngineService } from '../services/slotEngineService';
+import {
+  pulseIndexService,
+  PULSE_INDEX_CONFIG_UPDATED_EVENT,
+  normalizePulseIndexConfig
+} from '../services/pulseIndexService';
 import { customerSupportService, CS_UPDATED_EVENT } from '../services/customerSupportService';
 import { TelegramIcon } from './CustomerSupportModal';
 import confetti from 'canvas-confetti';
@@ -244,7 +249,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'customer_support'>('feature_toggles');
   const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
   const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
   const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
@@ -338,6 +343,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [slotConfig, setSlotConfig] = useState<SlotEngineConfig>(() => slotEngineService.getConfig());
   const [isSavingSlot, setIsSavingSlot] = useState<boolean>(false);
   const [slotSavedSuccess, setSlotSavedSuccess] = useState<boolean>(false);
+
+  // --- Pulse Index (Up/Down) RTP & Win/Loss Control State ---
+  const [pulseConfig, setPulseConfig] = useState<PulseIndexConfig>(() => pulseIndexService.getConfig());
+  const [isSavingPulse, setIsSavingPulse] = useState<boolean>(false);
+  const [pulseSavedSuccess, setPulseSavedSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncPulseState = () => {
+      setPulseConfig(prev => {
+        const latest = pulseIndexService.getConfig();
+        // If admin has not made newer unsaved edits, take synced config & live stats
+        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+          ? latest
+          : {
+              ...prev,
+              totalRounds: latest.totalRounds,
+              totalWins: latest.totalWins,
+              totalLosses: latest.totalLosses,
+              totalVolumeIdr: latest.totalVolumeIdr,
+              totalPayoutIdr: latest.totalPayoutIdr
+            };
+      });
+    };
+    window.addEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, syncPulseState);
+    return () => window.removeEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, syncPulseState);
+  }, []);
 
   // --- Real-time Feature Toggles State (Sync to APK) ---
   const [featureFlags, setFeatureFlags] = useState<SystemFeatureFlags>(() => {
@@ -3404,6 +3435,71 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
   };
 
+  // --- Pulse Index Up/Down RTP Handlers ---
+  const handleSavePulseConfig = async () => {
+    try {
+      setIsSavingPulse(true);
+      NativeBridge.hapticFeedback('success');
+      const saved = pulseIndexService.saveConfig({
+        ...pulseConfig,
+        updatedAt: Date.now()
+      });
+      setPulseConfig(saved);
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({
+          pulseIndexConfig: saved
+        });
+      } catch {}
+      setPulseSavedSuccess(true);
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Pulse Index Tersimpan!',
+        message: `Target RTP ${saved.rtpPercent}% & Mode ${
+          saved.controlMode === 'force_win'
+            ? 'User Menang'
+            : saved.controlMode === 'force_lose'
+            ? 'House Edge (Kalah)'
+            : 'Auto RTP'
+        } aktif secara global.`
+      });
+      setTimeout(() => setPulseSavedSuccess(false), 3000);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Pulse Index',
+        message: err?.message || 'Terjadi kesalahan saat menyimpan konfigurasi Pulse Index.'
+      });
+    } finally {
+      setIsSavingPulse(false);
+    }
+  };
+
+  const handleResetPulseStats = async () => {
+    NativeBridge.hapticFeedback('medium');
+    const resetted = pulseIndexService.saveConfig({
+      ...pulseConfig,
+      totalRounds: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalVolumeIdr: 0,
+      totalPayoutIdr: 0,
+      updatedAt: Date.now()
+    });
+    setPulseConfig(resetted);
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        pulseIndexConfig: resetted
+      });
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Statistik Pulse Index Direset',
+      message: 'Penghitung putaran, menang/kalah, dan volume telah diatur ulang ke 0.'
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 select-none animate-fade-in overflow-y-auto">
       <div className="w-full max-w-2xl bg-[#121720] border border-[#222c3c] rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl animate-scale-in relative text-white my-auto max-h-[92vh] flex flex-col">
@@ -3705,6 +3801,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             <span className="text-sm">🎰</span>
             <span>Slot Engine ({slotConfig.enabled ? (slotConfig.gameMode === 'hybrid' ? 'Hybrid' : slotConfig.gameMode === 'free_only' ? 'Free Spin' : 'Wager') : 'Nonaktif'})</span>
             {slotConfig.enabled && (
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('pulse_index')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'pulse_index'
+                ? 'bg-gradient-to-r from-[#00c46c] via-teal-400 to-[#5ce1e6] text-black font-extrabold shadow-md shadow-emerald-400/20'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5 text-emerald-400" />
+            <span>
+              Pulse Index RTP ({pulseConfig.enabled ? `${pulseConfig.rtpPercent}%` : 'Off'})
+            </span>
+            {pulseConfig.enabled && (
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             )}
           </button>
@@ -11343,6 +11456,363 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   </div>
                 );
               })()}
+            </div>
+          )}
+
+          {/* TAB: PULSE INDEX UP/DOWN RTP & WIN/LOSS CONTROLLER */}
+          {activeTab === 'pulse_index' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#0c1d22] via-[#10262c] to-[#0a161b] border border-emerald-500/35 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                      <Activity className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>Pulse Index (Up & Down) RTP Control</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            pulseConfig.enabled
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {pulseConfig.enabled ? 'ARENA AKTIF' : 'ARENA DIJEDA'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Kendalikan persentase RTP, mode menang/kalah pemain, volatilitas pergerakan harga, house fee, dan batas leverage.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSavePulseConfig}
+                    disabled={isSavingPulse}
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      pulseSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20'
+                        : 'bg-gradient-to-r from-[#00c46c] via-teal-400 to-[#5ce1e6] hover:brightness-110 text-black shadow-emerald-400/20'
+                    }`}
+                  >
+                    {isSavingPulse ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : pulseSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersimpan & Live!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan Pengaturan Pulse Index</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {pulseSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Konfigurasi RTP & logika Up/Down berhasil disiarkan ke seluruh perangkat pemain!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Master Switch & Mode Kontrol Menang/Kalah */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-[#5ce1e6]" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Sakelar Utama & Kontrol Hasil (Win / Loss)
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPulseConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      pulseConfig.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${pulseConfig.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+                    <span>{pulseConfig.enabled ? 'Permainan AKTIF' : 'Permainan NONAKTIF'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPulseConfig(prev => ({ ...prev, controlMode: 'auto_rtp' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      pulseConfig.controlMode === 'auto_rtp'
+                        ? 'bg-gradient-to-br from-cyan-500/20 to-emerald-500/10 border-[#5ce1e6] shadow-md shadow-cyan-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-[#5ce1e6]">⚖️ Auto Target RTP</span>
+                      {pulseConfig.controlMode === 'auto_rtp' && <Check className="w-4 h-4 text-[#5ce1e6]" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Grafik menyeimbangkan peluang menang/kalah secara otomatis mendekati target RTP ({pulseConfig.rtpPercent}%) berdasarkan statistik putaran.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPulseConfig(prev => ({ ...prev, controlMode: 'force_win' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      pulseConfig.controlMode === 'force_win'
+                        ? 'bg-gradient-to-br from-emerald-500/25 to-teal-500/10 border-emerald-400 shadow-md shadow-emerald-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-emerald-300">📈 Paksa User Menang</span>
+                      {pulseConfig.controlMode === 'force_win' && <Check className="w-4 h-4 text-emerald-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Mengarahkan pergerakan kurva agar mendukung arah taruhan user (Up/Down) dan mencegah Bust saat sesi promosi.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPulseConfig(prev => ({ ...prev, controlMode: 'force_lose' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      pulseConfig.controlMode === 'force_lose'
+                        ? 'bg-gradient-to-br from-rose-500/25 to-amber-500/10 border-rose-400 shadow-md shadow-rose-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-rose-300">📉 Paksa User Kalah</span>
+                      {pulseConfig.controlMode === 'force_lose' && <Check className="w-4 h-4 text-rose-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Menekan harga bergerak melawan arah taruhan pemain menuju area minus / Bust untuk kontrol house edge maksimal.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* RTP Slider & Mathematical Parameters */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-[#00f0ff]" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Pengaturan Persentase RTP & Parameter Matematika
+                  </h4>
+                </div>
+
+                {/* Primary RTP Control Box */}
+                <div className="p-4 bg-[#17202d] border border-[#243448] rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white block">Target RTP (Return to Player)</span>
+                      <span className="text-[11px] text-slate-400">
+                        Semakin rendah RTP (&lt; 80%), semakin dominan kekalahan pemain. Di atas 100% pemain lebih sering profit.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={10}
+                        max={110}
+                        step={1}
+                        value={pulseConfig.rtpPercent}
+                        onChange={e =>
+                          setPulseConfig(prev =>
+                            normalizePulseIndexConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 94 })
+                          )
+                        }
+                        className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-emerald-400 focus:outline-none focus:border-emerald-400"
+                      />
+                      <span className="text-xs font-bold text-slate-300">%</span>
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={10}
+                    max={110}
+                    step={1}
+                    value={pulseConfig.rtpPercent}
+                    onChange={e =>
+                      setPulseConfig(prev => ({ ...prev, rtpPercent: parseFloat(e.target.value) || 94 }))
+                    }
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[
+                      { label: '25% Sedot Kuat', val: 25, cls: 'text-rose-300 border-rose-500/40 bg-rose-500/10' },
+                      { label: '65% Ketat', val: 65, cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' },
+                      { label: '94% Standar', val: 94, cls: 'text-[#5ce1e6] border-cyan-500/40 bg-cyan-500/10' },
+                      { label: '105% Promo Menang', val: 105, cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                    ].map(preset => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() =>
+                          setPulseConfig(prev => ({ ...prev, rtpPercent: preset.val, controlMode: 'auto_rtp' }))
+                        }
+                        className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all cursor-pointer hover:brightness-125 ${preset.cls}`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Secondary Risk & Math Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Volatilitas Pergerakan</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['low', 'normal', 'high'] as const).map(v => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setPulseConfig(prev => ({ ...prev, volatilityLevel: v }))}
+                          className={`py-1.5 rounded-lg text-[11px] font-bold capitalize cursor-pointer border ${
+                            pulseConfig.volatilityLevel === v
+                              ? 'bg-[#5ce1e6]/20 border-[#5ce1e6] text-[#5ce1e6]'
+                              : 'bg-[#0e141d] border-[#253347] text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {v === 'low' ? 'Pelan' : v === 'normal' ? 'Normal' : 'Agresif'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">House Fee (% Profit)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        step={0.5}
+                        value={pulseConfig.houseFeePercent}
+                        onChange={e =>
+                          setPulseConfig(prev =>
+                            normalizePulseIndexConfig({ ...prev, houseFeePercent: parseFloat(e.target.value) || 0 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Maksimum Leverage</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={50}
+                        max={500}
+                        step={50}
+                        value={pulseConfig.maxLeverage}
+                        onChange={e =>
+                          setPulseConfig(prev =>
+                            normalizePulseIndexConfig({ ...prev, maxLeverage: parseInt(e.target.value, 10) || 500 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-[#00f0ff]"
+                      />
+                      <span className="text-xs font-bold text-slate-400">×</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Max Payout Cap</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={2}
+                        max={50}
+                        step={1}
+                        value={pulseConfig.maxPayoutMultiplier}
+                        onChange={e =>
+                          setPulseConfig(prev =>
+                            normalizePulseIndexConfig({ ...prev, maxPayoutMultiplier: parseFloat(e.target.value) || 10 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-emerald-400 focus:outline-none focus:border-emerald-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">×</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Analytics & Reset */}
+              <div className="bg-gradient-to-br from-[#101825] to-[#0c1a1f] border border-[#223048] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-emerald-400" />
+                    <span>Statistik Putaran Pulse Index (Live)</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleResetPulseStats}
+                    className="px-3 py-1.5 rounded-xl bg-[#1a2535] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-[#2b3b52] text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Reset Statistik
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Ronde</span>
+                    <span className="text-sm font-extrabold text-white font-mono mt-0.5 block">
+                      {pulseConfig.totalRounds.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Menang / Kalah</span>
+                    <span className="text-sm font-extrabold font-mono mt-0.5 block">
+                      <span className="text-emerald-400">{pulseConfig.totalWins}</span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="text-rose-400">{pulseConfig.totalLosses}</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Taruhan</span>
+                    <span className="text-sm font-extrabold text-[#5ce1e6] font-mono mt-0.5 block">
+                      Rp {Math.round(pulseConfig.totalVolumeIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Payout</span>
+                    <span className="text-sm font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      Rp {Math.round(pulseConfig.totalPayoutIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-medium">Actual RTP</span>
+                    <span className="text-sm font-extrabold text-emerald-400 font-mono mt-0.5 block">
+                      {pulseIndexService.getActualRtpPercent(pulseConfig).toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

@@ -20,9 +20,19 @@ import {
   RotateCcw,
   Check,
   ShieldCheck,
-  Coins
+  Coins,
+  AlertTriangle
 } from 'lucide-react';
-import { NetworkId } from '../types';
+import { NetworkId, PulseIndexConfig } from '../types';
+import {
+  pulseIndexService,
+  PULSE_INDEX_CONFIG_UPDATED_EVENT,
+  computePulseBustMovePct,
+  computePulseBustPrice,
+  computePulseRoeAndPayout,
+  computeTimeframeTickScale,
+  computeBiasedTickDelta
+} from '../services/pulseIndexService';
 
 interface PulseIndexGameModalProps {
   isOpen: boolean;
@@ -52,6 +62,7 @@ interface ActiveBetPosition {
   timeframe: TimeframeKey;
   startedAt: number;
   settleAt: number;
+  roundAffinity: number;
 }
 
 interface SettledRoundRecord {
@@ -85,9 +96,9 @@ const TIMEFRAME_SECONDS: Record<TimeframeKey, number> = {
 };
 
 const INDEX_PRESETS = [
-  { id: 'INDEX', label: 'INDEX', basePrice: 496.08, stepVol: 0.00048 },
-  { id: 'ROCKY', label: 'ROCKY-IDX', basePrice: 128.45, stepVol: 0.00055 },
-  { id: 'CRYPTO', label: 'CRYPTO-100', basePrice: 1024.30, stepVol: 0.00042 }
+  { id: 'INDEX', label: 'INDEX', basePrice: 496.08 },
+  { id: 'ROCKY', label: 'ROCKY-IDX', basePrice: 128.45 },
+  { id: 'CRYPTO', label: 'CRYPTO-100', basePrice: 1024.30 }
 ] as const;
 
 const HISTORY_STORAGE_KEY = 'baserocky_pulse_index_history_v1';
@@ -115,6 +126,29 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
   const isId = language === 'id' || settings?.language === 'id';
   const idrPerUsd = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
+
+  // Admin-controlled Pulse Index Config & RTP rules
+  const [pulseConfig, setPulseConfig] = useState<PulseIndexConfig>(() => pulseIndexService.getConfig());
+  const pulseConfigRef = useRef<PulseIndexConfig>(pulseConfig);
+  pulseConfigRef.current = pulseConfig;
+
+  useEffect(() => {
+    if (isOpen) {
+      setPulseConfig(pulseIndexService.getConfig());
+    }
+    const handleConfigUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<PulseIndexConfig>).detail;
+      if (detail) {
+        setPulseConfig(detail);
+      } else {
+        setPulseConfig(pulseIndexService.getConfig());
+      }
+    };
+    window.addEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, handleConfigUpdate);
+    return () => {
+      window.removeEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, handleConfigUpdate);
+    };
+  }, [isOpen]);
 
   // Real Wallet Balance lookup (IDR & USDT) + Demo Balance
   const [balanceTick, setBalanceTick] = useState(0);
@@ -218,10 +252,16 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   const [bottomTab, setBottomTab] = useState<GameBottomTab>('play');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30s');
   const [selectedIndexIdx, setSelectedIndexIdx] = useState<number>(0);
-  const [leverage, setLeverage] = useState<number>(300);
+  const [leverage, setLeverage] = useState<number>(() => Math.min(300, pulseConfig.maxLeverage || 500));
   const [betInput, setBetInput] = useState<string>('10000');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [latencyMs, setLatencyMs] = useState<number>(285);
+
+  // Clamp leverage automatically if admin lowers maxLeverage
+  useEffect(() => {
+    const maxAllowed = Math.max(50, pulseConfig.maxLeverage || 500);
+    setLeverage(prev => Math.min(prev, maxAllowed));
+  }, [pulseConfig.maxLeverage]);
 
   // Sync sensible default bet amount when switching currencies
   useEffect(() => {
@@ -280,6 +320,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   const [activePosition, setActivePosition] = useState<ActiveBetPosition | null>(null);
   const activePositionRef = useRef<ActiveBetPosition | null>(null);
   activePositionRef.current = activePosition;
+  const settledIdsRef = useRef<Set<string>>(new Set());
+  const bottomTabRef = useRef<GameBottomTab>(bottomTab);
+  bottomTabRef.current = bottomTab;
 
   const [lastOutcomeBanner, setLastOutcomeBanner] = useState<{
     outcome: 'win' | 'loss' | 'bust' | 'cashout';
@@ -343,23 +386,25 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   }, [soundEnabled]);
 
   // Seed initial smooth wave history when opened or index switched
-  const seedInitialHistory = useCallback((base: number, stepVol: number) => {
+  const seedInitialHistory = useCallback((base: number, tf: TimeframeKey, cfg: PulseIndexConfig) => {
     const now = Date.now();
     const pts: ChartPoint[] = [];
-    let p = base * (1 - 0.0012);
+    const tickScale = computeTimeframeTickScale(base, TIMEFRAME_SECONDS[tf], cfg.volatilityLevel);
+    let p = base;
     let vel = 0;
     const totalPts = 90;
     for (let i = totalPts; i >= 0; i--) {
       const t = now - i * 280;
-      const pull = (base - p) * 0.035;
-      const shock = (Math.random() - 0.495) * base * stepVol * 1.15;
-      vel = vel * 0.65 + pull + shock;
-      p = Math.max(base * 0.85, p + vel);
-      const band = Math.max(base * 0.00035, Math.abs(vel) * 1.9 + base * 0.00025);
+      const pull = (base - p) * 0.018;
+      const shock = ((Math.random() + Math.random() + Math.random() - 1.5) * 1.15) * tickScale;
+      vel = vel * 0.44 + pull + shock;
+      p = Math.max(base * 0.85, Math.min(base * 1.15, p + vel));
+      const band = Math.max(base * 0.00024, Math.abs(vel) * 1.85 + tickScale * 0.9);
       pts.push({ t, price: p, band });
     }
     currentPriceRef.current = p;
     displayPriceRef.current = p;
+    lastReactPriceRef.current = p;
     velocityRef.current = vel;
     historyRef.current = pts;
     setDisplayPrice(p);
@@ -367,8 +412,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    seedInitialHistory(activeIndexPreset.basePrice, activeIndexPreset.stepVol);
-  }, [isOpen, activeIndexPreset, seedInitialHistory]);
+    if (!activePositionRef.current) {
+      seedInitialHistory(activeIndexPreset.basePrice, timeframe, pulseConfigRef.current);
+    }
+  }, [isOpen, activeIndexPreset, timeframe, seedInitialHistory]);
 
   // Wallet balance adjuster for Real IDR, Real USDT, and Demo
   const applyBalanceDelta = useCallback(async (mode: WalletCurrencyMode, delta: number, note: string) => {
@@ -395,35 +442,41 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     }
   }, [activeAccount?.address, manualAdjustUserBalance, realBalances.idrNet, realBalances.usdtNet, refreshBalances]);
 
-  // Settlement helper (auto-expiry, bust, or manual cash-out)
+  // Settlement helper (auto-expiry, bust, or manual cash-out) with idempotency lock
   const settlePosition = useCallback((pos: ActiveBetPosition, exitPrice: number, reason: 'expiry' | 'bust' | 'cashout') => {
-    const rawMove = (exitPrice - pos.entryPrice) / pos.entryPrice;
-    const signedMove = pos.direction === 'up' ? rawMove : -rawMove;
-    const rawRoe = signedMove * pos.leverage;
-
-    let outcome: SettledRoundRecord['outcome'];
-    let roe = rawRoe;
-    let payout = 0;
-
-    if (reason === 'bust' || rawRoe <= -1) {
-      outcome = 'bust';
-      roe = -1;
-      payout = 0;
-    } else {
-      payout = Math.max(0, pos.betAmount * (1 + roe));
-      if (reason === 'cashout') {
-        outcome = 'cashout';
-      } else {
-        outcome = payout >= pos.betAmount ? 'win' : 'loss';
-      }
+    if (settledIdsRef.current.has(pos.id)) return;
+    settledIdsRef.current.add(pos.id);
+    if (settledIdsRef.current.size > 100) {
+      const firstKey = settledIdsRef.current.values().next().value;
+      if (firstKey) settledIdsRef.current.delete(firstKey);
     }
 
-    const finalPayout = pos.currency === 'USDT'
-      ? Math.round(payout * 100) / 100
-      : Math.round(payout);
-    const pnl = finalPayout - pos.betAmount;
-    const roePct = roe * 100;
+    const cfg = pulseConfigRef.current;
+    const evalRes = computePulseRoeAndPayout({
+      direction: pos.direction,
+      entryPrice: pos.entryPrice,
+      currentPrice: exitPrice,
+      betAmount: pos.betAmount,
+      leverage: pos.leverage,
+      houseFeePercent: cfg.houseFeePercent,
+      maxPayoutMultiplier: cfg.maxPayoutMultiplier,
+      currency: pos.currency,
+      forceBust: reason === 'bust'
+    });
 
+    const outcome: SettledRoundRecord['outcome'] = evalRes.isBust
+      ? 'bust'
+      : reason === 'cashout'
+      ? 'cashout'
+      : evalRes.pnl >= 0
+      ? 'win'
+      : 'loss';
+
+    const finalPayout = evalRes.finalPayout;
+    const pnl = evalRes.pnl;
+    const roePct = evalRes.roePct;
+
+    activePositionRef.current = null;
     setActivePosition(null);
 
     if (finalPayout > 0) {
@@ -434,12 +487,21 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       );
     }
 
+    // Track aggregate stats for RTP feedback loop
+    const toIdr = (amt: number) => (pos.currency === 'USDT' ? amt * idrPerUsd : amt);
+    const updatedCfg = pulseIndexService.recordRoundOutcome({
+      betIdr: toIdr(pos.betAmount),
+      payoutIdr: toIdr(finalPayout),
+      isWin: pnl > 0
+    });
+    setPulseConfig(updatedCfg);
+
     const record: SettledRoundRecord = {
       id: pos.id,
       indexLabel: activeIndexPreset.label,
       direction: pos.direction,
       entryPrice: pos.entryPrice,
-      exitPrice,
+      exitPrice: evalRes.isBust ? pos.bustPrice : exitPrice,
       betAmount: pos.betAmount,
       payout: finalPayout,
       pnl,
@@ -492,9 +554,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       NativeBridge.hapticFeedback('light');
       playFx('loss');
     }
-  }, [activeIndexPreset.label, applyBalanceDelta, playFx]);
+  }, [activeIndexPreset.label, applyBalanceDelta, idrPerUsd, playFx]);
 
-  // High-frequency live price ticker (~260-340ms jittered realistic stream)
+  // High-frequency live price ticker (~240-340ms calibrated stream with RTP drift)
   useEffect(() => {
     if (!isOpen) return;
     let timerId: number | null = null;
@@ -506,42 +568,58 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       lastTickTs = nowPerf;
       setLatencyMs(measuredMs);
 
+      const pos = activePositionRef.current;
+      const effectiveDuration = TIMEFRAME_SECONDS[pos?.timeframe || timeframe];
       const base = activeIndexPreset.basePrice;
-      const stepVol = activeIndexPreset.stepVol;
       const prev = currentPriceRef.current;
 
-      // Mean-reverting smooth momentum walk
-      const meanPull = (base - prev) * 0.018;
-      const microImpulse = (Math.random() - 0.5) * base * stepVol * 1.45;
-      // Occasional subtle volatility wave
-      const wavePulse = Math.random() < 0.14 ? (Math.random() - 0.5) * base * stepVol * 2.4 : 0;
-      const nextVel = velocityRef.current * 0.58 + meanPull + microImpulse + wavePulse;
-      const nextPrice = Math.max(base * 0.78, Math.min(base * 1.25, prev + nextVel));
+      const { nextPrice, nextVelocity, band } = computeBiasedTickDelta({
+        basePrice: base,
+        prevPrice: prev,
+        prevVelocity: velocityRef.current,
+        durationSeconds: effectiveDuration,
+        config: pulseConfigRef.current,
+        activePos: pos
+          ? {
+              direction: pos.direction,
+              entryPrice: pos.entryPrice,
+              leverage: pos.leverage,
+              startedAt: pos.startedAt,
+              settleAt: pos.settleAt,
+              roundAffinity: pos.roundAffinity
+            }
+          : null
+      });
 
-      velocityRef.current = nextVel;
+      velocityRef.current = nextVelocity;
       currentPriceRef.current = nextPrice;
 
-      const band = Math.max(base * 0.00032, Math.abs(nextVel) * 2.1 + base * 0.00024);
+      // Keep displayPriceRef synchronized when user is not viewing the canvas tab
+      if (bottomTabRef.current !== 'play') {
+        displayPriceRef.current = nextPrice;
+        setDisplayPrice(nextPrice);
+      }
+
       const nowEpoch = Date.now();
       historyRef.current.push({ t: nowEpoch, price: nextPrice, band });
       if (historyRef.current.length > 140) {
         historyRef.current.shift();
       }
 
-      // Check Bust & Auto-Expiry on Active Position
-      const pos = activePositionRef.current;
+      // Check Bust & Auto-Expiry using authoritative displayed price (or nextPrice when off-tab)
       if (pos) {
+        const authPrice = bottomTabRef.current === 'play' ? displayPriceRef.current : nextPrice;
         const hitBust =
-          (pos.direction === 'up' && nextPrice <= pos.bustPrice) ||
-          (pos.direction === 'down' && nextPrice >= pos.bustPrice);
+          (pos.direction === 'up' && authPrice <= pos.bustPrice) ||
+          (pos.direction === 'down' && authPrice >= pos.bustPrice);
         if (hitBust) {
           settlePosition(pos, pos.bustPrice, 'bust');
         } else if (nowEpoch >= pos.settleAt) {
-          settlePosition(pos, nextPrice, 'expiry');
+          settlePosition(pos, authPrice, 'expiry');
         }
       }
 
-      const nextInterval = 240 + Math.floor(Math.random() * 110);
+      const nextInterval = 240 + Math.floor(Math.random() * 100);
       timerId = window.setTimeout(stepTick, nextInterval);
     };
 
@@ -549,11 +627,11 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     return () => {
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [isOpen, activeIndexPreset, settlePosition]);
+  }, [isOpen, activeIndexPreset, timeframe, settlePosition]);
 
   // Round Countdown Timer (1s visual clock synced to timeframe)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || activePositionRef.current) return;
     setRoundSecondsLeft(TIMEFRAME_SECONDS[timeframe]);
   }, [timeframe, isOpen]);
 
@@ -566,7 +644,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         const rem = Math.max(0, Math.ceil((pos.settleAt - now) / 1000));
         setRoundSecondsLeft(rem);
         if (now >= pos.settleAt) {
-          settlePosition(pos, currentPriceRef.current, 'expiry');
+          settlePosition(pos, displayPriceRef.current, 'expiry');
         }
       } else {
         setRoundSecondsLeft(prev => {
@@ -576,7 +654,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           return prev - 1;
         });
       }
-    }, 250);
+    }, 200);
     return () => window.clearInterval(interval);
   }, [isOpen, timeframe, settlePosition]);
 
@@ -611,14 +689,25 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           ctx.save();
           ctx.scale(dpr, dpr);
 
-          // Smooth display price interpolation (throttled to ~0.01 change for React state)
+          // Smooth display price interpolation (authoritative price shown on screen)
           const targetP = currentPriceRef.current;
           const prevDisp = displayPriceRef.current;
-          const interpP = prevDisp + (targetP - prevDisp) * 0.22;
+          const interpP = prevDisp + (targetP - prevDisp) * 0.24;
           displayPriceRef.current = interpP;
           if (Math.abs(interpP - lastReactPriceRef.current) >= 0.005) {
             lastReactPriceRef.current = interpP;
             setDisplayPrice(interpP);
+          }
+
+          // Instantaneous 60fps WYSIWYG bust check matching displayed chart dot
+          const livePos = activePositionRef.current;
+          if (livePos) {
+            const hitVisualBust =
+              (livePos.direction === 'up' && interpP <= livePos.bustPrice) ||
+              (livePos.direction === 'down' && interpP >= livePos.bustPrice);
+            if (hitVisualBust) {
+              settlePosition(livePos, livePos.bustPrice, 'bust');
+            }
           }
 
           const drawRoundedRect = (x: number, y: number, rw: number, rh: number, rad: number) => {
@@ -884,7 +973,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
     rafId = window.requestAnimationFrame(renderFrame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isOpen, bottomTab, timeframe, activeIndexPreset.basePrice]);
+  }, [isOpen, bottomTab, timeframe, activeIndexPreset.basePrice, settlePosition]);
 
   // Format helpers
   const formatBalanceValue = (val: number, mode: WalletCurrencyMode) => {
@@ -895,12 +984,19 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   };
 
   const formatMoneyWithUnit = (val: number, mode: WalletCurrencyMode) => {
-    if (mode === 'USDT') return `$${val.toFixed(2)}`;
-    return `Rp ${Math.round(val).toLocaleString('id-ID')}`;
+    if (mode === 'USDT') {
+      const abs = Math.abs(val);
+      const dec = abs > 0 && abs < 1 ? 4 : 2;
+      const sign = val < 0 ? '-' : '';
+      return `${sign}$${abs.toFixed(dec)}`;
+    }
+    const rounded = Math.round(val);
+    const sign = rounded < 0 ? '-' : '';
+    return `${sign}Rp ${Math.abs(rounded).toLocaleString('id-ID')}`;
   };
 
   const parsedBet = Math.max(0, parseFloat(betInput.replace(/,/g, '.')) || 0);
-  const bustMovePct = Math.max(0.01, 100 / Math.max(1, leverage));
+  const bustMovePct = computePulseBustMovePct(leverage);
 
   const equivalentDisplay = useMemo(() => {
     if (currencyMode === 'USDT') {
@@ -911,23 +1007,37 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     return `${usdtEq.toFixed(2)} USDT`;
   }, [currencyMode, parsedBet, idrPerUsd]);
 
-  // Live Unrealized PnL when position is active
+  // Live Unrealized PnL using authoritative displayed price & exact config rules
   const livePosMetrics = useMemo(() => {
     if (!activePosition) return null;
-    const rawMove = (displayPrice - activePosition.entryPrice) / activePosition.entryPrice;
-    const signedMove = activePosition.direction === 'up' ? rawMove : -rawMove;
-    const roe = Math.max(-1, signedMove * activePosition.leverage);
-    const estPayout = Math.max(0, activePosition.betAmount * (1 + roe));
-    const pnl = estPayout - activePosition.betAmount;
+    const evalRes = computePulseRoeAndPayout({
+      direction: activePosition.direction,
+      entryPrice: activePosition.entryPrice,
+      currentPrice: displayPrice,
+      betAmount: activePosition.betAmount,
+      leverage: activePosition.leverage,
+      houseFeePercent: pulseConfig.houseFeePercent,
+      maxPayoutMultiplier: pulseConfig.maxPayoutMultiplier,
+      currency: activePosition.currency
+    });
     return {
-      roePct: roe * 100,
-      estPayout,
-      pnl
+      roePct: evalRes.roePct,
+      estPayout: evalRes.finalPayout,
+      pnl: evalRes.pnl
     };
-  }, [activePosition, displayPrice]);
+  }, [activePosition, displayPrice, pulseConfig.houseFeePercent, pulseConfig.maxPayoutMultiplier]);
 
   // Place Bet Handler (Up / Down)
   const handlePlaceBet = async (direction: 'up' | 'down') => {
+    if (!pulseConfig.enabled) {
+      showToast({
+        type: 'warning',
+        title: isId ? 'Permainan Dijeda Admin' : 'Game Paused',
+        message: isId ? 'Pulse Index sedang dinonaktifkan sementara oleh pengembang.' : 'Pulse Index is temporarily paused by administrator.'
+      });
+      return;
+    }
+
     if (activePosition) {
       showToast({
         type: 'info',
@@ -963,12 +1073,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     NativeBridge.hapticFeedback('medium');
     playFx('enter');
 
-    const entryPrice = currentPriceRef.current;
-    const bustRatio = 1 / Math.max(1, leverage);
-    const bustPrice =
-      direction === 'up'
-        ? entryPrice * (1 - bustRatio)
-        : entryPrice * (1 + bustRatio);
+    // Use exact displayed price so entry matches chart & header 1:1
+    const entryPrice = displayPriceRef.current;
+    const effectiveLeverage = Math.min(Math.max(10, leverage), Math.max(50, pulseConfig.maxLeverage || 500));
+    const bustPrice = computePulseBustPrice(entryPrice, direction, effectiveLeverage);
 
     const durationSec = TIMEFRAME_SECONDS[timeframe];
     const now = Date.now();
@@ -978,28 +1086,30 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       entryPrice,
       bustPrice,
       betAmount: parsedBet,
-      leverage,
+      leverage: effectiveLeverage,
       currency: currencyMode,
       timeframe,
       startedAt: now,
-      settleAt: now + durationSec * 1000
+      settleAt: now + durationSec * 1000,
+      roundAffinity: (Math.random() - 0.5) * 0.34
     };
 
     await applyBalanceDelta(
       currencyMode,
       -parsedBet,
-      `Pulse Index Entry ${direction.toUpperCase()} ${leverage}x`
+      `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
     );
 
     setLastOutcomeBanner(null);
     setRoundSecondsLeft(durationSec);
+    activePositionRef.current = pos;
     setActivePosition(pos);
   };
 
   const handleCashOutEarly = () => {
     if (!activePosition) return;
     NativeBridge.hapticFeedback('medium');
-    settlePosition(activePosition, currentPriceRef.current, 'cashout');
+    settlePosition(activePosition, displayPriceRef.current, 'cashout');
   };
 
   // Bet Quick Multipliers
@@ -1042,8 +1152,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#071116] text-slate-100 flex flex-col justify-between overflow-hidden select-none">
-      {/* 1. Top Game Header Bar */}
-      <header className="shrink-0 bg-[#09151b] border-b border-[#142831] px-3 py-2.5">
+      {/* 1. Top Game Header Bar with Mobile Safe-Area Support */}
+      <header className="shrink-0 bg-[#09151b] border-b border-[#142831] px-3 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top,12px))]">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
           {/* Left: Brand Sunset/Pulse Mark */}
           <div className="flex items-center gap-2 shrink-0">
@@ -1356,13 +1466,26 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 </div>
               </div>
 
+              {/* Admin Pause Notice */}
+              {!pulseConfig.enabled && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    {isId
+                      ? 'Arena taruhan sedang dijeda sementara oleh Admin.'
+                      : 'Betting arena is temporarily paused by Administrator.'}
+                  </span>
+                </div>
+              )}
+
               {/* Row 4: Up / Down Action Buttons OR Active Cash Out */}
               {!activePosition ? (
                 <div className="grid grid-cols-2 gap-2.5 pt-0.5">
                   <button
                     type="button"
+                    disabled={!pulseConfig.enabled}
                     onClick={() => handlePlaceBet('up')}
-                    className="h-12 rounded-xl bg-[#00c46c] hover:bg-[#00d878] active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#00c46c]/15 transition-all cursor-pointer"
+                    className="h-12 rounded-xl bg-[#00c46c] hover:bg-[#00d878] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#00c46c]/15 transition-all cursor-pointer"
                   >
                     <ArrowUp className="w-4 h-4 stroke-[2.7]" />
                     <span>Up</span>
@@ -1370,8 +1493,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
                   <button
                     type="button"
+                    disabled={!pulseConfig.enabled}
                     onClick={() => handlePlaceBet('down')}
-                    className="h-12 rounded-xl bg-[#ef234d] hover:bg-[#ff335c] active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#ef234d]/15 transition-all cursor-pointer"
+                    className="h-12 rounded-xl bg-[#ef234d] hover:bg-[#ff335c] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#ef234d]/15 transition-all cursor-pointer"
                   >
                     <ArrowDown className="w-4 h-4 stroke-[2.7]" />
                     <span>Down</span>
@@ -1501,10 +1625,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                     <input
                       type="range"
                       min={10}
-                      max={500}
+                      max={Math.max(50, pulseConfig.maxLeverage || 500)}
                       step={10}
                       disabled={Boolean(activePosition)}
-                      value={leverage}
+                      value={Math.min(leverage, Math.max(50, pulseConfig.maxLeverage || 500))}
                       onChange={e => setLeverage(Number(e.target.value))}
                       className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[#9bf2ea] bg-[#1a3440]"
                     />
@@ -1512,10 +1636,10 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
                   <button
                     type="button"
-                    disabled={Boolean(activePosition) || leverage >= 500}
+                    disabled={Boolean(activePosition) || leverage >= Math.max(50, pulseConfig.maxLeverage || 500)}
                     onClick={() => {
                       playFx('click');
-                      setLeverage(v => Math.min(500, v + 10));
+                      setLeverage(v => Math.min(Math.max(50, pulseConfig.maxLeverage || 500), v + 10));
                     }}
                     className="w-11 h-11 rounded-xl bg-[#091418] hover:bg-[#11252d] border border-[#182f39] flex items-center justify-center text-slate-200 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
                     aria-label="Tambah Leverage"
@@ -1629,8 +1753,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
               </h3>
               <p>
                 {isId
-                  ? '1. Pilih durasi putaran (10s, 30s, 2m, atau 10m), jumlah taruhan, dan leverage dari 10× hingga 500×.'
-                  : '1. Select a round duration (10s, 30s, 2m, or 10m), your bet amount, and leverage from 10× up to 500×.'}
+                  ? `1. Pilih durasi putaran (10s, 30s, 2m, atau 10m), jumlah taruhan, dan leverage dari 10× hingga ${Math.max(50, pulseConfig.maxLeverage || 500)}×.`
+                  : `1. Select a round duration (10s, 30s, 2m, or 10m), your bet amount, and leverage from 10× up to ${Math.max(50, pulseConfig.maxLeverage || 500)}×.`}
               </p>
               <p>
                 {isId
@@ -1639,12 +1763,12 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
               </p>
               <p>
                 {isId
-                  ? '3. Keuntungan/kerugian dihitung secara proporsional: ROE% = Pergerakan Harga (%) × Leverage. Anda juga bisa Cash Out lebih awal sebelum timer habis.'
-                  : '3. Return is proportional: ROE% = Price Move (%) × Leverage. You may also Cash Out early anytime before the timer expires.'}
+                  ? `3. Keuntungan/kerugian dihitung proporsional: ROE% = Pergerakan Harga (%) × Leverage (maks. payout ${pulseConfig.maxPayoutMultiplier}× taruhan${pulseConfig.houseFeePercent > 0 ? `, biaya platform ${pulseConfig.houseFeePercent}% dari profit` : ''}). Anda juga dapat Cash Out lebih awal kapan saja.`
+                  : `3. Return is proportional: ROE% = Price Move (%) × Leverage (max payout ${pulseConfig.maxPayoutMultiplier}× bet${pulseConfig.houseFeePercent > 0 ? `, ${pulseConfig.houseFeePercent}% profit fee` : ''}). You may Cash Out early anytime.`}
               </p>
               <p className="text-amber-300 font-semibold">
                 {isId
-                  ? `4. Batas Bust: Jika harga berlawanan arah sebesar ${bustMovePct.toFixed(2)}% pada leverage ${leverage}×, posisi otomatis Bust (-100%).`
+                  ? `4. Batas Bust: Jika harga bergerak berlawanan sebesar ${bustMovePct.toFixed(2)}% pada leverage ${leverage}×, posisi otomatis Bust (-100%).`
                   : `4. Bust Rule: If price moves ${bustMovePct.toFixed(2)}% against your direction at ${leverage}× leverage, the position busts immediately (-100%).`}
               </p>
             </div>

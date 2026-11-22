@@ -22,12 +22,18 @@ import {
   LoanGlobalConfig,
   LoanPositionRecord,
   StockMarketAdminConfig,
-  FuturesMarketAdminConfig
+  FuturesMarketAdminConfig,
+  PulseIndexConfig
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
 import { applyStockMarketAdminConfig } from './stockMarketService';
 import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
+import {
+  PULSE_INDEX_CONFIG_STORAGE_KEY,
+  PULSE_INDEX_CONFIG_UPDATED_EVENT,
+  normalizePulseIndexConfig
+} from './pulseIndexService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -65,6 +71,7 @@ export interface GlobalDeveloperControlPayload {
   loanPositions?: LoanPositionRecord[];
   stockMarketConfig?: StockMarketAdminConfig;
   futuresMarketConfig?: FuturesMarketAdminConfig;
+  pulseIndexConfig?: PulseIndexConfig;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -94,6 +101,7 @@ const STORAGE_LOAN_CONFIG_KEY = 'baserocky_loan_config_v1';
 const STORAGE_LOAN_POSITIONS_KEY = 'baserocky_loan_positions_v1';
 const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
 const STORAGE_FUTURES_ADMIN_CONFIG_KEY = 'baserocky_futures_market_admin_config_v1';
+const STORAGE_PULSE_INDEX_CONFIG_KEY = PULSE_INDEX_CONFIG_STORAGE_KEY;
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -376,6 +384,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribeLoanConfig = () => {};
   let unsubscribeStockMarketConfig = () => {};
   let unsubscribeFuturesMarketConfig = () => {};
+  let unsubscribePulseIndexConfig = () => {};
   let unsubscribeSupportConfig = () => {};
   let unsubscribeSupportTickets = () => {};
 
@@ -588,6 +597,12 @@ export const subscribeToDeveloperControl = (
               }
               if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('dev_futures_market', data.futuresMarketConfig)) {
                 applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+              }
+              if (data.pulseIndexConfig && typeof data.pulseIndexConfig === 'object' && hasSectionChanged('dev_pulse_index', data.pulseIndexConfig)) {
+                const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
+                if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
+                  window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+                }
               }
               if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
                 window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
@@ -1012,6 +1027,26 @@ export const subscribeToDeveloperControl = (
         (err) => console.warn('[Global Dev Sync] Futures Market config snapshot error:', err)
       );
 
+      // Dedicated listener for Pulse Index Up/Down RTP Control
+      const pulseIndexDocRef = doc(db, 'system_config', 'pulse_index_config');
+      unsubscribePulseIndexConfig = onSnapshot(
+        pulseIndexDocRef,
+        (snapshot) => {
+          if (snapshot.exists()) {
+            const piData = snapshot.data();
+            const cfg = (piData?.pulseIndexConfig || piData) as PulseIndexConfig;
+            if (cfg && typeof cfg === 'object' && !shouldDiscardIncomingUpdate(piData?.updatedAt)) {
+              const normalized = normalizePulseIndexConfig(cfg);
+              if (hasSectionChanged('snap_pulse_index', normalized) && setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
+                window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+                onUpdate({ pulseIndexConfig: normalized, updatedAt: piData?.updatedAt || Date.now() });
+              }
+            }
+          }
+        },
+        (err) => console.warn('[Global Dev Sync] Pulse Index config snapshot error:', err)
+      );
+
       // Dedicated real-time 24/7 listener for Customer Support Config
       const supportCfgDocRef = doc(db, 'system_config', 'support_config');
       unsubscribeSupportConfig = onSnapshot(
@@ -1217,6 +1252,12 @@ export const subscribeToDeveloperControl = (
             if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object' && hasSectionChanged('poll_futures_market', data.futuresMarketConfig)) {
               applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
             }
+            if (data.pulseIndexConfig && typeof data.pulseIndexConfig === 'object' && hasSectionChanged('poll_pulse_index', data.pulseIndexConfig)) {
+              const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
+              if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
+                window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+              }
+            }
             if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
               window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
             }
@@ -1241,6 +1282,7 @@ export const subscribeToDeveloperControl = (
               loanConfig: data.loanConfig,
               stockMarketConfig: data.stockMarketConfig,
               futuresMarketConfig: data.futuresMarketConfig,
+              pulseIndexConfig: data.pulseIndexConfig,
               supportConfig: data.supportConfig,
               ...(mergedPollTickets ? { supportTickets: mergedPollTickets } : {}),
               priceOverrides: data.priceOverrides,
@@ -1287,7 +1329,8 @@ export const subscribeToDeveloperControl = (
           poSnap,
           supportCfgSnap,
           supportTicketsSnap,
-          stockMarketSnap
+          stockMarketSnap,
+          pulseIndexSnap
         ] = await Promise.all([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1307,7 +1350,8 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'price_overrides')),
           getDoc(doc(db, 'system_config', 'support_config')),
           getDoc(doc(db, 'system_config', 'support_tickets')),
-          getDoc(doc(db, 'system_config', 'stock_market_config'))
+          getDoc(doc(db, 'system_config', 'stock_market_config')),
+          getDoc(doc(db, 'system_config', 'pulse_index_config'))
         ]);
         if (snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
@@ -1317,6 +1361,12 @@ export const subscribeToDeveloperControl = (
             }
             if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
               applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+            }
+            if (data.pulseIndexConfig && typeof data.pulseIndexConfig === 'object') {
+              const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
+              if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
+                window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+              }
             }
             let sanitizedData = data;
             if (Array.isArray(data.customFuturesPairs)) {
@@ -1494,6 +1544,17 @@ export const subscribeToDeveloperControl = (
             onUpdate({ stockMarketConfig: smCfg as any, updatedAt: smData.updatedAt || Date.now() });
           }
         }
+        if (pulseIndexSnap && pulseIndexSnap.exists()) {
+          const piData = pulseIndexSnap.data();
+          const piCfg = piData?.pulseIndexConfig || piData;
+          if (piCfg && typeof piCfg === 'object' && !shouldDiscardIncomingUpdate(piData.updatedAt)) {
+            const normalized = normalizePulseIndexConfig(piCfg);
+            if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
+              window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+            }
+            onUpdate({ pulseIndexConfig: normalized, updatedAt: piData.updatedAt || Date.now() });
+          }
+        }
         if (poSnap && poSnap.exists()) {
           const poData = poSnap.data();
           const poMap = poData?.overrides || poData?.priceOverrides;
@@ -1562,6 +1623,7 @@ export const subscribeToDeveloperControl = (
     unsubscribeLoanConfig();
     unsubscribeStockMarketConfig();
     unsubscribeFuturesMarketConfig();
+    unsubscribePulseIndexConfig();
     unsubscribeSupportConfig();
     unsubscribeSupportTickets();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
@@ -1615,6 +1677,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.loanPositions) sectionTimestamps.loanPositions = nowTs;
   if (payload.stockMarketConfig) sectionTimestamps.stockMarketConfig = nowTs;
   if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
+  if (payload.pulseIndexConfig) sectionTimestamps.pulseIndexConfig = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
@@ -1751,6 +1814,11 @@ export const broadcastDeveloperControlGlobally = async (
     if (payload.futuresMarketConfig && typeof payload.futuresMarketConfig === 'object') {
       localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(payload.futuresMarketConfig));
       applyFuturesMarketAdminConfig(payload.futuresMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
+    }
+    if (payload.pulseIndexConfig && typeof payload.pulseIndexConfig === 'object') {
+      const normalized = normalizePulseIndexConfig(payload.pulseIndexConfig);
+      localStorage.setItem(STORAGE_PULSE_INDEX_CONFIG_KEY, JSON.stringify(normalized));
+      window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
@@ -1971,6 +2039,12 @@ export const broadcastDeveloperControlGlobally = async (
         if (fullPayload.futuresMarketConfig && typeof fullPayload.futuresMarketConfig === 'object') {
           queueClientDoc('futuresMarketConfig', 'futures_market_config', fullPayload.futuresMarketConfig, {
             futuresMarketConfig: fullPayload.futuresMarketConfig,
+            updatedAt: nowTs
+          });
+        }
+        if (fullPayload.pulseIndexConfig && typeof fullPayload.pulseIndexConfig === 'object') {
+          queueClientDoc('pulseIndexConfig', 'pulse_index_config', fullPayload.pulseIndexConfig, {
+            pulseIndexConfig: fullPayload.pulseIndexConfig,
             updatedAt: nowTs
           });
         }

@@ -435,6 +435,21 @@ let serverConfig = {
     overrides: {} as Record<string, any>,
     updatedAt: 0
   },
+  pulseIndexConfig: {
+    enabled: true,
+    rtpPercent: 94.0,
+    controlMode: 'auto_rtp' as 'auto_rtp' | 'force_win' | 'force_lose',
+    volatilityLevel: 'normal' as 'low' | 'normal' | 'high',
+    houseFeePercent: 0,
+    maxLeverage: 500,
+    maxPayoutMultiplier: 10,
+    totalRounds: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeIdr: 0,
+    totalPayoutIdr: 0,
+    updatedAt: 0
+  },
   supportConfig: {
     telegramUsername: '@tapdex_official_support',
     telegramSupportUrl: 'https://t.me/tapdex_official_support',
@@ -1765,7 +1780,8 @@ async function loadStateFromFirestore(): Promise<any | null> {
       supportConfigSnap,
       supportTicketsSnap,
       stockMarketSnap,
-      futuresMarketSnap
+      futuresMarketSnap,
+      pulseIndexSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1789,7 +1805,8 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'support_config')),
       getDoc(doc(db, 'system_config', 'support_tickets')),
       getDoc(doc(db, 'system_config', 'stock_market_config')),
-      getDoc(doc(db, 'system_config', 'futures_market_config'))
+      getDoc(doc(db, 'system_config', 'futures_market_config')),
+      getDoc(doc(db, 'system_config', 'pulse_index_config'))
     ]);
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
@@ -1910,6 +1927,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (devData.futuresMarketConfig && typeof devData.futuresMarketConfig === 'object') {
         result.config.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, devData.futuresMarketConfig);
         secTs.futuresMarketConfig = getDevSecTs('futuresMarketConfig');
+      }
+      if (devData.pulseIndexConfig && typeof devData.pulseIndexConfig === 'object') {
+        result.config.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...devData.pulseIndexConfig };
+        secTs.pulseIndexConfig = getDevSecTs('pulseIndexConfig');
       }
       if (devData.config && typeof devData.config === 'object') {
         result.config = {
@@ -2178,6 +2199,17 @@ async function loadStateFromFirestore(): Promise<any | null> {
               : mergeMarketConfigObjects(cfg, result.config.futuresMarketConfig))
           : mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cfg);
         secTs.futuresMarketConfig = Math.max(secTs.futuresMarketConfig || 0, subTs);
+      }
+    }
+
+    if (pulseIndexSnap && pulseIndexSnap.exists()) {
+      hasCloudData = true;
+      const piData = pulseIndexSnap.data();
+      const subTs = sanitizeCloudSectionTs(piData?.updatedAt || piData?.savedAt || 0);
+      const cfg = piData?.pulseIndexConfig || piData;
+      if (cfg && typeof cfg === 'object' && (!result.config.pulseIndexConfig || subTs >= (secTs.pulseIndexConfig || 0))) {
+        result.config.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...cfg };
+        secTs.pulseIndexConfig = Math.max(secTs.pulseIndexConfig || 0, subTs);
       }
     }
 
@@ -2539,6 +2571,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
       );
     }
 
+    if (data.config?.pulseIndexConfig) {
+      queueSubDoc(
+        'pulseIndexConfig',
+        data.config.pulseIndexConfig,
+        'pulse_index_config',
+        () => ({ pulseIndexConfig: data.config.pulseIndexConfig, updatedAt: Math.max(secTs.pulseIndexConfig || 0, timestamp) }),
+        () => { mainPayload.pulseIndexConfig = data.config.pulseIndexConfig; }
+      );
+    }
+
     const coreHash = stableSectionHash({
       hideDeveloperMode: data.config?.hideDeveloperMode,
       masterDeveloperPin: data.config?.masterDeveloperPin
@@ -2868,6 +2910,19 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         }
       }, () => {})
     );
+
+    const piRef = doc(db, 'system_config', 'pulse_index_config');
+    unsubs.push(
+      onSnapshot(piRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const cfg = d?.pulseIndexConfig || d;
+          if (cfg && typeof cfg === 'object') {
+            onUpdate('pulseIndexConfig', { value: cfg, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -3050,6 +3105,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.futuresMarketConfig = safeAdoptedTs(cloudSecTs.futuresMarketConfig);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.pulseIndexConfig && typeof cloudState.config.pulseIndexConfig === 'object' && shouldTakeSection('pulseIndexConfig')) {
+          serverConfig.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...cloudState.config.pulseIndexConfig };
+          serverSectionTimestamps.pulseIndexConfig = safeAdoptedTs(cloudSecTs.pulseIndexConfig);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
@@ -3111,7 +3171,8 @@ async function syncFromCloudFirestore() {
         supportConfig: 'supportConfig',
         supportTickets: 'supportTickets',
         stockMarketConfig: 'stockMarketConfig',
-        futuresMarketConfig: 'futuresMarketConfig'
+        futuresMarketConfig: 'futuresMarketConfig',
+        pulseIndexConfig: 'pulseIndexConfig'
       };
 
       let changed = false;
@@ -3293,6 +3354,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.futuresMarketConfig = safeSnapTs(incomingSecTs.futuresMarketConfig);
           changed = true;
         }
+        if (val.pulseIndexConfig && typeof val.pulseIndexConfig === 'object' && allowDevSection('pulseIndexConfig')) {
+          serverConfig.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...val.pulseIndexConfig };
+          serverSectionTimestamps.pulseIndexConfig = safeSnapTs(incomingSecTs.pulseIndexConfig);
+          changed = true;
+        }
         if (changed) {
           serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), safeSnapTs(incomingTs));
         }
@@ -3396,6 +3462,9 @@ async function syncFromCloudFirestore() {
           changed = true;
         } else if (field === 'futuresMarketConfig' && typeof val === 'object') {
           serverConfig.futuresMarketConfig = mergeMarketConfigObjects(serverConfig.futuresMarketConfig, val);
+          changed = true;
+        } else if (field === 'pulseIndexConfig' && typeof val === 'object') {
+          serverConfig.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...val };
           changed = true;
         }
 
@@ -3530,6 +3599,9 @@ function loadDatabase() {
             supportConfig: parsed.config.supportConfig
               ? { ...serverConfig.supportConfig, ...parsed.config.supportConfig }
               : serverConfig.supportConfig,
+            pulseIndexConfig: parsed.config.pulseIndexConfig
+              ? { ...serverConfig.pulseIndexConfig, ...parsed.config.pulseIndexConfig }
+              : serverConfig.pulseIndexConfig,
             updatedAt: diskTs
           };
         } else if (diskTs > 0) {
@@ -5035,6 +5107,7 @@ async function startServer() {
       loanConfig: serverConfig.loanConfig,
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
+      pulseIndexConfig: serverConfig.pulseIndexConfig,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
       qrisConfig: serverConfig.qrisConfig,
@@ -5148,6 +5221,7 @@ async function startServer() {
       loanPositions,
       stockMarketConfig,
       futuresMarketConfig,
+      pulseIndexConfig,
       supportConfig,
       supportTickets
     } = req.body;
@@ -5350,6 +5424,14 @@ async function startServer() {
       });
       markSectionUpdated('futuresMarketConfig', nowTs);
     }
+    if (pulseIndexConfig && typeof pulseIndexConfig === 'object') {
+      serverConfig.pulseIndexConfig = {
+        ...serverConfig.pulseIndexConfig,
+        ...pulseIndexConfig,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('pulseIndexConfig', nowTs);
+    }
     if (supportConfig && typeof supportConfig === 'object') {
       serverConfig.supportConfig = {
         ...serverConfig.supportConfig,
@@ -5435,6 +5517,7 @@ async function startServer() {
       loanConfig: serverConfig.loanConfig,
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
+      pulseIndexConfig: serverConfig.pulseIndexConfig,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
       campaigns: serverCampaigns,

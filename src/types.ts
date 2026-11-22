@@ -732,6 +732,7 @@ export interface SystemFeatureFlags {
   p2pVerifiedMerchants?: P2PVerifiedMerchant[];
   slotEngineEnabled?: boolean;
   slotEngineConfig?: SlotEngineConfig;
+  pulseIndexConfig?: PulseIndexConfig;
   earnEnabled?: boolean;
   loanEnabled?: boolean;
   stocksEnabled?: boolean;
@@ -807,6 +808,7 @@ export interface WalletSettings {
   notifications?: NotificationSettings;
   systemFeatures?: SystemFeatureFlags;
   slotEngineConfig?: SlotEngineConfig;
+  pulseIndexConfig?: PulseIndexConfig;
   earnConfig?: EarnGlobalConfig;
   loanConfig?: LoanGlobalConfig;
 }
@@ -1156,6 +1158,25 @@ export interface P2POrder {
   disputeReason?: string;
   paymentProofImageUrl?: string;
   messages: P2PChatMessage[];
+}
+
+export type PulseIndexControlMode = 'auto_rtp' | 'force_win' | 'force_lose';
+export type PulseIndexVolatility = 'low' | 'normal' | 'high';
+
+export interface PulseIndexConfig {
+  enabled: boolean;
+  rtpPercent: number; // 10% - 110%
+  controlMode: PulseIndexControlMode;
+  volatilityLevel: PulseIndexVolatility;
+  houseFeePercent: number; // 0% - 10% (fee on winning profit)
+  maxLeverage: number; // e.g. 500
+  maxPayoutMultiplier: number; // e.g. 10 (caps max payout to 10x bet)
+  totalRounds: number;
+  totalWins: number;
+  totalLosses: number;
+  totalVolumeIdr: number;
+  totalPayoutIdr: number;
+  updatedAt?: number;
 }
 
 export type SlotGameMode = 'hybrid' | 'free_only' | 'wager_only';

@@ -100,6 +100,65 @@ export function getVerifiedTxExplorerUrl(arg1: string, arg2: string): string {
   return `https://etherscan.io/tx/${txHash}`;
 }
 
+function isValidTokenContractAddress(addr?: string): boolean {
+  const clean = (addr || '').trim();
+  if (!clean || clean.length < 20) return false;
+  if (/^0x0+$/i.test(clean)) return false;
+  return /^0x[a-fA-F0-9]{40}$/.test(clean) || /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(clean);
+}
+
+/**
+ * Fetches live quote directly from an already pinned DexScreener pool address
+ * so client and server stay locked onto the exact same pool without hopping.
+ */
+export async function getPinnedDexPair(
+  chainId: string,
+  pairAddress: string
+): Promise<DexPairInfo | null> {
+  try {
+    const cleanChain = (chainId || '').trim();
+    const cleanPair = (pairAddress || '').trim();
+    if (!cleanChain || !cleanPair) return null;
+    const url = `https://api.dexscreener.com/latest/dex/pairs/${encodeURIComponent(cleanChain)}/${encodeURIComponent(cleanPair)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const bestPair = (Array.isArray(json?.pairs) && json.pairs[0]) || json?.pair;
+    if (!bestPair || !bestPair.pairAddress || parseFloat(bestPair.priceUsd || '0') <= 0) return null;
+
+    const pChain = bestPair.chainId || cleanChain;
+    const pAddr = bestPair.pairAddress;
+    const parsedFdv = bestPair.fdv ? parseFloat(bestPair.fdv) : 0;
+    const parsedMcap = bestPair.marketCap ? parseFloat(bestPair.marketCap) : parsedFdv;
+
+    return {
+      chainId: pChain,
+      dexId: bestPair.dexId || 'dex',
+      pairAddress: pAddr,
+      baseToken: {
+        address: bestPair.baseToken?.address || '',
+        name: bestPair.baseToken?.name || '',
+        symbol: bestPair.baseToken?.symbol || ''
+      },
+      quoteToken: {
+        address: bestPair.quoteToken?.address || '',
+        name: bestPair.quoteToken?.name || 'USDT',
+        symbol: bestPair.quoteToken?.symbol || 'USD'
+      },
+      priceUsd: parseFloat(bestPair.priceUsd || '0'),
+      change24h: bestPair.priceChange?.h24 ? parseFloat(bestPair.priceChange.h24) : 0,
+      liquidityUsd: bestPair.liquidity?.usd ? parseFloat(bestPair.liquidity.usd) : 0,
+      volume24hUsd: bestPair.volume?.h24 ? parseFloat(bestPair.volume.h24) : 0,
+      fdv: parsedFdv,
+      marketCapUsd: parsedMcap,
+      url: bestPair.url || `https://dexscreener.com/${pChain}/${pAddr}`,
+      embedUrl: `https://dexscreener.com/${pChain}/${pAddr}?embed=1&theme=dark&trades=1&info=0`
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Finds the live DEX pair from DexScreener for a token contract address or symbol
  */
@@ -110,14 +169,17 @@ export async function findDexPair(target: {
 }): Promise<DexPairInfo | null> {
   try {
     let res: Response | null = null;
+    const validContract = isValidTokenContractAddress(target.contractAddress)
+      ? target.contractAddress!.trim()
+      : '';
 
-    // 1. Try contract address first if available
-    if (target.contractAddress && target.contractAddress.length > 10 && !target.contractAddress.startsWith('0x00000000000000000000')) {
-      const url = `https://api.dexscreener.com/latest/dex/tokens/${target.contractAddress}`;
+    // 1. Try valid contract address first if available
+    if (validContract) {
+      const url = `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(validContract)}`;
       res = await fetch(url, { signal: AbortSignal.timeout(3500) });
     }
 
-    // 2. If no contract or not found, search by symbol
+    // 2. If no valid contract or not found, search by symbol
     if ((!res || !res.ok) && target.symbol) {
       const searchUrl = `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(target.symbol)}`;
       res = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) });
@@ -131,10 +193,10 @@ export async function findDexPair(target: {
     // Prioritize pairs that match contract address, exact base token symbol, and network
     const targetSymbolUpper = (target.symbol || '').toUpperCase().trim();
     const targetNetSlug = target.networkId ? mapToGeckoTerminalNetwork(target.networkId) : null;
-    const targetContract = (target.contractAddress || '').toLowerCase().trim();
+    const targetContract = validContract.toLowerCase();
 
-    // Score and sort pairs prioritizing contract match, exact symbol, network, liquidity & 24h volume
-    const scoredPairs = pairs.filter(p => p && p.pairAddress).map(p => {
+    // Score and sort pairs consistently with server /api/futures/quotes
+    const scoredPairs = pairs.filter(p => p && p.pairAddress && parseFloat(p.priceUsd || '0') > 0).map(p => {
       let score = 0;
       const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();
       const baseAddr = (p.baseToken?.address || '').toLowerCase().trim();
@@ -142,11 +204,12 @@ export async function findDexPair(target: {
       const liq = p.liquidity?.usd ? parseFloat(p.liquidity.usd) : 0;
       const vol = p.volume?.h24 ? parseFloat(p.volume.h24) : 0;
 
-      if (targetContract && baseAddr === targetContract) score += 1000;
-      if (targetSymbolUpper && baseSym === targetSymbolUpper) score += 500;
+      if (targetContract && baseAddr === targetContract) score += 2000;
+      if (targetSymbolUpper && baseSym === targetSymbolUpper) score += 800;
       if (targetNetSlug && pNet === targetNetSlug) score += 200;
-      if (liq > 1000) score += Math.min(120, Math.log10(liq) * 18);
-      if (vol > 1000) score += Math.min(80, Math.log10(vol) * 12);
+      else if (!targetNetSlug && pNet === 'solana') score += 50;
+      if (liq > 1000) score += Math.min(200, Math.log10(liq) * 30);
+      if (vol > 1000) score += Math.min(100, Math.log10(vol) * 15);
 
       return { pair: p, score, liq, vol };
     });
@@ -174,7 +237,7 @@ export async function findDexPair(target: {
       dexId: bestPair.dexId || 'dex',
       pairAddress,
       baseToken: {
-        address: bestPair.baseToken?.address || target.contractAddress || '',
+        address: bestPair.baseToken?.address || validContract || '',
         name: bestPair.baseToken?.name || target.symbol || '',
         symbol: bestPair.baseToken?.symbol || target.symbol || ''
       },
@@ -370,7 +433,7 @@ export async function fetchRealGeckoTerminalKline(
 ): Promise<ChartCandle[] | null> {
   try {
     const networkSlug = mapToGeckoTerminalNetwork(networkId);
-    let tfType = 'minute';
+    let tfType: 'minute' | 'hour' | 'day' = 'minute';
     let aggregate = 15;
     let limit = 48;
 
@@ -465,52 +528,50 @@ export async function fetchRealGeckoTerminalKline(
           ? aggregate * 3_600_000
           : aggregate * 86_400_000;
 
-    const url = `https://api.geckoterminal.com/api/v2/networks/${networkSlug}/pools/${pairAddress}/ohlcv/${tfType}?aggregate=${aggregate}&limit=${limit}`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(4500),
-      headers: {
-        Accept: 'application/json'
-      }
-    });
+    const fetchOhlcvBars = async (reqTfType: 'minute' | 'hour' | 'day', reqAgg: number, reqLimit: number) => {
+      const reqUrl = `https://api.geckoterminal.com/api/v2/networks/${networkSlug}/pools/${pairAddress}/ohlcv/${reqTfType}?aggregate=${reqAgg}&limit=${reqLimit}`;
+      const r = await fetch(reqUrl, {
+        signal: AbortSignal.timeout(4500),
+        headers: { Accept: 'application/json' }
+      });
+      if (!r.ok) return [];
+      const j = await r.json();
+      const list = j?.data?.attributes?.ohlcv_list;
+      if (!Array.isArray(list) || list.length === 0) return [];
+      return [...list]
+        .reverse()
+        .map((item: any) => {
+          const ts = Number(item?.[0]) * 1000;
+          const open = parseFloat(item?.[1]);
+          const high = parseFloat(item?.[2]);
+          const low = parseFloat(item?.[3]);
+          const close = parseFloat(item?.[4]);
+          const volume = parseFloat(item?.[5]);
+          return {
+            ts,
+            open,
+            high,
+            low,
+            close,
+            volume: Number.isFinite(volume) && volume > 0 ? volume : 0
+          };
+        })
+        .filter(
+          (b) =>
+            Number.isFinite(b.ts) &&
+            b.ts > 0 &&
+            Number.isFinite(b.open) && b.open > 0 &&
+            Number.isFinite(b.high) && b.high > 0 &&
+            Number.isFinite(b.low) && b.low > 0 &&
+            Number.isFinite(b.close) && b.close > 0
+        )
+        .sort((a, b) => a.ts - b.ts);
+    };
 
-    if (!res.ok) return null;
-    const json = await res.json();
-    const ohlcvList = json?.data?.attributes?.ohlcv_list;
-    if (!Array.isArray(ohlcvList) || ohlcvList.length === 0) return null;
-
-    // GeckoTerminal returns newest first -> parse, filter valid positive bars, sort chronological
-    const rawSorted = [...ohlcvList]
-      .reverse()
-      .map((item: any) => {
-        const ts = Number(item?.[0]) * 1000;
-        const open = parseFloat(item?.[1]);
-        const high = parseFloat(item?.[2]);
-        const low = parseFloat(item?.[3]);
-        const close = parseFloat(item?.[4]);
-        const volume = parseFloat(item?.[5]);
-        return {
-          ts,
-          open,
-          high,
-          low,
-          close,
-          volume: Number.isFinite(volume) && volume > 0 ? volume : 0
-        };
-      })
-      .filter(
-        (b) =>
-          Number.isFinite(b.ts) &&
-          b.ts > 0 &&
-          Number.isFinite(b.open) && b.open > 0 &&
-          Number.isFinite(b.high) && b.high > 0 &&
-          Number.isFinite(b.low) && b.low > 0 &&
-          Number.isFinite(b.close) && b.close > 0
-      )
-      .sort((a, b) => a.ts - b.ts);
-
+    const rawSorted = await fetchOhlcvBars(tfType, aggregate, limit);
     if (rawSorted.length === 0) return null;
 
-    // Build a continuous uniform timeframe grid so low-volume DEX pools never render sparse edge bars
+    // Build uniform time grid only when the pool has active recent liquidity (>= 10 real bars inside window)
     const targetBuckets = Math.max(36, Math.min(60, limit || 48));
     const lastRawBucket = Math.floor(rawSorted[rawSorted.length - 1].ts / bucketMs) * bucketMs;
     const alignedNowBucket = Math.floor(Date.now() / bucketMs) * bucketMs;
@@ -544,64 +605,83 @@ export async function fetchRealGeckoTerminalKline(
       }
     });
 
-    // If all real bars are older than startBucket, still preserve the latest bars smoothly inside the window
-    if (bucketMap.size === 0) {
-      const latestBar = rawSorted[rawSorted.length - 1];
-      const anchorPrice = latestBar.close;
-      const candles: ChartCandle[] = Array.from({ length: targetBuckets }, (_, idx) => {
-        const ts = startBucket + idx * bucketMs;
-        const isLast = idx === targetBuckets - 1;
-        return {
-          time: ts,
-          open: isLast ? latestBar.open : anchorPrice,
-          high: isLast ? latestBar.high : anchorPrice,
-          low: isLast ? latestBar.low : anchorPrice,
-          close: anchorPrice,
-          volume: isLast ? latestBar.volume : 0
-        };
-      });
+    // For active pools (>= 10 active intervals inside the window), fill short 1-3 bar gaps smoothly
+    if (bucketMap.size >= 10) {
+      let firstInWindowOpen: number | null = null;
+      for (let i = 0; i < targetBuckets; i++) {
+        const b = bucketMap.get(startBucket + i * bucketMs);
+        if (b) {
+          firstInWindowOpen = b.open;
+          break;
+        }
+      }
+
+      let carryClose = seedCloseBeforeWindow ?? firstInWindowOpen ?? rawSorted[0].open;
+      const candles: ChartCandle[] = [];
+
+      for (let i = 0; i < targetBuckets; i++) {
+        const ts = startBucket + i * bucketMs;
+        const real = bucketMap.get(ts);
+        if (real) {
+          candles.push({
+            time: ts,
+            open: real.open,
+            high: real.high,
+            low: real.low,
+            close: real.close,
+            volume: real.volume
+          });
+          carryClose = real.close;
+        } else {
+          candles.push({
+            time: ts,
+            open: carryClose,
+            high: carryClose,
+            low: carryClose,
+            close: carryClose,
+            volume: 0
+          });
+        }
+      }
+
       return enrichWithIndicators(candles);
     }
 
-    // Determine initial fill price from either prior swap or first swap in window
-    let firstInWindowOpen: number | null = null;
-    for (let i = 0; i < targetBuckets; i++) {
-      const b = bucketMap.get(startBucket + i * bucketMs);
-      if (b) {
-        firstInWindowOpen = b.open;
-        break;
+    // For sparse / low-volume DEX pools (like FROGG or WOJ), avoid filling 30+ identical flat dashes + 1 cliff!
+    // First preserve any multi-day real swap bars GeckoTerminal already returned, or step up to hour/day OHLCV.
+    let sparseBars = rawSorted;
+    if (sparseBars.length < 8 && tfType === 'minute') {
+      const hourBars = await fetchOhlcvBars('hour', 1, 48).catch(() => []);
+      if (hourBars.length > sparseBars.length) {
+        sparseBars = hourBars;
+      }
+      if (sparseBars.length < 8) {
+        const dayBars = await fetchOhlcvBars('day', 1, 30).catch(() => []);
+        if (dayBars.length > sparseBars.length) {
+          sparseBars = dayBars;
+        }
       }
     }
 
-    let carryClose = seedCloseBeforeWindow ?? firstInWindowOpen ?? rawSorted[0].open;
-    const candles: ChartCandle[] = [];
+    // Filter out flat zero-volume dead-zone bars if we have real movement bars; if < 6 real bars total, let caller use continuous anchor curve
+    const activeTradeBars = sparseBars.filter(
+      (b) => b.volume > 0 || b.open !== b.close || b.high !== b.low
+    );
+    const chosen = activeTradeBars.length >= 6 ? activeTradeBars : sparseBars;
 
-    for (let i = 0; i < targetBuckets; i++) {
-      const ts = startBucket + i * bucketMs;
-      const real = bucketMap.get(ts);
-      if (real) {
-        candles.push({
-          time: ts,
-          open: real.open,
-          high: real.high,
-          low: real.low,
-          close: real.close,
-          volume: real.volume
-        });
-        carryClose = real.close;
-      } else {
-        candles.push({
-          time: ts,
-          open: carryClose,
-          high: carryClose,
-          low: carryClose,
-          close: carryClose,
-          volume: 0
-        });
-      }
+    if (chosen.length < 6) {
+      return null;
     }
 
-    return enrichWithIndicators(candles);
+    const finalBars = chosen.slice(-48).map((b) => ({
+      time: b.ts,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+      volume: b.volume
+    }));
+    return enrichWithIndicators(finalBars);
   } catch (err) {
     console.warn('GeckoTerminal OHLCV fetch error:', err);
     return null;

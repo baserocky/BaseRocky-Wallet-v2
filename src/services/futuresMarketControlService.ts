@@ -70,13 +70,14 @@ export function normalizeFuturesMarketConfig(
           ? rawBadge
           : undefined;
 
+      const isLockedMode = v.mode === 'locked';
       cleanOverrides[sym] = {
         symbol: sym,
-        mode: v.mode === 'locked' ? 'locked' : 'live',
-        ...(typeof v.manualPriceUsd === 'number' && Number.isFinite(v.manualPriceUsd) && v.manualPriceUsd >= 0
+        mode: isLockedMode ? 'locked' : 'live',
+        ...(isLockedMode && typeof v.manualPriceUsd === 'number' && Number.isFinite(v.manualPriceUsd) && v.manualPriceUsd >= 0
           ? { manualPriceUsd: v.manualPriceUsd }
           : {}),
-        ...(typeof v.change24h === 'number' && Number.isFinite(v.change24h)
+        ...(isLockedMode && typeof v.change24h === 'number' && Number.isFinite(v.change24h)
           ? { change24h: Number(v.change24h.toFixed(2)) }
           : {}),
         ...(validSource ? { globalSource: validSource } : {}),
@@ -239,21 +240,23 @@ export function applyFuturesMarketAdminConfig(
   const existingOverrides = getCustomPriceOverrides();
   const cfgFallbackTs = sanitizeClientTimestamp(normalized.updatedAt, 0);
 
-  // Guard against stale futuresMarketConfig overriding fresher manual priceOverrides edits
-  Object.entries(normalized.overrides).forEach(([sym, ov]) => {
-    const localPo = existingOverrides[sym];
-    const localPoTs = sanitizeClientTimestamp(localPo?.updatedAt, 0);
-    const ovTs = sanitizeClientTimestamp(ov.updatedAt, cfgFallbackTs);
-    if (localPo && localPo.isLocked && localPoTs > ovTs && ov.mode === 'live') {
-      normalized.overrides[sym] = {
-        ...ov,
-        mode: 'locked',
-        manualPriceUsd: localPo.priceUsd >= 0 ? localPo.priceUsd : ov.manualPriceUsd,
-        change24h: Number.isFinite(localPo.change24h) ? localPo.change24h : ov.change24h,
-        updatedAt: localPoTs
-      };
-    }
-  });
+  // Guard against stale futuresMarketConfig overriding genuinely newer local manual edits only when not passively hydrating from server
+  if (!isRemoteSync) {
+    Object.entries(normalized.overrides).forEach(([sym, ov]) => {
+      const localPo = existingOverrides[sym];
+      const localPoTs = sanitizeClientTimestamp(localPo?.updatedAt, 0);
+      const ovTs = sanitizeClientTimestamp(ov.updatedAt, cfgFallbackTs);
+      if (localPo && localPo.isLocked && localPoTs > ovTs && ov.mode === 'live') {
+        normalized.overrides[sym] = {
+          ...ov,
+          mode: 'locked',
+          manualPriceUsd: localPo.priceUsd >= 0 ? localPo.priceUsd : ov.manualPriceUsd,
+          change24h: Number.isFinite(localPo.change24h) ? localPo.change24h : ov.change24h,
+          updatedAt: localPoTs
+        };
+      }
+    });
+  }
 
   futuresAdminConfig = normalized;
   setFuturesGlobalAutoSyncEnabled(normalized.globalAutoSyncEnabled);
@@ -424,6 +427,11 @@ export function buildUpdatedFuturesPairMetadataConfig(
     symbol: sym,
     updatedAt: Date.now()
   };
+
+  if (nextOv.mode !== 'locked') {
+    delete nextOv.manualPriceUsd;
+    delete nextOv.change24h;
+  }
 
   if (patch.globalSymbol !== undefined && !patch.globalSymbol.trim()) {
     delete nextOv.globalSymbol;

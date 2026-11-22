@@ -2746,7 +2746,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         const key = `${ct.networkId}_${ct.address.toLowerCase()}`;
         if (seenKeys.has(key)) return;
         seenKeys.add(key);
-        updateCustomToken?.(ct.address, ct.networkId, {
+        updateCustomToken?.({
+          ...ct,
           priceUsd,
           ...(change24h !== undefined ? { change24h } : {})
         });

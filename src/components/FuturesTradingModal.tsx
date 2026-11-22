@@ -42,7 +42,7 @@ import {
 } from 'lucide-react';
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
 import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
-import { findDexPair } from '../services/dexTradesService';
+import { findDexPair, getPinnedDexPair } from '../services/dexTradesService';
 import {
   ChartTimeframe,
   ALL_CHART_TIMEFRAMES,
@@ -433,8 +433,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     if (!isOpen || !currentPairMeta?.baseSymbol) return;
     const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
     const isStockPerp = Boolean(getStockBySymbol(baseSym)) || currentPairMeta.globalSource === 'yahoo';
-    const BINANCE_MAJORS = new Set(['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT', 'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL']);
-    const isDexMemecoin = !isStockPerp && (!BINANCE_MAJORS.has(baseSym) || currentPairMeta.globalSource === 'dexscreener' || Boolean(currentPairMeta.contractAddress));
+    const BINANCE_MAJORS = new Set(['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT', 'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL', 'TRX', 'TRON', 'ZEC']);
+    const rawContract = typeof currentPairMeta.contractAddress === 'string' ? currentPairMeta.contractAddress.trim() : '';
+    const validContract = rawContract.length >= 20 && !/^0x0+$/i.test(rawContract) ? rawContract : '';
+    const explicitGlobalExchange = currentPairMeta.globalSource === 'binance' || currentPairMeta.globalSource === 'coingecko';
+    const isDexMemecoin = !isStockPerp && (
+      currentPairMeta.globalSource === 'dexscreener' ||
+      (!explicitGlobalExchange && (!BINANCE_MAJORS.has(baseSym) || Boolean(validContract)))
+    );
 
     let cancelled = false;
     setResolvedDexMeta(prev => (prev?.symbol === baseSym ? prev : null));
@@ -445,23 +451,36 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           baseSymbol: baseSym,
           globalSource: currentPairMeta.globalSource,
           globalSymbol: currentPairMeta.globalSymbol,
-          contractAddress: currentPairMeta.contractAddress
+          contractAddress: validContract || undefined,
+          networkId: currentPairMeta.networkId
         }]).catch(() => {});
       }
 
       if (isDexMemecoin) {
-        const dexPair = await findDexPair({
-          contractAddress: currentPairMeta.contractAddress,
-          symbol: baseSym,
-          networkId: currentPairMeta.networkId
-        }).catch(() => null);
+        const pinnedMeta = resolvedDexMeta?.symbol === baseSym && resolvedDexMeta.pairAddress && resolvedDexMeta.chainId
+          ? { chainId: resolvedDexMeta.chainId, pairAddress: resolvedDexMeta.pairAddress }
+          : (livePrices[baseSym]?.pairAddress && livePrices[baseSym]?.chainId
+              ? { chainId: livePrices[baseSym].chainId!, pairAddress: livePrices[baseSym].pairAddress! }
+              : null);
+
+        let dexPair = pinnedMeta
+          ? await getPinnedDexPair(pinnedMeta.chainId, pinnedMeta.pairAddress).catch(() => null)
+          : null;
+
+        if (!dexPair) {
+          dexPair = await findDexPair({
+            contractAddress: validContract || undefined,
+            symbol: baseSym,
+            networkId: currentPairMeta.networkId
+          }).catch(() => null);
+        }
         if (cancelled || !dexPair) return;
 
         setResolvedDexMeta({
           symbol: baseSym,
           pairAddress: dexPair.pairAddress,
           chainId: dexPair.chainId,
-          contractAddress: dexPair.baseToken?.address || currentPairMeta.contractAddress,
+          contractAddress: dexPair.baseToken?.address || validContract || undefined,
           marketCapUsd: dexPair.marketCapUsd || dexPair.fdv || 0,
           liquidityUsd: dexPair.liquidityUsd || 0,
           volume24hUsd: dexPair.volume24hUsd || 0,
@@ -480,7 +499,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           liquidityUsd: dexPair.liquidityUsd || 0,
           pairAddress: dexPair.pairAddress,
           chainId: dexPair.chainId,
-          contractAddress: dexPair.baseToken?.address || currentPairMeta.contractAddress
+          contractAddress: dexPair.baseToken?.address || validContract || undefined
         });
       }
     };

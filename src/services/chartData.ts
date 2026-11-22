@@ -446,6 +446,10 @@ export async function fetchTokenKlineData(
     SOL: 'SOLUSDT',
     BNB: 'BNBUSDT',
     LTC: 'LTCUSDT',
+    TRON: 'TRXUSDT',
+    TRX: 'TRXUSDT',
+    ZEC: 'ZECUSDT',
+    DOT: 'DOTUSDT',
     XRP: 'XRPUSDT',
     ADA: 'ADAUSDT',
     DOGE: 'DOGEUSDT',
@@ -489,8 +493,13 @@ export async function fetchTokenKlineData(
     'GOTO', 'BRIS', 'ADRO', 'ANTM', 'ICBP', 'INDF', 'UNVR', 'KLBF'
   ]);
 
+  const hasValidContract = Boolean(
+    contractAddress &&
+    contractAddress.trim().length >= 20 &&
+    !/^0x0+$/i.test(contractAddress.trim())
+  );
   const isStockSymbol = STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym));
-  const useBinanceCrypto = marketType !== 'stock' && Boolean(binanceMap[sym]);
+  const useBinanceCrypto = marketType !== 'stock' && Boolean(binanceMap[sym]) && !hasValidContract;
   const useStockBackend = marketType === 'stock' || (isStockSymbol && !binanceMap[sym]);
 
   if (useBinanceCrypto) {
@@ -572,24 +581,6 @@ export async function fetchTokenKlineData(
             }
           }
 
-          if (candles.length > 0 && candles.length < 36) {
-            const stepMs = getTimeframeDurationMs(timeframe);
-            const first = candles[0];
-            const padCount = 36 - candles.length;
-            const prefix: ChartCandle[] = [];
-            for (let i = padCount; i >= 1; i--) {
-              prefix.push({
-                time: first.time - i * stepMs,
-                open: first.open,
-                high: first.open,
-                low: first.open,
-                close: first.open,
-                volume: 0
-              });
-            }
-            candles = [...prefix, ...candles];
-          }
-
           return enrichWithIndicators(candles);
         }
       }
@@ -606,7 +597,7 @@ export async function fetchTokenKlineData(
   }
 
   // Try live GeckoTerminal Pool OHLCV for DEX / Memecoin / Futures tokens (auto-resolving pool via DexScreener when needed)
-  if (marketType !== 'stock' && !useStockBackend) {
+  if (marketType !== 'stock' && !useStockBackend && !useBinanceCrypto) {
     try {
       let resolvedPairAddress = pairAddress || '';
       let resolvedNetworkId = networkId || '';
@@ -622,7 +613,7 @@ export async function fetchTokenKlineData(
       if (!resolvedPairAddress || !resolvedNetworkId) {
         const { findDexPair } = await import('./dexTradesService');
         const discovered = await findDexPair({
-          contractAddress,
+          contractAddress: hasValidContract ? contractAddress : undefined,
           symbol: sym,
           networkId: resolvedNetworkId || undefined
         });
@@ -636,28 +627,11 @@ export async function fetchTokenKlineData(
       }
 
       if (resolvedPairAddress && resolvedNetworkId) {
-        let gtCandles = await fetchRealGeckoTerminalKline(resolvedNetworkId, resolvedPairAddress, timeframe);
+        const gtCandles = await fetchRealGeckoTerminalKline(resolvedNetworkId, resolvedPairAddress, timeframe);
         if (abortSignal?.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        if (gtCandles && gtCandles.length > 0) {
-          if (gtCandles.length < 36) {
-            const stepMs = getTimeframeDurationMs(timeframe);
-            const first = gtCandles[0];
-            const padCount = 36 - gtCandles.length;
-            const prefix: ChartCandle[] = [];
-            for (let i = padCount; i >= 1; i--) {
-              prefix.push({
-                time: first.time - i * stepMs,
-                open: first.open,
-                high: first.open,
-                low: first.open,
-                close: first.open,
-                volume: 0
-              });
-            }
-            gtCandles = [...prefix, ...gtCandles];
-          }
+        if (gtCandles && gtCandles.length >= 4) {
           const isLocked = isTokenPriceLocked(sym);
           if (estPrice && estPrice > 0) {
             const last = gtCandles[gtCandles.length - 1];

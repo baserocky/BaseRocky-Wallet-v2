@@ -608,8 +608,12 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
   // True 1:1 CSS Pixel Dimensions (eliminates preserveAspectRatio="none" distortion & overflow clipping)
   const canvasWidth = Math.max(260, measuredWidth);
-  const rightAxisWidth = canvasWidth < 440 ? 74 : 84;
-  const chartAreaWidth = Math.max(160, canvasWidth - rightAxisWidth);
+  const samplePriceLabel = formatPrice(toDisplayValue(currentTokenPrice || maxPrice || 1));
+  const needsWideAxis = samplePriceLabel.length >= 11;
+  const rightAxisWidth = canvasWidth < 440
+    ? (needsWideAxis ? 86 : 76)
+    : (needsWideAxis ? 96 : 86);
+  const chartAreaWidth = Math.max(150, canvasWidth - rightAxisWidth);
   const chartActualHeight = isFullscreen ? Math.max(height * 1.6, 420) : height;
   const canvasHeight = chartActualHeight;
 
@@ -1135,11 +1139,12 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       ctx.fillStyle = pillBg;
       fillRoundedRect(ctx, chartAreaWidth + 1, pillY, rightAxisWidth - 2, pillHeight, 3);
 
+      const fittedFontSize = label.length >= 11 ? Math.min(fontSize, 8.5) : fontSize;
       ctx.fillStyle = pillTextColor;
-      ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+      ctx.font = `900 ${fittedFontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, chartAreaWidth + rightAxisWidth / 2, pillY + pillHeight / 2 + 0.5, rightAxisWidth - 6);
+      ctx.fillText(label, chartAreaWidth + rightAxisWidth / 2, pillY + pillHeight / 2 + 0.5, rightAxisWidth - 8);
       ctx.restore();
     };
 
@@ -1554,9 +1559,11 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             </div>
           )}
 
-          {/* High / Low Badges in exact CSS pixel coordinates (collision-safe vs countdown pill) */}
+          {/* High / Low Badges in exact CSS pixel coordinates (collision-safe vs countdown & right price axis) */}
           {!(isChartLoading || isExternalLoading) && points[highestIndex] && candles[highestIndex] && (() => {
-            const rawLeft = Math.max(6, Math.min(chartAreaWidth - 96, points[highestIndex].x - 36));
+            const hLabel = formatPrice(toDisplayValue(candles[highestIndex].high));
+            const estWidth = Math.ceil((hLabel.length + 5) * 5.8 + 16);
+            const rawLeft = Math.max(6, Math.min(chartAreaWidth - estWidth - 4, points[highestIndex].x - 36));
             const rawTop = Math.max(4, Math.min(chartActualHeight - 36, points[highestIndex].highY - 20));
             const hitsCountdown = rawLeft > chartAreaWidth - 195 && rawTop < 28;
             const safeLeft = hitsCountdown ? Math.max(6, rawLeft - 95) : rawLeft;
@@ -1572,27 +1579,31 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                 }}
               >
                 <span>▲ H:</span>
-                <span>{formatPrice(toDisplayValue(candles[highestIndex].high))}</span>
+                <span>{hLabel}</span>
               </div>
             );
           })()}
 
-          {!(isChartLoading || isExternalLoading) && points[lowestIndex] && candles[lowestIndex] && (
-            <div
-              className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-rose-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
-              style={{
-                left: `${Math.max(6, Math.min(chartAreaWidth - 96, points[lowestIndex].x - 36))}px`,
-                top: `${
-                  points[lowestIndex].lowY > chartActualHeight - 48
-                    ? Math.max(28, points[lowestIndex].lowY - 22)
-                    : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4)
-                }px`
-              }}
-            >
-              <span>▼ L:</span>
-              <span>{formatPrice(toDisplayValue(candles[lowestIndex].low))}</span>
-            </div>
-          )}
+          {!(isChartLoading || isExternalLoading) && points[lowestIndex] && candles[lowestIndex] && (() => {
+            const lLabel = formatPrice(toDisplayValue(candles[lowestIndex].low));
+            const estWidth = Math.ceil((lLabel.length + 5) * 5.8 + 16);
+            const safeLeft = Math.max(6, Math.min(chartAreaWidth - estWidth - 4, points[lowestIndex].x - 36));
+            const safeTop = points[lowestIndex].lowY > chartActualHeight - 48
+              ? Math.max(28, points[lowestIndex].lowY - 22)
+              : Math.min(chartActualHeight - 24, points[lowestIndex].lowY + 4);
+            return (
+              <div
+                className="absolute pointer-events-none text-[9px] font-mono font-bold text-rose-400 bg-[#0c1420]/95 px-1.5 py-0.5 rounded border border-rose-500/35 shadow-sm flex items-center gap-0.5 z-10 whitespace-nowrap"
+                style={{
+                  left: `${safeLeft}px`,
+                  top: `${safeTop}px`
+                }}
+              >
+                <span>▼ L:</span>
+                <span>{lLabel}</span>
+              </div>
+            );
+          })()}
 
           {/* Interactive HUD / Crosshair Tooltip Box */}
           {!(isChartLoading || isExternalLoading) && activePoint && hoverIndex !== null && (

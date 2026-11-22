@@ -250,8 +250,8 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         if (!serverExisting) {
           const createdTs = Number(p.createdAt || 0);
           const isRecentLocalListing = createdTs > 0 && (now - createdTs < 10 * 60 * 1000);
-          const isNewerThanServer = (createdTs > serverUpdatedAt) || (localUpdatedAt > serverUpdatedAt);
-          if (isNewerThanServer || isRecentLocalListing || serverPairs!.length === 0) {
+          const isNewerThanServer = createdTs > serverUpdatedAt;
+          if ((isNewerThanServer && isRecentLocalListing) || serverPairs!.length === 0) {
             pairMap.set(symKey, stripUndefinedDeep(p));
             needsPush = true;
           }

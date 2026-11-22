@@ -904,7 +904,7 @@ export function getLivePricesSnapshot(): Record<string, LivePriceData> {
 
 export async function fetchLiveCryptoPrices(
   force: boolean = false,
-  extraDescriptors?: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string }>
+  extraDescriptors?: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }>
 ): Promise<Record<string, LivePriceData>> {
   if (activeCryptoFetchPromise && !force) {
     return activeCryptoFetchPromise;
@@ -914,7 +914,7 @@ export async function fetchLiveCryptoPrices(
     const autoSync = syncAutoSyncFlagFromStorage();
 
     // Gather custom futures pairs + overrides descriptors from localStorage if not explicitly passed
-    let descriptors: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string }> = extraDescriptors || [];
+    let descriptors: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }> = extraDescriptors || [];
     if (descriptors.length === 0 && typeof window !== 'undefined') {
       try {
         const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
@@ -923,7 +923,7 @@ export async function fetchLiveCryptoPrices(
         const ovMap = (futCfg && futCfg.overrides) || {};
 
         const seen = new Set<string>();
-        const pushDesc = (base: string, src?: string, gSym?: string, addr?: string) => {
+        const pushDesc = (base: string, src?: string, gSym?: string, addr?: string, netId?: string) => {
           const clean = String(base || '').toUpperCase().trim();
           if (!clean || seen.has(clean)) return;
           seen.add(clean);
@@ -931,7 +931,8 @@ export async function fetchLiveCryptoPrices(
             baseSymbol: clean,
             globalSource: ovMap[clean]?.globalSource || src || 'auto',
             globalSymbol: ovMap[clean]?.globalSymbol || gSym || '',
-            contractAddress: addr || ''
+            contractAddress: addr || '',
+            networkId: netId || ''
           });
         };
 
@@ -940,12 +941,12 @@ export async function fetchLiveCryptoPrices(
           if (Array.isArray(parsedPairs)) {
             parsedPairs.forEach((p: any) => {
               const base = p?.baseSymbol || String(p?.symbol || '').split('/')[0];
-              pushDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress);
+              pushDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress, p?.networkId);
             });
           }
         }
         FUTURES_PAIRS_CATALOG.forEach(p => {
-          pushDesc(p.baseSymbol, p.globalSource, p.globalSymbol, p.contractAddress);
+          pushDesc(p.baseSymbol, p.globalSource, p.globalSymbol, p.contractAddress, p.networkId);
         });
         Object.entries(ovMap).forEach(([k, ov]: [string, any]) => {
           if (ov && (ov.globalSource || ov.globalSymbol)) {
@@ -1021,7 +1022,7 @@ export async function fetchLiveCryptoPrices(
         const extraParam = descriptors
           .filter(d => d.baseSymbol)
           .slice(0, 50)
-          .map(d => `${d.baseSymbol}:${d.globalSource || 'auto'}:${d.globalSymbol || ''}:${d.contractAddress || ''}`)
+          .map(d => `${d.baseSymbol}:${d.globalSource || 'auto'}:${d.globalSymbol || ''}:${d.contractAddress || ''}:${d.networkId || ''}`)
           .join(',');
         const url = extraParam
           ? `/api/futures/quotes?extra=${encodeURIComponent(extraParam)}`
@@ -1054,7 +1055,7 @@ export async function fetchLiveCryptoPrices(
 
     // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or missed a symbol
     const knownBinanceBases = new Set([
-      'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK',
+      'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'TRX', 'TRON', 'ZEC', 'DOT', 'DOGE', 'PEPE', 'ARB', 'BONK',
       'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC'
     ]);
     const missingKnownBinance = !serverOk || descriptors.some(d =>
@@ -1068,9 +1069,9 @@ export async function fetchLiveCryptoPrices(
     if (missingKnownBinance) {
       try {
         const binanceSymbols = [
-          'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'LTCUSDT', 'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT',
-          'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT', 'OPUSDT', 'LINKUSDT', 'WIFUSDT', 'FLOKIUSDT', 'SHIBUSDT',
-          'TONUSDT', 'NEARUSDT', 'POLUSDT', 'MATICUSDT'
+          'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'LTCUSDT', 'TRXUSDT', 'ZECUSDT', 'DOTUSDT',
+          'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT', 'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT',
+          'OPUSDT', 'LINKUSDT', 'WIFUSDT', 'FLOKIUSDT', 'SHIBUSDT', 'TONUSDT', 'NEARUSDT', 'POLUSDT', 'MATICUSDT'
         ];
         const binanceUrl = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`;
         const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
@@ -1085,13 +1086,22 @@ export async function fetchLiveCryptoPrices(
               const low = parseFloat(item.lowPrice);
               const vol = parseFloat(item.quoteVolume);
               if (!isNaN(price) && price > 0) {
-                applyGlobalQuoteEntry(sym, {
+                const entryPayload = {
                   priceUsd: price,
                   change24h: !isNaN(change) ? change : 0,
                   high24h: !isNaN(high) ? high : price * 1.02,
                   low24h: !isNaN(low) ? low : price * 0.98,
-                  volume24h: !isNaN(vol) ? vol : 10000000
-                });
+                  volume24h: !isNaN(vol) ? vol : 10000000,
+                  source: 'binance'
+                };
+                applyGlobalQuoteEntry(sym, entryPayload);
+                if (sym === 'TRX') {
+                  const tronDesc = descriptors.find(d => d.baseSymbol === 'TRON');
+                  const tronContractValid = Boolean(tronDesc?.contractAddress && tronDesc.contractAddress.trim().length >= 20);
+                  if (!tronContractValid && tronDesc?.globalSource !== 'dexscreener') {
+                    applyGlobalQuoteEntry('TRON', entryPayload);
+                  }
+                }
               }
             });
           }
@@ -1130,13 +1140,10 @@ export function subscribeToLivePrices(callback: (prices: Record<string, LivePric
   };
 }
 
-const priceMomentumMap: Record<string, number> = {};
-const openAnchorMap: Record<string, { openPrice: number; baseChange24h: number }> = {};
-
 export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
   const stableCoins = new Set(['USDT', 'USDC']);
-  const nowSec = Date.now() / 1000;
   const autoSync = syncAutoSyncFlagFromStorage();
+  let changed = false;
 
   Object.keys(currentLivePrices).forEach(sym => {
     if (lockedPrices[sym] || pairLockedPrices[sym] || stableCoins.has(sym)) {
@@ -1146,71 +1153,24 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     const item = currentLivePrices[sym];
     if (!item || item.priceUsd <= 0) return;
 
-    const hasGlobalFeed = Boolean(lastGlobalLivePrices[sym] && lastGlobalLivePrices[sym].priceUsd > 0);
-    if (hasGlobalFeed && autoSync) {
-      // Tightly track the real-world global anchor between API polls (max ±0.03% organic microstructure tick)
-      const globalRef = lastGlobalLivePrices[sym];
-      const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
-      const microOsc = (Math.sin(nowSec * 1.1 + symHash) * 0.00015) + ((Math.random() - 0.5) * 0.00025);
-      const boundedRatio = Math.max(-0.0003, Math.min(0.0003, microOsc));
-      const rawNext = Math.max(0.00000001, globalRef.priceUsd * (1 + boundedRatio));
-      const precision = globalRef.priceUsd < 0.0001 ? 8 : globalRef.priceUsd < 0.01 ? 6 : globalRef.priceUsd < 1 ? 4 : 2;
-      const roundedPrice = Number(rawNext.toFixed(precision));
-      const prevPrice = item.priceUsd;
-      item.priceUsd = roundedPrice;
-      item.change24h = globalRef.change24h;
-      item.direction = roundedPrice > prevPrice ? 'up' : roundedPrice < prevPrice ? 'down' : item.direction || 'neutral';
-      item.lastUpdated = Date.now();
-      item.high24h = Math.max(globalRef.high24h || roundedPrice, roundedPrice);
-      item.low24h = globalRef.low24h && globalRef.low24h > 0 ? Math.min(globalRef.low24h, roundedPrice) : roundedPrice;
-      return;
+    // Only real global market anchors update unlocked prices (never synthesize random walks for custom/local tokens)
+    const globalRef = lastGlobalLivePrices[sym];
+    if (globalRef && globalRef.priceUsd > 0 && autoSync) {
+      if (item.priceUsd !== globalRef.priceUsd || item.change24h !== globalRef.change24h) {
+        const prevPrice = item.priceUsd;
+        item.priceUsd = globalRef.priceUsd;
+        item.change24h = globalRef.change24h;
+        item.direction = globalRef.priceUsd > prevPrice ? 'up' : globalRef.priceUsd < prevPrice ? 'down' : item.direction || 'neutral';
+        item.lastUpdated = globalRef.lastUpdated || Date.now();
+        item.high24h = Math.max(globalRef.high24h || globalRef.priceUsd, globalRef.priceUsd);
+        item.low24h = globalRef.low24h && globalRef.low24h > 0 ? Math.min(globalRef.low24h, globalRef.priceUsd) : globalRef.priceUsd;
+        changed = true;
+      }
     }
-
-    if (!baseAnchorPrices[sym] || baseAnchorPrices[sym] <= 0) {
-      baseAnchorPrices[sym] = item.priceUsd;
-    }
-    if (!openAnchorMap[sym] || openAnchorMap[sym].openPrice <= 0) {
-      openAnchorMap[sym] = {
-        openPrice: item.priceUsd,
-        baseChange24h: Number(item.change24h || 0)
-      };
-    }
-
-    const anchor = baseAnchorPrices[sym];
-    const openInfo = openAnchorMap[sym];
-
-    // Gentle mean-reverting microstructure for local-only pairs (max ±0.6% around anchor so candles never jump erratically)
-    const symHash = sym.split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 7);
-    const waveDrift = Math.sin(nowSec / 18 + symHash * 0.4) * 0.00025;
-    const isSmallCap = item.priceUsd < 1;
-    const impulseAmp = isSmallCap ? 0.0006 : 0.00035;
-    const prevMom = priceMomentumMap[sym] || 0;
-    const nextMom = prevMom * 0.55 + (Math.random() - 0.5) * 2 * impulseAmp + waveDrift;
-    priceMomentumMap[sym] = Math.max(-0.0012, Math.min(0.0012, nextMom));
-
-    const deviationRatio = (item.priceUsd - anchor) / anchor;
-    const softGuard = Math.abs(deviationRatio) > 0.006 ? -Math.sign(deviationRatio) * 0.0015 : -deviationRatio * 0.04;
-
-    const deltaRatio = priceMomentumMap[sym] + softGuard;
-    const rawNext = Math.max(0.00000001, item.priceUsd * (1 + deltaRatio));
-    const precision = anchor < 0.0001 ? 8 : anchor < 0.01 ? 6 : anchor < 1 ? 4 : 2;
-    const roundedPrice = Number(rawNext.toFixed(precision));
-
-    const prevPrice = item.priceUsd;
-    item.priceUsd = roundedPrice;
-
-    const sessionDeltaPct = ((roundedPrice - openInfo.openPrice) / openInfo.openPrice) * 100;
-    item.change24h = Number((openInfo.baseChange24h + sessionDeltaPct).toFixed(2));
-    item.direction = roundedPrice > prevPrice ? 'up' : roundedPrice < prevPrice ? 'down' : item.direction || 'neutral';
-    item.lastUpdated = Date.now();
-    item.high24h = Math.max(item.high24h || roundedPrice, roundedPrice);
-    item.low24h = item.low24h && item.low24h > 0 ? Math.min(item.low24h, roundedPrice) : roundedPrice;
   });
 
-  notifySubscribers();
-
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('chart-bot-tick', { detail: { timestamp: Date.now() } }));
+  if (changed) {
+    notifySubscribers();
   }
 
   return { ...currentLivePrices };

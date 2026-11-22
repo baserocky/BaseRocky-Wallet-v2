@@ -1804,25 +1804,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             data.tokens.forEach((t: any) => {
               if (!t || typeof t.address !== 'string' || typeof t.symbol !== 'string') return;
               const key = `${t.networkId || 'base-mainnet'}_${t.address.toLowerCase()}`;
-              if (!tokenMap.has(key)) {
-                tokenMap.set(key, {
-                  address: t.address,
-                  symbol: t.symbol,
-                  name: t.name || t.symbol,
-                  decimals: Number(t.decimals) || 18,
-                  balance: '0.00',
-                  priceUsd: Number(t.priceUsd) || 0,
-                  change24h: Number(t.change24h) || 0,
-                  networkId: t.networkId || 'base-mainnet',
-                  isNative: false,
-                  logoUrl: t.logoUrl,
-                  metadata: t.metadata
-                });
-              }
+              const existing = tokenMap.get(key);
+              tokenMap.set(key, {
+                ...(existing || {}),
+                address: t.address,
+                symbol: t.symbol,
+                name: t.name || existing?.name || t.symbol,
+                decimals: Number(t.decimals) || existing?.decimals || 18,
+                balance: existing?.balance || '0.00',
+                priceUsd: t.priceUsd !== undefined ? Number(t.priceUsd) || 0 : (existing?.priceUsd || 0),
+                change24h: t.change24h !== undefined ? Number(t.change24h) || 0 : (existing?.change24h || 0),
+                networkId: t.networkId || existing?.networkId || 'base-mainnet',
+                isNative: false,
+                logoUrl: t.logoUrl || existing?.logoUrl,
+                metadata: t.metadata || existing?.metadata
+              });
             });
             const merged = Array.from(tokenMap.values());
-            try { localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged)); } catch {}
-            return merged;
+            try {
+              const str = JSON.stringify(merged);
+              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, str);
+              localStorage.setItem('baserocky_custom_tokens', str);
+            } catch {}
+            return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged;
           });
         }
       })
@@ -2160,14 +2164,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (data.futuresConfig) {
                 setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
               }
+              if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
+                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+              }
               if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                 applyServerPriceOverrides(data.priceOverrides, true);
               }
               if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object') {
                 applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
-              }
-              if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
-                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
               }
               if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
                 setCustomTokens(prev => {
@@ -5525,7 +5529,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return ct;
     });
     setCustomTokens(updated);
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(updated));
+    try {
+      const str = JSON.stringify(updated);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, str);
+      localStorage.setItem('baserocky_custom_tokens', str);
+    } catch {}
 
     // Broadcast globally to Firestore & server for all users & APKs
     broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});

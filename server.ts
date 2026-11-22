@@ -1667,11 +1667,16 @@ function mergeMarketConfigObjects<T extends Record<string, any>>(
     const prevTs = sanitizeServerTimestamp(prev?.updatedAt, 0);
     const nextTs = sanitizeServerTimestamp(val?.updatedAt, 0);
     if (!prev || nextTs >= prevTs) {
-      mergedOv[k] = {
+      const nextObj: any = {
         ...val,
         symbol: k,
         updatedAt: Math.max(prevTs, nextTs)
       };
+      if (nextObj.mode !== 'locked') {
+        delete nextObj.manualPriceUsd;
+        delete nextObj.change24h;
+      }
+      mergedOv[k] = nextObj;
     }
   });
   const baseCustom = Array.isArray((baseCfg as any)?.customStocks) ? (baseCfg as any).customStocks : undefined;
@@ -3589,6 +3594,35 @@ function loadDatabase() {
           serverVerifiedMerchants = [...INITIAL_VERIFIED_MERCHANTS];
         }
         serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
+        // Reconcile stale manualPriceUsd/priceOverrides conflicts on startup
+        if (serverConfig.futuresMarketConfig?.overrides && typeof serverConfig.futuresMarketConfig.overrides === 'object') {
+          Object.entries(serverConfig.futuresMarketConfig.overrides).forEach(([k, ov]: [string, any]) => {
+            if (!ov || typeof ov !== 'object') return;
+            const sym = String(k || '').toUpperCase().replace('/USDT', '').trim();
+            if (ov.mode === 'live') {
+              delete ov.manualPriceUsd;
+              delete ov.change24h;
+              const po = serverPriceOverrides[sym];
+              if (po) {
+                const ovTs = sanitizeServerTimestamp(ov.updatedAt, 0);
+                const poTs = sanitizeServerTimestamp(po.updatedAt, 0);
+                if (!po.isLocked || ovTs >= poTs) {
+                  delete serverPriceOverrides[sym];
+                }
+              }
+            }
+          });
+        }
+        if (Array.isArray(serverCustomFuturesPairs)) {
+          serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+            if (!p || typeof p !== 'object') return p;
+            const addr = typeof p.contractAddress === 'string' ? p.contractAddress.trim() : '';
+            if (addr && addr.length < 20) {
+              return { ...p, contractAddress: '' };
+            }
+            return p;
+          });
+        }
         console.log(`[Database] Loaded ${serverCustomTokens.length} custom tokens, ${serverCampaigns.length} campaigns, ${serverCustomFuturesPairs.length} futures pairs from disk cache (ts=${serverConfig.updatedAt}).`);
         if (raw.includes('1999999999999')) {
           console.log('[Database] Detected legacy future sentinel timestamp on disk; writing sanitized timestamps.');
@@ -5297,17 +5331,21 @@ async function startServer() {
               ? { ...t, priceUsd: ov.manualPriceUsd, change24h: targetChange }
               : t
           );
-        } else if (ov.mode === 'live' && ovTs >= poTs && !bodyPoLocked) {
-          if (serverPriceOverrides[sym]) {
-            delete serverPriceOverrides[sym];
-            markSectionUpdated('priceOverrides', nowTs);
+        } else if (ov.mode === 'live') {
+          delete serverConfig.futuresMarketConfig.overrides[sKey].manualPriceUsd;
+          delete serverConfig.futuresMarketConfig.overrides[sKey].change24h;
+          if (ovTs >= poTs && !bodyPoLocked) {
+            if (serverPriceOverrides[sym]) {
+              delete serverPriceOverrides[sym];
+              markSectionUpdated('priceOverrides', nowTs);
+            }
+            serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+              const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+              return pBase === sym
+                ? { ...p, isPriceLocked: false, priceMovementMode: 'organic' }
+                : p;
+            });
           }
-          serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
-            const pBase = String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
-            return pBase === sym
-              ? { ...p, isPriceLocked: false, priceMovementMode: 'organic' }
-              : p;
-          });
         }
       });
       markSectionUpdated('futuresMarketConfig', nowTs);
@@ -8514,7 +8552,10 @@ async function startServer() {
   });
 
   let futuresQuotesCache: { updatedAt: number; quotes: Record<string, any> } | null = null;
-  const DEFAULT_BINANCE_FUTURES_BASES = ['BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK', 'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC'];
+  const DEFAULT_BINANCE_FUTURES_BASES = ['BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK', 'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC', 'TRX', 'ZEC', 'DOT'];
+  const BINANCE_TICKER_ALIASES: Record<string, string> = {
+    TRON: 'TRXUSDT'
+  };
   const COINGECKO_ID_MAP: Record<string, string> = {
     BTC: 'bitcoin',
     ETH: 'ethereum',
@@ -8537,13 +8578,37 @@ async function startServer() {
     TON: 'the-open-network',
     NEAR: 'near',
     POL: 'polygon-ecosystem-token',
-    MATIC: 'matic-network'
+    MATIC: 'matic-network',
+    TRX: 'tron',
+    TRON: 'tron',
+    ZEC: 'zcash',
+    DOT: 'polkadot',
+    HYPE: 'hyperliquid',
+    XAUT: 'tether-gold'
+  };
+  const isValidServerContract = (addr?: string): boolean => {
+    const clean = String(addr || '').trim();
+    return clean.length >= 20 && !/^0x0+$/i.test(clean);
+  };
+  const mapNetToDexSlug = (networkId?: string): string => {
+    const net = String(networkId || '').toLowerCase();
+    if (!net) return '';
+    if (net.includes('sol')) return 'solana';
+    if (net.includes('base')) return 'base';
+    if (net.includes('bsc') || net.includes('bnb')) return 'bsc';
+    if (net.includes('eth')) return 'ethereum';
+    if (net.includes('arb')) return 'arbitrum';
+    if (net.includes('pol') || net.includes('matic')) return 'polygon';
+    if (net.includes('op') || net.includes('opt')) return 'optimism';
+    if (net.includes('avax')) return 'avalanche';
+    if (net.includes('ton')) return 'ton';
+    return '';
   };
 
   // Unified Live Global Quotes for Market Futures (Binance Spot/Perps + Yahoo Stock Perps + DexScreener On-Chain + CoinGecko)
   app.get('/api/futures/quotes', async (req, res) => {
     const extraRaw = String(req.query.extra || '').trim();
-    const descriptorsMap = new Map<string, { baseSymbol: string; globalSource: string; globalSymbol: string; contractAddress: string }>();
+    const descriptorsMap = new Map<string, { baseSymbol: string; globalSource: string; globalSymbol: string; contractAddress: string; networkId: string }>();
 
     const overridesMap = (serverConfig.futuresMarketConfig?.overrides && typeof serverConfig.futuresMarketConfig.overrides === 'object')
       ? serverConfig.futuresMarketConfig.overrides
@@ -8555,22 +8620,24 @@ async function startServer() {
       serverCustomTokens.forEach((t: any) => {
         const s = String(t?.symbol || '').toUpperCase().trim();
         const addr = String(t?.address || '').trim();
-        if (s && addr && addr.length >= 20 && !customTokenContractMap.has(s)) {
+        if (s && isValidServerContract(addr) && !customTokenContractMap.has(s)) {
           customTokenContractMap.set(s, addr);
         }
       });
     }
 
-    const registerDesc = (base: string, src?: string, gSym?: string, addr?: string) => {
+    const registerDesc = (base: string, src?: string, gSym?: string, addr?: string, netId?: string) => {
       const clean = String(base || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '').trim();
       if (!clean) return;
       const ov = overridesMap[clean];
       const existing = descriptorsMap.get(clean);
+      const validAddr = isValidServerContract(addr) ? String(addr).trim() : '';
       descriptorsMap.set(clean, {
         baseSymbol: clean,
         globalSource: String(ov?.globalSource || src || existing?.globalSource || 'auto'),
         globalSymbol: String(ov?.globalSymbol || gSym || existing?.globalSymbol || '').trim(),
-        contractAddress: String(addr || existing?.contractAddress || customTokenContractMap.get(clean) || '').trim()
+        contractAddress: String(validAddr || existing?.contractAddress || customTokenContractMap.get(clean) || '').trim(),
+        networkId: String(netId || existing?.networkId || '').trim()
       });
     };
 
@@ -8580,7 +8647,7 @@ async function startServer() {
     if (Array.isArray(serverCustomFuturesPairs)) {
       serverCustomFuturesPairs.forEach((p: any) => {
         const base = String(p?.baseSymbol || p?.symbol || '').split('/')[0];
-        registerDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress);
+        registerDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress, p?.networkId);
       });
     }
 
@@ -8596,8 +8663,9 @@ async function startServer() {
         const base = parts[0] || '';
         const src = parts[1] || 'auto';
         const gSym = parts[2] || '';
-        const addr = parts.slice(3).join(':') || '';
-        registerDesc(base, src, gSym, addr);
+        const addr = parts[3] || '';
+        const netId = parts[4] || '';
+        registerDesc(base, src, gSym, addr, netId);
       });
     }
 
@@ -8610,22 +8678,25 @@ async function startServer() {
     const quotes: Record<string, any> = { ...(futuresQuotesCache?.quotes || {}) };
     const binanceReqMap = new Map<string, string[]>(); // ticker -> list of baseSymbols
     const yahooTargets: Array<{ baseSymbol: string; yahooSymbol: string; region: 'global' | 'indonesia' }> = [];
-    const dexTargets: Array<{ baseSymbol: string; address?: string; query?: string }> = [];
+    const dexTargets: Array<{ baseSymbol: string; address?: string; query?: string; networkId?: string }> = [];
     const cgTargets: Array<{ baseSymbol: string; cgId: string }> = [];
 
-    const pickBestDexPair = (pairs: any[], baseSymUpper: string, targetAddr?: string) => {
+    const pickBestDexPair = (pairs: any[], baseSymUpper: string, targetAddr?: string, targetNetId?: string) => {
       const addrLow = (targetAddr || '').toLowerCase().trim();
+      const targetNetSlug = mapNetToDexSlug(targetNetId);
       const scored = pairs
         .filter((p: any) => p && p.pairAddress && parseFloat(p?.priceUsd || '0') > 0)
         .map((p: any) => {
           const pBase = String(p?.baseToken?.symbol || '').toUpperCase().trim();
           const pAddr = String(p?.baseToken?.address || '').toLowerCase().trim();
+          const pChain = String(p?.chainId || '').toLowerCase();
           const liq = Number(p?.liquidity?.usd || 0);
           const vol = Number(p?.volume?.h24 || 0);
           let score = 0;
           if (addrLow && pAddr === addrLow) score += 2000;
           if (pBase === baseSymUpper) score += 800;
-          if (String(p?.chainId || '').toLowerCase() === 'solana') score += 50;
+          if (targetNetSlug && pChain === targetNetSlug) score += 200;
+          if (pChain === 'solana') score += 50;
           if (liq > 1000) score += Math.min(200, Math.log10(liq) * 30);
           if (vol > 1000) score += Math.min(100, Math.log10(vol) * 15);
           return { pair: p, score, liq, vol };
@@ -8662,6 +8733,28 @@ async function startServer() {
       };
     };
 
+    const knownBinanceBaseSet = new Set(DEFAULT_BINANCE_FUTURES_BASES);
+    let knownBinanceExchangeTickers: Set<string> | null = (globalThis as any).__brKnownBinanceTickers || null;
+    const ensureBinanceTickersPromise = (async () => {
+      const lastAt = Number((globalThis as any).__brKnownBinanceTickersAt || 0);
+      if (knownBinanceExchangeTickers && Date.now() - lastAt < 6 * 3600_000) return knownBinanceExchangeTickers;
+      try {
+        const r = await fetch('https://api.binance.com/api/v3/ticker/price', { signal: AbortSignal.timeout(4000) });
+        if (r.ok) {
+          const list = await r.json();
+          if (Array.isArray(list) && list.length > 50) {
+            const set = new Set<string>(list.map((x: any) => String(x?.symbol || '').toUpperCase()).filter(Boolean));
+            (globalThis as any).__brKnownBinanceTickers = set;
+            (globalThis as any).__brKnownBinanceTickersAt = Date.now();
+            knownBinanceExchangeTickers = set;
+            return set;
+          }
+        }
+      } catch {}
+      return knownBinanceExchangeTickers;
+    })();
+    await Promise.race([ensureBinanceTickersPromise, new Promise(resolve => setTimeout(resolve, 1200))]);
+
     descriptorsMap.forEach((d) => {
       const sym = d.baseSymbol;
       const src = d.globalSource;
@@ -8673,12 +8766,11 @@ async function startServer() {
         return;
       }
 
-      if (src === 'dexscreener' || (src === 'auto' && d.contractAddress && !DEFAULT_BINANCE_FUTURES_BASES.includes(sym))) {
-        const addrOrSym = d.contractAddress || d.globalSymbol || sym;
-        if (addrOrSym.length >= 20) {
-          dexTargets.push({ baseSymbol: sym, address: addrOrSym });
+      if (src === 'dexscreener' || (src === 'auto' && isValidServerContract(d.contractAddress) && !knownBinanceBaseSet.has(sym) && !BINANCE_TICKER_ALIASES[sym])) {
+        if (isValidServerContract(d.contractAddress)) {
+          dexTargets.push({ baseSymbol: sym, address: d.contractAddress, networkId: d.networkId });
         } else {
-          dexTargets.push({ baseSymbol: sym, query: addrOrSym });
+          dexTargets.push({ baseSymbol: sym, query: d.globalSymbol || sym, networkId: d.networkId });
         }
         return;
       }
@@ -8689,9 +8781,24 @@ async function startServer() {
         return;
       }
 
-      const rawTicker = (d.globalSymbol || sym).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const rawTicker = (d.globalSymbol || BINANCE_TICKER_ALIASES[sym] || sym).toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (rawTicker && rawTicker !== 'USDT' && rawTicker !== 'USDC' && rawTicker !== 'BROCK') {
         const pairTicker = rawTicker.endsWith('USDT') ? rawTicker : `${rawTicker}USDT`;
+        const isConfirmedBinance =
+          src === 'binance' ||
+          knownBinanceBaseSet.has(sym) ||
+          Boolean(BINANCE_TICKER_ALIASES[sym]) ||
+          Boolean(knownBinanceExchangeTickers?.has(pairTicker));
+
+        if (!isConfirmedBinance && src === 'auto') {
+          if (COINGECKO_ID_MAP[sym]) {
+            cgTargets.push({ baseSymbol: sym, cgId: COINGECKO_ID_MAP[sym] });
+          } else {
+            dexTargets.push({ baseSymbol: sym, query: d.globalSymbol || sym, networkId: d.networkId });
+          }
+          return;
+        }
+
         const list = binanceReqMap.get(pairTicker) || [];
         list.push(sym);
         binanceReqMap.set(pairTicker, list);
@@ -8712,7 +8819,7 @@ async function startServer() {
           ];
           for (const url of urls) {
             try {
-              const r = await fetch(url, { signal: AbortSignal.timeout(3500) });
+              const r = await fetch(url, { signal: AbortSignal.timeout(4500) });
               if (r.ok) {
                 const parsed = await r.json();
                 if (Array.isArray(parsed) && parsed.length > 0) {
@@ -8722,12 +8829,12 @@ async function startServer() {
               }
             } catch {}
           }
-          // Retry individually if batch failed due to one unknown memecoin ticker
+          // Retry individually if batch failed due to one unknown ticker
           if (!bData) {
             const singleSettled = await Promise.allSettled(
-              binanceTickers.slice(0, 30).map(async (ticker) => {
+              binanceTickers.slice(0, 45).map(async (ticker) => {
                 const r = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(ticker)}`, {
-                  signal: AbortSignal.timeout(2500)
+                  signal: AbortSignal.timeout(3500)
                 });
                 if (!r.ok) throw new Error('400');
                 return r.json();
@@ -8807,16 +8914,16 @@ async function startServer() {
       }
 
       // 3. DexScreener On-Chain Contract & Symbol Tokens
-      const fetchDexTarget = async (target: { baseSymbol: string; address?: string; query?: string }) => {
+      const fetchDexTarget = async (target: { baseSymbol: string; address?: string; query?: string; networkId?: string }) => {
         try {
-          if (target.address && target.address.length >= 20) {
+          if (target.address && isValidServerContract(target.address)) {
             const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(target.address)}`, {
               signal: AbortSignal.timeout(3500)
             });
             if (r.ok) {
               const j = await r.json();
               const pairs = Array.isArray(j?.pairs) ? j.pairs : [];
-              const best = pickBestDexPair(pairs, target.baseSymbol, target.address);
+              const best = pickBestDexPair(pairs, target.baseSymbol, target.address, target.networkId);
               const qObj = best ? buildDexQuoteObj(target.baseSymbol, best, target.address) : null;
               if (qObj) {
                 quotes[target.baseSymbol] = qObj;
@@ -8831,7 +8938,7 @@ async function startServer() {
           if (!sr.ok) return;
           const sj = await sr.json();
           const spairs = Array.isArray(sj?.pairs) ? sj.pairs : [];
-          const best = pickBestDexPair(spairs, target.baseSymbol, target.address);
+          const best = pickBestDexPair(spairs, target.baseSymbol, target.address, target.networkId);
           const qObj = best ? buildDexQuoteObj(target.baseSymbol, best, target.address || searchQ) : null;
           if (qObj) {
             quotes[target.baseSymbol] = qObj;
@@ -8849,7 +8956,7 @@ async function startServer() {
 
       // 4. CoinGecko fallback for explicit coingecko targets or any missing crypto with known CoinGecko ID,
       //    and DexScreener Search fallback for any unknown/memecoin symbol (e.g. PIPI / Pump.fun tokens) not listed on Binance!
-      const unresolvedNonBinanceSymbols: Array<{ baseSymbol: string; query: string }> = [];
+      const unresolvedNonBinanceSymbols: Array<{ baseSymbol: string; query: string; networkId?: string }> = [];
       binanceReqMap.forEach((bases) => {
         bases.forEach((bSym) => {
           if (!quotes[bSym]) {
@@ -8858,7 +8965,11 @@ async function startServer() {
             } else {
               const desc = descriptorsMap.get(bSym);
               if (desc && desc.globalSource !== 'binance' && desc.globalSource !== 'yahoo') {
-                unresolvedNonBinanceSymbols.push({ baseSymbol: bSym, query: desc.contractAddress || desc.globalSymbol || bSym });
+                unresolvedNonBinanceSymbols.push({
+                  baseSymbol: bSym,
+                  query: isValidServerContract(desc.contractAddress) ? desc.contractAddress : (desc.globalSymbol || bSym),
+                  networkId: desc.networkId
+                });
               }
             }
           }

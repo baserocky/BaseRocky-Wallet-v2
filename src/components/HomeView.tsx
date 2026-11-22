@@ -33,6 +33,7 @@ interface HomeViewProps {
   onOpenAddFuturesPair?: () => void;
   onOpenP2P?: () => void;
   onOpenSlot?: () => void;
+  onOpenPulseGame?: () => void;
   onOpenEarn?: () => void;
   onOpenLoan?: () => void;
 }
@@ -49,6 +50,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenAddFuturesPair,
   onOpenP2P,
   onOpenSlot,
+  onOpenPulseGame,
   onOpenEarn,
   onOpenLoan
 }) => {
@@ -194,6 +196,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span className="flex items-center gap-1">
             <span>Slot Engine</span>
             <span className="text-[9px] bg-gradient-to-r from-amber-400 to-[#00f0ff] text-black px-1.5 py-0.2 rounded font-black">SPIN</span>
+          </span>
+        </button>
+
+        {/* Pulse Index Up/Down 500x */}
+        <button
+          onClick={() => {
+            NativeBridge.hapticFeedback('medium');
+            onOpenPulseGame?.();
+          }}
+          className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 active:scale-95 border border-emerald-400/50 rounded-full text-xs font-extrabold text-[#9bf2ea] transition-all shrink-0 shadow-lg shadow-emerald-500/10 group cursor-pointer whitespace-nowrap"
+        >
+          <span className="text-sm">📊</span>
+          <span className="flex items-center gap-1">
+            <span>Pulse Index</span>
+            <span className="text-[9px] bg-[#00c46c] text-white px-1.5 py-0.2 rounded font-black">500×</span>
           </span>
         </button>
 
@@ -554,6 +571,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span>🚨</span>
             <span className="text-[9px] font-black text-amber-300 mt-0.5 font-mono">10,000x</span>
           </div>
+        </div>
+      </div>
+
+      {/* 3.6. Pulse Index High-Frequency Up/Down Leverage Game Card */}
+      <div
+        onClick={() => {
+          NativeBridge.hapticFeedback('medium');
+          onOpenPulseGame?.();
+        }}
+        className="relative overflow-hidden rounded-3xl bg-[#0b1920] border border-[#1a3a47] hover:border-[#5ce1e6]/70 p-4 sm:p-5 flex items-center justify-between shadow-xl cursor-pointer group transition-all"
+      >
+        <div className="space-y-1.5 z-10 flex-1 pr-3">
+          <div className="text-[11px] font-bold text-[#9bf2ea] font-mono">
+            10s · 30s · 2m · 10m · Up to 500×
+          </div>
+
+          <h3 className="text-base sm:text-lg font-extrabold text-white leading-tight group-hover:text-[#9bf2ea] transition-colors">
+            Pulse Index Up / Down
+          </h3>
+          <p className="text-xs text-slate-300 line-clamp-2">
+            {isId
+              ? 'Prediksi arah grafik Index secara real-time dengan leverage 10×–500×. Mendukung saldo IDR, USDT & Mode Demo!'
+              : 'Predict real-time Index direction with 10×–500× leverage. Supports IDR, USDT & Demo mode!'}
+          </p>
+
+          <div className="pt-1 flex items-center gap-1 text-xs font-extrabold text-[#00c46c] group-hover:translate-x-1 transition-transform">
+            <span>{isId ? 'Mainkan Pulse Index Sekarang' : 'Play Pulse Index Now'}</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </div>
+        </div>
+
+        <div className="shrink-0 w-18 h-18 sm:w-20 sm:h-20 rounded-2xl bg-[#071116] border border-[#1a3a47] flex flex-col items-center justify-center gap-1 shadow-lg">
+          <div className="flex items-center gap-1 text-xs font-black">
+            <span className="text-[#00c46c]">↑</span>
+            <span className="text-[#ef234d]">↓</span>
+          </div>
+          <span className="text-[11px] font-mono font-extrabold text-white">300×</span>
         </div>
       </div>
 

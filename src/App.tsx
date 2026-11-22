@@ -33,6 +33,7 @@ import { P2PTradingModal } from './components/P2PTradingModal';
 import { Web3ConnectModal } from './components/Web3ConnectModal';
 import { TradingBotModal } from './components/TradingBotModal';
 import { SlotMachineModal } from './components/SlotMachineModal';
+import { PulseIndexGameModal } from './components/PulseIndexGameModal';
 import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
@@ -91,6 +92,7 @@ const WalletAppContent: React.FC = () => {
   const [p2pInitialTab, setP2pInitialTab] = useState<'buy' | 'sell'>('buy');
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
+  const [showPulseGameModal, setShowPulseGameModal] = useState<boolean>(false);
   const [showEarnModal, setShowEarnModal] = useState<boolean>(false);
   const [showLoanModal, setShowLoanModal] = useState<boolean>(false);
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
@@ -135,6 +137,11 @@ const WalletAppContent: React.FC = () => {
   const handleOpenSlot = () => {
     NativeBridge.hapticFeedback('medium');
     setShowSlotModal(true);
+  };
+
+  const handleOpenPulseGame = () => {
+    NativeBridge.hapticFeedback('medium');
+    setShowPulseGameModal(true);
   };
 
   const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
@@ -245,6 +252,7 @@ const WalletAppContent: React.FC = () => {
               setShowP2PModal(true);
             }}
             onOpenSlot={handleOpenSlot}
+            onOpenPulseGame={handleOpenPulseGame}
             onOpenEarn={() => {
               NativeBridge.hapticFeedback('medium');
               setShowEarnModal(true);
@@ -266,6 +274,7 @@ const WalletAppContent: React.FC = () => {
               setShowTradingBotModal(true);
             }}
             onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
+            onOpenPulseGame={handleOpenPulseGame}
           />
         )}
 
@@ -602,6 +611,15 @@ const WalletAppContent: React.FC = () => {
         <SlotMachineModal
           isOpen={showSlotModal}
           onClose={() => setShowSlotModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
+        />
+      )}
+
+      {/* High-Frequency Up/Down Leveraged Index Game Modal */}
+      {showPulseGameModal && (
+        <PulseIndexGameModal
+          isOpen={showPulseGameModal}
+          onClose={() => setShowPulseGameModal(false)}
           onOpenDeposit={() => setShowDepositModal(true)}
         />
       )}

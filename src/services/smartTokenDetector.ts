@@ -65,10 +65,22 @@ export async function detectTokenSmart(query: string, preferredNetworkId?: strin
         const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
         if (res.ok) {
           const data = await res.json();
-          const pairs = data?.pairs || [];
-          if (Array.isArray(pairs) && pairs.length > 0) {
-            // Sort by highest liquidity
-            pairs.sort((a, b) => (parseFloat(b.liquidity?.usd || '0') - parseFloat(a.liquidity?.usd || '0')));
+          const rawPairs = Array.isArray(data?.pairs) ? data.pairs : [];
+          const cleanLow = cleanQ.toLowerCase();
+          const addrMatched = rawPairs.filter(
+            (p: any) => String(p?.baseToken?.address || '').toLowerCase() === cleanLow
+          );
+          const pairs = addrMatched.length > 0 ? addrMatched : rawPairs;
+          if (pairs.length > 0) {
+            // Prioritize preferredNetworkId first, then highest liquidity
+            pairs.sort((a: any, b: any) => {
+              if (preferredNetworkId) {
+                const aMatch = normalizeChainIdToNetwork(a.chainId) === preferredNetworkId ? 1 : 0;
+                const bMatch = normalizeChainIdToNetwork(b.chainId) === preferredNetworkId ? 1 : 0;
+                if (aMatch !== bMatch) return bMatch - aMatch;
+              }
+              return parseFloat(b.liquidity?.usd || '0') - parseFloat(a.liquidity?.usd || '0');
+            });
             const p = pairs[0];
             const netId = normalizeChainIdToNetwork(p.chainId);
             const netDef = SUPPORTED_NETWORKS[netId];

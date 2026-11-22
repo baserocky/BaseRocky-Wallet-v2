@@ -173,14 +173,11 @@ export async function findDexPair(target: {
       ? target.contractAddress!.trim()
       : '';
 
-    // 1. Try valid contract address first if available
+    // 1. Try valid contract address only when available (never fall back to symbol search)
     if (validContract) {
       const url = `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(validContract)}`;
       res = await fetch(url, { signal: AbortSignal.timeout(3500) });
-    }
-
-    // 2. If no valid contract or not found, search by symbol
-    if ((!res || !res.ok) && target.symbol) {
+    } else if (target.symbol) {
       const searchUrl = `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(target.symbol)}`;
       res = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) });
     }
@@ -190,13 +187,32 @@ export async function findDexPair(target: {
     const pairs = json?.pairs;
     if (!Array.isArray(pairs) || pairs.length === 0) return null;
 
-    // Prioritize pairs that match contract address, exact base token symbol, and network
+    // Require strict contract address match or exact symbol + network match
     const targetSymbolUpper = (target.symbol || '').toUpperCase().trim();
     const targetNetSlug = target.networkId ? mapToGeckoTerminalNetwork(target.networkId) : null;
     const targetContract = validContract.toLowerCase();
 
-    // Score and sort pairs consistently with server /api/futures/quotes
-    const scoredPairs = pairs.filter(p => p && p.pairAddress && parseFloat(p.priceUsd || '0') > 0).map(p => {
+    const supportedDexChains = new Set(['solana', 'base', 'ethereum', 'bsc', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ton']);
+    const filteredPairs = pairs.filter(p => {
+      if (!p || !p.pairAddress || !(parseFloat(p.priceUsd || '0') > 0)) return false;
+      const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();
+      const baseAddr = (p.baseToken?.address || '').toLowerCase().trim();
+      const pNet = mapToGeckoTerminalNetwork(p.chainId || '');
+      const chainAllowed = targetNetSlug ? pNet === targetNetSlug : supportedDexChains.has(pNet);
+      if (!chainAllowed) return false;
+      if (targetContract) {
+        return baseAddr === targetContract;
+      }
+      if (targetSymbolUpper) {
+        return baseSym === targetSymbolUpper;
+      }
+      return false;
+    });
+
+    if (filteredPairs.length === 0) return null;
+
+    // Score and sort strictly matching pairs consistently with server /api/futures/quotes
+    const scoredPairs = filteredPairs.map(p => {
       let score = 0;
       const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();
       const baseAddr = (p.baseToken?.address || '').toLowerCase().trim();

@@ -68,6 +68,14 @@ interface MarketPairRowProps {
   onSelect: (symbol: string) => void;
 }
 
+const formatDiscoverPrice = (price: number, formatCurrencyFn: (v: number) => string): string => {
+  if (!Number.isFinite(price) || price <= 0) return '$0.00';
+  if (price >= 1) return formatCurrencyFn(price);
+  if (price >= 0.01) return `$${price.toFixed(5)}`;
+  if (price >= 0.0001) return `$${price.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`;
+  return `$${price.toFixed(10).replace(/0+$/, '').replace(/\.$/, '')}`;
+};
+
 const MarketPairRow = React.memo<MarketPairRowProps>(({
   item,
   verificationBadge,
@@ -112,7 +120,7 @@ const MarketPairRow = React.memo<MarketPairRowProps>(({
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <div className="text-right shrink-0 min-w-[74px] sm:min-w-[88px] tabular-nums">
           <div className="text-xs sm:text-sm font-bold text-white font-mono leading-tight tabular-nums whitespace-nowrap">
-            {priceUsd >= 1 ? formattedPrice : `$${priceUsd.toFixed(5)}`}
+            {formattedPrice}
           </div>
           <div
             className={`text-[11px] font-semibold font-mono leading-tight tabular-nums whitespace-nowrap ${
@@ -743,7 +751,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               };
               const priceVal = Number(priceInfo.priceUsd || 0);
               const changeVal = Number(priceInfo.change24h || 0);
-              const formattedPrice = priceVal >= 1 ? formatCurrency(priceVal) : `$${priceVal.toFixed(5)}`;
+              const formattedPrice = formatDiscoverPrice(priceVal, formatCurrency);
 
               const verificationBadge = resolveAssetVerificationBadge(item, futuresAdminCfg);
 

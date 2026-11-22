@@ -357,6 +357,7 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
               showIndicators={true}
               networkId={effectiveNetworkId}
               networkName={network?.name}
+              contractAddress={token.address}
               isPumpToken={false}
             />
 

@@ -129,6 +129,7 @@ import {
   applyLivePriceMicroTick,
   syncServerPriceOverrides,
   applyServerPriceOverrides,
+  syncCustomTokenBaselines,
   isTokenPriceLocked,
   LivePriceData,
   DEFAULT_PRICES,
@@ -817,6 +818,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     return DEFAULT_INITIAL_CUSTOM_TOKENS;
   });
+
+  useEffect(() => {
+    syncCustomTokenBaselines(customTokens);
+  }, [customTokens]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [tradeRevenues, setTradeRevenues] = useState<TradeRevenueRecord[]>([]);

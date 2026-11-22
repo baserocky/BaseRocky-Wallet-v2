@@ -192,8 +192,8 @@ export function getFuturesGlobalFeedLabel(
 
 function collectDescriptors(
   cfg: FuturesMarketAdminConfig = futuresAdminConfig
-): Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string }> {
-  const map = new Map<string, { baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string }>();
+): Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }> {
+  const map = new Map<string, { baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }>();
   const custom = getCustomFuturesPairs();
   const all = [...custom, ...FUTURES_PAIRS_CATALOG];
 
@@ -205,7 +205,8 @@ function collectDescriptors(
       baseSymbol: base,
       globalSource: ov?.globalSource || p.globalSource || 'auto',
       globalSymbol: ov?.globalSymbol || p.globalSymbol || '',
-      contractAddress: p.contractAddress || ''
+      contractAddress: p.contractAddress || '',
+      networkId: p.networkId || ''
     });
   });
 
@@ -217,7 +218,8 @@ function collectDescriptors(
       baseSymbol: base,
       globalSource: ov.globalSource || existing?.globalSource || 'auto',
       globalSymbol: ov.globalSymbol || existing?.globalSymbol || '',
-      contractAddress: existing?.contractAddress || ''
+      contractAddress: existing?.contractAddress || '',
+      networkId: existing?.networkId || ''
     });
   });
 

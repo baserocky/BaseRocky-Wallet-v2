@@ -41,7 +41,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
-import { FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
+import { DEFAULT_PRICES, FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
 import { findDexPair, getPinnedDexPair } from '../services/dexTradesService';
 import {
   ChartTimeframe,
@@ -518,10 +518,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   // Current live market price of base asset
   const basePriceData: LivePriceData = useMemo(() => {
     const sym = currentPairMeta.baseSymbol;
+    const fallbackInitial =
+      typeof currentPairMeta.initialPriceUsd === 'number' && currentPairMeta.initialPriceUsd > 0
+        ? currentPairMeta.initialPriceUsd
+        : (DEFAULT_PRICES[sym]?.priceUsd || 1.0);
     return livePrices[sym] || {
       symbol: sym,
-      priceUsd: sym === 'BTC' ? 78036 : sym === 'ETH' ? 2680.5 : 100,
-      change24h: -0.82,
+      priceUsd: sym === 'BTC' ? 78036 : sym === 'ETH' ? 2680.5 : fallbackInitial,
+      change24h: 0,
       lastUpdated: Date.now(),
       direction: 'neutral'
     };

@@ -551,7 +551,18 @@ export function applyServerPriceOverrides(
     Object.keys(lockedPrices).forEach(k => delete lockedPrices[k]);
     Object.keys(pairLockedPrices).forEach(k => delete pairLockedPrices[k]);
     Object.keys(lastAppliedServerOverrides).forEach(k => delete lastAppliedServerOverrides[k]);
-    // Restore global or default prices for symbols removed from server overrides
+    // Restore global, default, or custom-pair baseline prices for symbols removed from server overrides
+    let storedCustomPairs: any[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
+        if (rawPairs) {
+          const parsed = JSON.parse(rawPairs);
+          if (Array.isArray(parsed)) storedCustomPairs = parsed;
+        }
+      } catch {}
+    }
+
     Object.keys(prevStoredOverrides).forEach(k => {
       const upperK = k.toUpperCase().trim();
       if (!overrides[upperK]) {
@@ -561,6 +572,25 @@ export function applyServerPriceOverrides(
         } else if (DEFAULT_PRICES[upperK]) {
           currentLivePrices[upperK] = { ...DEFAULT_PRICES[upperK] };
           baseAnchorPrices[upperK] = DEFAULT_PRICES[upperK].priceUsd;
+        } else {
+          const pairMatch = storedCustomPairs.find((p: any) =>
+            String(p?.baseSymbol || p?.symbol?.split('/')?.[0] || '').toUpperCase().trim() === upperK
+          );
+          const initP = Number(pairMatch?.initialPriceUsd || 0);
+          if (Number.isFinite(initP) && initP > 0) {
+            baseAnchorPrices[upperK] = initP;
+            currentLivePrices[upperK] = {
+              symbol: upperK,
+              priceUsd: initP,
+              change24h: 0,
+              high24h: initP * 1.02,
+              low24h: initP * 0.98,
+              volume24h: 850000
+            };
+          } else {
+            delete currentLivePrices[upperK];
+            delete baseAnchorPrices[upperK];
+          }
         }
       }
     });
@@ -703,6 +733,36 @@ export function syncFuturesPairLocks(
     }
   });
 
+  if (updated) {
+    notifySubscribers();
+  }
+}
+
+export function syncCustomTokenBaselines(
+  tokens: Array<{ symbol?: string; priceUsd?: number; change24h?: number }>
+): void {
+  if (!Array.isArray(tokens) || tokens.length === 0) return;
+  let updated = false;
+  tokens.forEach((tok) => {
+    const sym = String(tok?.symbol || '').toUpperCase().trim();
+    const price = Number(tok?.priceUsd || 0);
+    if (!sym || !Number.isFinite(price) || price <= 0) return;
+    if (lockedPrices[sym] || pairLockedPrices[sym] || isTokenPriceLocked(sym)) return;
+    if (lastGlobalLivePrices[sym] && lastGlobalLivePrices[sym].priceUsd > 0) return;
+    if (!currentLivePrices[sym] || currentLivePrices[sym].priceUsd <= 0) {
+      const chg = Number(tok?.change24h);
+      baseAnchorPrices[sym] = price;
+      currentLivePrices[sym] = {
+        symbol: sym,
+        priceUsd: price,
+        change24h: Number.isFinite(chg) ? Number(chg.toFixed(2)) : 0,
+        high24h: price * 1.02,
+        low24h: price * 0.98,
+        volume24h: 250000
+      };
+      updated = true;
+    }
+  });
   if (updated) {
     notifySubscribers();
   }

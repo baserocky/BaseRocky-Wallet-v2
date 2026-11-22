@@ -7492,15 +7492,24 @@ async function startServer() {
           const d: any = await dexRes.json();
           const pairs: any[] = Array.isArray(d?.pairs) ? d.pairs : [];
           if (pairs.length > 0) {
+            const cleanLow = clean.toLowerCase();
             const ranked = [...pairs]
-              .filter(p => p?.priceUsd && parseFloat(p.priceUsd) > 0 && (isAddr || p.baseToken?.symbol?.toUpperCase() === upper))
+              .filter(p => {
+                if (!p?.priceUsd || !(parseFloat(p.priceUsd) > 0)) return false;
+                if (isAddr) {
+                  return String(p.baseToken?.address || '').toLowerCase() === cleanLow;
+                }
+                const pSym = String(p.baseToken?.symbol || '').toUpperCase().trim();
+                const pNet = normalizeServerBotNetworkId(p.chainId);
+                return pSym === upper && (!netHint || pNet === netHint);
+              })
               .sort((a, b) => {
                 const aNet = normalizeServerBotNetworkId(a.chainId) === netHint ? 1 : 0;
                 const bNet = normalizeServerBotNetworkId(b.chainId) === netHint ? 1 : 0;
                 if (aNet !== bNet) return bNet - aNet;
                 return (parseFloat(b?.liquidity?.usd || '0') - parseFloat(a?.liquidity?.usd || '0'));
               });
-            const p = ranked[0] || pairs[0];
+            const p = ranked[0];
             if (p?.priceUsd && parseFloat(p.priceUsd) > 0) {
               return {
                 price: parseFloat(p.priceUsd),
@@ -7601,8 +7610,27 @@ async function startServer() {
         const rawText = await dexRes.text();
         if (rawText && !rawText.trim().startsWith('<')) {
           const d = JSON.parse(rawText);
-          if (d?.pairs?.[0]?.priceUsd && parseFloat(d.pairs[0].priceUsd) > 0) {
-            priceUsd = parseFloat(d.pairs[0].priceUsd);
+          const pairs: any[] = Array.isArray(d?.pairs) ? d.pairs : [];
+          const isContractLookup = lookupTarget.startsWith('0x') || lookupTarget.length > 25;
+          const targetLow = lookupTarget.toLowerCase();
+          const matched = pairs
+            .filter((p: any) => {
+              if (!p?.priceUsd || !(parseFloat(p.priceUsd) > 0)) return false;
+              if (isContractLookup) {
+                return String(p.baseToken?.address || '').toLowerCase() === targetLow;
+              }
+              const pSym = String(p.baseToken?.symbol || '').toUpperCase().trim();
+              const pNet = normalizeServerBotNetworkId(p.chainId);
+              return pSym === sym && (!normNetId || pNet === normNetId);
+            })
+            .sort((a: any, b: any) => {
+              const aNet = normalizeServerBotNetworkId(a.chainId) === normNetId ? 1 : 0;
+              const bNet = normalizeServerBotNetworkId(b.chainId) === normNetId ? 1 : 0;
+              if (aNet !== bNet) return bNet - aNet;
+              return parseFloat(b?.liquidity?.usd || '0') - parseFloat(a?.liquidity?.usd || '0');
+            });
+          if (matched[0]?.priceUsd && parseFloat(matched[0].priceUsd) > 0) {
+            priceUsd = parseFloat(matched[0].priceUsd);
           }
         }
       }
@@ -8675,17 +8703,31 @@ async function startServer() {
       return res.json({ success: true, cached: true, updatedAt: futuresQuotesCache.updatedAt, quotes: futuresQuotesCache.quotes });
     }
 
-    const quotes: Record<string, any> = { ...(futuresQuotesCache?.quotes || {}) };
+    const quotes: Record<string, any> = {};
     const binanceReqMap = new Map<string, string[]>(); // ticker -> list of baseSymbols
     const yahooTargets: Array<{ baseSymbol: string; yahooSymbol: string; region: 'global' | 'indonesia' }> = [];
     const dexTargets: Array<{ baseSymbol: string; address?: string; query?: string; networkId?: string }> = [];
     const cgTargets: Array<{ baseSymbol: string; cgId: string }> = [];
 
+    const SUPPORTED_DEX_CHAINS = new Set(['solana', 'base', 'ethereum', 'bsc', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ton']);
     const pickBestDexPair = (pairs: any[], baseSymUpper: string, targetAddr?: string, targetNetId?: string) => {
       const addrLow = (targetAddr || '').toLowerCase().trim();
       const targetNetSlug = mapNetToDexSlug(targetNetId);
-      const scored = pairs
-        .filter((p: any) => p && p.pairAddress && parseFloat(p?.priceUsd || '0') > 0)
+      const validPairs = pairs.filter((p: any) => {
+        if (!p || !p.pairAddress || !(parseFloat(p?.priceUsd || '0') > 0)) return false;
+        const pBase = String(p?.baseToken?.symbol || '').toUpperCase().trim();
+        const pAddr = String(p?.baseToken?.address || '').toLowerCase().trim();
+        const pChain = String(p?.chainId || '').toLowerCase();
+        const chainAllowed = targetNetSlug ? pChain === targetNetSlug : SUPPORTED_DEX_CHAINS.has(pChain);
+        if (!chainAllowed) return false;
+        if (addrLow) {
+          return pAddr === addrLow;
+        }
+        return pBase === baseSymUpper;
+      });
+      if (validPairs.length === 0) return null;
+
+      const scored = validPairs
         .map((p: any) => {
           const pBase = String(p?.baseToken?.symbol || '').toUpperCase().trim();
           const pAddr = String(p?.baseToken?.address || '').toLowerCase().trim();
@@ -8927,9 +8969,10 @@ async function startServer() {
               const qObj = best ? buildDexQuoteObj(target.baseSymbol, best, target.address) : null;
               if (qObj) {
                 quotes[target.baseSymbol] = qObj;
-                return;
               }
             }
+            // Never fall back to symbol search when an explicit contract address is configured
+            return;
           }
           const searchQ = target.query || target.baseSymbol;
           const sr = await fetch(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(searchQ)}`, {
@@ -8956,7 +8999,7 @@ async function startServer() {
 
       // 4. CoinGecko fallback for explicit coingecko targets or any missing crypto with known CoinGecko ID,
       //    and DexScreener Search fallback for any unknown/memecoin symbol (e.g. PIPI / Pump.fun tokens) not listed on Binance!
-      const unresolvedNonBinanceSymbols: Array<{ baseSymbol: string; query: string; networkId?: string }> = [];
+      const unresolvedNonBinanceSymbols: Array<{ baseSymbol: string; address?: string; query: string; networkId?: string }> = [];
       binanceReqMap.forEach((bases) => {
         bases.forEach((bSym) => {
           if (!quotes[bSym]) {
@@ -8967,7 +9010,8 @@ async function startServer() {
               if (desc && desc.globalSource !== 'binance' && desc.globalSource !== 'yahoo') {
                 unresolvedNonBinanceSymbols.push({
                   baseSymbol: bSym,
-                  query: isValidServerContract(desc.contractAddress) ? desc.contractAddress : (desc.globalSymbol || bSym),
+                  address: isValidServerContract(desc.contractAddress) ? desc.contractAddress : undefined,
+                  query: desc.globalSymbol || bSym,
                   networkId: desc.networkId
                 });
               }

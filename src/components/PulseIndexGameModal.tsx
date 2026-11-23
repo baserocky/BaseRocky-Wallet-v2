@@ -24,6 +24,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { NetworkId, PulseIndexConfig, UserGameRtpOverride, PlayerGameStats, PlayerActiveBetInfo } from '../types';
+import { getAllNetworks } from '../services/networks';
 import {
   pulseIndexService,
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
@@ -199,6 +200,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
   const realBalances = useMemo(() => {
     const addr = activeAccount?.address;
+    const allNetKeys = Object.keys(getAllNetworks()) as NetworkId[];
     const candidateNets: NetworkId[] = Array.from(
       new Set([
         ...(activeNetworkId && activeNetworkId !== 'all' ? [activeNetworkId] : []),
@@ -207,7 +209,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         'bsc',
         'solana',
         'arbitrum',
-        'polygon'
+        'polygon',
+        ...allNetKeys
       ] as NetworkId[])
     );
 
@@ -543,6 +546,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
             pnl,
             roePct,
             leverage: pos.leverage,
+            networkId: pos.currency === 'USDT' ? realBalances.usdtNet : realBalances.idrNet,
+            houseFee: evalRes.houseFee,
             timestamp: Date.now(),
             volumeIdr: toIdr(pos.betAmount),
             payoutIdr: toIdr(finalPayout)

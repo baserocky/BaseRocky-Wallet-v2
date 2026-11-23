@@ -18,6 +18,7 @@ import {
   PlayerGameStats
 } from '../types';
 import { pulseIndexService, USER_RTP_OVERRIDES_UPDATED_EVENT } from '../services/pulseIndexService';
+import { getAllNetworks } from '../services/networks';
 import {
   RockySlotIcon,
   PragmaticMultiplierOrb,
@@ -574,6 +575,38 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoadingScreen, isSpinning, isOpen, inFreeSpinsRound]);
 
+  const resolvedTokenNetId = useMemo(() => {
+    const defaultNet = activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet');
+    if (!activeAccount?.address) return defaultNet;
+    const sym = selectedTokenSymbol.toUpperCase();
+    try {
+      const candidateNets = Array.from(
+        new Set([
+          defaultNet,
+          'base-mainnet',
+          'ethereum',
+          'bsc',
+          'solana',
+          'arbitrum',
+          'polygon',
+          ...Object.keys(getAllNetworks())
+        ])
+      );
+      if (typeof getAccountBalances === 'function') {
+        for (const net of candidateNets) {
+          const map = getAccountBalances(activeAccount.address, net);
+          const val = parseFloat(String(map?.[sym] ?? map?.[sym.toLowerCase()] ?? '0'));
+          if (Number.isFinite(val) && val > 0) return net;
+        }
+      }
+      const matchTok = (tokens || []).find(
+        t => t.symbol.toUpperCase() === sym && parseFloat(String(t.balance || '0').replace(/,/g, '')) > 0
+      );
+      if (matchTok?.networkId) return matchTok.networkId;
+    } catch {}
+    return defaultNet;
+  }, [activeAccount?.address, activeNetworkId, getAccountBalances, selectedTokenSymbol, tokens, idrBalanceVersion]);
+
   // Safely retrieve REAL token balance directly connected to user wallet
   const currentTokenBalance: number = useMemo(() => {
     if (!activeAccount) return 0;
@@ -586,10 +619,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
         // 1. Check real IDR balance in wallet accounts storage
         if (typeof getAccountBalances === 'function') {
-          const userBalances = getAccountBalances(
-            activeAccount.address,
-            activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet')
-          );
+          const userBalances = getAccountBalances(activeAccount.address, resolvedTokenNetId);
           const val = userBalances?.['IDR'] || userBalances?.['idr'];
           const parsedVal = typeof val === 'number' ? val : parseFloat(String(val || '0'));
           if (!isNaN(parsedVal) && parsedVal > 0) return parsedVal;
@@ -614,13 +644,13 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       }
 
       if (typeof getTokenBalance === 'function') {
-        const bal = getTokenBalance(selectedTokenSymbol, activeNetworkId, activeAccount.address);
-        if (typeof bal === 'number' && !isNaN(bal)) return bal;
+        const bal = getTokenBalance(selectedTokenSymbol, resolvedTokenNetId, activeAccount.address);
+        if (typeof bal === 'number' && !isNaN(bal) && bal > 0) return bal;
         const parsed = parseFloat(String(bal));
-        if (!isNaN(parsed)) return parsed;
+        if (!isNaN(parsed) && parsed > 0) return parsed;
       }
       if (typeof getAccountBalances === 'function') {
-        const userBalances = getAccountBalances(activeAccount.address, activeNetworkId || 'base-mainnet');
+        const userBalances = getAccountBalances(activeAccount.address, resolvedTokenNetId);
         const val = userBalances?.[selectedTokenSymbol] || userBalances?.[selectedTokenSymbol.toUpperCase()] || 0;
         const parsedVal = typeof val === 'number' ? val : parseFloat(String(val));
         return isNaN(parsedVal) ? 0 : parsedVal;
@@ -629,7 +659,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       return 0;
     }
     return 0;
-  }, [activeAccount, getTokenBalance, getAccountBalances, tokens, totalPortfolioUsd, convertCurrency, selectedTokenSymbol, activeNetworkId, idrBalanceVersion]);
+  }, [activeAccount, getTokenBalance, getAccountBalances, tokens, totalPortfolioUsd, convertCurrency, selectedTokenSymbol, resolvedTokenNetId, idrBalanceVersion]);
 
   // Universal Money & Currency Formatter for Slot (IDR, USDT, BROCK, ETH)
   const formatMoney = useCallback((amount: number, symbol: string = selectedTokenSymbol) => {
@@ -649,7 +679,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const adjustBalance = async (symbol: string, delta: number, reason?: string) => {
     if (!activeAccount) return;
     try {
-      const netId = activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet');
+      const netId = symbol.toUpperCase() === selectedTokenSymbol.toUpperCase()
+        ? resolvedTokenNetId
+        : (activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet'));
       await manualAdjustUserBalance(
         activeAccount.address,
         netId,
@@ -1080,6 +1112,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             payout: spinResult.payoutAmount,
             pnl: isFree ? spinResult.payoutAmount : spinResult.payoutAmount - betCostToDeduct,
             multiplier: spinResult.multiplier,
+            networkId: resolvedTokenNetId,
             timestamp: Date.now(),
             volumeIdr: Math.max(0, spinBetIdr),
             payoutIdr: Math.max(0, spinPayoutIdr)

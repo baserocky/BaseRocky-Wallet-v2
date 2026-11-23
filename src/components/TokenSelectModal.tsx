@@ -230,6 +230,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'SOL'
   },
   {
+    address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    symbol: 'USDT',
+    name: 'Tether USD (Solana)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'solana',
+    chainName: 'Solana',
+    chainBadge: 'SPL'
+  },
+  {
     address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     symbol: 'USDC',
     name: 'USD Coin (Solana)',
@@ -362,6 +375,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Optimism',
     chainBadge: 'OP'
   },
+  {
+    address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
+    symbol: 'USDT',
+    name: 'Tether USD (Optimism)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'optimism',
+    chainName: 'Optimism',
+    chainBadge: 'OP'
+  },
   // Avalanche C-Chain
   {
     address: '0x0000000000000000000000000000000000000000',
@@ -372,6 +398,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     priceUsd: 34.50,
     change24h: 2.8,
     isNative: true,
+    networkId: 'avalanche',
+    chainName: 'Avalanche',
+    chainBadge: 'AVAX'
+  },
+  {
+    address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7',
+    symbol: 'USDT',
+    name: 'Tether USD (Avalanche)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
     networkId: 'avalanche',
     chainName: 'Avalanche',
     chainBadge: 'AVAX'
@@ -403,6 +442,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Linea',
     chainBadge: 'LINEA'
   },
+  {
+    address: '0xA219439258ca9da29E9Cc4cE5596924745e12B93',
+    symbol: 'USDT',
+    name: 'Tether USD (Linea)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'linea',
+    chainName: 'Linea',
+    chainBadge: 'LINEA'
+  },
   // Scroll
   {
     address: '0x0000000000000000000000000000000000000000',
@@ -413,6 +465,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     priceUsd: 2684.50,
     change24h: 3.82,
     isNative: true,
+    networkId: 'scroll',
+    chainName: 'Scroll',
+    chainBadge: 'SCROLL'
+  },
+  {
+    address: '0xf55BEC9cafDbE8730f096Aa55dad6D22d44099Df',
+    symbol: 'USDT',
+    name: 'Tether USD (Scroll)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
     networkId: 'scroll',
     chainName: 'Scroll',
     chainBadge: 'SCROLL'
@@ -431,6 +496,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Fantom',
     chainBadge: 'FTM'
   },
+  {
+    address: '0x049d68029688eAbF473097a2fC38ef61633A3C7A',
+    symbol: 'USDT',
+    name: 'Tether USD (Fantom)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'fantom',
+    chainName: 'Fantom',
+    chainBadge: 'FTM'
+  },
   // Morph L2
   {
     address: '0x0000000000000000000000000000000000000000',
@@ -445,6 +523,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainName: 'Morph',
     chainBadge: 'MORPH'
   },
+  {
+    address: '0xc7D67A9cBB121b3b0b9c053DD9f469523243379A',
+    symbol: 'USDT',
+    name: 'Tether USD (Morph)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
+    networkId: 'morph',
+    chainName: 'Morph',
+    chainBadge: 'MORPH'
+  },
   // Robinhood Chain
   {
     address: '0x0000000000000000000000000000000000000000',
@@ -455,6 +546,19 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     priceUsd: 2684.50,
     change24h: 3.82,
     isNative: true,
+    networkId: 'robinhood-chain',
+    chainName: 'Robinhood Chain',
+    chainBadge: 'RH'
+  },
+  {
+    address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
+    symbol: 'USDT',
+    name: 'Tether USD (Robinhood)',
+    decimals: 6,
+    balance: '0.00',
+    priceUsd: 1.00,
+    change24h: 0.0,
+    isNative: false,
     networkId: 'robinhood-chain',
     chainName: 'Robinhood Chain',
     chainBadge: 'RH'

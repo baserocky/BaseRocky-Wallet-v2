@@ -5618,7 +5618,21 @@ async function startServer() {
       markSectionUpdated('botConfig', nowTs);
     }
     if (accountBalances && typeof accountBalances === 'object') {
-      serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...accountBalances });
+      const mergedAccounts: Record<string, any> = { ...serverAccountBalances };
+      Object.entries(accountBalances).forEach(([accKey, netMap]) => {
+        if (!netMap || typeof netMap !== 'object') return;
+        const existingAcc = mergedAccounts[accKey] && typeof mergedAccounts[accKey] === 'object' ? mergedAccounts[accKey] : {};
+        const nextAcc: Record<string, any> = { ...existingAcc };
+        Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
+          if (!tokMap || typeof tokMap !== 'object') return;
+          nextAcc[netKey] = {
+            ...(nextAcc[netKey] && typeof nextAcc[netKey] === 'object' ? nextAcc[netKey] : {}),
+            ...tokMap
+          };
+        });
+        mergedAccounts[accKey] = nextAcc;
+      });
+      serverAccountBalances = sanitizeAccountBalances(mergedAccounts);
       markSectionUpdated('accountBalances', nowTs);
     }
     if (Array.isArray(customTokens)) {
@@ -5939,6 +5953,90 @@ async function startServer() {
       }
     }
 
+    // Credit net user losses & explicit house fees to Admin Treasury wallet (once per settledRound.id)
+    let treasuryCreditInfo: {
+      address: string;
+      networkId: string;
+      symbol: string;
+      creditedAmount: number;
+      newBalance: string;
+    } | null = null;
+
+    if (processedRound && settledRound && typeof settledRound === 'object') {
+      const sym = String(settledRound.currency || 'IDR').toUpperCase().trim();
+      const isRealCurrency = sym !== '' && sym !== 'DEMO' && sym !== 'FREE';
+      const rawBet = Math.max(0, Number(settledRound.betAmount || 0) || 0);
+      const rawPayout = Math.max(0, Number(settledRound.payout || 0) || 0);
+      const netUserLoss = Math.max(0, rawBet - rawPayout);
+      const explicitHouseFee = Math.max(0, Number(settledRound.houseFee || 0) || 0);
+      const treasuryCredit = netUserLoss + explicitHouseFee;
+
+      const adminTreasuryAddr = String(
+        serverConfig.protocolFee?.feeRecipientAddress ||
+        serverConfig.futuresConfig?.feeRecipientAddress ||
+        '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+      ).trim();
+
+      if (
+        isRealCurrency &&
+        treasuryCredit > 0 &&
+        adminTreasuryAddr &&
+        cleanAddr.toLowerCase() !== adminTreasuryAddr.toLowerCase()
+      ) {
+        const rawNet = String(settledRound.networkId || 'base-mainnet').trim();
+        const targetNet = !rawNet || rawNet === 'all' ? 'base-mainnet' : rawNet;
+
+        const matchingKeys = new Set<string>([adminTreasuryAddr, adminTreasuryAddr.toLowerCase()]);
+        Object.keys(serverAccountBalances || {}).forEach(k => {
+          if (k.toLowerCase() === adminTreasuryAddr.toLowerCase()) {
+            matchingKeys.add(k);
+          }
+        });
+
+        let prevBal = 0;
+        matchingKeys.forEach(k => {
+          const val = parseFloat(
+            String(
+              serverAccountBalances?.[k]?.[targetNet]?.[sym] ??
+              serverAccountBalances?.[k]?.[targetNet]?.[sym.toLowerCase()] ??
+              '0'
+            )
+          );
+          if (Number.isFinite(val) && val > prevBal) {
+            prevBal = val;
+          }
+        });
+
+        const nextBal = prevBal + treasuryCredit;
+        const newBalStr =
+          sym === 'IDR'
+            ? nextBal.toFixed(2)
+            : nextBal < 1
+            ? nextBal.toFixed(6).replace(/\.?0+$/, '') || '0'
+            : nextBal.toFixed(4).replace(/\.?0+$/, '') || '0';
+
+        const nextBalancesMap = { ...serverAccountBalances };
+        matchingKeys.forEach(k => {
+          const accObj = nextBalancesMap[k] && typeof nextBalancesMap[k] === 'object' ? { ...nextBalancesMap[k] } : {};
+          const netObj = accObj[targetNet] && typeof accObj[targetNet] === 'object' ? { ...accObj[targetNet] } : {};
+          netObj[sym] = newBalStr;
+          accObj[targetNet] = netObj;
+          nextBalancesMap[k] = accObj;
+        });
+
+        serverAccountBalances = sanitizeAccountBalances(nextBalancesMap);
+        markSectionUpdated('accountBalances', now);
+
+        treasuryCreditInfo = {
+          address: adminTreasuryAddr,
+          networkId: targetNet,
+          symbol: sym,
+          creditedAmount: treasuryCredit,
+          newBalance: newBalStr
+        };
+      }
+    }
+
     const updatedRecord = {
       walletAddress: cleanAddr,
       lastGame: normalizedGame,
@@ -5962,6 +6060,7 @@ async function startServer() {
       userOverride: override,
       userStats: stats,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
+      treasuryCreditInfo,
       serverTime: now
     });
   });

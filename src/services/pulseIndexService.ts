@@ -499,11 +499,18 @@ export const pulseIndexService = {
     gameType: 'pulse_index' | 'slot_machine';
     event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'idle';
     activeBet?: PlayerActiveBetInfo | null;
-    settledRound?: PlayerRecentRoundLog & { volumeIdr?: number; payoutIdr?: number };
+    settledRound?: PlayerRecentRoundLog & { volumeIdr?: number; payoutIdr?: number; networkId?: string; houseFee?: number };
   }): Promise<{
     userOverride: UserGameRtpOverride | null;
     userStats: PlayerGameStats | null;
     pulseIndexConfig?: PulseIndexConfig;
+    treasuryCreditInfo?: {
+      address: string;
+      networkId: string;
+      symbol: string;
+      creditedAmount: number;
+      newBalance: string;
+    } | null;
   } | null> {
     if (!payload.userAddress) return null;
     try {
@@ -537,10 +544,49 @@ export const pulseIndexService = {
         const { [key]: _removed, ...rest } = curMap;
         this.saveUserRtpOverrides(rest);
       }
+
+      if (data.treasuryCreditInfo && data.treasuryCreditInfo.address && data.treasuryCreditInfo.newBalance !== undefined) {
+        try {
+          const info = data.treasuryCreditInfo;
+          const STORAGE_BAL_KEY = 'baserocky_account_balances_v2';
+          const rawBal = localStorage.getItem(STORAGE_BAL_KEY);
+          const parsedBal: Record<string, any> = rawBal ? JSON.parse(rawBal) : {};
+          const addrVariants = new Set<string>([
+            info.address,
+            info.address.toLowerCase()
+          ]);
+          Object.keys(parsedBal).forEach(existingKey => {
+            if (existingKey.toLowerCase() === info.address.toLowerCase()) {
+              addrVariants.add(existingKey);
+            }
+          });
+          const upperSym = String(info.symbol || 'IDR').toUpperCase();
+          addrVariants.forEach(variant => {
+            if (!parsedBal[variant] || typeof parsedBal[variant] !== 'object') parsedBal[variant] = {};
+            if (!parsedBal[variant][info.networkId] || typeof parsedBal[variant][info.networkId] !== 'object') {
+              parsedBal[variant][info.networkId] = {};
+            }
+            parsedBal[variant][info.networkId][upperSym] = String(info.newBalance);
+          });
+          localStorage.setItem(STORAGE_BAL_KEY, JSON.stringify(parsedBal));
+          window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
+            detail: {
+              account: info.address,
+              networkId: info.networkId,
+              symbol: upperSym,
+              balance: String(info.newBalance)
+            }
+          }));
+        } catch {
+          // ignore local balance sync errors
+        }
+      }
+
       return {
         userOverride: normalizedOverride,
         userStats: data.userStats || null,
-        pulseIndexConfig: data.pulseIndexConfig ? normalizePulseIndexConfig(data.pulseIndexConfig) : undefined
+        pulseIndexConfig: data.pulseIndexConfig ? normalizePulseIndexConfig(data.pulseIndexConfig) : undefined,
+        treasuryCreditInfo: data.treasuryCreditInfo || null
       };
     } catch {
       return null;

@@ -164,7 +164,13 @@ export const BuyModal: React.FC<BuyModalProps> = ({
       'arbitrum': ['USDT', 'ETH', 'ARB'],
       'polygon': ['USDT', 'POL', 'USDC'],
       'optimism': ['USDT', 'ETH', 'OP'],
-      'avalanche': ['USDT', 'AVAX', 'USDC']
+      'avalanche': ['USDT', 'AVAX', 'USDC'],
+      'linea': ['USDT', 'ETH'],
+      'scroll': ['USDT', 'ETH'],
+      'fantom': ['USDT', 'FTM'],
+      'morph': ['USDT', 'ETH'],
+      'robinhood-chain': ['USDT', 'ETH'],
+      'base-sepolia': ['USDT', 'ETH']
     };
     const standardSyms = defaults[normNet] || ['USDT', 'ETH'];
     const symSet = new Set<string>();

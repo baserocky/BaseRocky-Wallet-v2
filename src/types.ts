@@ -1234,6 +1234,8 @@ export interface PlayerRecentRoundLog {
   roePct?: number;
   multiplier?: number;
   leverage?: number;
+  networkId?: string;
+  houseFee?: number;
   outcome: 'win' | 'loss' | 'bust' | 'cashout';
   timestamp: number;
 }

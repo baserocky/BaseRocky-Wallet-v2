@@ -112,7 +112,7 @@ import {
 } from '../services/tradingBotService';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
-import { DEFAULT_TOKENS, fetchTokenMetadata } from '../services/tokens';
+import { DEFAULT_TOKENS, getDefaultTokensForNetwork, fetchTokenMetadata } from '../services/tokens';
 import {
   Web3ConnectedState,
   Web3WalletType,
@@ -3620,16 +3620,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       
       // Dispatch custom window event when explicitly broadcast or manual adjustment
       if (broadcast) {
+        const changedBalances: Record<string, any> = {};
+        keysToUpdate.forEach(k => {
+          if (parsed[k]) changedBalances[k] = parsed[k];
+        });
         try {
           window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
             detail: { account: normAccKey, networkId: normNetId, symbol: upperSymbol, balance: balanceStr }
           }));
         } catch {}
-        broadcastDeveloperControlGlobally({ accountBalances: parsed }).catch(() => {});
+        broadcastDeveloperControlGlobally({ accountBalances: changedBalances }).catch(() => {});
         fetch('/api/admin/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accountBalances: parsed }),
+          body: JSON.stringify({ accountBalances: changedBalances }),
           keepalive: true
         }).catch(() => {});
       }
@@ -3700,7 +3704,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // 3. Fallback to default tokens list initial balance
-      const baseToks = DEFAULT_TOKENS[targetNetId] || DEFAULT_TOKENS['ethereum'] || [];
+      const baseToks = getDefaultTokensForNetwork(targetNetId);
       const defaultTok = baseToks.find(t => t.symbol.toUpperCase() === sym);
       if (defaultTok?.balance) {
         const p = parseFloat(defaultTok.balance);
@@ -3731,7 +3735,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const allNetKeys = Object.keys(DEFAULT_TOKENS);
       baseList = allNetKeys.flatMap(netKey => DEFAULT_TOKENS[netKey] || []);
     } else {
-      baseList = DEFAULT_TOKENS[activeNetworkId] || DEFAULT_TOKENS['ethereum'] || [];
+      baseList = getDefaultTokensForNetwork(activeNetworkId);
     }
 
     // 2. Custom tokens for the network

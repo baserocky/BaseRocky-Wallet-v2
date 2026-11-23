@@ -201,6 +201,16 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       networkId: 'optimism'
     },
     {
+      address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'optimism'
+    },
+    {
       address: '0x4200000000000000000000000000000000000042',
       symbol: 'OP',
       name: 'Optimism',
@@ -221,6 +231,16 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       priceUsd: 182.50,
       change24h: 4.8,
       isNative: true,
+      networkId: 'solana'
+    },
+    {
+      address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
       networkId: 'solana'
     },
     {
@@ -255,6 +275,85 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       change24h: 3.1,
       isNative: true,
       networkId: 'avalanche'
+    },
+    {
+      address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'avalanche'
+    }
+  ],
+  'linea': [
+    {
+      address: '0x0000000000000000000000000000000000000000',
+      symbol: 'ETH',
+      name: 'Ethereum',
+      decimals: 18,
+      balance: '0.00',
+      priceUsd: 2650.00,
+      change24h: 3.25,
+      isNative: true,
+      networkId: 'linea'
+    },
+    {
+      address: '0xA219439258ca9da29E9Cc4cE5596924745e12B93',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'linea'
+    }
+  ],
+  'scroll': [
+    {
+      address: '0x0000000000000000000000000000000000000000',
+      symbol: 'ETH',
+      name: 'Ethereum',
+      decimals: 18,
+      balance: '0.00',
+      priceUsd: 2650.00,
+      change24h: 3.25,
+      isNative: true,
+      networkId: 'scroll'
+    },
+    {
+      address: '0xf55BEC9cafDbE8730f096Aa55dad6D22d44099Df',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'scroll'
+    }
+  ],
+  'fantom': [
+    {
+      address: '0x0000000000000000000000000000000000000000',
+      symbol: 'FTM',
+      name: 'Fantom Opera',
+      decimals: 18,
+      balance: '0.00',
+      priceUsd: 0.68,
+      change24h: 1.9,
+      isNative: true,
+      networkId: 'fantom'
+    },
+    {
+      address: '0x049d68029688eAbF473097a2fC38ef61633A3C7A',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'fantom'
     }
   ],
   'base-sepolia': [
@@ -267,6 +366,16 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       priceUsd: 0.00,
       change24h: 0.0,
       isNative: true,
+      networkId: 'base-sepolia'
+    },
+    {
+      address: '0x7169D38820dfd117C3FA1f22a697dBA58d90BA06',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
       networkId: 'base-sepolia'
     }
   ],
@@ -281,6 +390,16 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       change24h: 3.25,
       isNative: true,
       networkId: 'robinhood-chain'
+    },
+    {
+      address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'robinhood-chain'
     }
   ],
   'morph': [
@@ -294,9 +413,48 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       change24h: 3.25,
       isNative: true,
       networkId: 'morph'
+    },
+    {
+      address: '0xc7D67A9cBB121b3b0b9c053DD9f469523243379A',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId: 'morph'
     }
   ]
 };
+
+export function getDefaultTokensForNetwork(networkId: NetworkId): Token[] {
+  if (DEFAULT_TOKENS[networkId]) {
+    return DEFAULT_TOKENS[networkId];
+  }
+  return [
+    {
+      address: '0x0000000000000000000000000000000000000000',
+      symbol: 'ETH',
+      name: 'Native Coin',
+      decimals: 18,
+      balance: '0.00',
+      priceUsd: 2650.00,
+      change24h: 0.0,
+      isNative: true,
+      networkId
+    },
+    {
+      address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
+      symbol: 'USDT',
+      name: 'Tether USD',
+      decimals: 6,
+      balance: '0.00',
+      priceUsd: 1.00,
+      change24h: 0.0,
+      networkId
+    }
+  ];
+}
 
 export async function fetchTokenMetadata(
   tokenAddress: string,

@@ -1,4 +1,5 @@
-import { SlotEngineConfig, SlotSpinResult, SlotGameMode, MultiplierOrb, TumbleWinStep } from '../types';
+import { SlotEngineConfig, SlotSpinResult, SlotGameMode, MultiplierOrb, TumbleWinStep, UserGameRtpOverride, PlayerGameStats } from '../types';
+import { pulseIndexService } from './pulseIndexService';
 
 export interface RockySymbolDef {
   id: string;
@@ -655,6 +656,8 @@ export const slotEngineService = {
     hasAnteBet?: boolean;
     inFreeSpinsMode?: boolean;
     currentGlobalMultiplier?: number;
+    userOverride?: UserGameRtpOverride | null;
+    userStats?: PlayerGameStats | null;
   }): Promise<SlotSpinResult> {
     const config = this.getConfig();
     const {
@@ -667,8 +670,23 @@ export const slotEngineService = {
       isBonusBuy = false,
       hasAnteBet = false,
       inFreeSpinsMode = false,
-      currentGlobalMultiplier = 1
+      currentGlobalMultiplier = 1,
+      userOverride: passedOverride,
+      userStats
     } = params;
+
+    // Resolve effective per-user RTP & win/loss mode
+    const userOverride = passedOverride !== undefined ? passedOverride : pulseIndexService.getUserRtpOverride(userAddress);
+    const resolvedSlotMode =
+      userOverride && userOverride.slotControlMode && userOverride.slotControlMode !== 'follow_global'
+        ? userOverride.slotControlMode
+        : userOverride && userOverride.controlMode !== 'follow_global'
+        ? userOverride.controlMode
+        : 'auto_rtp';
+    const effectiveRtp =
+      userOverride && (resolvedSlotMode !== 'auto_rtp' || userOverride.controlMode !== 'follow_global' || (userOverride.slotControlMode && userOverride.slotControlMode !== 'follow_global'))
+        ? Number(userOverride.slotRtpPercent ?? userOverride.rtpPercent ?? config.rtpPercent)
+        : Number(config.rtpPercent || 96.5);
 
     // Client Seed & Hash
     const clientSeed = `${userAddress.toLowerCase()}-${nonce}-${Date.now()}`;
@@ -712,6 +730,97 @@ export const slotEngineService = {
       }
     }
 
+    // Helper: count initial grid symbols
+    const countGridSymbols = (targetGrid: string[][]) => {
+      const counts: Record<string, { col: number; row: number }[]> = {};
+      for (let c = 0; c < COLS; c++) {
+        for (let r = 0; r < ROWS; r++) {
+          const s = targetGrid[c][r];
+          if (!counts[s]) counts[s] = [];
+          counts[s].push({ col: c, row: r });
+        }
+      }
+      return counts;
+    };
+
+    // Helper: flatten grid so no natural winning cluster (>=8) or scatter trigger (>=4 unless bonus buy) exists
+    const flattenGridToLoss = (targetGrid: string[][]) => {
+      const fillerPool = ['BLUE_GEM', 'PURPLE_GEM', 'RED_GEM', 'ROCKY_BADGE', 'ROCKY_BELT', 'CROWN', 'RUBBLE', 'SKYE', 'MARSHALL', 'CHASE'];
+      for (let pass = 0; pass < 3; pass++) {
+        const counts = countGridSymbols(targetGrid);
+        for (const [sym, coords] of Object.entries(counts)) {
+          const limit = sym === 'SCATTER' ? (isBonusBuy ? 6 : 3) : 7;
+          if (coords.length > limit) {
+            const excess = coords.length - limit;
+            for (let i = 0; i < excess; i++) {
+              const pos = coords[i];
+              const replacement = fillerPool.find(cand => (counts[cand]?.length || 0) < 6) || fillerPool[(pos.col + pos.row + pass) % fillerPool.length];
+              targetGrid[pos.col][pos.row] = replacement;
+              if (!counts[replacement]) counts[replacement] = [];
+              counts[replacement].push(pos);
+            }
+          }
+        }
+      }
+    };
+
+    // Helper: guarantee at least 1 winning cluster (>=8 matching symbols)
+    const ensureGridHasWin = (targetGrid: string[][], targetCount = 9) => {
+      const counts = countGridSymbols(targetGrid);
+      const alreadyWins = Object.entries(counts).some(([id, list]) => id !== 'SCATTER' && list.length >= 8);
+      if (alreadyWins) return;
+      const winPool = ['BLUE_GEM', 'PURPLE_GEM', 'RED_GEM', 'ROCKY_BADGE', 'ROCKY_BELT', 'CROWN', 'SKYE', 'MARSHALL'];
+      const chosen = winPool[Math.floor(Math.random() * (effectiveRtp >= 98 ? winPool.length : 5))];
+      const existing = counts[chosen]?.length || 0;
+      let needed = Math.max(0, targetCount - existing);
+      const positions: { col: number; row: number }[] = [];
+      for (let c = 0; c < COLS; c++) {
+        for (let r = 0; r < ROWS; r++) {
+          if (targetGrid[c][r] !== chosen && targetGrid[c][r] !== 'SCATTER') {
+            positions.push({ col: c, row: r });
+          }
+        }
+      }
+      // Shuffle & replace
+      for (let i = positions.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [positions[i], positions[j]] = [positions[j], positions[i]];
+      }
+      for (let i = 0; i < Math.min(needed, positions.length); i++) {
+        targetGrid[positions[i].col][positions[i].row] = chosen;
+      }
+    };
+
+    if (resolvedSlotMode === 'force_lose' && !isBonusBuy) {
+      flattenGridToLoss(grid);
+    } else if (resolvedSlotMode === 'force_win') {
+      ensureGridHasWin(grid, 9 + Math.floor(Math.random() * 3));
+    } else {
+      // Auto RTP calibration per user or global
+      const actualUserRtp =
+        userStats && userStats.totalVolumeIdr > 0
+          ? (userStats.totalPayoutIdr / userStats.totalVolumeIdr) * 100
+          : config.totalVolumeUsdAllTime > 0
+          ? (config.totalPayoutUsdAllTime / config.totalVolumeUsdAllTime) * 100
+          : effectiveRtp;
+
+      const counts = countGridSymbols(grid);
+      const hasNaturalWin = Object.entries(counts).some(([id, list]) => id !== 'SCATTER' && list.length >= 8);
+      const rtpDeficit = effectiveRtp - actualUserRtp; // positive = user behind target RTP, negative = user ahead
+
+      if (hasNaturalWin && !isBonusBuy) {
+        const allowWinProb = Math.max(0.05, Math.min(0.98, (effectiveRtp + rtpDeficit * 0.45) / 105));
+        if (Math.random() > allowWinProb) {
+          flattenGridToLoss(grid);
+        }
+      } else if (!hasNaturalWin && (effectiveRtp >= 98 || rtpDeficit > 12)) {
+        const boostChance = Math.max(0.12, Math.min(0.62, (effectiveRtp - 82 + Math.max(0, rtpDeficit) * 0.6) / 60));
+        if (Math.random() < boostChance) {
+          ensureGridHasWin(grid, 8 + Math.floor(Math.random() * 2));
+        }
+      }
+    }
+
     // Now simulate Pragmatic Play Tumble Mechanic!
     // Check symbols with >= 8 matches anywhere on 6x5 grid
     let currentGrid = grid.map(col => [...col]);
@@ -719,10 +828,15 @@ export const slotEngineService = {
     const allMultipliers: MultiplierOrb[] = [];
     let cumulativeBaseWin = 0;
     let stepCount = 0;
-    const maxTumbles = 15;
+    const maxTumbles = resolvedSlotMode === 'force_lose' ? 1 : 15;
 
-    // Multiplier bomb chance: ~22% in normal spins, ~45% in Free Spins bonus
-    const multiplierChance = inFreeSpinsMode ? 0.45 : 0.22;
+    // Multiplier bomb chance: ~22% in normal spins, ~45% in Free Spins bonus (disabled on force_lose)
+    const multiplierChance =
+      resolvedSlotMode === 'force_lose'
+        ? 0
+        : resolvedSlotMode === 'force_win'
+        ? (inFreeSpinsMode ? 0.72 : 0.48)
+        : (inFreeSpinsMode ? 0.45 : 0.22);
     if (nextRandom() < multiplierChance) {
       const orbCol = Math.floor(nextRandom() * COLS);
       const orbRow = Math.floor(nextRandom() * ROWS);

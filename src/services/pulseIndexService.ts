@@ -1,7 +1,19 @@
-import { PulseIndexConfig, PulseIndexControlMode, PulseIndexVolatility } from '../types';
+import {
+  PulseIndexConfig,
+  PulseIndexControlMode,
+  PulseIndexVolatility,
+  UserGameRtpOverride,
+  UserRtpControlMode,
+  PlayerGameStats,
+  PlayerActiveBetInfo,
+  PlayerRecentRoundLog,
+  LivePlayerActivityRecord
+} from '../types';
 
 export const PULSE_INDEX_CONFIG_STORAGE_KEY = 'baserocky_pulse_index_config_v1';
 export const PULSE_INDEX_CONFIG_UPDATED_EVENT = 'pulse-index-config-updated';
+export const USER_RTP_OVERRIDES_STORAGE_KEY = 'baserocky_user_rtp_overrides_v1';
+export const USER_RTP_OVERRIDES_UPDATED_EVENT = 'user-rtp-overrides-updated';
 
 export const DEFAULT_PULSE_INDEX_CONFIG: PulseIndexConfig = {
   enabled: true,
@@ -39,7 +51,7 @@ export function normalizePulseIndexConfig(raw?: Partial<PulseIndexConfig> | null
 
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
-    rtpPercent: Number.isFinite(rtpRaw) ? clamp(Math.round(rtpRaw * 10) / 10, 10, 110) : 94.0,
+    rtpPercent: Number.isFinite(rtpRaw) ? clamp(Math.round(rtpRaw * 10) / 10, 5, 110) : 94.0,
     controlMode: mode,
     volatilityLevel: vol,
     houseFeePercent: Number.isFinite(feeRaw) ? clamp(Math.round(feeRaw * 100) / 100, 0, 15) : 0,
@@ -52,6 +64,47 @@ export function normalizePulseIndexConfig(raw?: Partial<PulseIndexConfig> | null
     totalPayoutIdr: Math.max(0, Number(src.totalPayoutIdr) || 0),
     updatedAt: Number(src.updatedAt) || 0
   };
+}
+
+const normalizeUserControlMode = (val: unknown, fallback: UserRtpControlMode = 'follow_global'): UserRtpControlMode => {
+  return val === 'auto_rtp' || val === 'force_win' || val === 'force_lose' || val === 'follow_global'
+    ? val
+    : fallback;
+};
+
+export function normalizeUserRtpOverride(
+  walletAddress: string,
+  raw?: Partial<UserGameRtpOverride> | null
+): UserGameRtpOverride {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cleanAddr = String(src.walletAddress || walletAddress || '').trim();
+  const rtpRaw = Number(src.rtpPercent);
+  const slotRtpRaw = Number(src.slotRtpPercent);
+
+  return {
+    walletAddress: cleanAddr,
+    label: typeof src.label === 'string' ? src.label.trim().slice(0, 48) : undefined,
+    controlMode: normalizeUserControlMode(src.controlMode, 'follow_global'),
+    rtpPercent: Number.isFinite(rtpRaw) ? clamp(Math.round(rtpRaw * 10) / 10, 5, 110) : 94.0,
+    slotControlMode: src.slotControlMode ? normalizeUserControlMode(src.slotControlMode, 'follow_global') : undefined,
+    slotRtpPercent: Number.isFinite(slotRtpRaw) ? clamp(Math.round(slotRtpRaw * 10) / 10, 5, 110) : undefined,
+    isBlocked: Boolean(src.isBlocked),
+    note: typeof src.note === 'string' ? src.note.trim().slice(0, 140) : undefined,
+    updatedAt: Number(src.updatedAt) || Date.now()
+  };
+}
+
+export function normalizeUserRtpOverridesMap(
+  raw?: Record<string, Partial<UserGameRtpOverride>> | null
+): Record<string, UserGameRtpOverride> {
+  const out: Record<string, UserGameRtpOverride> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.entries(raw).forEach(([key, val]) => {
+    const normKey = String(val?.walletAddress || key || '').trim().toLowerCase();
+    if (!normKey) return;
+    out[normKey] = normalizeUserRtpOverride(val?.walletAddress || key, val);
+  });
+  return out;
 }
 
 export function roundPulseCurrency(amount: number, currency: 'IDR' | 'USDT' | 'DEMO', betAmount = 1): number {
@@ -223,40 +276,42 @@ export function computeBiasedTickDelta(params: BiasedTickParams): {
 
     if (config.controlMode === 'force_win') {
       // Steer strongly into profit and defend against bust while preserving natural wiggle
-      let strength = 0.45 + 0.55 * progress;
-      if (currentRoe < -0.55) strength = 1.35; // strong bust shield
-      else if (currentRoe > 0.75) strength = 0.08; // avoid runaway 1000%
+      let strength = 0.55 + 0.75 * progress;
+      if (currentRoe < -0.45) strength = 1.65; // strong bust shield & recovery
+      else if (currentRoe <= 0.05 && progress > 0.55) strength = 1.45; // ensure end in profit
+      else if (currentRoe > 0.85) strength = 0.08; // avoid runaway 1000%
       rtpDrift = dirSign * tickScale * strength * waveMod;
     } else if (config.controlMode === 'force_lose') {
       // Steer against player's direction smoothly into loss/bust zone
-      let strength = 0.48 + 0.62 * progress;
-      if (currentRoe > 0.25) strength = 1.15;
-      else if (currentRoe < -0.85) strength = 0.28;
+      let strength = 0.58 + 0.82 * progress;
+      if (currentRoe > 0.15) strength = 1.45 + 0.45 * progress;
+      else if (currentRoe >= -0.05 && progress > 0.55) strength = 1.55; // ensure round closes negative
+      else if (currentRoe < -0.9) strength = 0.32;
       rtpDrift = -dirSign * tickScale * strength * waveMod;
     } else {
       // auto_rtp: blend theoretical target edge + live actual RTP closed-loop correction
-      const targetRtp = clamp(config.rtpPercent, 10, 110);
-      const theoreticalBias = (targetRtp - 100) / 100; // -0.90 to +0.10
+      const targetRtp = clamp(config.rtpPercent, 5, 110);
+      const theoreticalBias = (targetRtp - 100) / 100; // -0.95 to +0.10
 
       let adaptiveBias = 0;
-      if (config.totalRounds >= 2 && config.totalVolumeIdr > 0) {
+      if (config.totalRounds >= 1 && config.totalVolumeIdr > 0) {
         const actualRtp = (config.totalPayoutIdr / config.totalVolumeIdr) * 100;
-        adaptiveBias = clamp((targetRtp - actualRtp) / 100, -0.65, 0.65);
+        adaptiveBias = clamp((targetRtp - actualRtp) / 100, -0.75, 0.75);
       }
 
       const blendedBias = clamp(
-        theoreticalBias * 0.72 + adaptiveBias * 0.48 + activePos.roundAffinity * 0.35,
-        -0.95,
-        0.75
+        theoreticalBias * 0.74 + adaptiveBias * 0.52 + activePos.roundAffinity * 0.3,
+        -1.05,
+        0.82
       );
 
       // Moderate drift intensity near expiry & avoid runaway extremes
       let damping = 1.0;
-      if (blendedBias < 0 && currentRoe < -0.65) damping = 0.4;
+      if (blendedBias < 0 && currentRoe < -0.68) damping = 0.42;
       if (blendedBias > 0 && currentRoe > 0.65) damping = 0.25;
-      if (blendedBias < 0 && currentRoe > 0.3 && targetRtp < 75) damping = 1.4;
+      if (blendedBias < 0 && currentRoe > 0.2 && targetRtp < 75) damping = 1.45;
 
-      rtpDrift = dirSign * tickScale * blendedBias * (0.65 + 0.6 * progress) * damping * waveMod;
+      rtpDrift = dirSign * tickScale * blendedBias * (0.65 + 0.65 * progress) * damping * waveMod;
     }
   }
 
@@ -267,6 +322,67 @@ export function computeBiasedTickDelta(params: BiasedTickParams): {
   const band = Math.max(basePrice * 0.00024, Math.abs(nextVelocity) * 1.85 + tickScale * 0.9);
 
   return { nextPrice, nextVelocity, band };
+}
+
+export function resolveEffectivePulseConfig(params: {
+  globalConfig: PulseIndexConfig;
+  userAddress?: string;
+  userOverride?: UserGameRtpOverride | null;
+  userStats?: PlayerGameStats | null;
+}): {
+  effectiveConfig: PulseIndexConfig;
+  userOverride: UserGameRtpOverride | null;
+  isBlocked: boolean;
+} {
+  const { globalConfig, userAddress, userStats } = params;
+  const override =
+    params.userOverride !== undefined
+      ? params.userOverride
+      : userAddress
+      ? pulseIndexService.getUserRtpOverride(userAddress)
+      : null;
+
+  if (!override) {
+    return { effectiveConfig: globalConfig, userOverride: null, isBlocked: false };
+  }
+
+  const isBlocked = Boolean(override.isBlocked);
+  if (override.controlMode === 'follow_global') {
+    return { effectiveConfig: globalConfig, userOverride: override, isBlocked };
+  }
+
+  const effectiveConfig: PulseIndexConfig = normalizePulseIndexConfig({
+    ...globalConfig,
+    controlMode: override.controlMode,
+    rtpPercent: override.rtpPercent,
+    // Feed user's own stats into closed-loop auto_rtp so per-user RTP converges accurately!
+    ...(userStats && userStats.totalRounds > 0
+      ? {
+          totalRounds: userStats.totalRounds,
+          totalWins: userStats.totalWins,
+          totalLosses: userStats.totalLosses,
+          totalVolumeIdr: userStats.totalVolumeIdr,
+          totalPayoutIdr: userStats.totalPayoutIdr
+        }
+      : {})
+  });
+
+  return { effectiveConfig, userOverride: override, isBlocked };
+}
+
+export interface AdminPlayersResponse {
+  success: boolean;
+  players: LivePlayerActivityRecord[];
+  userRtpOverrides: Record<string, UserGameRtpOverride>;
+  summary: {
+    activePlayingCount: number;
+    onlineCount: number;
+    totalTrackedPlayers: number;
+    totalVolumeIdr: number;
+    totalPayoutIdr: number;
+    houseProfitIdr: number;
+  };
+  serverTime: number;
 }
 
 export const pulseIndexService = {
@@ -296,6 +412,49 @@ export const pulseIndexService = {
       // ignore storage errors
     }
     return updated;
+  },
+
+  getUserRtpOverrides(): Record<string, UserGameRtpOverride> {
+    try {
+      const raw = localStorage.getItem(USER_RTP_OVERRIDES_STORAGE_KEY);
+      if (raw) {
+        return normalizeUserRtpOverridesMap(JSON.parse(raw));
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  },
+
+  getUserRtpOverride(userAddress?: string): UserGameRtpOverride | null {
+    if (!userAddress) return null;
+    const map = this.getUserRtpOverrides();
+    return map[userAddress.trim().toLowerCase()] || null;
+  },
+
+  saveUserRtpOverrides(overrides: Record<string, Partial<UserGameRtpOverride>>): Record<string, UserGameRtpOverride> {
+    const normalized = normalizeUserRtpOverridesMap(overrides);
+    try {
+      const json = JSON.stringify(normalized);
+      if (localStorage.getItem(USER_RTP_OVERRIDES_STORAGE_KEY) !== json) {
+        localStorage.setItem(USER_RTP_OVERRIDES_STORAGE_KEY, json);
+        window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalized }));
+      }
+    } catch {
+      // ignore
+    }
+    return normalized;
+  },
+
+  upsertLocalUserRtpOverride(override: UserGameRtpOverride): Record<string, UserGameRtpOverride> {
+    const map = this.getUserRtpOverrides();
+    const key = override.walletAddress.trim().toLowerCase();
+    if (!key) return map;
+    const next = {
+      ...map,
+      [key]: normalizeUserRtpOverride(override.walletAddress, override)
+    };
+    return this.saveUserRtpOverrides(next);
   },
 
   recordRoundOutcome(params: { betIdr: number; payoutIdr: number; isWin: boolean }): PulseIndexConfig {
@@ -333,5 +492,101 @@ export const pulseIndexService = {
     const cfg = config || this.getConfig();
     if (!cfg.totalVolumeIdr || cfg.totalVolumeIdr <= 0) return cfg.rtpPercent;
     return Math.round((cfg.totalPayoutIdr / cfg.totalVolumeIdr) * 1000) / 10;
+  },
+
+  async reportGameActivity(payload: {
+    userAddress: string;
+    gameType: 'pulse_index' | 'slot_machine';
+    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'idle';
+    activeBet?: PlayerActiveBetInfo | null;
+    settledRound?: PlayerRecentRoundLog & { volumeIdr?: number; payoutIdr?: number };
+  }): Promise<{
+    userOverride: UserGameRtpOverride | null;
+    userStats: PlayerGameStats | null;
+    pulseIndexConfig?: PulseIndexConfig;
+  } | null> {
+    if (!payload.userAddress) return null;
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 3500) : null;
+      const res = await fetch('/api/games/activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller ? controller.signal : undefined
+      }).finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.success) return null;
+
+      if (data.pulseIndexConfig && typeof data.pulseIndexConfig === 'object') {
+        const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
+        localStorage.setItem(PULSE_INDEX_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+        window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+      }
+      const normalizedOverride = data.userOverride
+        ? normalizeUserRtpOverride(payload.userAddress, data.userOverride)
+        : null;
+      const curMap = this.getUserRtpOverrides();
+      const key = payload.userAddress.trim().toLowerCase();
+      if (normalizedOverride) {
+        this.saveUserRtpOverrides({ ...curMap, [key]: normalizedOverride });
+      } else if (curMap[key]) {
+        const { [key]: _removed, ...rest } = curMap;
+        this.saveUserRtpOverrides(rest);
+      }
+      return {
+        userOverride: normalizedOverride,
+        userStats: data.userStats || null,
+        pulseIndexConfig: data.pulseIndexConfig ? normalizePulseIndexConfig(data.pulseIndexConfig) : undefined
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchAdminPlayers(): Promise<AdminPlayersResponse | null> {
+    try {
+      const res = await fetch(`/api/admin/players?_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.success) return null;
+      if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object') {
+        this.saveUserRtpOverrides(data.userRtpOverrides);
+      }
+      return data as AdminPlayersResponse;
+    } catch {
+      return null;
+    }
+  },
+
+  async saveAdminUserRtpOverride(params: {
+    walletAddress: string;
+    action?: 'upsert' | 'delete' | 'reset_stats';
+    override?: Partial<UserGameRtpOverride>;
+  }): Promise<{
+    success: boolean;
+    override: UserGameRtpOverride | null;
+    userRtpOverrides: Record<string, UserGameRtpOverride>;
+  } | null> {
+    try {
+      const res = await fetch('/api/admin/user-rtp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params)
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.success) return null;
+      if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object') {
+        this.saveUserRtpOverrides(data.userRtpOverrides);
+      }
+      return data;
+    } catch {
+      return null;
+    }
   }
 };
+

@@ -1165,7 +1165,7 @@ export type PulseIndexVolatility = 'low' | 'normal' | 'high';
 
 export interface PulseIndexConfig {
   enabled: boolean;
-  rtpPercent: number; // 10% - 110%
+  rtpPercent: number; // 5% - 110%
   controlMode: PulseIndexControlMode;
   volatilityLevel: PulseIndexVolatility;
   houseFeePercent: number; // 0% - 10% (fee on winning profit)
@@ -1177,6 +1177,84 @@ export interface PulseIndexConfig {
   totalVolumeIdr: number;
   totalPayoutIdr: number;
   updatedAt?: number;
+}
+
+export type UserRtpControlMode = 'follow_global' | 'auto_rtp' | 'force_win' | 'force_lose';
+
+export interface UserGameRtpOverride {
+  walletAddress: string;
+  label?: string;
+  controlMode: UserRtpControlMode;
+  rtpPercent: number; // 5% - 110%
+  slotControlMode?: UserRtpControlMode;
+  slotRtpPercent?: number; // 5% - 110%
+  isBlocked?: boolean;
+  note?: string;
+  updatedAt: number;
+}
+
+export interface PlayerGameStats {
+  totalRounds: number;
+  totalWins: number;
+  totalLosses: number;
+  totalVolumeIdr: number;
+  totalPayoutIdr: number;
+  netPnlIdr: number;
+  actualRtpPercent: number;
+}
+
+export interface PlayerActiveBetInfo {
+  id: string;
+  gameType: 'pulse_index' | 'slot_machine';
+  direction?: 'up' | 'down';
+  indexLabel?: string;
+  tokenSymbol?: string;
+  betAmount: number;
+  currency: string;
+  leverage?: number;
+  timeframe?: string;
+  entryPrice?: number;
+  currentPrice?: number;
+  bustPrice?: number;
+  roePct?: number;
+  estPayout?: number;
+  startedAt: number;
+  settleAt?: number;
+}
+
+export interface PlayerRecentRoundLog {
+  id: string;
+  gameType: 'pulse_index' | 'slot_machine';
+  direction?: 'up' | 'down';
+  indexLabel?: string;
+  currency: string;
+  betAmount: number;
+  payout: number;
+  pnl: number;
+  roePct?: number;
+  multiplier?: number;
+  leverage?: number;
+  outcome: 'win' | 'loss' | 'bust' | 'cashout';
+  timestamp: number;
+}
+
+export interface LivePlayerActivityRecord {
+  walletAddress: string;
+  userAddress?: string;
+  status: 'playing' | 'idle' | 'offline';
+  isOnline?: boolean;
+  lastGame?: 'pulse_index' | 'slot_machine' | null;
+  currentGame?: 'pulse_index' | 'slot_machine' | null;
+  lastSeenAt: number;
+  activeBet: PlayerActiveBetInfo | null;
+  stats: PlayerGameStats;
+  recentResults: PlayerRecentRoundLog[];
+  override?: UserGameRtpOverride | null;
+  balanceSummary?: {
+    idr: number;
+    usdt: number;
+    brock: number;
+  };
 }
 
 export type SlotGameMode = 'hybrid' | 'free_only' | 'wager_only';

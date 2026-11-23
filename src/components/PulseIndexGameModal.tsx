@@ -23,10 +23,12 @@ import {
   Coins,
   AlertTriangle
 } from 'lucide-react';
-import { NetworkId, PulseIndexConfig } from '../types';
+import { NetworkId, PulseIndexConfig, UserGameRtpOverride, PlayerGameStats, PlayerActiveBetInfo } from '../types';
 import {
   pulseIndexService,
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
+  USER_RTP_OVERRIDES_UPDATED_EVENT,
+  resolveEffectivePulseConfig,
   computePulseBustMovePct,
   computePulseBustPrice,
   computePulseRoeAndPayout,
@@ -127,14 +129,36 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   const isId = language === 'id' || settings?.language === 'id';
   const idrPerUsd = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
 
-  // Admin-controlled Pulse Index Config & RTP rules
+  // Admin-controlled Pulse Index Config & Per-User RTP rules
   const [pulseConfig, setPulseConfig] = useState<PulseIndexConfig>(() => pulseIndexService.getConfig());
   const pulseConfigRef = useRef<PulseIndexConfig>(pulseConfig);
   pulseConfigRef.current = pulseConfig;
 
+  const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
+    pulseIndexService.getUserRtpOverride(activeAccount?.address)
+  );
+  const [userStats, setUserStats] = useState<PlayerGameStats | null>(null);
+
+  const effectiveResolution = useMemo(
+    () =>
+      resolveEffectivePulseConfig({
+        globalConfig: pulseConfig,
+        userAddress: activeAccount?.address,
+        userOverride,
+        userStats
+      }),
+    [pulseConfig, activeAccount?.address, userOverride, userStats]
+  );
+
+  const effectivePulseConfigRef = useRef<PulseIndexConfig>(effectiveResolution.effectiveConfig);
+  effectivePulseConfigRef.current = effectiveResolution.effectiveConfig;
+  const isUserBlockedRef = useRef<boolean>(false);
+  isUserBlockedRef.current = effectiveResolution.isBlocked;
+
   useEffect(() => {
     if (isOpen) {
       setPulseConfig(pulseIndexService.getConfig());
+      setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
     }
     const handleConfigUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent<PulseIndexConfig>).detail;
@@ -144,11 +168,16 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         setPulseConfig(pulseIndexService.getConfig());
       }
     };
+    const handleOverridesUpdate = () => {
+      setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    };
     window.addEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, handleConfigUpdate);
+    window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, handleOverridesUpdate);
     return () => {
       window.removeEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, handleConfigUpdate);
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, handleOverridesUpdate);
     };
-  }, [isOpen]);
+  }, [isOpen, activeAccount?.address]);
 
   // Real Wallet Balance lookup (IDR & USDT) + Demo Balance
   const [balanceTick, setBalanceTick] = useState(0);
@@ -487,7 +516,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       );
     }
 
-    // Track aggregate stats for RTP feedback loop
+    // Track aggregate stats for RTP feedback loop + sync per-user settlement to backend
     const toIdr = (amt: number) => (pos.currency === 'USDT' ? amt * idrPerUsd : amt);
     const updatedCfg = pulseIndexService.recordRoundOutcome({
       betIdr: toIdr(pos.betAmount),
@@ -495,6 +524,37 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       isWin: pnl > 0
     });
     setPulseConfig(updatedCfg);
+
+    if (activeAccount?.address) {
+      void pulseIndexService
+        .reportGameActivity({
+          userAddress: activeAccount.address,
+          gameType: 'pulse_index',
+          event: 'bet_settle',
+          activeBet: null,
+          settledRound: {
+            id: pos.id,
+            gameType: 'pulse_index',
+            direction: pos.direction,
+            outcome,
+            currency: pos.currency,
+            betAmount: pos.betAmount,
+            payout: finalPayout,
+            pnl,
+            roePct,
+            leverage: pos.leverage,
+            timestamp: Date.now(),
+            volumeIdr: toIdr(pos.betAmount),
+            payoutIdr: toIdr(finalPayout)
+          }
+        })
+        .then(res => {
+          if (!res) return;
+          setUserOverride(res.userOverride);
+          if (res.userStats) setUserStats(res.userStats);
+          if (res.pulseIndexConfig) setPulseConfig(res.pulseIndexConfig);
+        });
+    }
 
     const record: SettledRoundRecord = {
       id: pos.id,
@@ -578,7 +638,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
         prevPrice: prev,
         prevVelocity: velocityRef.current,
         durationSeconds: effectiveDuration,
-        config: pulseConfigRef.current,
+        config: effectivePulseConfigRef.current,
         activePos: pos
           ? {
               direction: pos.direction,
@@ -628,6 +688,83 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       if (timerId !== null) window.clearTimeout(timerId);
     };
   }, [isOpen, activeIndexPreset, timeframe, settlePosition]);
+
+  // Helper to build live active bet telemetry payload for Admin monitoring
+  const buildActiveBetPayload = useCallback(
+    (pos: ActiveBetPosition, currPrice: number): PlayerActiveBetInfo => {
+      const cfg = effectivePulseConfigRef.current;
+      const evalRes = computePulseRoeAndPayout({
+        direction: pos.direction,
+        entryPrice: pos.entryPrice,
+        currentPrice: currPrice,
+        betAmount: pos.betAmount,
+        leverage: pos.leverage,
+        houseFeePercent: cfg.houseFeePercent,
+        maxPayoutMultiplier: cfg.maxPayoutMultiplier,
+        currency: pos.currency
+      });
+      return {
+        id: pos.id,
+        gameType: 'pulse_index',
+        indexLabel: activeIndexPreset.label,
+        direction: pos.direction,
+        currency: pos.currency,
+        betAmount: pos.betAmount,
+        leverage: pos.leverage,
+        timeframe: pos.timeframe,
+        entryPrice: pos.entryPrice,
+        currentPrice: currPrice,
+        bustPrice: pos.bustPrice,
+        roePct: evalRes.roePct,
+        estPayout: evalRes.finalPayout,
+        startedAt: pos.startedAt,
+        settleAt: pos.settleAt
+      };
+    },
+    [activeIndexPreset.label]
+  );
+
+  // Real-time player presence & mid-round RTP override sync (every 2s while betting, 10s while idle)
+  useEffect(() => {
+    const addr = activeAccount?.address;
+    if (!isOpen || !addr) return;
+
+    let cancelled = false;
+    let lastPingAt = 0;
+
+    const sendHeartbeat = async (force: boolean) => {
+      const now = Date.now();
+      const pos = activePositionRef.current;
+      if (!force && !pos && now - lastPingAt < 10000) return;
+      lastPingAt = now;
+      const res = await pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'pulse_index',
+        event: 'heartbeat',
+        activeBet: pos ? buildActiveBetPayload(pos, displayPriceRef.current) : null
+      });
+      if (cancelled || !res) return;
+      setUserOverride(res.userOverride);
+      if (res.userStats) setUserStats(res.userStats);
+      if (res.pulseIndexConfig) setPulseConfig(res.pulseIndexConfig);
+    };
+
+    void sendHeartbeat(true);
+    const hbTimer = window.setInterval(() => {
+      void sendHeartbeat(false);
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(hbTimer);
+      void pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'pulse_index',
+        event: 'idle',
+        activeBet: null
+      });
+    };
+  }, [isOpen, activeAccount?.address, buildActiveBetPayload]);
 
   // Round Countdown Timer (1s visual clock synced to timeframe)
   useEffect(() => {
@@ -1038,6 +1175,17 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       return;
     }
 
+    if (isUserBlockedRef.current) {
+      showToast({
+        type: 'error',
+        title: isId ? 'Akses Permainan Dibatasi' : 'Access Restricted',
+        message: isId
+          ? 'Akun dompet Anda sedang dibatasi oleh pengembang untuk sesi permainan ini.'
+          : 'Your wallet account is temporarily restricted by administrator.'
+      });
+      return;
+    }
+
     if (activePosition) {
       showToast({
         type: 'info',
@@ -1104,6 +1252,22 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     setRoundSecondsLeft(durationSec);
     activePositionRef.current = pos;
     setActivePosition(pos);
+
+    if (activeAccount?.address) {
+      void pulseIndexService
+        .reportGameActivity({
+          userAddress: activeAccount.address,
+          gameType: 'pulse_index',
+          event: 'bet_open',
+          activeBet: buildActiveBetPayload(pos, entryPrice)
+        })
+        .then(res => {
+          if (!res) return;
+          setUserOverride(res.userOverride);
+          if (res.userStats) setUserStats(res.userStats);
+          if (res.pulseIndexConfig) setPulseConfig(res.pulseIndexConfig);
+        });
+    }
   };
 
   const handleCashOutEarly = () => {

@@ -23,7 +23,8 @@ import {
   LoanPositionRecord,
   StockMarketAdminConfig,
   FuturesMarketAdminConfig,
-  PulseIndexConfig
+  PulseIndexConfig,
+  UserGameRtpOverride
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
 import { applyServerPriceOverrides, syncFuturesPairLocks } from './liveMarket';
@@ -32,7 +33,10 @@ import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
 import {
   PULSE_INDEX_CONFIG_STORAGE_KEY,
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
-  normalizePulseIndexConfig
+  normalizePulseIndexConfig,
+  USER_RTP_OVERRIDES_STORAGE_KEY,
+  USER_RTP_OVERRIDES_UPDATED_EVENT,
+  normalizeUserRtpOverridesMap
 } from './pulseIndexService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -72,6 +76,7 @@ export interface GlobalDeveloperControlPayload {
   stockMarketConfig?: StockMarketAdminConfig;
   futuresMarketConfig?: FuturesMarketAdminConfig;
   pulseIndexConfig?: PulseIndexConfig;
+  userRtpOverrides?: Record<string, UserGameRtpOverride>;
   updatedAt?: number;
   lastUpdatedBy?: string;
 }
@@ -102,6 +107,7 @@ const STORAGE_LOAN_POSITIONS_KEY = 'baserocky_loan_positions_v1';
 const STORAGE_STOCK_ADMIN_CONFIG_KEY = 'baserocky_stock_market_admin_config_v1';
 const STORAGE_FUTURES_ADMIN_CONFIG_KEY = 'baserocky_futures_market_admin_config_v1';
 const STORAGE_PULSE_INDEX_CONFIG_KEY = PULSE_INDEX_CONFIG_STORAGE_KEY;
+const STORAGE_USER_RTP_OVERRIDES_KEY = USER_RTP_OVERRIDES_STORAGE_KEY;
 
 // Robust JSON parser that handles balanced braces and ignores corrupted trailing text from LiteSpeed/cPanel
 export const robustJsonParse = (raw: string): any => {
@@ -602,6 +608,12 @@ export const subscribeToDeveloperControl = (
                 const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
                 if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
                   window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+                }
+              }
+              if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object' && hasSectionChanged('dev_user_rtp', data.userRtpOverrides)) {
+                const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
+                if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
+                  window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalizedMap }));
                 }
               }
               if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
@@ -1258,6 +1270,12 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
               }
             }
+            if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object' && hasSectionChanged('poll_user_rtp', data.userRtpOverrides)) {
+              const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
+              if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
+                window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalizedMap }));
+              }
+            }
             if (data.supportConfig && typeof data.supportConfig === 'object' && setJsonIfChanged(STORAGE_SUPPORT_CONFIG_KEY, data.supportConfig)) {
               window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'config', config: data.supportConfig } }));
             }
@@ -1283,6 +1301,7 @@ export const subscribeToDeveloperControl = (
               stockMarketConfig: data.stockMarketConfig,
               futuresMarketConfig: data.futuresMarketConfig,
               pulseIndexConfig: data.pulseIndexConfig,
+              userRtpOverrides: data.userRtpOverrides,
               supportConfig: data.supportConfig,
               ...(mergedPollTickets ? { supportTickets: mergedPollTickets } : {}),
               priceOverrides: data.priceOverrides,
@@ -1366,6 +1385,12 @@ export const subscribeToDeveloperControl = (
               const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
               if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
                 window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+              }
+            }
+            if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object') {
+              const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
+              if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
+                window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalizedMap }));
               }
             }
             let sanitizedData = data;
@@ -1678,6 +1703,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.stockMarketConfig) sectionTimestamps.stockMarketConfig = nowTs;
   if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
   if (payload.pulseIndexConfig) sectionTimestamps.pulseIndexConfig = nowTs;
+  if (payload.userRtpOverrides) sectionTimestamps.userRtpOverrides = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
   if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
@@ -1819,6 +1845,11 @@ export const broadcastDeveloperControlGlobally = async (
       const normalized = normalizePulseIndexConfig(payload.pulseIndexConfig);
       localStorage.setItem(STORAGE_PULSE_INDEX_CONFIG_KEY, JSON.stringify(normalized));
       window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+    }
+    if (payload.userRtpOverrides && typeof payload.userRtpOverrides === 'object') {
+      const normalizedMap = normalizeUserRtpOverridesMap(payload.userRtpOverrides);
+      localStorage.setItem(STORAGE_USER_RTP_OVERRIDES_KEY, JSON.stringify(normalizedMap));
+      window.dispatchEvent(new CustomEvent(USER_RTP_OVERRIDES_UPDATED_EVENT, { detail: normalizedMap }));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}

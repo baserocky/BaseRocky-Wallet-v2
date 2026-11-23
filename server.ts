@@ -450,6 +450,7 @@ let serverConfig = {
     totalPayoutIdr: 0,
     updatedAt: 0
   },
+  userRtpOverrides: {} as Record<string, any>,
   supportConfig: {
     telegramUsername: '@tapdex_official_support',
     telegramSupportUrl: 'https://t.me/tapdex_official_support',
@@ -1061,6 +1062,58 @@ const DEFAULT_DAPPS: ServerDApp[] = [
 let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
 let serverAccountBalances: Record<string, any> = {};
+
+let serverPlayerActivities: Record<string, any> = {};
+const serverProcessedGameRoundIds = new Set<string>();
+let lastActivityDiskSaveAt = 0;
+
+function createEmptyPlayerStats() {
+  return {
+    totalRounds: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeIdr: 0,
+    totalPayoutIdr: 0,
+    netPnlIdr: 0,
+    actualRtpPercent: 0
+  };
+}
+
+function normalizeUserRtpOverrideServer(walletAddress: string, raw: any) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cleanAddr = String(src.walletAddress || walletAddress || '').trim();
+  const normMode = (v: any, fb: string) =>
+    v === 'auto_rtp' || v === 'force_win' || v === 'force_lose' || v === 'follow_global' ? v : fb;
+  const clampNum = (v: any, min: number, max: number, fb: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n * 10) / 10)) : fb;
+  };
+  return {
+    walletAddress: cleanAddr,
+    label: typeof src.label === 'string' && src.label.trim() ? src.label.trim().slice(0, 48) : undefined,
+    controlMode: normMode(src.controlMode, 'follow_global'),
+    rtpPercent: clampNum(src.rtpPercent, 5, 110, 94.0),
+    slotControlMode: src.slotControlMode ? normMode(src.slotControlMode, 'follow_global') : undefined,
+    slotRtpPercent: src.slotRtpPercent !== undefined && src.slotRtpPercent !== null
+      ? clampNum(src.slotRtpPercent, 5, 110, 95.0)
+      : undefined,
+    isBlocked: Boolean(src.isBlocked),
+    note: typeof src.note === 'string' && src.note.trim() ? src.note.trim().slice(0, 140) : undefined,
+    updatedAt: sanitizeServerTimestamp(src.updatedAt, Date.now())
+  };
+}
+
+function normalizeUserRtpOverridesMapServer(raw: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.entries(raw).forEach(([k, v]: [string, any]) => {
+    if (isReservedFirestoreKey(String(k || ''))) return;
+    const key = String(v?.walletAddress || k || '').trim().toLowerCase();
+    if (!key) return;
+    out[key] = normalizeUserRtpOverrideServer(v?.walletAddress || k, v);
+  });
+  return out;
+}
 let serverPresaleReferrals: any[] = [];
 
 function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<string, any> {
@@ -1781,7 +1834,8 @@ async function loadStateFromFirestore(): Promise<any | null> {
       supportTicketsSnap,
       stockMarketSnap,
       futuresMarketSnap,
-      pulseIndexSnap
+      pulseIndexSnap,
+      userRtpSnap
     ] = await Promise.all([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1806,7 +1860,8 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'support_tickets')),
       getDoc(doc(db, 'system_config', 'stock_market_config')),
       getDoc(doc(db, 'system_config', 'futures_market_config')),
-      getDoc(doc(db, 'system_config', 'pulse_index_config'))
+      getDoc(doc(db, 'system_config', 'pulse_index_config')),
+      getDoc(doc(db, 'system_config', 'user_rtp_overrides'))
     ]);
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
@@ -1931,6 +1986,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (devData.pulseIndexConfig && typeof devData.pulseIndexConfig === 'object') {
         result.config.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...devData.pulseIndexConfig };
         secTs.pulseIndexConfig = getDevSecTs('pulseIndexConfig');
+      }
+      if (devData.userRtpOverrides && typeof devData.userRtpOverrides === 'object') {
+        result.config.userRtpOverrides = normalizeUserRtpOverridesMapServer(devData.userRtpOverrides);
+        secTs.userRtpOverrides = getDevSecTs('userRtpOverrides');
       }
       if (devData.config && typeof devData.config === 'object') {
         result.config = {
@@ -2210,6 +2269,17 @@ async function loadStateFromFirestore(): Promise<any | null> {
       if (cfg && typeof cfg === 'object' && (!result.config.pulseIndexConfig || subTs >= (secTs.pulseIndexConfig || 0))) {
         result.config.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...cfg };
         secTs.pulseIndexConfig = Math.max(secTs.pulseIndexConfig || 0, subTs);
+      }
+    }
+
+    if (userRtpSnap && userRtpSnap.exists()) {
+      hasCloudData = true;
+      const urData = userRtpSnap.data();
+      const subTs = sanitizeCloudSectionTs(urData?.updatedAt || urData?.savedAt || 0);
+      const map = urData?.userRtpOverrides || urData;
+      if (map && typeof map === 'object' && (!result.config.userRtpOverrides || subTs >= (secTs.userRtpOverrides || 0))) {
+        result.config.userRtpOverrides = normalizeUserRtpOverridesMapServer(map);
+        secTs.userRtpOverrides = Math.max(secTs.userRtpOverrides || 0, subTs);
       }
     }
 
@@ -2581,6 +2651,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
       );
     }
 
+    if (data.config?.userRtpOverrides) {
+      queueSubDoc(
+        'userRtpOverrides',
+        data.config.userRtpOverrides,
+        'user_rtp_overrides',
+        () => ({ userRtpOverrides: data.config.userRtpOverrides, updatedAt: Math.max(secTs.userRtpOverrides || 0, timestamp) }),
+        () => { mainPayload.userRtpOverrides = data.config.userRtpOverrides; }
+      );
+    }
+
     const coreHash = stableSectionHash({
       hideDeveloperMode: data.config?.hideDeveloperMode,
       masterDeveloperPin: data.config?.masterDeveloperPin
@@ -2923,6 +3003,19 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         }
       }, () => {})
     );
+
+    const urRef = doc(db, 'system_config', 'user_rtp_overrides');
+    unsubs.push(
+      onSnapshot(urRef, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          const map = d?.userRtpOverrides || d;
+          if (map && typeof map === 'object') {
+            onUpdate('userRtpOverrides', { value: map, updatedAt: docTs(d) });
+          }
+        }
+      }, () => {})
+    );
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -3110,6 +3203,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.pulseIndexConfig = safeAdoptedTs(cloudSecTs.pulseIndexConfig);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.userRtpOverrides && typeof cloudState.config.userRtpOverrides === 'object' && shouldTakeSection('userRtpOverrides')) {
+          serverConfig.userRtpOverrides = normalizeUserRtpOverridesMapServer(cloudState.config.userRtpOverrides);
+          serverSectionTimestamps.userRtpOverrides = safeAdoptedTs(cloudSecTs.userRtpOverrides);
+          adoptedFromCloud = true;
+        }
         if (typeof cloudState.config.hideDeveloperMode === 'boolean' && shouldTakeSection('coreConfig')) {
           serverConfig.hideDeveloperMode = cloudState.config.hideDeveloperMode;
           serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
@@ -3172,7 +3270,8 @@ async function syncFromCloudFirestore() {
         supportTickets: 'supportTickets',
         stockMarketConfig: 'stockMarketConfig',
         futuresMarketConfig: 'futuresMarketConfig',
-        pulseIndexConfig: 'pulseIndexConfig'
+        pulseIndexConfig: 'pulseIndexConfig',
+        userRtpOverrides: 'userRtpOverrides'
       };
 
       let changed = false;
@@ -3359,6 +3458,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.pulseIndexConfig = safeSnapTs(incomingSecTs.pulseIndexConfig);
           changed = true;
         }
+        if (val.userRtpOverrides && typeof val.userRtpOverrides === 'object' && allowDevSection('userRtpOverrides')) {
+          serverConfig.userRtpOverrides = normalizeUserRtpOverridesMapServer(val.userRtpOverrides);
+          serverSectionTimestamps.userRtpOverrides = safeSnapTs(incomingSecTs.userRtpOverrides);
+          changed = true;
+        }
         if (changed) {
           serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), safeSnapTs(incomingTs));
         }
@@ -3465,6 +3569,9 @@ async function syncFromCloudFirestore() {
           changed = true;
         } else if (field === 'pulseIndexConfig' && typeof val === 'object') {
           serverConfig.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...val };
+          changed = true;
+        } else if (field === 'userRtpOverrides' && typeof val === 'object') {
+          serverConfig.userRtpOverrides = normalizeUserRtpOverridesMapServer(val);
           changed = true;
         }
 
@@ -3602,10 +3709,21 @@ function loadDatabase() {
             pulseIndexConfig: parsed.config.pulseIndexConfig
               ? { ...serverConfig.pulseIndexConfig, ...parsed.config.pulseIndexConfig }
               : serverConfig.pulseIndexConfig,
+            userRtpOverrides: parsed.config.userRtpOverrides
+              ? normalizeUserRtpOverridesMapServer(parsed.config.userRtpOverrides)
+              : serverConfig.userRtpOverrides,
             updatedAt: diskTs
           };
         } else if (diskTs > 0) {
           serverConfig.updatedAt = diskTs;
+        }
+        if (parsed.playerActivities && typeof parsed.playerActivities === 'object') {
+          serverPlayerActivities = parsed.playerActivities;
+        }
+        if (Array.isArray(parsed.processedGameRoundIds)) {
+          parsed.processedGameRoundIds.slice(-600).forEach((rid: any) => {
+            if (typeof rid === 'string' && rid) serverProcessedGameRoundIds.add(rid);
+          });
         }
         if (parsed.sectionTimestamps && typeof parsed.sectionTimestamps === 'object') {
           serverSectionTimestamps = sanitizeSectionTimestampsMap(parsed.sectionTimestamps, now);
@@ -3751,6 +3869,8 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       botVault: serverBotVault,
       customFuturesPairs: serverCustomFuturesPairs,
       accountBalances: serverAccountBalances,
+      playerActivities: serverPlayerActivities,
+      processedGameRoundIds: Array.from(serverProcessedGameRoundIds).slice(-500),
       p2pOffers: serverP2POffers,
       p2pOrders: serverP2POrders,
       verifiedMerchants: serverVerifiedMerchants,
@@ -3777,6 +3897,8 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         loanConfig: serverConfig.loanConfig,
         stockMarketConfig: serverConfig.stockMarketConfig,
         futuresMarketConfig: serverConfig.futuresMarketConfig,
+        pulseIndexConfig: serverConfig.pulseIndexConfig,
+        userRtpOverrides: serverConfig.userRtpOverrides,
         supportConfig: serverConfig.supportConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
@@ -5108,6 +5230,7 @@ async function startServer() {
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
+      userRtpOverrides: serverConfig.userRtpOverrides,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
       qrisConfig: serverConfig.qrisConfig,
@@ -5222,6 +5345,7 @@ async function startServer() {
       stockMarketConfig,
       futuresMarketConfig,
       pulseIndexConfig,
+      userRtpOverrides,
       supportConfig,
       supportTickets
     } = req.body;
@@ -5432,6 +5556,12 @@ async function startServer() {
       };
       markSectionUpdated('pulseIndexConfig', nowTs);
     }
+    if (userRtpOverrides && typeof userRtpOverrides === 'object') {
+      serverConfig.userRtpOverrides = req.body?.userRtpOverridesReplaceAll
+        ? normalizeUserRtpOverridesMapServer(userRtpOverrides)
+        : normalizeUserRtpOverridesMapServer({ ...(serverConfig.userRtpOverrides || {}), ...userRtpOverrides });
+      markSectionUpdated('userRtpOverrides', nowTs);
+    }
     if (supportConfig && typeof supportConfig === 'object') {
       serverConfig.supportConfig = {
         ...serverConfig.supportConfig,
@@ -5518,6 +5648,7 @@ async function startServer() {
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
+      userRtpOverrides: serverConfig.userRtpOverrides,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
       campaigns: serverCampaigns,
@@ -5706,6 +5837,321 @@ async function startServer() {
   app.post('/api/config', handlePostConfig);
   app.post('/api/config.php', handlePostConfig);
   app.post('/api/config.json', handlePostConfig);
+
+  // Live Player Activity & Per-User RTP Control API (Disk-backed real-time telemetry, zero Firestore spam)
+  app.post('/api/games/activity', (req, res) => {
+    const { userAddress, gameType, event, activeBet, settledRound } = req.body || {};
+    const cleanAddr = typeof userAddress === 'string' ? userAddress.trim() : '';
+    if (!cleanAddr || cleanAddr.length > 128) {
+      return res.status(400).json({ success: false, error: 'Invalid userAddress' });
+    }
+    const key = cleanAddr.toLowerCase();
+    const now = Date.now();
+    const normalizedGame: 'pulse_index' | 'slot_machine' =
+      gameType === 'slot_machine' ? 'slot_machine' : 'pulse_index';
+
+    const existing = serverPlayerActivities[key] || {
+      walletAddress: cleanAddr,
+      lastGame: normalizedGame,
+      lastEvent: 'heartbeat',
+      lastSeenAt: now,
+      stats: createEmptyPlayerStats(),
+      recentResults: []
+    };
+
+    const stats = {
+      ...createEmptyPlayerStats(),
+      ...(existing.stats || {})
+    };
+    let recentResults: any[] = Array.isArray(existing.recentResults) ? [...existing.recentResults] : [];
+    let nextActiveBet: any = existing.activeBet || null;
+
+    if (nextActiveBet && Number(nextActiveBet.settleAt || 0) > 0 && Number(nextActiveBet.settleAt) + 15000 < now) {
+      nextActiveBet = null;
+    }
+
+    if (event === 'idle' || event === 'bet_settle') {
+      nextActiveBet = null;
+    } else if ((event === 'bet_open' || event === 'heartbeat') && activeBet && typeof activeBet === 'object') {
+      nextActiveBet = {
+        ...activeBet,
+        gameType: activeBet.gameType === 'slot_machine' ? 'slot_machine' : 'pulse_index',
+        updatedAt: now
+      };
+    }
+
+    let processedRound = false;
+    if (settledRound && typeof settledRound === 'object' && settledRound.id) {
+      const roundId = String(settledRound.id);
+      if (!serverProcessedGameRoundIds.has(roundId)) {
+        processedRound = true;
+        serverProcessedGameRoundIds.add(roundId);
+        if (serverProcessedGameRoundIds.size > 1000) {
+          const oldest = serverProcessedGameRoundIds.values().next().value;
+          if (oldest) serverProcessedGameRoundIds.delete(oldest);
+        }
+
+        const volIdr = Math.max(0, Number(settledRound.volumeIdr ?? 0) || 0);
+        const payIdr = Math.max(0, Number(settledRound.payoutIdr ?? 0) || 0);
+        const isWin =
+          settledRound.outcome === 'win' ||
+          settledRound.outcome === 'cashout' ||
+          Number(settledRound.pnl || 0) > 0;
+
+        stats.totalRounds = (stats.totalRounds || 0) + 1;
+        stats.totalWins = (stats.totalWins || 0) + (isWin ? 1 : 0);
+        stats.totalLosses = (stats.totalLosses || 0) + (isWin ? 0 : 1);
+        stats.totalVolumeIdr = (stats.totalVolumeIdr || 0) + volIdr;
+        stats.totalPayoutIdr = (stats.totalPayoutIdr || 0) + payIdr;
+        stats.netPnlIdr = stats.totalPayoutIdr - stats.totalVolumeIdr;
+        stats.actualRtpPercent =
+          stats.totalVolumeIdr > 0
+            ? Math.round((stats.totalPayoutIdr / stats.totalVolumeIdr) * 1000) / 10
+            : 0;
+
+        const roundLog = {
+          id: roundId,
+          gameType: settledRound.gameType === 'slot_machine' ? 'slot_machine' : 'pulse_index',
+          direction: settledRound.direction,
+          outcome: settledRound.outcome || (isWin ? 'win' : 'loss'),
+          currency: String(settledRound.currency || 'IDR'),
+          betAmount: Number(settledRound.betAmount || 0),
+          payout: Number(settledRound.payout || 0),
+          pnl: Number(settledRound.pnl || 0),
+          roePct: settledRound.roePct !== undefined ? Number(settledRound.roePct) : undefined,
+          multiplier: settledRound.multiplier !== undefined ? Number(settledRound.multiplier) : undefined,
+          leverage: settledRound.leverage !== undefined ? Number(settledRound.leverage) : undefined,
+          timestamp: Number(settledRound.timestamp || now)
+        };
+        recentResults = [roundLog, ...recentResults.filter((r: any) => r?.id !== roundId)].slice(0, 20);
+
+        if (roundLog.gameType === 'pulse_index') {
+          serverConfig.pulseIndexConfig = {
+            ...serverConfig.pulseIndexConfig,
+            totalRounds: (serverConfig.pulseIndexConfig.totalRounds || 0) + 1,
+            totalWins: (serverConfig.pulseIndexConfig.totalWins || 0) + (isWin ? 1 : 0),
+            totalLosses: (serverConfig.pulseIndexConfig.totalLosses || 0) + (isWin ? 0 : 1),
+            totalVolumeIdr: (serverConfig.pulseIndexConfig.totalVolumeIdr || 0) + volIdr,
+            totalPayoutIdr: (serverConfig.pulseIndexConfig.totalPayoutIdr || 0) + payIdr
+          };
+          markSectionUpdated('pulseIndexConfig', now);
+        }
+      }
+    }
+
+    const updatedRecord = {
+      walletAddress: cleanAddr,
+      lastGame: normalizedGame,
+      lastEvent: typeof event === 'string' ? event : 'heartbeat',
+      lastSeenAt: now,
+      activeBet: nextActiveBet,
+      stats,
+      recentResults
+    };
+    serverPlayerActivities[key] = updatedRecord;
+
+    if (processedRound || event === 'bet_open' || event === 'slot_spin' || now - lastActivityDiskSaveAt >= 10_000) {
+      lastActivityDiskSaveAt = now;
+      saveDatabase(false, false);
+    }
+
+    const override = serverConfig.userRtpOverrides?.[key] || null;
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.json({
+      success: true,
+      userOverride: override,
+      userStats: stats,
+      pulseIndexConfig: serverConfig.pulseIndexConfig,
+      serverTime: now
+    });
+  });
+
+  app.get('/api/admin/players', (_req, res) => {
+    const now = Date.now();
+    const addrMap = new Map<string, string>();
+    const registerAddr = (raw: any) => {
+      const s = typeof raw === 'string' ? raw.trim() : '';
+      if (!s || s.length < 10) return;
+      const k = s.toLowerCase();
+      if (!addrMap.has(k) || (/[A-Z]/.test(s) && addrMap.get(k) === k)) {
+        addrMap.set(k, s);
+      }
+    };
+
+    Object.entries(serverPlayerActivities || {}).forEach(([k, rec]: [string, any]) => {
+      registerAddr(rec?.walletAddress || k);
+    });
+    Object.entries(serverConfig.userRtpOverrides || {}).forEach(([k, ov]: [string, any]) => {
+      registerAddr(ov?.walletAddress || k);
+    });
+    Object.keys(serverAccountBalances || {}).forEach(registerAddr);
+    (serverFuturesPositions || []).forEach((p: any) => registerAddr(p?.userAddress));
+    (serverDepositOrders || []).forEach((o: any) => registerAddr(o?.userAddress));
+    (serverWithdrawalOrders || []).forEach((o: any) => registerAddr(o?.userAddress));
+
+    let activePlayingCount = 0;
+    let onlineCount = 0;
+    let totalVolumeIdr = 0;
+    let totalPayoutIdr = 0;
+
+    const players: any[] = [];
+    addrMap.forEach((displayAddr, key) => {
+      const rec = serverPlayerActivities[key];
+      const override = serverConfig.userRtpOverrides?.[key] || null;
+      const stats = {
+        ...createEmptyPlayerStats(),
+        ...(rec?.stats || {})
+      };
+
+      const lastSeenAt = Number(rec?.lastSeenAt || 0);
+      let activeBet = rec?.activeBet || null;
+      if (activeBet && Number(activeBet.settleAt || 0) > 0 && Number(activeBet.settleAt) + 12_000 < now) {
+        activeBet = null;
+      }
+      const isRecentPing = lastSeenAt > 0 && now - lastSeenAt <= 25_000;
+      const isPlaying = Boolean(
+        activeBet &&
+          isRecentPing &&
+          (!activeBet.settleAt || Number(activeBet.settleAt) + 5_000 > now)
+      );
+      const status: 'playing' | 'idle' | 'offline' = isPlaying
+        ? 'playing'
+        : isRecentPing && rec?.lastEvent !== 'idle'
+        ? 'idle'
+        : isRecentPing
+        ? 'idle'
+        : 'offline';
+
+      if (status === 'playing') activePlayingCount += 1;
+      if (status !== 'offline') onlineCount += 1;
+      totalVolumeIdr += Number(stats.totalVolumeIdr || 0);
+      totalPayoutIdr += Number(stats.totalPayoutIdr || 0);
+
+      // Summarize IDR / USDT / BROCK across networks from serverAccountBalances
+      let idrBalance = 0;
+      let usdtBalance = 0;
+      let brockBalance = 0;
+      const acctBal = serverAccountBalances[displayAddr] || serverAccountBalances[key] || serverAccountBalances[displayAddr.toLowerCase()];
+      if (acctBal && typeof acctBal === 'object') {
+        Object.values(acctBal).forEach((netBal: any) => {
+          if (!netBal || typeof netBal !== 'object') return;
+          idrBalance += Number(netBal.IDR || netBal.idr || 0) || 0;
+          usdtBalance += Number(netBal.USDT || netBal.usdt || 0) || 0;
+          brockBalance += Number(netBal.BROCK || netBal.brock || 0) || 0;
+        });
+      }
+
+      players.push({
+        walletAddress: displayAddr,
+        status,
+        isOnline: status !== 'offline',
+        lastGame: rec?.lastGame || 'pulse_index',
+        lastSeenAt,
+        activeBet: isPlaying ? activeBet : null,
+        stats,
+        recentResults: Array.isArray(rec?.recentResults) ? rec.recentResults : [],
+        override,
+        balanceSummary: {
+          idr: Math.round(idrBalance),
+          usdt: Math.round(usdtBalance * 10000) / 10000,
+          brock: Math.round(brockBalance * 100) / 100
+        }
+      });
+    });
+
+    const statusRank = (p: any) => {
+      if (p.status === 'playing') return 0;
+      if (p.status === 'idle') return 1;
+      if ((p.stats?.totalRounds || 0) > 0 || p.override) return 2;
+      return 3;
+    };
+
+    players.sort((a, b) => {
+      const ra = statusRank(a);
+      const rb = statusRank(b);
+      if (ra !== rb) return ra - rb;
+      if (b.lastSeenAt !== a.lastSeenAt) return b.lastSeenAt - a.lastSeenAt;
+      return (b.stats?.totalVolumeIdr || 0) - (a.stats?.totalVolumeIdr || 0);
+    });
+
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.json({
+      success: true,
+      players,
+      userRtpOverrides: serverConfig.userRtpOverrides || {},
+      summary: {
+        activePlayingCount,
+        onlineCount,
+        totalTrackedPlayers: players.length,
+        totalVolumeIdr,
+        totalPayoutIdr,
+        houseProfitIdr: totalVolumeIdr - totalPayoutIdr
+      },
+      serverTime: now
+    });
+  });
+
+  app.post('/api/admin/user-rtp', (req, res) => {
+    const { walletAddress, action = 'upsert', override } = req.body || {};
+    const cleanAddr = typeof walletAddress === 'string' ? walletAddress.trim() : '';
+    if (!cleanAddr || cleanAddr.length < 6 || cleanAddr.length > 128) {
+      return res.status(400).json({ success: false, error: 'Alamat wallet tidak valid.' });
+    }
+    const key = cleanAddr.toLowerCase();
+    const now = Date.now();
+    if (!serverConfig.userRtpOverrides || typeof serverConfig.userRtpOverrides !== 'object') {
+      serverConfig.userRtpOverrides = {};
+    }
+
+    if (action === 'delete') {
+      delete serverConfig.userRtpOverrides[key];
+      markSectionUpdated('userRtpOverrides', now);
+      serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), now);
+      saveDatabase(true, true);
+      return res.json({
+        success: true,
+        override: null,
+        userRtpOverrides: serverConfig.userRtpOverrides,
+        updatedAt: serverConfig.updatedAt
+      });
+    }
+
+    if (action === 'reset_stats') {
+      if (serverPlayerActivities[key]) {
+        serverPlayerActivities[key] = {
+          ...serverPlayerActivities[key],
+          stats: createEmptyPlayerStats(),
+          recentResults: []
+        };
+      }
+      saveDatabase(false, false);
+      return res.json({
+        success: true,
+        override: serverConfig.userRtpOverrides[key] || null,
+        userRtpOverrides: serverConfig.userRtpOverrides,
+        updatedAt: serverConfig.updatedAt
+      });
+    }
+
+    const existing = serverConfig.userRtpOverrides[key] || {};
+    const nextOverride = normalizeUserRtpOverrideServer(cleanAddr, {
+      ...existing,
+      ...(override && typeof override === 'object' ? override : {}),
+      walletAddress: cleanAddr,
+      updatedAt: now
+    });
+    serverConfig.userRtpOverrides[key] = nextOverride;
+    markSectionUpdated('userRtpOverrides', now);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), now);
+    saveDatabase(true, true);
+
+    return res.json({
+      success: true,
+      override: nextOverride,
+      userRtpOverrides: serverConfig.userRtpOverrides,
+      updatedAt: serverConfig.updatedAt
+    });
+  });
 
   app.post('/api/admin/features', (req, res) => {
     const incomingFeatures = req.body.systemFeatures || req.body.features || (req.body.maintenanceMode !== undefined || req.body.withdrawEnabled !== undefined || req.body.depositEnabled !== undefined ? req.body : null);

@@ -9,7 +9,15 @@ import {
   RockySymbolDef,
   MULTIPLIER_ORB_TIERS
 } from '../services/slotEngineService';
-import { SlotEngineConfig, SlotSpinResult, MultiplierOrb, TumbleWinStep } from '../types';
+import {
+  SlotEngineConfig,
+  SlotSpinResult,
+  MultiplierOrb,
+  TumbleWinStep,
+  UserGameRtpOverride,
+  PlayerGameStats
+} from '../types';
+import { pulseIndexService, USER_RTP_OVERRIDES_UPDATED_EVENT } from '../services/pulseIndexService';
 import {
   RockySlotIcon,
   PragmaticMultiplierOrb,
@@ -119,15 +127,25 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     getTokenBalance,
     getAccountBalances,
     manualAdjustUserBalance,
+    qrisConfig,
     showToast,
     settings,
     language
   } = useWallet();
 
   const isId = language === 'id' || settings?.language === 'id';
+  const idrPerUsd = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
 
   // Config synced with service & admin panel
   const [config, setConfig] = useState<SlotEngineConfig>(() => slotEngineService.getConfig());
+  const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
+    pulseIndexService.getUserRtpOverride(activeAccount?.address)
+  );
+  const userOverrideRef = useRef<UserGameRtpOverride | null>(userOverride);
+  userOverrideRef.current = userOverride;
+  const [userStats, setUserStats] = useState<PlayerGameStats | null>(null);
+  const userStatsRef = useRef<PlayerGameStats | null>(userStats);
+  userStatsRef.current = userStats;
 
   // Active theme: 'olympus' (default) | 'pawpatrol'
   const [activeTheme, setActiveTheme] = useState<'olympus' | 'pawpatrol'>('olympus');
@@ -340,10 +358,51 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     if (isOpen) {
       const currentConfig = slotEngineService.getConfig();
       setConfig(currentConfig);
+      setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
       refreshUserData();
       if (currentConfig.gameMode === 'free_only') setActiveTab('free');
       else if (currentConfig.gameMode === 'wager_only') setActiveTab('wager');
     }
+    const onOvUpdate = () => {
+      setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+    };
+    window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    return () => {
+      window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+    };
+  }, [isOpen, activeAccount?.address]);
+
+  useEffect(() => {
+    const addr = activeAccount?.address;
+    if (!isOpen || !addr) return;
+    let cancelled = false;
+
+    const ping = async () => {
+      const res = await pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'slot_machine',
+        event: 'heartbeat'
+      });
+      if (cancelled || !res) return;
+      setUserOverride(res.userOverride);
+      if (res.userStats) setUserStats(res.userStats);
+    };
+
+    void ping();
+    const timer = window.setInterval(() => {
+      void ping();
+    }, 8000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      void pulseIndexService.reportGameActivity({
+        userAddress: addr,
+        gameType: 'slot_machine',
+        event: 'idle',
+        activeBet: null
+      });
+    };
   }, [isOpen, activeAccount?.address]);
 
   // Authentic Pragmatic Play Sound Synthesizer
@@ -713,6 +772,15 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       return;
     }
 
+    if (userOverrideRef.current?.isBlocked) {
+      showToast(
+        isId ? 'Akun dompet Anda sedang dibatasi oleh pengembang untuk game ini.' : 'Your account is restricted from playing this game.',
+        'error'
+      );
+      setAutoSpinsLeft(0);
+      return;
+    }
+
     const isFree = activeTab === 'free' && !inFreeSpinsRound;
     const isBonusBuy = options?.isBonusBuy || false;
     const buyCost = isBonusBuy ? baseBetAmount * (config.freeSpinBuyCostMultiplier || 100) : 0;
@@ -766,6 +834,31 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     setZeusWinning(false);
     playSound('spin');
 
+    const spinActivityId = `slot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const tokenPriceUsd =
+      selectedTokenSymbol === 'IDR'
+        ? 1 / idrPerUsd
+        : selectedTokenSymbol === 'USDT'
+        ? 1
+        : selectedTokenSymbol === 'ETH'
+        ? 3000
+        : 0.05;
+
+    void pulseIndexService.reportGameActivity({
+      userAddress: activeAccount.address,
+      gameType: 'slot_machine',
+      event: 'bet_open',
+      activeBet: {
+        id: spinActivityId,
+        gameType: 'slot_machine',
+        indexLabel: activeTheme === 'pawpatrol' ? 'Rocky Paw' : 'Gates of Rocky',
+        currency: isFree ? 'FREE' : selectedTokenSymbol,
+        betAmount: betCostToDeduct,
+        startedAt: Date.now(),
+        settleAt: Date.now() + 12000
+      }
+    });
+
     // Trigger falling tumble drop animation across columns sequentially
     setDroppingColumns([true, true, true, true, true, true]);
     const reelSpinTime = isTurbo ? 90 : isQuickSpin ? 180 : 300;
@@ -778,19 +871,14 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         isFreeSpin: isFree,
         tokenSymbol: selectedTokenSymbol,
         betAmount: baseBetAmount,
-        tokenPriceUsd:
-          selectedTokenSymbol === 'IDR'
-            ? 1 / 16350
-            : selectedTokenSymbol === 'USDT'
-            ? 1
-            : selectedTokenSymbol === 'ETH'
-            ? 3000
-            : 0.05,
+        tokenPriceUsd,
         nonce: Date.now() % 100000,
         isBonusBuy,
         hasAnteBet,
         inFreeSpinsMode: inFreeSpinsRound,
-        currentGlobalMultiplier: totalMultiplier
+        currentGlobalMultiplier: totalMultiplier,
+        userOverride: userOverrideRef.current,
+        userStats: userStatsRef.current
       });
 
       const initialGrid = spinResult.initialGrid || spinResult.grid || [];
@@ -966,6 +1054,42 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       setDroppingColumns([false, false, false, false, false, false]);
       refreshUserData();
       setRoundMultiplier(spinResult.multiplier);
+
+      // Report settled slot spin to Admin live monitoring & per-user stats
+      const spinBetIdr = selectedTokenSymbol === 'IDR'
+        ? betCostToDeduct
+        : betCostToDeduct * tokenPriceUsd * idrPerUsd;
+      const payoutSym = isFree ? 'BROCK' : selectedTokenSymbol;
+      const payoutUnitUsd = payoutSym === 'IDR' ? 1 / idrPerUsd : payoutSym === 'USDT' ? 1 : payoutSym === 'ETH' ? 3000 : 0.05;
+      const spinPayoutIdr = payoutSym === 'IDR'
+        ? spinResult.payoutAmount
+        : spinResult.payoutAmount * payoutUnitUsd * idrPerUsd;
+
+      void pulseIndexService
+        .reportGameActivity({
+          userAddress: activeAccount.address,
+          gameType: 'slot_machine',
+          event: 'slot_spin',
+          activeBet: null,
+          settledRound: {
+            id: spinResult.id || spinActivityId,
+            gameType: 'slot_machine',
+            outcome: spinResult.isWin ? 'win' : 'loss',
+            currency: isFree ? 'FREE' : selectedTokenSymbol,
+            betAmount: betCostToDeduct,
+            payout: spinResult.payoutAmount,
+            pnl: isFree ? spinResult.payoutAmount : spinResult.payoutAmount - betCostToDeduct,
+            multiplier: spinResult.multiplier,
+            timestamp: Date.now(),
+            volumeIdr: Math.max(0, spinBetIdr),
+            payoutIdr: Math.max(0, spinPayoutIdr)
+          }
+        })
+        .then(res => {
+          if (!res) return;
+          setUserOverride(res.userOverride);
+          if (res.userStats) setUserStats(res.userStats);
+        });
 
       // Check for MAXWIN (10,000x)
       if (spinResult.isMaxWin || spinResult.multiplier >= (config.maxwinMultiplier || 10000)) {

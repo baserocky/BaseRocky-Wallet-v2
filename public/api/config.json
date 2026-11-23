@@ -487,6 +487,22 @@
     },
     "updatedAt": 1795340102676
   },
+  "pulseIndexConfig": {
+    "enabled": true,
+    "rtpPercent": 94,
+    "controlMode": "auto_rtp",
+    "volatilityLevel": "normal",
+    "houseFeePercent": 0,
+    "maxLeverage": 500,
+    "maxPayoutMultiplier": 10,
+    "totalRounds": 0,
+    "totalWins": 0,
+    "totalLosses": 0,
+    "totalVolumeIdr": 0,
+    "totalPayoutIdr": 0,
+    "updatedAt": 0
+  },
+  "userRtpOverrides": {},
   "supportConfig": {
     "telegramUsername": "@xpbased",
     "telegramSupportUrl": "https://t.me/brockwallet",
@@ -1066,13 +1082,6 @@
       "updatedAt": 1795095867422,
       "isPriceLocked": false
     },
-    "AVAX": {
-      "priceUsd": 7.21,
-      "isLocked": false,
-      "change24h": 0,
-      "updatedAt": 1795095867422,
-      "isPriceLocked": false
-    },
     "SMOKETESTTOKEN": {
       "isPriceLocked": true,
       "updatedAt": 1795265029453,
@@ -1534,7 +1543,8 @@
     "supportConfig": 1795340102676,
     "supportTickets": 1795340102676,
     "futuresMarketConfig": 1795340102676,
-    "stockMarketConfig": 1795340102676
+    "stockMarketConfig": 1795340102676,
+    "userRtpOverrides": 1795432152811
   },
-  "updatedAt": 1795340102676
+  "updatedAt": 1795432152811
 }

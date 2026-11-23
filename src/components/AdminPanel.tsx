@@ -10,6 +10,7 @@ import { LOAN_BORROW_ASSETS, LOAN_COLLATERAL_ASSETS, normalizeLoanConfig, format
 import { CryptoIcon } from './CryptoIcon';
 import { AdminStockMarketTab } from './AdminStockMarketTab';
 import { AdminFuturesMarketTab } from './AdminFuturesMarketTab';
+import { AdminUserRtpPanel } from './AdminUserRtpPanel';
 import {
   applyStockMarketAdminConfig,
   buildUpdatedStockModeConfig,
@@ -11456,6 +11457,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   </div>
                 );
               })()}
+
+              {/* Live Player Monitor & Per-User RTP Control */}
+              <AdminUserRtpPanel gameFocus="slot_machine" />
             </div>
           )}
 
@@ -11813,6 +11817,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   </div>
                 </div>
               </div>
+
+              {/* Live Player Monitor & Per-User RTP Control */}
+              <AdminUserRtpPanel gameFocus="pulse_index" />
             </div>
           )}
 

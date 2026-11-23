@@ -19,11 +19,13 @@ import {
   getStockMarketAdminConfig
 } from '../services/stockMarketService';
 import {
+  ExchangeTokenLookupCandidate,
   buildUpdatedFuturesPairMetadataConfig,
   buildUpdatedFuturesPairModeConfig,
   getAssetVerificationBadgeBySymbol,
   getFuturesGlobalFeedLabel,
   getFuturesMarketAdminConfig,
+  lookupExchangeToken,
   resolveFuturesPairMode,
   syncFuturesGlobalMarketNow
 } from '../services/futuresMarketControlService';
@@ -981,6 +983,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isScanningTokenContract, setIsScanningTokenContract] = useState<boolean>(false);
   const [tokenScanResult, setTokenScanResult] = useState<string | null>(null);
   const [tokenSearchFilter, setTokenSearchFilter] = useState<string>('');
+  const [tokenFormAlsoListFutures, setTokenFormAlsoListFutures] = useState<boolean>(true);
+  const [isLookingUpCustomToken, setIsLookingUpCustomToken] = useState<boolean>(false);
+  const [customTokenLookupCandidates, setCustomTokenLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
+  const [listingLookupQuery, setListingLookupQuery] = useState<string>('');
+  const [isLookingUpListing, setIsLookingUpListing] = useState<boolean>(false);
+  const [listingLookupCandidates, setListingLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
+  const [listingLookupMsg, setListingLookupMsg] = useState<string | null>(null);
   
   // Custom Tokens Panel State (ensures tokens always appear in Developer Control)
   const [panelCustomTokens, setPanelCustomTokens] = useState<Token[]>(() => {
@@ -1106,8 +1115,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     openInterestUsd: 250000,
     fundingRate: 0.00015,
     logoUrl: '',
-    isPriceLocked: false,
-    priceMovementMode: 'organic',
+    isPriceLocked: true,
+    priceMovementMode: 'locked',
     globalSource: 'auto',
     globalSymbol: '',
     creatorWalletAddress: '',
@@ -1210,6 +1219,50 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     { symbol: 'SHIB', name: 'Shiba Inu', logoUrl: 'https://assets.coingecko.com/coins/images/11939/standard/shiba.png' },
   ];
 
+  const applyListingLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
+    setListingForm(prev => ({
+      ...prev,
+      symbol: cand.pairSymbol,
+      baseSymbol: cand.symbol,
+      name: cand.name,
+      initialPriceUsd: cand.priceUsd,
+      networkId: cand.networkId || prev.networkId,
+      contractAddress: cand.contractAddress || '',
+      maxLeverage: cand.maxLeverage || prev.maxLeverage,
+      volume24hUsd: cand.volume24hUsd || '$1.5M',
+      logoUrl: cand.logoUrl || prev.logoUrl,
+      globalSource: cand.globalSource,
+      globalSymbol: cand.globalSymbol || cand.symbol
+    }));
+    setListingLookupMsg(`✓ Terisi dari ${cand.sourceLabel}: ${cand.symbol} ($${cand.priceUsd}) · Tetap Kontrol Admin`);
+  };
+
+  const handleLookupListingExchange = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? listingLookupQuery ?? listingForm.baseSymbol).trim();
+    if (!q) {
+      showToast?.('Masukkan simbol atau contract token (misal: UNI, AAVE, LINK).', 'error');
+      return;
+    }
+    setIsLookingUpListing(true);
+    setListingLookupMsg(null);
+    try {
+      const res = await lookupExchangeToken(q, listingForm.networkId);
+      if (res.success && res.bestMatch) {
+        setListingLookupCandidates(res.candidates);
+        applyListingLookupCandidate(res.bestMatch);
+        NativeBridge.hapticFeedback('success');
+        showToast?.(`Data ${res.bestMatch.symbol} berhasil dibaca otomatis dari bursa!`, 'success');
+      } else {
+        setListingLookupCandidates([]);
+        setListingLookupMsg(`✗ ${res.error || 'Token tidak ditemukan di bursa global.'}`);
+      }
+    } catch {
+      setListingLookupMsg('✗ Gagal menghubungi endpoint pencarian bursa.');
+    } finally {
+      setIsLookingUpListing(false);
+    }
+  };
+
   const handleListingLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1286,6 +1339,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setPriceOverridesMap({ ...getCustomPriceOverrides() });
     setListedPairs(getAllFuturesPairs(true));
     setIsListingFormOpen(false);
+    setListingLookupQuery('');
+    setListingLookupCandidates([]);
+    setListingLookupMsg(null);
     setListingForm({
       symbol: '',
       baseSymbol: '',
@@ -1298,8 +1354,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       openInterestUsd: 250000,
       fundingRate: 0.00015,
       logoUrl: '',
-      isPriceLocked: false,
-      priceMovementMode: 'organic',
+      isPriceLocked: true,
+      priceMovementMode: 'locked',
       globalSource: 'auto',
       globalSymbol: '',
       creatorWalletAddress: '',
@@ -2641,21 +2697,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     }
   };
 
-  // Save custom token
-  const handleSaveCustomToken = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tokenFormAddress.trim() || !tokenFormSymbol.trim()) {
+  const applyCustomTokenLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
+    const allowedNetSet = new Set(['ethereum', 'bsc', 'base-mainnet', 'solana', 'morph', 'avalanche', 'polygon', 'arbitrum', 'optimism']);
+    const resolvedNet = allowedNetSet.has(cand.networkId) ? (cand.networkId as NetworkId) : tokenFormNetwork;
+    setTokenFormSymbol(cand.symbol);
+    setTokenFormName(cand.name.replace(/\s+Perpetual$/i, '').trim() || cand.symbol);
+    setTokenFormPriceUsd(cand.priceUsd);
+    setTokenFormChange24h(Number(cand.change24h || 0));
+    setTokenFormDecimals(cand.decimals || 18);
+    setTokenFormNetwork(resolvedNet);
+    if (cand.contractAddress) {
+      setTokenFormAddress(cand.contractAddress);
+    } else if (!tokenFormAddress.trim()) {
+      setTokenFormAddress(`exchange:${cand.symbol.toLowerCase()}`);
+    }
+    if (cand.logoUrl) {
+      setTokenFormLogoUrl(cand.logoUrl);
+    }
+    setTokenScanResult(`✓ Terbaca dari ${cand.sourceLabel}: ${cand.name} (${cand.symbol}) · Harga $${cand.priceUsd} (${cand.change24h >= 0 ? '+' : ''}${cand.change24h}%)`);
+  };
+
+  const handleLookupCustomTokenExchange = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? tokenFormSymbol ?? tokenFormAddress).trim();
+    if (!q) {
       showToast({
         type: 'error',
-        title: 'Form Belum Lengkap',
-        message: 'Alamat smart contract dan simbol token wajib diisi.'
+        title: 'Masukkan Simbol atau Kontrak',
+        message: 'Ketik simbol token terdaftar di bursa (contoh: UNI, AAVE, LINK) lalu klik Baca Bursa.'
       });
       return;
     }
+    setIsLookingUpCustomToken(true);
+    setTokenScanResult(null);
     try {
-      const sym = tokenFormSymbol.trim().toUpperCase();
+      const res = await lookupExchangeToken(q, tokenFormNetwork);
+      if (res.success && res.bestMatch) {
+        setCustomTokenLookupCandidates(res.candidates);
+        applyCustomTokenLookupCandidate(res.bestMatch);
+        NativeBridge.hapticFeedback('success');
+        showToast({
+          type: 'success',
+          title: `Data Bursa ${res.bestMatch.symbol} Ditemukan!`,
+          message: `Simbol, Nama, Logo & Harga ($${res.bestMatch.priceUsd}) terisi otomatis.`
+        });
+      } else {
+        setCustomTokenLookupCandidates([]);
+        setTokenScanResult(`✗ ${res.error || 'Token belum terdaftar di bursa global.'}`);
+        showToast({
+          type: 'info',
+          title: 'Token Tidak Ditemukan di Bursa',
+          message: res.error || 'Anda tetap dapat mengisi data token kustom secara manual.'
+        });
+      }
+    } catch {
+      setTokenScanResult('✗ Gagal menghubungi endpoint bursa.');
+    } finally {
+      setIsLookingUpCustomToken(false);
+    }
+  };
+
+  // Save custom token
+  const handleSaveCustomToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tokenFormSymbol.trim()) {
+      showToast({
+        type: 'error',
+        title: 'Simbol Wajib Diisi',
+        message: 'Masukkan simbol token terlebih dahulu.'
+      });
+      return;
+    }
+    const sym = tokenFormSymbol.trim().toUpperCase().replace('/USDT', '');
+    const effectiveAddress = tokenFormAddress.trim() || `custom:${sym.toLowerCase()}`;
+
+    try {
       const savedTok = await addCustomToken(
-        tokenFormAddress.trim(),
+        effectiveAddress,
         sym,
         tokenFormDecimals,
         tokenFormName.trim() || sym,
@@ -2677,14 +2794,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         } catch {}
       }
 
-      // Set custom price or 0 for unlisted token with price lock and persist atomically
-      setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, tokenFormPriceLock, { skipServerSync: true });
+      // Custom tokens remain strictly Admin-controlled by default unless explicitly unlocked
+      const shouldLock = tokenFormPriceLock !== false;
+      setCustomTokenPrice(sym, tokenFormPriceUsd, tokenFormChange24h, shouldLock, { skipServerSync: true });
       const overrides = getCustomPriceOverrides();
       setPriceOverridesMap({ ...overrides });
-      await atomicSaveMarketPriceControl({
+
+      const atomicPayload: Record<string, any> = {
         priceOverrides: overrides,
         ...(nextCustomTokensList ? { customTokens: nextCustomTokensList } : {})
-      });
+      };
+
+      if (tokenFormAlsoListFutures) {
+        const futInitialPrice = tokenFormPriceUsd > 0 ? tokenFormPriceUsd : 1;
+        addCustomFuturesPair({
+          symbol: `${sym}/USDT`,
+          baseSymbol: sym,
+          name: `${(tokenFormName.trim() || sym)} Perpetual`,
+          networkId: tokenFormNetwork,
+          maxLeverage: 50,
+          fundingRate: 0.00015,
+          initialPriceUsd: futInitialPrice,
+          pricePrecision: futInitialPrice < 0.001 ? 7 : futInitialPrice < 1 ? 4 : 2,
+          volume24hUsd: '$1.5M',
+          openInterestUsd: 250000,
+          isPriceLocked: shouldLock,
+          priceMovementMode: shouldLock ? 'locked' : 'organic',
+          ...(tokenFormAddress.trim() && !tokenFormAddress.startsWith('custom:') && !tokenFormAddress.startsWith('exchange:')
+            ? { contractAddress: tokenFormAddress.trim() }
+            : {}),
+          ...(tokenFormLogoUrl.trim() ? { logoUrl: tokenFormLogoUrl.trim() } : {})
+        }, { skipFirestoreBroadcast: true });
+
+        const nextFutCfg = buildUpdatedFuturesPairModeConfig(
+          sym,
+          shouldLock ? 'locked' : 'live',
+          shouldLock ? { priceUsd: futInitialPrice, change24h: tokenFormChange24h } : undefined
+        );
+        setFuturesMarketCfgState(nextFutCfg);
+        setListedPairs(getAllFuturesPairs(true));
+        atomicPayload.futuresMarketConfig = nextFutCfg;
+        atomicPayload.customFuturesPairs = getCustomFuturesPairs();
+        atomicPayload.priceOverrides = getCustomPriceOverrides();
+      }
+
+      await atomicSaveMarketPriceControl(atomicPayload);
 
       // Reset form
       setTokenFormAddress('');
@@ -2696,11 +2850,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       setTokenFormPriceLock(true);
       setTokenFormPriceMode('locked');
       setTokenScanResult(null);
+      setCustomTokenLookupCandidates([]);
 
       showToast({
         type: 'success',
-        title: 'Token Berhasil Disimpan',
-        message: `Token $${sym} berhasil ditambahkan ke wallet dengan harga $${tokenFormPriceUsd.toFixed(tokenFormPriceUsd < 1 ? 4 : 2)} ${tokenFormPriceLock ? '(Harga Terkunci Statis)' : ''}.`
+        title: tokenFormAlsoListFutures ? `Token $${sym} & Pair Futures Tersimpan!` : 'Token Berhasil Disimpan',
+        message: `Token $${sym} ($${tokenFormPriceUsd}) ${shouldLock ? 'terkunci penuh di bawah kontrol Admin' : ''}${tokenFormAlsoListFutures ? ' dan langsung aktif di Market Futures!' : '.'}`
       });
     } catch (err: any) {
       showToast({
@@ -7298,6 +7453,63 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       <span>Formulir Listing Koin Baru ke Futures & Market</span>
                     </div>
 
+                    {/* Auto-Read Exchange Lookup Bar */}
+                    <div className="p-3 bg-[#090d14] border border-[#00f0ff]/30 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-[#00f0ff] flex items-center gap-1.5">
+                          <Search className="w-3.5 h-3.5" />
+                          Baca Otomatis Token Terdaftar di Bursa (Contoh: UNI)
+                        </span>
+                        <span className="text-[10px] text-slate-400">Otomatis isi Simbol, Logo, Harga & Kontrak</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={listingLookupQuery}
+                          onChange={e => setListingLookupQuery(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleLookupListingExchange();
+                            }
+                          }}
+                          placeholder="Ketik simbol / contract address (cth: UNI, AAVE, LINK, 0x...)"
+                          className="flex-1 bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleLookupListingExchange()}
+                          disabled={isLookingUpListing}
+                          className="px-3.5 py-2 bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black border border-[#00f0ff]/40 rounded-lg text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isLookingUpListing ? 'animate-spin' : ''}`} />
+                          <span>{isLookingUpListing ? 'Membaca...' : 'Baca Bursa'}</span>
+                        </button>
+                      </div>
+                      {listingLookupMsg && (
+                        <div className={`text-[10px] font-mono ${listingLookupMsg.startsWith('✓') ? 'text-emerald-300' : 'text-rose-300'}`}>
+                          {listingLookupMsg}
+                        </div>
+                      )}
+                      {listingLookupCandidates.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {listingLookupCandidates.slice(0, 4).map((cand, idx) => (
+                            <button
+                              key={`${cand.symbol}-${cand.globalSource}-${idx}`}
+                              type="button"
+                              onClick={() => applyListingLookupCandidate(cand)}
+                              className="px-2 py-1 bg-[#141b26] hover:bg-[#1c2636] border border-[#253349] rounded-lg text-[10px] text-white flex items-center gap-1.5 transition-colors"
+                            >
+                              <CryptoIcon symbol={cand.symbol} logoUrl={cand.logoUrl} size={16} />
+                              <span className="font-bold">{cand.symbol}</span>
+                              <span className="text-slate-400 font-mono">${cand.priceUsd}</span>
+                              <span className="text-cyan-400 text-[9px]">{cand.globalSource}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="space-y-1">
                         <label className="text-xs text-slate-300 font-semibold">Simbol Koin (misal: BROCK, PEPE)</label>
@@ -10226,15 +10438,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     {/* Contract Address & Scan */}
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                        Alamat Smart Contract *
+                        Alamat Smart Contract (Opsional / Auto-Fill)
                       </label>
                       <div className="flex gap-1.5">
                         <input
                           type="text"
                           value={tokenFormAddress}
                           onChange={e => setTokenFormAddress(e.target.value)}
-                          placeholder="0x... atau Mint Address Solana"
-                          required
+                          placeholder="0x... atau Mint Address Solana (kosongkan jika pakai Baca Bursa)"
                           className="flex-1 bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
                         />
                         <button
@@ -10262,20 +10473,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </div>
                   )}
 
+                  {customTokenLookupCandidates.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400">Hasil Bursa:</span>
+                      {customTokenLookupCandidates.slice(0, 4).map((cand, idx) => (
+                        <button
+                          key={`${cand.symbol}-${cand.globalSource}-${idx}`}
+                          type="button"
+                          onClick={() => applyCustomTokenLookupCandidate(cand)}
+                          className="px-2 py-1 bg-[#0d121a] hover:bg-[#172130] border border-[#223248] rounded-lg text-[10px] text-white flex items-center gap-1.5 transition-colors"
+                        >
+                          <CryptoIcon symbol={cand.symbol} logoUrl={cand.logoUrl} size={15} />
+                          <span className="font-bold">{cand.symbol}</span>
+                          <span className="text-slate-400 font-mono">${cand.priceUsd}</span>
+                          <span className="text-cyan-400 text-[9px]">{cand.globalSource}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Token Details Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                        Simbol Token (Ticker) *
+                        Simbol Token (Ticker) * — ketik cth: UNI
                       </label>
-                      <input
-                        type="text"
-                        value={tokenFormSymbol}
-                        onChange={e => setTokenFormSymbol(e.target.value.toUpperCase())}
-                        placeholder="Contoh: BROCK"
-                        required
-                        className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-bold text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
-                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={tokenFormSymbol}
+                          onChange={e => setTokenFormSymbol(e.target.value.toUpperCase())}
+                          placeholder="Contoh: UNI, BROCK"
+                          required
+                          className="flex-1 bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-bold text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleLookupCustomTokenExchange()}
+                          disabled={isLookingUpCustomToken || (!tokenFormSymbol.trim() && !tokenFormAddress.trim())}
+                          title="Baca otomatis Nama, Logo & Harga token yang sudah terdaftar di bursa"
+                          className="px-2.5 py-2 bg-[#00f0ff]/15 hover:bg-[#00f0ff] hover:text-black text-[#00f0ff] border border-[#00f0ff]/35 disabled:opacity-50 text-[11px] font-extrabold rounded-xl transition-all flex items-center gap-1 shrink-0"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isLookingUpCustomToken ? 'animate-spin' : ''}`} />
+                          <span>{isLookingUpCustomToken ? '...' : 'Baca Bursa'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div>
@@ -10286,7 +10528,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         type="text"
                         value={tokenFormName}
                         onChange={e => setTokenFormName(e.target.value)}
-                        placeholder="Contoh: BaseRocky Token"
+                        placeholder="Contoh: Uniswap / BaseRocky"
                         className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
                       />
                     </div>
@@ -10459,13 +10701,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </div>
                   </div>
 
+                  {/* Option to immediately list on Futures Market with Admin Control */}
+                  <label className="flex items-center justify-between gap-3 p-3 bg-[#0a1019] border border-[#00f0ff]/25 rounded-xl cursor-pointer">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <TrendingUp className="w-3.5 h-3.5 text-[#00f0ff]" />
+                        <span>Langsung Daftarkan ke Market Futures (Kontrol Admin Saja)</span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        Mempercepat listing pair {tokenFormSymbol ? `${tokenFormSymbol}/USDT` : 'TOKEN/USDT'} di Trading Futures dengan pergerakan harga 100% di-handle Admin.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={tokenFormAlsoListFutures}
+                      onChange={e => setTokenFormAlsoListFutures(e.target.checked)}
+                      className="w-4 h-4 accent-[#00f0ff] shrink-0"
+                    />
+                  </label>
+
                   {/* Submit Button */}
                   <button
                     type="submit"
                     className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all active:scale-98 flex items-center justify-center gap-2"
                   >
                     <Check className="w-4 h-4" />
-                    Simpan Token ke Database Wallet
+                    {tokenFormAlsoListFutures ? 'Simpan Token & Daftarkan ke Market Futures' : 'Simpan Token ke Database Wallet'}
                   </button>
                 </form>
               </div>

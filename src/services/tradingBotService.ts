@@ -597,9 +597,19 @@ export function getAllFuturesPairs(includeHidden: boolean = false): FuturesMarke
   const merged = [...custom, ...nonDuplicateDefaults].map(pair => {
     const base = String(pair.baseSymbol || pair.symbol || '').toUpperCase().replace('/USDT', '').trim();
     const ov = adminOverrides[base];
-    if (!ov || typeof ov !== 'object') return pair;
+    const defaultCustomLocked = Boolean(pair.isCustom) && ov?.mode !== 'live' && pair.isPriceLocked !== false;
+    if (!ov || typeof ov !== 'object') {
+      return defaultCustomLocked
+        ? { ...pair, isPriceLocked: true, priceMovementMode: 'locked' as const }
+        : pair;
+    }
 
-    const isLockedMode = ov.mode === 'locked' ? true : ov.mode === 'live' ? false : pair.isPriceLocked;
+    const isLockedMode =
+      ov.mode === 'locked'
+        ? true
+        : ov.mode === 'live'
+          ? false
+          : (pair.isPriceLocked ?? defaultCustomLocked);
     const nextMovementMode: FuturesMarketPair['priceMovementMode'] = isLockedMode ? 'locked' : 'organic';
     return {
       ...pair,
@@ -608,7 +618,7 @@ export function getAllFuturesPairs(includeHidden: boolean = false): FuturesMarke
       ...(typeof ov.hidden === 'boolean' ? { hidden: ov.hidden } : {}),
       ...(ov.globalSource ? { globalSource: ov.globalSource } : {}),
       ...(ov.globalSymbol ? { globalSymbol: ov.globalSymbol } : {}),
-      ...(ov.mode ? { isPriceLocked: isLockedMode, priceMovementMode: nextMovementMode } : {})
+      ...(ov.mode || defaultCustomLocked ? { isPriceLocked: Boolean(isLockedMode), priceMovementMode: nextMovementMode } : {})
     };
   });
 
@@ -3785,8 +3795,8 @@ export function initTradingBotEngines() {
       let hasUpdates = false;
 
       bots.forEach(bot => {
-        // Respect developer price lock (if locked, freeze price strictly)
-        if (bot.isPriceLocked || isTokenPriceLocked(bot.symbol)) {
+        // Respect bot freeze lock (if bot itself is paused/locked, skip)
+        if (bot.isPriceLocked) {
           return;
         }
 
@@ -3820,8 +3830,15 @@ export function initTradingBotEngines() {
         const newPrice = Math.max(0.00000001, currentPrice * (1 + pctChange));
         const newChange = currentChange + pctChange * 100 * 0.2;
 
-        // Apply price update to live market without overwriting admin server locks or local edit guard
-        setCustomTokenPrice(bot.symbol, newPrice, parseFloat(newChange.toFixed(2)), false, {
+        // Keep custom/locked tokens protected from external exchange feeds while the Admin Chart Bot drives them
+        let cfgOvMode: string | undefined;
+        try {
+          const rawCfg = localStorage.getItem('baserocky_futures_market_admin_config_v1');
+          if (rawCfg) cfgOvMode = JSON.parse(rawCfg)?.overrides?.[bot.symbol.toUpperCase()]?.mode;
+        } catch {}
+        const keepExternalLocked = cfgOvMode !== 'live';
+
+        setCustomTokenPrice(bot.symbol, newPrice, parseFloat(newChange.toFixed(2)), keepExternalLocked, {
           skipServerSync: true,
           skipLocalTimestamp: true
         });

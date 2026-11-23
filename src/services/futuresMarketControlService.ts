@@ -118,7 +118,7 @@ export function getFuturesMarketAdminConfig(): FuturesMarketAdminConfig {
 }
 
 export function resolveFuturesPairMode(
-  pair: Pick<FuturesMarketPair, 'baseSymbol' | 'symbol' | 'isPriceLocked' | 'priceMovementMode'>,
+  pair: Pick<FuturesMarketPair, 'baseSymbol' | 'symbol' | 'isPriceLocked' | 'priceMovementMode' | 'isCustom'>,
   cfg: FuturesMarketAdminConfig = futuresAdminConfig
 ): 'live' | 'locked' {
   const base = String(pair.baseSymbol || pair.symbol || '').toUpperCase().replace('/USDT', '').trim();
@@ -128,6 +128,8 @@ export function resolveFuturesPairMode(
   }
   if (isTokenPriceLocked(base)) return 'locked';
   if (pair.isPriceLocked || pair.priceMovementMode === 'locked') return 'locked';
+  // Custom tokens default strictly to Admin-controlled unless explicitly switched to 'live'
+  if (pair.isCustom) return 'locked';
   return 'live';
 }
 
@@ -200,6 +202,7 @@ function collectDescriptors(
   all.forEach((p) => {
     const base = String(p.baseSymbol || p.symbol || '').toUpperCase().replace('/USDT', '').trim();
     if (!base) return;
+    if (resolveFuturesPairMode(p, cfg) === 'locked') return;
     const ov = cfg.overrides?.[base];
     map.set(base, {
       baseSymbol: base,
@@ -213,6 +216,10 @@ function collectDescriptors(
   Object.entries(cfg.overrides || {}).forEach(([k, ov]) => {
     const base = k.toUpperCase().trim();
     if (!base) return;
+    if (ov?.mode === 'locked' || isTokenPriceLocked(base)) {
+      map.delete(base);
+      return;
+    }
     const existing = map.get(base);
     map.set(base, {
       baseSymbol: base,
@@ -224,6 +231,62 @@ function collectDescriptors(
   });
 
   return Array.from(map.values());
+}
+
+export interface ExchangeTokenLookupCandidate {
+  symbol: string;
+  pairSymbol: string;
+  name: string;
+  logoUrl?: string;
+  priceUsd: number;
+  change24h: number;
+  high24h?: number;
+  low24h?: number;
+  volumeRawUsd?: number;
+  volume24hUsd: string;
+  marketCapUsd?: number;
+  liquidityUsd?: number;
+  networkId: string;
+  contractAddress?: string;
+  decimals: number;
+  maxLeverage: number;
+  globalSource: 'binance' | 'coingecko' | 'dexscreener' | 'yahoo';
+  globalSymbol: string;
+  sourceLabel: string;
+}
+
+export async function lookupExchangeToken(
+  query: string,
+  networkId?: string
+): Promise<{ success: boolean; query: string; bestMatch: ExchangeTokenLookupCandidate | null; candidates: ExchangeTokenLookupCandidate[]; error?: string }> {
+  const cleanQ = String(query || '').trim();
+  if (!cleanQ) {
+    return { success: false, query: '', bestMatch: null, candidates: [], error: 'Masukkan simbol atau alamat kontrak token.' };
+  }
+  const params = new URLSearchParams({ q: cleanQ });
+  if (networkId && networkId.trim()) {
+    params.set('networkId', networkId.trim());
+  }
+  const res = await fetch(`/api/markets/lookup?${params.toString()}`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000)
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    return {
+      success: false,
+      query: cleanQ,
+      bestMatch: null,
+      candidates: [],
+      error: data?.error || 'Token tidak ditemukan di bursa.'
+    };
+  }
+  return {
+    success: true,
+    query: cleanQ,
+    bestMatch: data.bestMatch || null,
+    candidates: Array.isArray(data.candidates) ? data.candidates : []
+  };
 }
 
 export async function syncFuturesGlobalMarketNow(): Promise<void> {

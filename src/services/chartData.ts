@@ -99,6 +99,136 @@ export interface ChartCandle {
   rsi?: number;
 }
 
+const STORAGE_ADMIN_TICKS_KEY = 'baserocky_admin_price_ticks_v1';
+const adminPriceTickHistory: Record<string, Array<{ time: number; price: number }>> = (() => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = sessionStorage.getItem(STORAGE_ADMIN_TICKS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+})();
+
+export function recordAdminPriceTick(symbol: string, price: number, timestamp: number = Date.now()): void {
+  const sym = (symbol || '').toUpperCase().replace('/USDT', '').trim();
+  if (!sym || !Number.isFinite(price) || price <= 0) return;
+  const list = adminPriceTickHistory[sym] || [];
+  const last = list[list.length - 1];
+  if (last && Math.abs(last.price - price) < 1e-12 && timestamp - last.time < 500) {
+    return;
+  }
+  const next = [...list, { time: timestamp, price }].slice(-180);
+  adminPriceTickHistory[sym] = next;
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem(STORAGE_ADMIN_TICKS_KEY, JSON.stringify(adminPriceTickHistory));
+    } catch {}
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('admin-price-tick', (e: Event) => {
+    const detail = (e as CustomEvent)?.detail;
+    if (detail?.symbol && Number(detail?.price) > 0) {
+      recordAdminPriceTick(detail.symbol, Number(detail.price), Number(detail.timestamp || Date.now()));
+    }
+  });
+}
+
+function readIsPairAdminControlled(sym: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const rawCfg = localStorage.getItem('baserocky_futures_market_admin_config_v1');
+    if (rawCfg) {
+      const parsedCfg = JSON.parse(rawCfg);
+      const ov = parsedCfg?.overrides?.[sym];
+      if (ov?.mode === 'locked') return true;
+      if (ov?.mode === 'live') return false;
+    }
+    const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1');
+    if (rawPairs) {
+      const arr = JSON.parse(rawPairs);
+      if (Array.isArray(arr)) {
+        const match = arr.find(
+          (p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === sym
+        );
+        if (match && (match.isPriceLocked || match.priceMovementMode === 'locked' || match.isCustom)) {
+          return true;
+        }
+      }
+    }
+  } catch {}
+  return false;
+}
+
+function buildAdminControlledSeries(
+  sym: string,
+  estPrice: number,
+  change24h: number,
+  timeframe: ChartTimeframe,
+  targetCount: number
+): ChartCandle[] {
+  const ticks = adminPriceTickHistory[sym] || [];
+  const stepMs = getTimeframeDurationMs(timeframe);
+  const anchorForHistory = ticks.length > 0 ? ticks[0].price : estPrice;
+  const baseSeries = generateDeterministicPriceSeries(sym, anchorForHistory, change24h, timeframe, targetCount).map(c => ({
+    time: c.time,
+    open: c.open,
+    high: c.high,
+    low: c.low,
+    close: c.close,
+    volume: c.volume
+  }));
+
+  if (ticks.length === 0) {
+    return enrichWithIndicators(baseSeries);
+  }
+
+  // Merge recorded Admin moves chronologically onto candle buckets
+  const bucketMap = new Map<number, ChartCandle>();
+  baseSeries.forEach(c => {
+    bucketMap.set(c.time, { ...c });
+  });
+
+  ticks.forEach((tk, idx) => {
+    const bucket = Math.floor(tk.time / stepMs) * stepMs;
+    const prevTickPrice = idx > 0 ? ticks[idx - 1].price : anchorForHistory;
+    const existing = bucketMap.get(bucket);
+    if (existing) {
+      existing.close = tk.price;
+      existing.high = Math.max(existing.high, tk.price);
+      existing.low = Math.min(existing.low, tk.price);
+      existing.volume = existing.volume + Math.max(25, Math.round(Math.abs(tk.price - prevTickPrice) / Math.max(prevTickPrice, 1e-9) * 1500));
+    } else {
+      const openVal = prevTickPrice > 0 ? prevTickPrice : tk.price;
+      bucketMap.set(bucket, {
+        time: bucket,
+        open: openVal,
+        high: Math.max(openVal, tk.price),
+        low: Math.min(openVal, tk.price),
+        close: tk.price,
+        volume: Math.max(80, Math.round(Math.abs(tk.price - openVal) / Math.max(openVal, 1e-9) * 2500))
+      });
+    }
+  });
+
+  const sorted = Array.from(bucketMap.values())
+    .sort((a, b) => a.time - b.time)
+    .slice(-targetCount);
+
+  if (sorted.length > 0 && estPrice > 0) {
+    const last = sorted[sorted.length - 1];
+    last.close = estPrice;
+    last.high = Math.max(last.high, estPrice);
+    last.low = Math.min(last.low, estPrice);
+  }
+
+  return enrichWithIndicators(sorted);
+}
+
 export function enrichWithIndicators(candles: ChartCandle[]): ChartCandle[] {
   if (!candles || candles.length === 0) return [];
 
@@ -413,7 +543,7 @@ export async function fetchTokenKlineData(
   pairAddress?: string,
   networkId?: string,
   contractAddress?: string,
-  options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal }
+  options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal; isAdminControlled?: boolean }
 ): Promise<ChartCandle[]> {
   const sym = (symbol || 'BTC').toUpperCase().replace('/USDT', '').trim();
   const marketType = options?.marketType || 'spot';
@@ -437,6 +567,16 @@ export async function fetchTokenKlineData(
     if (typeof changeOrCount === 'number') {
       change24h = changeOrCount;
     }
+  }
+
+  // Strictly honor Admin-controlled / price-locked custom tokens: NEVER fetch Binance/Yahoo/DexScreener/GeckoTerminal
+  const isLockedCustom =
+    Boolean(options?.isAdminControlled) ||
+    isTokenPriceLocked(sym) ||
+    (marketType !== 'stock' && readIsPairAdminControlled(sym));
+
+  if (isLockedCustom && marketType !== 'stock') {
+    return buildAdminControlledSeries(sym, estPrice, change24h, timeframe, targetCount);
   }
 
   // Known Binance symbols for crypto/futures klines
@@ -466,7 +606,37 @@ export async function fetchTokenKlineData(
     TON: 'TONUSDT',
     NEAR: 'NEARUSDT',
     POL: 'POLUSDT',
-    MATIC: 'MATICUSDT'
+    MATIC: 'MATICUSDT',
+    UNI: 'UNIUSDT',
+    AAVE: 'AAVEUSDT',
+    MKR: 'MKRUSDT',
+    INJ: 'INJUSDT',
+    APT: 'APTUSDT',
+    TIA: 'TIAUSDT',
+    SEI: 'SEIUSDT',
+    FET: 'FETUSDT',
+    RENDER: 'RENDERUSDT',
+    WLD: 'WLDUSDT',
+    JUP: 'JUPUSDT',
+    PYTH: 'PYTHUSDT',
+    ENA: 'ENAUSDT',
+    PENDLE: 'PENDLEUSDT',
+    ONDO: 'ONDOUSDT',
+    TAO: 'TAOUSDT',
+    STX: 'STXUSDT',
+    IMX: 'IMXUSDT',
+    GRT: 'GRTUSDT',
+    LDO: 'LDOUSDT',
+    CRV: 'CRVUSDT',
+    SNX: 'SNXUSDT',
+    COMP: 'COMPUSDT',
+    SUSHI: 'SUSHIUSDT',
+    CAKE: 'CAKEUSDT',
+    GMX: 'GMXUSDT',
+    DYDX: 'DYDXUSDT',
+    STRK: 'STRKUSDT',
+    ZK: 'ZKUSDT',
+    EIGEN: 'EIGENUSDT'
   };
 
   const binanceInterval: Record<string, string> = {

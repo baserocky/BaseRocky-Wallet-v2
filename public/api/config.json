@@ -483,9 +483,14 @@
         "symbol": "DOGE",
         "updatedAt": 1795095981199,
         "verificationBadge": "gold"
+      },
+      "TESTCUST": {
+        "symbol": "TESTCUST",
+        "mode": "live",
+        "updatedAt": 1795449323808
       }
     },
-    "updatedAt": 1795340102676
+    "updatedAt": 1795449323808
   },
   "pulseIndexConfig": {
     "enabled": true,
@@ -495,10 +500,10 @@
     "houseFeePercent": 0,
     "maxLeverage": 500,
     "maxPayoutMultiplier": 10,
-    "totalRounds": 2,
+    "totalRounds": 0,
     "totalWins": 0,
-    "totalLosses": 2,
-    "totalVolumeIdr": 165000,
+    "totalLosses": 0,
+    "totalVolumeIdr": 0,
     "totalPayoutIdr": 0,
     "updatedAt": 0
   },
@@ -1316,8 +1321,7 @@
       },
       "optimism": {
         "OP": "0.00",
-        "ETH": "0.00",
-        "USDT": "10.2"
+        "ETH": "0.00"
       },
       "solana": {
         "USDC": "64412.00",
@@ -1353,8 +1357,7 @@
       },
       "optimism": {
         "OP": "0.00",
-        "ETH": "0.00",
-        "USDT": "10.2"
+        "ETH": "0.00"
       },
       "ethereum": {
         "USDC": "0.00",
@@ -1528,10 +1531,10 @@
     "depositOrders": 1795432152811,
     "withdrawalOrders": 1795340102676,
     "customFuturesPairs": 1795432152811,
-    "priceOverrides": 1795432152811,
+    "priceOverrides": 1795449323808,
     "dapps": 1795432152811,
     "botConfig": 1795432152811,
-    "accountBalances": 1795433423793,
+    "accountBalances": 1795340102676,
     "qrisConfig": 1795340102676,
     "systemFeatures": 1795340102676,
     "protocolFee": 1795340102676,
@@ -1544,9 +1547,8 @@
     "loanConfig": 1795340102676,
     "supportConfig": 1795340102676,
     "supportTickets": 1795340102676,
-    "futuresMarketConfig": 1795340102676,
-    "stockMarketConfig": 1795340102676,
-    "pulseIndexConfig": 1795433423809
+    "futuresMarketConfig": 1795449323808,
+    "stockMarketConfig": 1795340102676
   },
-  "updatedAt": 1795433423809
+  "updatedAt": 1795449323808
 }

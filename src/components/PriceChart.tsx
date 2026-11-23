@@ -65,6 +65,7 @@ export interface PriceChartProps {
   // Market isolation & explicit loading guard
   marketType?: 'futures' | 'stock' | 'spot';
   isExternalLoading?: boolean;
+  isAdminControlled?: boolean;
 }
 
 function fillRoundedRect(
@@ -139,7 +140,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   marketCapUsd: externalMarketCap,
   isPumpToken = true,
   marketType = 'spot',
-  isExternalLoading = false
+  isExternalLoading = false,
+  isAdminControlled = false
 }) => {
   const [internalTimeframe, setInternalTimeframe] = useState<ChartTimeframe>('5m');
   const activeTimeframe = externalTimeframe || internalTimeframe;
@@ -228,8 +230,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
   const resolvedMarketType: 'futures' | 'stock' | 'spot' =
     marketType === 'futures' ? 'futures' : marketType === 'stock' ? 'stock' : 'spot';
+  const effectiveAdminControlled = Boolean(isAdminControlled) || (resolvedMarketType !== 'stock' && isTokenPriceLocked(symbol));
 
-  const chartScopeKey = `${resolvedMarketType}:${(symbol || 'TOKEN').toUpperCase().trim()}:${activeTimeframe}:${pairAddress || ''}:${networkId || ''}`;
+  const chartScopeKey = `${resolvedMarketType}:${(symbol || 'TOKEN').toUpperCase().trim()}:${activeTimeframe}:${effectiveAdminControlled ? 'locked' : 'live'}:${effectiveAdminControlled ? '' : (pairAddress || '')}:${effectiveAdminControlled ? '' : (networkId || '')}`;
   const [isChartLoading, setIsChartLoading] = useState<boolean>(true);
   const fetchSeqRef = useRef<number>(0);
   const loadedScopeRef = useRef<string>('');
@@ -279,10 +282,10 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         initPrice,
         change24h,
         activeTimeframe,
-        pairAddress,
+        effectiveAdminControlled ? undefined : pairAddress,
         networkId,
         contractAddress,
-        { marketType: resolvedMarketType, signal: ac.signal }
+        { marketType: resolvedMarketType, signal: ac.signal, isAdminControlled: effectiveAdminControlled }
       )
         .then(async (data) => {
           if (!isBackgroundRefresh) {
@@ -305,8 +308,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
             const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-            const isLockedSym = isTokenPriceLocked(symbol);
-            if ((isLockedSym && diffRatio > 0.0025) || (!isLockedSym && diffRatio > 0.12)) {
+            if (!effectiveAdminControlled && diffRatio > 0.12) {
               const scale = targetPrice / lastCandle.close;
               synced = synced.map(c => ({
                 ...c,
@@ -363,7 +365,10 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     };
 
     loadCandles(false);
-    const shouldPollLiveCandles = resolvedMarketType !== 'stock' && (Boolean(pairAddress) || !isTokenPriceLocked(symbol));
+    const shouldPollLiveCandles =
+      resolvedMarketType !== 'stock' &&
+      !effectiveAdminControlled &&
+      !isTokenPriceLocked(symbol);
     const refreshTimer = shouldPollLiveCandles
       ? setInterval(() => loadCandles(true), pairAddress ? 5000 : 8000)
       : null;
@@ -375,7 +380,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     };
   }, [chartScopeKey]);
 
-  // Update active live candle strictly when loaded scope matches (prevents cross-chart contamination)
+  // Update active live candle strictly when loaded scope matches (never rescale historical candles for Admin-controlled tokens!)
   useEffect(() => {
     if (!currentTokenPrice || currentTokenPrice <= 0) return;
     if (isChartLoading || loadedScopeRef.current !== chartScopeKey) return;
@@ -385,8 +390,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       if (Math.abs(last.close - currentTokenPrice) < 1e-12) return prev;
 
       const relDiff = last.close > 0 ? Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) : 0;
-      const isLockedSym = isTokenPriceLocked(symbol);
-      if ((isLockedSym && relDiff > 0.012) || (!isLockedSym && relDiff > 0.15)) {
+      const isLockedSym = effectiveAdminControlled || isTokenPriceLocked(symbol);
+      if (!isLockedSym && relDiff > 0.15) {
         const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({
           ...c,
@@ -410,7 +415,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
-  }, [currentTokenPrice, chartScopeKey, isChartLoading]);
+  }, [currentTokenPrice, chartScopeKey, isChartLoading, effectiveAdminControlled]);
 
   // Real-time candle rollover following the selected timeframe
   useEffect(() => {

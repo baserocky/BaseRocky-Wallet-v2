@@ -254,6 +254,32 @@ function readFuturesAdminOverridesMap(): Record<string, { mode?: string; manualP
   }
 }
 
+function readLockedCustomPairsSet(): Set<string> {
+  const locked = new Set<string>();
+  if (typeof window === 'undefined') return locked;
+  try {
+    const ovMap = readFuturesAdminOverridesMap();
+    Object.entries(ovMap).forEach(([k, ov]) => {
+      if (ov?.mode === 'locked') locked.add(k.toUpperCase().trim());
+    });
+    const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
+    if (rawPairs) {
+      const parsed = JSON.parse(rawPairs);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((p: any) => {
+          const base = String(p?.baseSymbol || p?.symbol?.split('/')?.[0] || '').toUpperCase().trim();
+          if (!base) return;
+          const ovMode = ovMap[base]?.mode;
+          if (ovMode !== 'live' && (p?.isPriceLocked === true || p?.priceMovementMode === 'locked' || p?.isCustom)) {
+            locked.add(base);
+          }
+        });
+      }
+    }
+  } catch {}
+  return locked;
+}
+
 function hasActiveLocalPendingEdit(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -458,6 +484,12 @@ export function setCustomTokenPrice(
       localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(overrides));
       if (!options?.skipLocalTimestamp) {
         localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+      }
+
+      if (isLocked && validPrice > 0) {
+        window.dispatchEvent(new CustomEvent('admin-price-tick', {
+          detail: { symbol: sym, price: validPrice, timestamp: nowTs }
+        }));
       }
     } catch (err) {
       console.error('Error saving custom price override:', err);
@@ -922,6 +954,15 @@ export function isTokenPriceLocked(symbol: string): boolean {
 
   if (typeof window !== 'undefined') {
     try {
+      const futOv = readFuturesAdminOverridesMap()[sym];
+      if (futOv?.mode === 'locked') {
+        lockedPrices[sym] = true;
+        return true;
+      }
+      if (futOv?.mode === 'live') {
+        lockedPrices[sym] = false;
+        return false;
+      }
       const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
       if (rawLocks) {
         const parsed = JSON.parse(rawLocks);
@@ -936,6 +977,10 @@ export function isTokenPriceLocked(symbol: string): boolean {
         const val = Boolean(overrides[sym].isLocked);
         lockedPrices[sym] = val;
         return val;
+      }
+      if (readLockedCustomPairsSet().has(sym)) {
+        lockedPrices[sym] = true;
+        return true;
       }
     } catch {}
   }
@@ -972,10 +1017,16 @@ export async function fetchLiveCryptoPrices(
 
   const runFetch = async (): Promise<Record<string, LivePriceData>> => {
     const autoSync = syncAutoSyncFlagFromStorage();
+    const lockedCustomSet = readLockedCustomPairsSet();
 
     // Gather custom futures pairs + overrides descriptors from localStorage if not explicitly passed
-    let descriptors: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }> = extraDescriptors || [];
-    if (descriptors.length === 0 && typeof window !== 'undefined') {
+    let descriptors: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }> = (extraDescriptors || []).filter(
+      d => {
+        const clean = String(d?.baseSymbol || '').toUpperCase().trim();
+        return clean && !lockedCustomSet.has(clean) && !isTokenPriceLocked(clean);
+      }
+    );
+    if (!extraDescriptors && typeof window !== 'undefined') {
       try {
         const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
         const rawFutCfg = localStorage.getItem(STORAGE_FUTURES_MARKET_CFG_KEY);
@@ -986,6 +1037,7 @@ export async function fetchLiveCryptoPrices(
         const pushDesc = (base: string, src?: string, gSym?: string, addr?: string, netId?: string) => {
           const clean = String(base || '').toUpperCase().trim();
           if (!clean || seen.has(clean)) return;
+          if (lockedCustomSet.has(clean) || isTokenPriceLocked(clean) || ovMap[clean]?.mode === 'locked') return;
           seen.add(clean);
           descriptors.push({
             baseSymbol: clean,
@@ -1001,6 +1053,10 @@ export async function fetchLiveCryptoPrices(
           if (Array.isArray(parsedPairs)) {
             parsedPairs.forEach((p: any) => {
               const base = p?.baseSymbol || String(p?.symbol || '').split('/')[0];
+              const ovMode = ovMap[String(base || '').toUpperCase().trim()]?.mode;
+              if (ovMode !== 'live' && (p?.isPriceLocked === true || p?.priceMovementMode === 'locked' || p?.isCustom)) {
+                return;
+              }
               pushDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress, p?.networkId);
             });
           }
@@ -1009,7 +1065,7 @@ export async function fetchLiveCryptoPrices(
           pushDesc(p.baseSymbol, p.globalSource, p.globalSymbol, p.contractAddress, p.networkId);
         });
         Object.entries(ovMap).forEach(([k, ov]: [string, any]) => {
-          if (ov && (ov.globalSource || ov.globalSymbol)) {
+          if (ov && ov.mode !== 'locked' && (ov.globalSource || ov.globalSymbol)) {
             pushDesc(k, ov.globalSource, ov.globalSymbol);
           }
         });
@@ -1035,6 +1091,11 @@ export async function fetchLiveCryptoPrices(
       const upper = sym.toUpperCase().trim();
       if (!upper || !Number.isFinite(q.priceUsd) || q.priceUsd <= 0) return;
 
+      const isLockedNow = lockedPrices[upper] || pairLockedPrices[upper] || isTokenPriceLocked(upper) || lockedCustomSet.has(upper);
+      if (isLockedNow) {
+        return;
+      }
+
       const prev = currentLivePrices[upper];
       const quoteObj: LivePriceData = {
         symbol: upper,
@@ -1052,68 +1113,73 @@ export async function fetchLiveCryptoPrices(
         lastUpdated: Date.now()
       };
 
-      // Always keep the latest global benchmark cached so unlocking a manual override snaps back immediately
       lastGlobalLivePrices[upper] = quoteObj;
-
       if (!autoSync) return;
-      if (lockedPrices[upper] || pairLockedPrices[upper] || isTokenPriceLocked(upper)) {
-        // Still attach non-price metadata (mcap, liquidity, pool) to locked entry without changing locked price
-        if (prev) {
-          currentLivePrices[upper] = {
-            ...prev,
-            ...(quoteObj.marketCapUsd ? { marketCapUsd: quoteObj.marketCapUsd } : {}),
-            ...(quoteObj.liquidityUsd ? { liquidityUsd: quoteObj.liquidityUsd } : {}),
-            ...(quoteObj.pairAddress ? { pairAddress: quoteObj.pairAddress } : {}),
-            ...(quoteObj.chainId ? { chainId: quoteObj.chainId } : {}),
-            ...(quoteObj.contractAddress ? { contractAddress: quoteObj.contractAddress } : {})
-          };
-        }
-        return;
-      }
 
       baseAnchorPrices[upper] = q.priceUsd;
       currentLivePrices[upper] = quoteObj;
     };
 
-    // 1. Primary: Fetch unified real-world Global quotes from server (/api/futures/quotes)
+    // 1. Hydrate server overrides FIRST in parallel with global quotes so locks are active before any quote is applied
     let serverOk = false;
+    let quotesPayload: Record<string, any> | null = null;
     if (typeof fetch !== 'undefined') {
+      const extraParam = descriptors
+        .filter(d => d.baseSymbol)
+        .slice(0, 50)
+        .map(d => `${d.baseSymbol}:${d.globalSource || 'auto'}:${d.globalSymbol || ''}:${d.contractAddress || ''}:${d.networkId || ''}`)
+        .join(',');
+      const url = extraParam
+        ? `/api/futures/quotes?extra=${encodeURIComponent(extraParam)}`
+        : '/api/futures/quotes';
+
+      const [ovRes, qRes] = await Promise.all([
+        fetch('/api/prices/overrides', { cache: 'no-store', signal: AbortSignal.timeout(4000) }).catch(() => null),
+        fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => null)
+      ]);
+
       try {
-        const extraParam = descriptors
-          .filter(d => d.baseSymbol)
-          .slice(0, 50)
-          .map(d => `${d.baseSymbol}:${d.globalSource || 'auto'}:${d.globalSymbol || ''}:${d.contractAddress || ''}:${d.networkId || ''}`)
-          .join(',');
-        const url = extraParam
-          ? `/api/futures/quotes?extra=${encodeURIComponent(extraParam)}`
-          : '/api/futures/quotes';
-        const sRes = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => null);
-        if (sRes && sRes.ok) {
-          const sData = await sRes.json().catch(() => null);
+        if (ovRes && ovRes.ok) {
+          const ovData = await ovRes.json().catch(() => null);
+          if (ovData && ovData.overrides) {
+            applyServerPriceOverrides(ovData.overrides, true);
+          }
+        }
+      } catch {}
+
+      try {
+        if (qRes && qRes.ok) {
+          const sData = await qRes.json().catch(() => null);
           if (sData?.success && sData?.quotes && typeof sData.quotes === 'object') {
             serverOk = true;
-            Object.entries(sData.quotes).forEach(([sym, q]: [string, any]) => {
-              if (!q || typeof q !== 'object') return;
-              applyGlobalQuoteEntry(sym, {
-                priceUsd: Number(q.priceUsd),
-                change24h: Number(q.change24h || 0),
-                high24h: Number(q.high24h || 0),
-                low24h: Number(q.low24h || 0),
-                volume24h: Number(q.volumeRawUsd || q.volume24h || 0),
-                marketCapUsd: Number(q.marketCapUsd || 0),
-                liquidityUsd: Number(q.liquidityUsd || 0),
-                pairAddress: q.pairAddress,
-                chainId: q.chainId,
-                contractAddress: q.contractAddress,
-                source: q.source
-              });
-            });
+            quotesPayload = sData.quotes;
           }
         }
       } catch {}
     }
 
-    // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or missed a symbol
+    initFromStorage(false);
+
+    if (quotesPayload) {
+      Object.entries(quotesPayload).forEach(([sym, q]: [string, any]) => {
+        if (!q || typeof q !== 'object') return;
+        applyGlobalQuoteEntry(sym, {
+          priceUsd: Number(q.priceUsd),
+          change24h: Number(q.change24h || 0),
+          high24h: Number(q.high24h || 0),
+          low24h: Number(q.low24h || 0),
+          volume24h: Number(q.volumeRawUsd || q.volume24h || 0),
+          marketCapUsd: Number(q.marketCapUsd || 0),
+          liquidityUsd: Number(q.liquidityUsd || 0),
+          pairAddress: q.pairAddress,
+          chainId: q.chainId,
+          contractAddress: q.contractAddress,
+          source: q.source
+        });
+      });
+    }
+
+    // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or missed a live symbol
     const knownBinanceBases = new Set([
       'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'TRX', 'TRON', 'ZEC', 'DOT', 'DOGE', 'PEPE', 'ARB', 'BONK',
       'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC'
@@ -1123,6 +1189,7 @@ export async function fetchLiveCryptoPrices(
       d.globalSource !== 'coingecko' &&
       d.globalSource !== 'dexscreener' &&
       d.globalSource !== 'yahoo' &&
+      !isTokenPriceLocked(d.baseSymbol) &&
       (!lastGlobalLivePrices[d.baseSymbol] || Date.now() - (lastGlobalLivePrices[d.baseSymbol].lastUpdated || 0) > 15000)
     );
 
@@ -1168,19 +1235,6 @@ export async function fetchLiveCryptoPrices(
         }
       } catch {}
     }
-
-    // 3. Sync locks/missing entries from localStorage without clobbering unlocked live prices, then check server overrides
-    initFromStorage(false);
-
-    try {
-      const res = await fetch('/api/prices/overrides', { cache: 'no-store' }).catch(() => null);
-      if (res && res.ok) {
-        const data = await res.json().catch(() => null);
-        if (data && data.overrides) {
-          applyServerPriceOverrides(data.overrides, true);
-        }
-      }
-    } catch {}
 
     notifySubscribers();
     return { ...currentLivePrices };
@@ -1285,25 +1339,19 @@ export function upsertRealTimeDexQuote(
     lastUpdated: Date.now()
   };
 
-  lastGlobalLivePrices[upper] = quoteObj;
-
   const futuresOvLocked = readFuturesAdminOverridesMap()[upper]?.mode === 'locked';
-  if (!syncAutoSyncFlagFromStorage() || lockedPrices[upper] || pairLockedPrices[upper] || isTokenPriceLocked(upper) || futuresOvLocked) {
-    if (prev) {
-      currentLivePrices[upper] = {
-        ...prev,
-        ...(quote.volume24h && quote.volume24h > 0 ? { volume24h: quote.volume24h } : {}),
-        ...(quoteObj.marketCapUsd ? { marketCapUsd: quoteObj.marketCapUsd } : {}),
-        ...(quoteObj.liquidityUsd ? { liquidityUsd: quoteObj.liquidityUsd } : {}),
-        ...(quoteObj.pairAddress ? { pairAddress: quoteObj.pairAddress } : {}),
-        ...(quoteObj.chainId ? { chainId: quoteObj.chainId } : {}),
-        ...(quoteObj.contractAddress ? { contractAddress: quoteObj.contractAddress } : {})
-      };
-      notifySubscribers();
-    }
+  if (
+    !syncAutoSyncFlagFromStorage() ||
+    lockedPrices[upper] ||
+    pairLockedPrices[upper] ||
+    isTokenPriceLocked(upper) ||
+    futuresOvLocked ||
+    readLockedCustomPairsSet().has(upper)
+  ) {
     return;
   }
 
+  lastGlobalLivePrices[upper] = quoteObj;
   baseAnchorPrices[upper] = quote.priceUsd;
   currentLivePrices[upper] = quoteObj;
   notifySubscribers();

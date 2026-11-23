@@ -34,11 +34,13 @@ import {
   subscribeToLivePrices
 } from '../services/liveMarket';
 import {
+  ExchangeTokenLookupCandidate,
   applyFuturesMarketAdminConfig,
   buildUpdatedFuturesPairMetadataConfig,
   buildUpdatedFuturesPairModeConfig,
   getFuturesGlobalFeedLabel,
   getFuturesMarketAdminConfig,
+  lookupExchangeToken,
   normalizeFuturesMarketConfig,
   resolveAssetVerificationBadge,
   resolveFuturesPairMode,
@@ -172,7 +174,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     contractAddress: '',
     globalSource: 'auto',
     globalSymbol: '',
-    initialMode: 'live',
+    initialMode: 'locked',
     initialPriceUsd: '1',
     change24h: '0',
     volume24hUsd: '$1.5M',
@@ -182,6 +184,11 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     isPopular: true,
     verificationBadge: 'blue'
   });
+  const [lookupQuery, setLookupQuery] = useState<string>('');
+  const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
+  const [lookupCandidates, setLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
+  const [lookupStatusMsg, setLookupStatusMsg] = useState<string | null>(null);
+  const [pullingCardSym, setPullingCardSym] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubPrices = subscribeToLivePrices((snapshot) => {
@@ -571,6 +578,76 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     });
   };
 
+  const applyLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
+    setAddForm((prev) => ({
+      ...prev,
+      baseSymbol: cand.symbol,
+      name: cand.name,
+      networkId: cand.networkId || prev.networkId,
+      maxLeverage: cand.maxLeverage || prev.maxLeverage,
+      contractAddress: cand.contractAddress || '',
+      globalSource: cand.globalSource,
+      globalSymbol: cand.globalSymbol || cand.symbol,
+      initialPriceUsd: String(cand.priceUsd),
+      change24h: String(cand.change24h ?? 0),
+      volume24hUsd: cand.volume24hUsd || '$1.5M',
+      logoUrl: cand.logoUrl || prev.logoUrl
+    }));
+    setLookupStatusMsg(`✓ Terisi dari ${cand.sourceLabel}: ${cand.symbol} ($${cand.priceUsd})`);
+  };
+
+  const handleLookupExchange = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? lookupQuery ?? addForm.baseSymbol).trim();
+    if (!q) {
+      onToast?.({ type: 'error', title: 'Masukkan Simbol atau Kontrak', message: 'Contoh: UNI, AAVE, LINK, NVDA, atau 0x...' });
+      return;
+    }
+    setIsLookingUp(true);
+    setLookupStatusMsg(null);
+    try {
+      const res = await lookupExchangeToken(q, addForm.networkId);
+      if (res.success && res.bestMatch) {
+        setLookupCandidates(res.candidates);
+        applyLookupCandidate(res.bestMatch);
+        onToast?.({
+          type: 'success',
+          title: `Data Bursa ${res.bestMatch.symbol} Dimuat`,
+          message: `Harga $${res.bestMatch.priceUsd}, logo & metadata terisi otomatis (tetap Kontrol Admin kecuali Anda ubah ke Live Global).`
+        });
+      } else {
+        setLookupCandidates([]);
+        setLookupStatusMsg(`✗ ${res.error || 'Token belum terdaftar di bursa global.'}`);
+        onToast?.({ type: 'info', title: 'Tidak Ditemukan di Bursa', message: res.error || 'Isi manual jika token kustom belum listing.' });
+      }
+    } catch {
+      setLookupStatusMsg('✗ Gagal menghubungi server pencarian bursa.');
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
+
+  const handlePullExchangeSnapshotToDraft = async (pair: FuturesMarketPair) => {
+    const base = pair.baseSymbol.toUpperCase();
+    setPullingCardSym(base);
+    try {
+      const query = pair.globalSymbol || pair.contractAddress || base;
+      const res = await lookupExchangeToken(query, pair.networkId);
+      if (res.success && res.bestMatch) {
+        setPriceDrafts((prev) => ({ ...prev, [base]: String(res.bestMatch!.priceUsd) }));
+        setChangeDrafts((prev) => ({ ...prev, [base]: String(res.bestMatch!.change24h ?? 0) }));
+        onToast?.({
+          type: 'success',
+          title: `Harga Bursa ${base} Ditarik ke Draft`,
+          message: `$${res.bestMatch.priceUsd} (${res.bestMatch.sourceLabel}). Klik "Set Harga" untuk menerapkan ke token ini.`
+        });
+      } else {
+        onToast?.({ type: 'info', title: `Data ${base} Tidak Ditemukan`, message: res.error });
+      }
+    } finally {
+      setPullingCardSym(null);
+    }
+  };
+
   const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -648,6 +725,9 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     }
 
     setIsAddModalOpen(false);
+    setLookupQuery('');
+    setLookupCandidates([]);
+    setLookupStatusMsg(null);
     setAddForm({
       baseSymbol: '',
       name: '',
@@ -656,7 +736,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       contractAddress: '',
       globalSource: 'auto',
       globalSymbol: '',
-      initialMode: 'live',
+      initialMode: 'locked',
       initialPriceUsd: '1',
       change24h: '0',
       volume24hUsd: '$1.5M',
@@ -1138,6 +1218,17 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
                       Set Harga
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => handlePullExchangeSnapshotToDraft(pair)}
+                      disabled={pullingCardSym === base}
+                      title="Baca harga terbaru dari bursa ke kolom draft tanpa membuka kunci Kontrol Admin"
+                      className="px-2 py-1.5 bg-[#152031] hover:bg-[#1e2d44] text-cyan-300 border border-[#263a57] rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${pullingCardSym === base ? 'animate-spin' : ''}`} />
+                      <span>Baca Bursa</span>
+                    </button>
+
                     <div className="flex items-center gap-1 ml-0.5">
                       {[-5, -1, 1, 5].map((pct) => (
                         <button
@@ -1385,24 +1476,86 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
               </button>
             </div>
 
+            {/* Exchange Auto-Read Bar */}
+            <div className="p-3 bg-[#090f18] border border-[#00f0ff]/30 rounded-xl space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-[#00f0ff] flex items-center gap-1.5">
+                  <Search className="w-3.5 h-3.5" />
+                  Baca Otomatis Token Terdaftar di Bursa
+                </span>
+                <span className="text-[10px] text-slate-400">Isi Simbol, Logo & Harga instan</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={lookupQuery}
+                  onChange={(e) => setLookupQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleLookupExchange();
+                    }
+                  }}
+                  placeholder="Ketik simbol / kontrak (cth: UNI, AAVE, LINK, NVDA, 0x...)"
+                  className="flex-1 bg-[#0d1420] border border-[#223248] rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleLookupExchange()}
+                  disabled={isLookingUp}
+                  className="px-3.5 py-2 bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black border border-[#00f0ff]/40 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLookingUp ? 'animate-spin' : ''}`} />
+                  <span>{isLookingUp ? 'Membaca...' : 'Baca Bursa'}</span>
+                </button>
+              </div>
+              {lookupStatusMsg && (
+                <div className={`text-[10px] font-mono ${lookupStatusMsg.startsWith('✓') ? 'text-emerald-300' : 'text-rose-300'}`}>
+                  {lookupStatusMsg}
+                </div>
+              )}
+              {lookupCandidates.length > 1 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {lookupCandidates.slice(0, 4).map((cand, idx) => (
+                    <button
+                      key={`${cand.symbol}-${cand.globalSource}-${idx}`}
+                      type="button"
+                      onClick={() => applyLookupCandidate(cand)}
+                      className="px-2 py-1 bg-[#111927] hover:bg-[#1a263b] border border-[#263751] rounded-lg text-[10px] text-white flex items-center gap-1.5 transition-colors"
+                    >
+                      <CryptoIcon symbol={cand.symbol} logoUrl={cand.logoUrl} size={16} />
+                      <span className="font-bold">{cand.symbol}</span>
+                      <span className="text-slate-400 font-mono">${cand.priceUsd}</span>
+                      <span className="text-cyan-400 text-[9px]">{cand.globalSource}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-[11px] font-semibold text-slate-300">Simbol Koin *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Contoh: SUI / XRP / BBCA"
-                  value={addForm.baseSymbol}
-                  onChange={(e) => setAddForm((prev) => ({ ...prev, baseSymbol: e.target.value.toUpperCase() }))}
-                  className="w-full bg-[#090d14] border border-[#1f2c3f] rounded-xl px-3 py-2 text-xs text-white font-mono uppercase focus:outline-none focus:border-[#00f0ff]"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Contoh: UNI / SUI / BBCA"
+                    value={addForm.baseSymbol}
+                    onChange={(e) => setAddForm((prev) => ({ ...prev, baseSymbol: e.target.value.toUpperCase() }))}
+                    className="flex-1 bg-[#090d14] border border-[#1f2c3f] rounded-xl px-3 py-2 text-xs text-white font-mono uppercase focus:outline-none focus:border-[#00f0ff]"
+                  />
+                  {addForm.logoUrl && (
+                    <CryptoIcon symbol={addForm.baseSymbol || 'TOK'} logoUrl={addForm.logoUrl} size={28} className="rounded-full shrink-0" />
+                  )}
+                </div>
               </div>
 
               <div className="space-y-1">
                 <label className="text-[11px] font-semibold text-slate-300">Nama Pasangan</label>
                 <input
                   type="text"
-                  placeholder="Sui Perpetual"
+                  placeholder="Uniswap Perpetual"
                   value={addForm.name}
                   onChange={(e) => setAddForm((prev) => ({ ...prev, name: e.target.value }))}
                   className="w-full bg-[#090d14] border border-[#1f2c3f] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
@@ -1418,8 +1571,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
                   onChange={(e) => setAddForm((prev) => ({ ...prev, initialMode: e.target.value as 'live' | 'locked' }))}
                   className="w-full bg-[#090d14] border border-[#1f2c3f] rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                 >
-                  <option value="live">Live Global Market</option>
-                  <option value="locked">Kunci Harga Manual</option>
+                  <option value="locked">Kontrol Admin Saja (Manual - Direkomendasikan)</option>
+                  <option value="live">Live Bursa Global (Auto)</option>
                 </select>
               </div>
 

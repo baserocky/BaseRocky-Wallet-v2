@@ -62,7 +62,7 @@ import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
 import { getStockBySymbol } from '../services/stockMarketService';
 import { AssetVerifiedBadge } from './AssetVerifiedBadge';
-import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge } from '../services/futuresMarketControlService';
+import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge, resolveFuturesPairMode } from '../services/futuresMarketControlService';
 
 const parseNumericSupply = (supplyStr?: string): number => {
   if (!supplyStr) return 0;
@@ -429,31 +429,58 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     embedUrl?: string;
   } | null>(null);
 
+  const isAdminControlled = useMemo(() => {
+    if (!currentPairMeta?.baseSymbol) return false;
+    return (
+      resolveFuturesPairMode(currentPairMeta, getFuturesMarketAdminConfig()) === 'locked' ||
+      isTokenPriceLocked(currentPairMeta.baseSymbol)
+    );
+  }, [currentPairMeta, livePrices, futuresPairsList]);
+
   useEffect(() => {
     if (!isOpen || !currentPairMeta?.baseSymbol) return;
     const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
+
+    if (isAdminControlled) {
+      setResolvedDexMeta(null);
+      return;
+    }
+
     const isStockPerp = Boolean(getStockBySymbol(baseSym)) || currentPairMeta.globalSource === 'yahoo';
-    const BINANCE_MAJORS = new Set(['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT', 'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL', 'TRX', 'TRON', 'ZEC']);
+    const BINANCE_MAJORS = new Set([
+      'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT',
+      'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL',
+      'TRX', 'TRON', 'ZEC', 'UNI', 'AAVE', 'MKR', 'INJ', 'APT', 'TIA', 'SEI', 'FET', 'RENDER',
+      'WLD', 'JUP', 'PYTH', 'ENA', 'PENDLE', 'ONDO', 'TAO', 'STX', 'IMX', 'GRT', 'LDO', 'CRV',
+      'SNX', 'COMP', 'SUSHI', 'CAKE', 'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN'
+    ]);
     const rawContract = typeof currentPairMeta.contractAddress === 'string' ? currentPairMeta.contractAddress.trim() : '';
     const validContract = rawContract.length >= 20 && !/^0x0+$/i.test(rawContract) ? rawContract : '';
     const explicitGlobalExchange = currentPairMeta.globalSource === 'binance' || currentPairMeta.globalSource === 'coingecko';
-    const isDexMemecoin = !isStockPerp && (
+    const isDexMemecoin = !isStockPerp && !explicitGlobalExchange && (
       currentPairMeta.globalSource === 'dexscreener' ||
-      (!explicitGlobalExchange && (!BINANCE_MAJORS.has(baseSym) || Boolean(validContract)))
+      (!BINANCE_MAJORS.has(baseSym) && Boolean(validContract))
     );
 
     let cancelled = false;
     setResolvedDexMeta(prev => (prev?.symbol === baseSym ? prev : null));
 
     const pullQuotes = async () => {
-      if (!isTokenPriceLocked(baseSym)) {
-        await fetchLiveCryptoPrices(true, [{
-          baseSymbol: baseSym,
-          globalSource: currentPairMeta.globalSource,
-          globalSymbol: currentPairMeta.globalSymbol,
-          contractAddress: validContract || undefined,
-          networkId: currentPairMeta.networkId
-        }]).catch(() => {});
+      if (isTokenPriceLocked(baseSym) || resolveFuturesPairMode(currentPairMeta, getFuturesMarketAdminConfig()) === 'locked') {
+        return;
+      }
+
+      await fetchLiveCryptoPrices(true, [{
+        baseSymbol: baseSym,
+        globalSource: currentPairMeta.globalSource,
+        globalSymbol: currentPairMeta.globalSymbol,
+        contractAddress: validContract || undefined,
+        networkId: currentPairMeta.networkId
+      }]).catch(() => {});
+
+      if (cancelled) return;
+      if (isTokenPriceLocked(baseSym) || resolveFuturesPairMode(currentPairMeta, getFuturesMarketAdminConfig()) === 'locked') {
+        return;
       }
 
       if (isDexMemecoin) {
@@ -475,6 +502,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           }).catch(() => null);
         }
         if (cancelled || !dexPair) return;
+        if (isTokenPriceLocked(baseSym) || resolveFuturesPairMode(currentPairMeta, getFuturesMarketAdminConfig()) === 'locked') {
+          return;
+        }
 
         setResolvedDexMeta({
           symbol: baseSym,
@@ -513,7 +543,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       cancelled = true;
       clearInterval(intervalId);
     };
-  }, [isOpen, currentPairMeta?.baseSymbol, currentPairMeta?.globalSource, currentPairMeta?.globalSymbol, currentPairMeta?.contractAddress, currentPairMeta?.networkId]);
+  }, [isOpen, isAdminControlled, currentPairMeta?.baseSymbol, currentPairMeta?.globalSource, currentPairMeta?.globalSymbol, currentPairMeta?.contractAddress, currentPairMeta?.networkId]);
 
   // Current live market price of base asset
   const basePriceData: LivePriceData = useMemo(() => {
@@ -2463,10 +2493,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       compact={true}
                       marketCapUsd={liveMarketCapUsd}
                       volume24hUsd={liveVolumeUsd}
-                      pairAddress={matchingDexMeta?.pairAddress || basePriceData.pairAddress}
+                      isAdminControlled={isAdminControlled}
+                      pairAddress={isAdminControlled ? undefined : (matchingDexMeta?.pairAddress || basePriceData.pairAddress)}
                       networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || basePriceData.chainId}
                       contractAddress={currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress}
-                      dexEmbedUrl={matchingDexMeta?.embedUrl}
+                      dexEmbedUrl={isAdminControlled ? undefined : matchingDexMeta?.embedUrl}
                       isPumpToken={Boolean((currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress || '').toLowerCase().endsWith('pump'))}
                       binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
                       binaryPredictionSide={activeBinaryTrade?.side || null}

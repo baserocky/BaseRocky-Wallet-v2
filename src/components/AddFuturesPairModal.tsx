@@ -13,13 +13,16 @@ import {
   Upload,
   Image as ImageIcon,
   Trash2,
-  Check
+  Check,
+  Search,
+  RefreshCw
 } from 'lucide-react';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId } from '../types';
 import { addCustomFuturesPair, getCustomFuturesPairs } from '../services/tradingBotService';
 import { atomicAddCustomFuturesPair } from '../services/adminFirestoreAtomicService';
 import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
+import { ExchangeTokenLookupCandidate, lookupExchangeToken } from '../services/futuresMarketControlService';
 import { useWallet } from '../context/WalletContext';
 import { CryptoIcon } from './CryptoIcon';
 
@@ -52,12 +55,56 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const [creatorWalletAddress, setCreatorWalletAddress] = useState('');
   const [creatorFeeSharePercent, setCreatorFeeSharePercent] = useState<number>(50);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupCandidates, setLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
 
   if (!isOpen) return null;
 
   const cleanBase = symbol.trim().toUpperCase().replace('/USDT', '');
   const pairSymbol = cleanBase ? `${cleanBase}/USDT` : 'TOKEN/USDT';
   const network = SUPPORTED_NETWORKS[networkId];
+
+  const applyLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
+    setSymbol(cand.symbol);
+    setName(cand.name);
+    setInitialPrice(String(cand.priceUsd));
+    if (cand.networkId && SUPPORTED_NETWORKS[cand.networkId as NetworkId]) {
+      setNetworkId(cand.networkId as NetworkId);
+    }
+    setContractAddress(cand.contractAddress || '');
+    setMaxLeverage(cand.maxLeverage || 50);
+    setVolume24h(cand.volume24hUsd || '$1.5M');
+    if (cand.logoUrl) setLogoUrl(cand.logoUrl);
+  };
+
+  const handleLookupExchange = async () => {
+    const q = (lookupQuery || symbol).trim();
+    if (!q) {
+      showToast({ type: 'error', title: 'Masukkan Simbol Token', message: 'Contoh: UNI, AAVE, LINK, BONK, atau 0x...' });
+      return;
+    }
+    setIsLookingUp(true);
+    try {
+      const res = await lookupExchangeToken(q, networkId);
+      if (res.success && res.bestMatch) {
+        setLookupCandidates(res.candidates);
+        applyLookupCandidate(res.bestMatch);
+        showToast({
+          type: 'success',
+          title: `Data Bursa ${res.bestMatch.symbol} Dimuat`,
+          message: `Harga $${res.bestMatch.priceUsd}, logo & detail terisi otomatis (tetap Kontrol Admin).`
+        });
+      } else {
+        setLookupCandidates([]);
+        showToast({ type: 'info', title: 'Tidak Ditemukan di Bursa', message: res.error || 'Silakan isi detail secara manual.' });
+      }
+    } catch {
+      showToast({ type: 'error', title: 'Gagal Mengakses Bursa', message: 'Periksa koneksi internet server.' });
+    } finally {
+      setIsLookingUp(false);
+    }
+  };
 
   const handleQuickPreset = (presetSymbol: string, presetName: string, presetPrice: string, net: NetworkId, lev: number, presetLogo?: string) => {
     setSymbol(presetSymbol);
@@ -175,7 +222,54 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
 
         {/* Scrollable Form Content */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto custom-scrollbar p-6 space-y-4">
-          
+          {/* Exchange Auto-Read Bar */}
+          <div className="p-3 bg-[#111822] border border-[#00f0ff]/30 rounded-2xl space-y-2">
+            <label className="text-xs font-bold text-[#00f0ff] flex items-center gap-1.5">
+              <Search className="w-3.5 h-3.5" />
+              Baca Otomatis Token Terdaftar di Bursa (cth: UNI, AAVE)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={lookupQuery}
+                onChange={e => setLookupQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleLookupExchange();
+                  }
+                }}
+                placeholder="Ketik simbol atau contract (cth: UNI, LINK, 0x...)"
+                className="flex-1 px-3 py-2 bg-[#0c1118] border border-neutral-800 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00f0ff]"
+              />
+              <button
+                type="button"
+                onClick={handleLookupExchange}
+                disabled={isLookingUp}
+                className="px-3 py-2 bg-[#00f0ff]/15 hover:bg-[#00f0ff] text-[#00f0ff] hover:text-black border border-[#00f0ff]/40 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLookingUp ? 'animate-spin' : ''}`} />
+                <span>{isLookingUp ? 'Membaca...' : 'Baca Bursa'}</span>
+              </button>
+            </div>
+            {lookupCandidates.length > 1 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {lookupCandidates.slice(0, 4).map((cand, idx) => (
+                  <button
+                    key={`${cand.symbol}-${cand.globalSource}-${idx}`}
+                    type="button"
+                    onClick={() => applyLookupCandidate(cand)}
+                    className="px-2 py-1 bg-[#161e2b] hover:bg-[#1e293b] border border-neutral-800 rounded-lg text-[10px] text-white flex items-center gap-1.5"
+                  >
+                    <CryptoIcon symbol={cand.symbol} logoUrl={cand.logoUrl} size={14} />
+                    <span className="font-bold">{cand.symbol}</span>
+                    <span className="text-neutral-400 font-mono">${cand.priceUsd}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Quick Presets */}
           <div>
             <label className="text-xs font-semibold text-neutral-400 mb-1.5 block flex items-center gap-1">

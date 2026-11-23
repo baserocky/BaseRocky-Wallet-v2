@@ -9240,7 +9240,68 @@ async function startServer() {
     ZEC: 'zcash',
     DOT: 'polkadot',
     HYPE: 'hyperliquid',
-    XAUT: 'tether-gold'
+    XAUT: 'tether-gold',
+    UNI: 'uniswap',
+    AAVE: 'aave',
+    MKR: 'maker',
+    INJ: 'injective-protocol',
+    APT: 'aptos',
+    TIA: 'celestia',
+    SEI: 'sei-network',
+    FET: 'fetch-ai',
+    RENDER: 'render-token',
+    WLD: 'worldcoin-wld',
+    JUP: 'jupiter-exchange-solana',
+    PYTH: 'pyth-network',
+    ENA: 'ethena',
+    PENDLE: 'pendle',
+    ONDO: 'ondo-finance',
+    TAO: 'bittensor',
+    STX: 'blockstack',
+    IMX: 'immutable-x',
+    GRT: 'the-graph',
+    LDO: 'lido-dao',
+    CRV: 'curve-dao-token',
+    SNX: 'havven',
+    COMP: 'compound-governance-token',
+    SUSHI: 'sushi',
+    CAKE: 'pancakeswap-token',
+    GMX: 'gmx',
+    DYDX: 'dydx-chain',
+    STRK: 'starknet',
+    ZK: 'zksync',
+    EIGEN: 'eigenlayer',
+    ATOM: 'cosmos',
+    FIL: 'filecoin',
+    ETC: 'ethereum-classic',
+    BCH: 'bitcoin-cash',
+    ALGO: 'algorand',
+    VET: 'vechain',
+    ICP: 'internet-computer',
+    FTM: 'fantom',
+    SAND: 'the-sandbox',
+    MANA: 'decentraland',
+    AXS: 'axie-infinity',
+    ENS: 'ethereum-name-service',
+    RUNE: 'thorchain',
+    KAS: 'kaspa',
+    PENGU: 'pudgy-penguins',
+    TRUMP: 'official-trump',
+    VIRTUAL: 'virtual-protocol',
+    AERO: 'aerodrome-finance'
+  };
+  const COINGECKO_PLATFORM_TO_NET: Record<string, string> = {
+    'ethereum': 'ethereum',
+    'base': 'base-mainnet',
+    'binance-smart-chain': 'bsc',
+    'arbitrum-one': 'arbitrum',
+    'polygon-pos': 'polygon',
+    'optimistic-ethereum': 'optimism',
+    'avalanche': 'avalanche',
+    'solana': 'solana',
+    'fantom': 'fantom',
+    'linea': 'linea',
+    'scroll': 'scroll'
   };
   const isValidServerContract = (addr?: string): boolean => {
     const clean = String(addr || '').trim();
@@ -9258,7 +9319,25 @@ async function startServer() {
     if (net.includes('op') || net.includes('opt')) return 'optimism';
     if (net.includes('avax')) return 'avalanche';
     if (net.includes('ton')) return 'ton';
+    if (net.includes('linea')) return 'linea';
+    if (net.includes('scroll')) return 'scroll';
+    if (net.includes('ftm') || net.includes('fantom')) return 'fantom';
     return '';
+  };
+  const mapDexSlugToNet = (chainId?: string): string => {
+    const c = String(chainId || '').toLowerCase().trim();
+    if (c === 'solana') return 'solana';
+    if (c === 'base') return 'base-mainnet';
+    if (c === 'bsc' || c === 'binance') return 'bsc';
+    if (c === 'ethereum' || c === 'eth') return 'ethereum';
+    if (c === 'arbitrum') return 'arbitrum';
+    if (c === 'polygon' || c === 'matic') return 'polygon';
+    if (c === 'optimism') return 'optimism';
+    if (c === 'avalanche' || c === 'avax') return 'avalanche';
+    if (c === 'linea') return 'linea';
+    if (c === 'scroll') return 'scroll';
+    if (c === 'fantom') return 'fantom';
+    return 'ethereum';
   };
 
   // Unified Live Global Quotes for Market Futures (Binance Spot/Perps + Yahoo Stock Perps + DexScreener On-Chain + CoinGecko)
@@ -9325,10 +9404,40 @@ async function startServer() {
       });
     }
 
+    const includeLocked = String(req.query.includeLocked || '') === '1';
+    const lockedCustomBases = new Set<string>();
+    if (!includeLocked) {
+      Object.entries(serverPriceOverrides || {}).forEach(([k, v]: [string, any]) => {
+        if (v && v.isLocked) lockedCustomBases.add(k.toUpperCase().trim());
+      });
+      Object.entries(overridesMap || {}).forEach(([k, ov]: [string, any]) => {
+        if (ov && ov.mode === 'locked') lockedCustomBases.add(k.toUpperCase().trim());
+      });
+      if (Array.isArray(serverCustomFuturesPairs)) {
+        serverCustomFuturesPairs.forEach((p: any) => {
+          const base = String(p?.baseSymbol || p?.symbol || '').toUpperCase().split('/')[0].trim();
+          if (!base) return;
+          const ovMode = overridesMap[base]?.mode;
+          if (ovMode !== 'live' && (p?.isPriceLocked === true || (p?.isCustom && ovMode !== 'live'))) {
+            lockedCustomBases.add(base);
+          }
+        });
+      }
+      lockedCustomBases.forEach((sym) => {
+        descriptorsMap.delete(sym);
+      });
+    }
+
     const now = Date.now();
     const missingFromCache = Array.from(descriptorsMap.keys()).some(sym => !futuresQuotesCache?.quotes?.[sym]);
     if (!missingFromCache && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 2_500 && Object.keys(futuresQuotesCache.quotes).length > 0) {
-      return res.json({ success: true, cached: true, updatedAt: futuresQuotesCache.updatedAt, quotes: futuresQuotesCache.quotes });
+      const filteredCached: Record<string, any> = {};
+      Object.entries(futuresQuotesCache.quotes).forEach(([sym, val]) => {
+        if (!lockedCustomBases.has(sym.toUpperCase().trim())) {
+          filteredCached[sym] = val;
+        }
+      });
+      return res.json({ success: true, cached: true, updatedAt: futuresQuotesCache.updatedAt, quotes: filteredCached });
     }
 
     const quotes: Record<string, any> = {};
@@ -9702,6 +9811,380 @@ async function startServer() {
         return res.json({ success: true, cached: true, updatedAt: futuresQuotesCache.updatedAt, quotes: futuresQuotesCache.quotes });
       }
       return res.status(502).json({ success: false, error: err?.message || 'Failed to fetch live futures quotes' });
+    }
+  });
+
+  // Exchange Auto-Lookup Endpoint for Admin Custom Token / Futures Listing (reads Binance, CoinGecko, DexScreener & Yahoo Finance)
+  app.get('/api/markets/lookup', async (req, res) => {
+    const rawQuery = String(req.query.q || req.query.query || '').trim();
+    const networkHint = String(req.query.networkId || '').trim();
+    if (!rawQuery) {
+      return res.status(400).json({ success: false, error: 'Missing query parameter q' });
+    }
+
+    const looksLikeContract =
+      (rawQuery.startsWith('0x') && rawQuery.length >= 24) ||
+      (!rawQuery.includes(' ') && rawQuery.length >= 28 && !rawQuery.includes('/'));
+
+    const normalizedTicker = looksLikeContract
+      ? rawQuery
+      : rawQuery
+          .toUpperCase()
+          .replace('/USDT', '')
+          .replace('/USD', '')
+          .replace(/[^A-Z0-9._-]/g, '')
+          .trim();
+
+    const baseSymbolGuess = !looksLikeContract && normalizedTicker.endsWith('USDT') && normalizedTicker.length > 5
+      ? normalizedTicker.slice(0, -4)
+      : normalizedTicker;
+
+    const candidates: Array<{
+      symbol: string;
+      pairSymbol: string;
+      name: string;
+      logoUrl?: string;
+      priceUsd: number;
+      change24h: number;
+      high24h?: number;
+      low24h?: number;
+      volumeRawUsd?: number;
+      volume24hUsd: string;
+      marketCapUsd?: number;
+      liquidityUsd?: number;
+      networkId: string;
+      contractAddress?: string;
+      decimals: number;
+      maxLeverage: number;
+      globalSource: 'binance' | 'coingecko' | 'dexscreener' | 'yahoo';
+      globalSymbol: string;
+      sourceLabel: string;
+    }> = [];
+
+    try {
+      let binanceResult: any = null;
+      let cgTopCoin: any = null;
+      let cgList: any[] = [];
+      let dexPairs: any[] = [];
+      let yahooResult: any = null;
+
+      await Promise.allSettled([
+        // 1. Binance 24hr Ticker (when symbol looks like a ticker)
+        (async () => {
+          if (looksLikeContract || !baseSymbolGuess || baseSymbolGuess.length > 16) return;
+          const pairTicker = `${baseSymbolGuess}USDT`;
+          const urls = [
+            `https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`,
+            `https://api.binance.us/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`
+          ];
+          for (const url of urls) {
+            try {
+              const r = await fetch(url, { signal: AbortSignal.timeout(3500) });
+              if (r.ok) {
+                const j = await r.json();
+                const price = parseFloat(j?.lastPrice);
+                if (Number.isFinite(price) && price > 0) {
+                  binanceResult = {
+                    ticker: pairTicker,
+                    symbol: baseSymbolGuess,
+                    priceUsd: price,
+                    change24h: Number((parseFloat(j?.priceChangePercent || '0') || 0).toFixed(2)),
+                    high24h: parseFloat(j?.highPrice || '0') || price * 1.02,
+                    low24h: parseFloat(j?.lowPrice || '0') || price * 0.98,
+                    volumeRawUsd: Math.round(parseFloat(j?.quoteVolume || '0') || 0)
+                  };
+                  break;
+                }
+              }
+            } catch {}
+          }
+        })(),
+
+        // 2. CoinGecko Search + Coin Detail (Official Name, High-res Logo, Price, Contracts per Chain)
+        (async () => {
+          if (looksLikeContract) return;
+          const knownId = COINGECKO_ID_MAP[baseSymbolGuess];
+          let matchedCoins: any[] = [];
+          try {
+            const sr = await fetch(
+              `https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(baseSymbolGuess || rawQuery)}`,
+              { signal: AbortSignal.timeout(3800) }
+            );
+            if (sr.ok) {
+              const sj = await sr.json();
+              matchedCoins = Array.isArray(sj?.coins) ? sj.coins : [];
+            }
+          } catch {}
+
+          const sortedExact = matchedCoins
+            .filter((c: any) => String(c?.symbol || '').toUpperCase().trim() === baseSymbolGuess)
+            .sort((a: any, b: any) => (Number(a?.market_cap_rank || 999999) - Number(b?.market_cap_rank || 999999)));
+
+          const primaryId = knownId || sortedExact[0]?.id || matchedCoins[0]?.id;
+          const topIds = Array.from(
+            new Set([primaryId, ...sortedExact.slice(0, 4).map((c: any) => c.id), ...matchedCoins.slice(0, 3).map((c: any) => c.id)].filter(Boolean))
+          ).slice(0, 5);
+
+          if (topIds.length > 0) {
+            try {
+              const mRes = await fetch(
+                `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${encodeURIComponent(topIds.join(','))}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`,
+                { signal: AbortSignal.timeout(4000) }
+              );
+              if (mRes.ok) {
+                const mData = await mRes.json();
+                if (Array.isArray(mData)) cgList = mData;
+              }
+            } catch {}
+          }
+
+          if (primaryId) {
+            try {
+              const dRes = await fetch(
+                `https://api.coingecko.com/api/v3/coins/${encodeURIComponent(primaryId)}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`,
+                { signal: AbortSignal.timeout(4000) }
+              );
+              if (dRes.ok) {
+                cgTopCoin = await dRes.json();
+              }
+            } catch {}
+          }
+        })(),
+
+        // 3. DexScreener Search / Contract Lookup
+        (async () => {
+          const url = looksLikeContract
+            ? `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(rawQuery)}`
+            : `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(baseSymbolGuess || rawQuery)}`;
+          try {
+            const dr = await fetch(url, { signal: AbortSignal.timeout(3800) });
+            if (dr.ok) {
+              const dj = await dr.json();
+              if (Array.isArray(dj?.pairs)) {
+                dexPairs = dj.pairs;
+              }
+            }
+          } catch {}
+        })(),
+
+        // 4. Yahoo Finance (if known stock ticker or looks like equity e.g. NVDA, AAPL, BBCA.JK)
+        (async () => {
+          if (looksLikeContract || !baseSymbolGuess) return;
+          const reg = STOCK_MARKET_REGISTRY[baseSymbolGuess];
+          const shouldTryYahoo = Boolean(reg) || baseSymbolGuess.includes('.');
+          if (!shouldTryYahoo) return;
+          try {
+            const ySym = reg?.yahooSymbol || baseSymbolGuess;
+            const yRaw = await fetchYahooChartRaw(ySym, '5d', '1d');
+            const meta = yRaw?.meta || {};
+            const price = Number(meta.regularMarketPrice || 0);
+            if (price > 0) {
+              const isIdr = String(meta.currency || '').toUpperCase() === 'IDR' || reg?.region === 'indonesia';
+              const rate = isIdr ? await getLiveUsdIdrRate() : 1;
+              const priceUsd = price / rate;
+              const prevClose = Number(meta.previousClose || meta.chartPreviousClose || price);
+              const change24h = prevClose > 0 ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+              const volUsd = Math.round((Number(meta.regularMarketVolume || 0) || 0) * priceUsd);
+              yahooResult = {
+                symbol: baseSymbolGuess,
+                name: String(meta.shortName || meta.longName || `${baseSymbolGuess} Stock`),
+                priceUsd: priceUsd >= 1 ? Number(priceUsd.toFixed(2)) : Number(priceUsd.toFixed(4)),
+                change24h,
+                volumeRawUsd: volUsd,
+                yahooSymbol: ySym
+              };
+            }
+          } catch {}
+        })()
+      ]);
+
+      // Helper to resolve best chain/contract from CoinGecko platforms object
+      const extractPlatformContract = (platforms: Record<string, string> | undefined): { networkId: string; contractAddress?: string } => {
+        if (!platforms || typeof platforms !== 'object') {
+          return { networkId: networkHint || 'ethereum' };
+        }
+        const preferredOrder = [
+          ...(networkHint ? [networkHint] : []),
+          'ethereum', 'base-mainnet', 'arbitrum', 'bsc', 'polygon', 'optimism', 'solana', 'avalanche'
+        ];
+        for (const prefNet of preferredOrder) {
+          for (const [cgPlat, addr] of Object.entries(platforms)) {
+            if (COINGECKO_PLATFORM_TO_NET[cgPlat] === prefNet && typeof addr === 'string' && addr.trim().length >= 20) {
+              return { networkId: prefNet, contractAddress: addr.trim() };
+            }
+          }
+        }
+        for (const [cgPlat, addr] of Object.entries(platforms)) {
+          if (COINGECKO_PLATFORM_TO_NET[cgPlat] && typeof addr === 'string' && addr.trim().length >= 20) {
+            return { networkId: COINGECKO_PLATFORM_TO_NET[cgPlat], contractAddress: addr.trim() };
+          }
+        }
+        return { networkId: networkHint || 'ethereum' };
+      };
+
+      const topCgMarket = cgList.find((c: any) => String(c?.symbol || '').toUpperCase() === baseSymbolGuess) || cgList[0];
+
+      // Build primary candidate if Binance or CoinGecko matched
+      if (!looksLikeContract && (binanceResult || cgTopCoin || topCgMarket)) {
+        const cgMarketPrice = Number(cgTopCoin?.market_data?.current_price?.usd ?? topCgMarket?.current_price ?? 0);
+        const cgMarketChange = Number(cgTopCoin?.market_data?.price_change_percentage_24h ?? topCgMarket?.price_change_percentage_24h ?? 0);
+        const cgVol = Number(cgTopCoin?.market_data?.total_volume?.usd ?? topCgMarket?.total_volume ?? 0);
+        const cgMcap = Number(cgTopCoin?.market_data?.market_cap?.usd ?? topCgMarket?.market_cap ?? 0);
+
+        const symUpper = String(
+          binanceResult?.symbol || cgTopCoin?.symbol || topCgMarket?.symbol || baseSymbolGuess
+        ).toUpperCase().trim();
+        const coinName = String(cgTopCoin?.name || topCgMarket?.name || symUpper).trim();
+        const logo =
+          cgTopCoin?.image?.large ||
+          cgTopCoin?.image?.small ||
+          topCgMarket?.image ||
+          `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/128/color/${symUpper.toLowerCase()}.png`;
+        const { networkId: platNet, contractAddress: platAddr } = extractPlatformContract(cgTopCoin?.platforms);
+
+        const effPrice = binanceResult?.priceUsd || cgMarketPrice || 0;
+        if (effPrice > 0) {
+          const effVol = binanceResult?.volumeRawUsd || cgVol || 1500000;
+          candidates.push({
+            symbol: symUpper,
+            pairSymbol: `${symUpper}/USDT`,
+            name: `${coinName} Perpetual`,
+            logoUrl: logo,
+            priceUsd: effPrice,
+            change24h: binanceResult ? binanceResult.change24h : Number((cgMarketChange || 0).toFixed(2)),
+            high24h: binanceResult?.high24h || effPrice * 1.02,
+            low24h: binanceResult?.low24h || effPrice * 0.98,
+            volumeRawUsd: effVol,
+            volume24hUsd: formatCompactVolumeUsd(effVol),
+            ...(cgMcap > 0 ? { marketCapUsd: Math.round(cgMcap) } : {}),
+            networkId: platNet,
+            ...(platAddr ? { contractAddress: platAddr } : {}),
+            decimals: platNet === 'solana' ? 9 : 18,
+            maxLeverage: binanceResult ? 50 : 20,
+            globalSource: binanceResult ? 'binance' : 'coingecko',
+            globalSymbol: binanceResult ? binanceResult.ticker : String(cgTopCoin?.id || topCgMarket?.id || symUpper.toLowerCase()),
+            sourceLabel: binanceResult
+              ? (cgTopCoin || topCgMarket ? 'Binance + CoinGecko' : 'Binance Exchange')
+              : 'CoinGecko Global'
+          });
+        }
+      }
+
+      // Add Yahoo candidate if matched
+      if (yahooResult && yahooResult.priceUsd > 0) {
+        candidates.push({
+          symbol: yahooResult.symbol,
+          pairSymbol: `${yahooResult.symbol}/USDT`,
+          name: `${yahooResult.name} Perpetual`,
+          priceUsd: yahooResult.priceUsd,
+          change24h: yahooResult.change24h,
+          volumeRawUsd: yahooResult.volumeRawUsd || 10000000,
+          volume24hUsd: formatCompactVolumeUsd(yahooResult.volumeRawUsd || 10000000),
+          networkId: networkHint || 'base-mainnet',
+          decimals: 18,
+          maxLeverage: 50,
+          globalSource: 'yahoo',
+          globalSymbol: yahooResult.yahooSymbol,
+          sourceLabel: 'Yahoo Finance'
+        });
+      }
+
+      // Add extra CoinGecko candidates
+      cgList.slice(0, 4).forEach((c: any) => {
+        const s = String(c?.symbol || '').toUpperCase().trim();
+        const p = Number(c?.current_price || 0);
+        if (!s || p <= 0) return;
+        const alreadyExactSame = candidates.some(x => x.symbol === s && x.globalSource !== 'dexscreener');
+        if (alreadyExactSame) return;
+        candidates.push({
+          symbol: s,
+          pairSymbol: `${s}/USDT`,
+          name: `${c.name || s} Perpetual`,
+          logoUrl: c.image || undefined,
+          priceUsd: p,
+          change24h: Number((Number(c.price_change_percentage_24h || 0) || 0).toFixed(2)),
+          volumeRawUsd: Math.round(Number(c.total_volume || 0) || 1000000),
+          volume24hUsd: formatCompactVolumeUsd(Number(c.total_volume || 0) || 1000000),
+          marketCapUsd: Number(c.market_cap || 0) > 0 ? Math.round(Number(c.market_cap)) : undefined,
+          networkId: networkHint || 'ethereum',
+          decimals: 18,
+          maxLeverage: 20,
+          globalSource: 'coingecko',
+          globalSymbol: String(c.id || s.toLowerCase()),
+          sourceLabel: 'CoinGecko'
+        });
+      });
+
+      // Rank & include top DexScreener matches
+      if (Array.isArray(dexPairs) && dexPairs.length > 0) {
+        const cleanLow = rawQuery.toLowerCase();
+        const rankedDex = dexPairs
+          .filter((p: any) => p && parseFloat(p?.priceUsd || '0') > 0 && p?.baseToken?.symbol)
+          .sort((a: any, b: any) => {
+            const aExact = looksLikeContract
+              ? (String(a.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
+              : (String(a.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
+            const bExact = looksLikeContract
+              ? (String(b.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
+              : (String(b.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
+            if (aExact !== bExact) return bExact - aExact;
+            return Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0);
+          })
+          .slice(0, 4);
+
+        rankedDex.forEach((p: any) => {
+          const s = String(p.baseToken.symbol || '').toUpperCase().trim();
+          const addr = String(p.baseToken.address || '').trim();
+          const price = parseFloat(p.priceUsd);
+          const chg = parseFloat(p.priceChange?.h24 || '0') || 0;
+          const vol = parseFloat(p.volume?.h24 || '0') || 0;
+          const liq = parseFloat(p.liquidity?.usd || '0') || 0;
+          const mcap = parseFloat(p.marketCap ?? p.fdv ?? '0') || 0;
+          const net = mapDexSlugToNet(p.chainId);
+          if (!s || price <= 0) return;
+
+          const duplicate = candidates.some(
+            x =>
+              x.symbol === s &&
+              ((addr && x.contractAddress?.toLowerCase() === addr.toLowerCase()) ||
+                (!looksLikeContract && x.globalSource === 'binance'))
+          );
+          if (duplicate) return;
+
+          candidates.push({
+            symbol: s,
+            pairSymbol: `${s}/USDT`,
+            name: `${p.baseToken?.name || s} Perpetual`,
+            logoUrl: p?.info?.imageUrl || undefined,
+            priceUsd: price,
+            change24h: Number(chg.toFixed(2)),
+            volumeRawUsd: vol > 0 ? Math.round(vol) : undefined,
+            volume24hUsd: vol > 0 ? formatCompactVolumeUsd(vol) : '$500K',
+            ...(mcap > 0 ? { marketCapUsd: Math.round(mcap) } : {}),
+            ...(liq > 0 ? { liquidityUsd: Math.round(liq) } : {}),
+            networkId: net,
+            ...(addr ? { contractAddress: addr } : {}),
+            decimals: net === 'solana' ? 6 : 18,
+            maxLeverage: liq > 500_000 ? 50 : 20,
+            globalSource: 'dexscreener',
+            globalSymbol: addr || s,
+            sourceLabel: `DexScreener (${String(p.chainId || 'DEX').toUpperCase()})`
+          });
+        });
+      }
+
+      const bestMatch = candidates[0] || null;
+      return res.json({
+        success: true,
+        query: rawQuery,
+        bestMatch,
+        candidates: candidates.slice(0, 6)
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        error: err?.message || 'Gagal membaca data token dari bursa'
+      });
     }
   });
 

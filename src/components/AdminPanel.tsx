@@ -1238,7 +1238,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   const handleLookupListingExchange = async (overrideQuery?: string) => {
-    const q = (overrideQuery ?? listingLookupQuery ?? listingForm.baseSymbol).trim();
+    const q = (overrideQuery ?? (listingLookupQuery.trim() || listingForm.baseSymbol)).trim();
     if (!q) {
       showToast?.('Masukkan simbol atau contract token (misal: UNI, AAVE, LINK).', 'error');
       return;

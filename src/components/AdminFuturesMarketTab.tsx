@@ -597,7 +597,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
   };
 
   const handleLookupExchange = async (overrideQuery?: string) => {
-    const q = (overrideQuery ?? lookupQuery ?? addForm.baseSymbol).trim();
+    const q = (overrideQuery ?? (lookupQuery.trim() || addForm.baseSymbol)).trim();
     if (!q) {
       onToast?.({ type: 'error', title: 'Masukkan Simbol atau Kontrak', message: 'Contoh: UNI, AAVE, LINK, NVDA, atau 0x...' });
       return;

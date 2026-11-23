@@ -9874,6 +9874,7 @@ async function startServer() {
           if (looksLikeContract || !baseSymbolGuess || baseSymbolGuess.length > 16) return;
           const pairTicker = `${baseSymbolGuess}USDT`;
           const urls = [
+            `https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`,
             `https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`,
             `https://api.binance.us/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`
           ];
@@ -9904,6 +9905,21 @@ async function startServer() {
         (async () => {
           if (looksLikeContract) return;
           const knownId = COINGECKO_ID_MAP[baseSymbolGuess];
+
+          const directDetailPromise = knownId
+            ? fetch(
+                `https://api.coingecko.com/api/v3/coins/${encodeURIComponent(knownId)}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`,
+                { signal: AbortSignal.timeout(3800) }
+              ).then(r => (r.ok ? r.json() : null)).catch(() => null)
+            : Promise.resolve(null);
+
+          const directMarketsPromise = knownId
+            ? fetch(
+                `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${encodeURIComponent(knownId)}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`,
+                { signal: AbortSignal.timeout(3800) }
+              ).then(r => (r.ok ? r.json() : null)).catch(() => null)
+            : Promise.resolve(null);
+
           let matchedCoins: any[] = [];
           try {
             const sr = await fetch(
@@ -9916,6 +9932,10 @@ async function startServer() {
             }
           } catch {}
 
+          const [directDetail, directMkts] = await Promise.all([directDetailPromise, directMarketsPromise]);
+          if (directDetail) cgTopCoin = directDetail;
+          if (Array.isArray(directMkts) && directMkts.length > 0) cgList = directMkts;
+
           const sortedExact = matchedCoins
             .filter((c: any) => String(c?.symbol || '').toUpperCase().trim() === baseSymbolGuess)
             .sort((a: any, b: any) => (Number(a?.market_cap_rank || 999999) - Number(b?.market_cap_rank || 999999)));
@@ -9925,30 +9945,29 @@ async function startServer() {
             new Set([primaryId, ...sortedExact.slice(0, 4).map((c: any) => c.id), ...matchedCoins.slice(0, 3).map((c: any) => c.id)].filter(Boolean))
           ).slice(0, 5);
 
-          if (topIds.length > 0) {
-            try {
-              const mRes = await fetch(
-                `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${encodeURIComponent(topIds.join(','))}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`,
-                { signal: AbortSignal.timeout(4000) }
-              );
-              if (mRes.ok) {
-                const mData = await mRes.json();
-                if (Array.isArray(mData)) cgList = mData;
-              }
-            } catch {}
-          }
-
-          if (primaryId) {
-            try {
-              const dRes = await fetch(
-                `https://api.coingecko.com/api/v3/coins/${encodeURIComponent(primaryId)}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`,
-                { signal: AbortSignal.timeout(4000) }
-              );
-              if (dRes.ok) {
-                cgTopCoin = await dRes.json();
-              }
-            } catch {}
-          }
+          await Promise.all([
+            (!cgList.length && topIds.length > 0)
+              ? fetch(
+                  `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${encodeURIComponent(topIds.join(','))}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`,
+                  { signal: AbortSignal.timeout(3800) }
+                ).then(async (mRes) => {
+                  if (mRes.ok) {
+                    const mData = await mRes.json();
+                    if (Array.isArray(mData)) cgList = mData;
+                  }
+                }).catch(() => {})
+              : Promise.resolve(),
+            (!cgTopCoin && primaryId)
+              ? fetch(
+                  `https://api.coingecko.com/api/v3/coins/${encodeURIComponent(primaryId)}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`,
+                  { signal: AbortSignal.timeout(3800) }
+                ).then(async (dRes) => {
+                  if (dRes.ok) {
+                    cgTopCoin = await dRes.json();
+                  }
+                }).catch(() => {})
+              : Promise.resolve()
+          ]);
         })(),
 
         // 3. DexScreener Search / Contract Lookup

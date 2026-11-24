@@ -155,13 +155,45 @@ function readIsPairAdminControlled(sym: string): boolean {
         const match = arr.find(
           (p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === sym
         );
-        if (match && (match.isPriceLocked || match.priceMovementMode === 'locked' || match.isCustom)) {
+        if (
+          match &&
+          (match.isPriceLocked ||
+            match.priceMovementMode === 'locked' ||
+            (match.isCustom && match.isPriceLocked !== false && (!match.priceMovementMode || match.priceMovementMode === 'locked')))
+        ) {
           return true;
         }
       }
     }
   } catch {}
   return false;
+}
+
+function readPairGlobalSourceMeta(sym: string): { globalSource?: string; globalSymbol?: string } {
+  if (typeof window === 'undefined') return {};
+  try {
+    const rawCfg = localStorage.getItem('baserocky_futures_market_admin_config_v1');
+    if (rawCfg) {
+      const parsedCfg = JSON.parse(rawCfg);
+      const ov = parsedCfg?.overrides?.[sym];
+      if (ov?.globalSource || ov?.globalSymbol) {
+        return { globalSource: ov.globalSource, globalSymbol: ov.globalSymbol };
+      }
+    }
+    const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1');
+    if (rawPairs) {
+      const arr = JSON.parse(rawPairs);
+      if (Array.isArray(arr)) {
+        const match = arr.find(
+          (p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === sym
+        );
+        if (match) {
+          return { globalSource: match.globalSource, globalSymbol: match.globalSymbol };
+        }
+      }
+    }
+  } catch {}
+  return {};
 }
 
 function buildAdminControlledSeries(
@@ -636,7 +668,9 @@ export async function fetchTokenKlineData(
     DYDX: 'DYDXUSDT',
     STRK: 'STRKUSDT',
     ZK: 'ZKUSDT',
-    EIGEN: 'EIGENUSDT'
+    EIGEN: 'EIGENUSDT',
+    HYPE: 'HYPEUSDT',
+    XMR: 'XMRUSDT'
   };
 
   const binanceInterval: Record<string, string> = {
@@ -644,10 +678,13 @@ export async function fetchTokenKlineData(
     '5m': '5m',
     '15m': '15m',
     '1h': '1h',
+    '1j': '1h',
     '1H': '1h',
     '4h': '4h',
+    '4j': '4h',
     '4H': '4h',
     '12h': '12h',
+    '12j': '12h',
     '12H': '12h',
     '1d': '1d',
     '1D': '1d',
@@ -668,47 +705,90 @@ export async function fetchTokenKlineData(
     contractAddress.trim().length >= 20 &&
     !/^0x0+$/i.test(contractAddress.trim())
   );
+  const pairGlobalMeta = readPairGlobalSourceMeta(sym);
   const isStockSymbol = STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym));
-  const useBinanceCrypto = marketType !== 'stock' && Boolean(binanceMap[sym]) && !hasValidContract;
+  // Use Binance klines for Binance-listed pairs (even if pair stores a token contract like UNI) unless explicitly pinned to DexScreener
+  const useBinanceCrypto =
+    marketType !== 'stock' &&
+    Boolean(binanceMap[sym]) &&
+    pairGlobalMeta.globalSource !== 'dexscreener' &&
+    !(hasValidContract && pairGlobalMeta.globalSource === 'dexscreener');
   const useStockBackend = marketType === 'stock' || (isStockSymbol && !binanceMap[sym]);
 
   if (useBinanceCrypto) {
     try {
       const pair = binanceMap[sym];
       const intv = binanceInterval[timeframe] || '15m';
-      const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`, {
-        signal: abortSignal
-      });
-      if (res.ok) {
-        const raw = await res.json();
-        if (Array.isArray(raw) && raw.length > 0) {
-          let candles: ChartCandle[] = raw.map((k: any) => ({
-            time: Number(k[0]),
-            open: parseFloat(k[1]),
-            high: parseFloat(k[2]),
-            low: parseFloat(k[3]),
-            close: parseFloat(k[4]),
-            volume: parseFloat(k[5])
-          }));
+      let candles: ChartCandle[] = [];
 
-          // Harmonize entire series proportionally if estPrice differs > 0.25% so last candle never forms a vertical cliff
-          if (estPrice && estPrice > 0 && candles.length > 0) {
-            const lastClose = candles[candles.length - 1].close;
-            const diffRatio = lastClose > 0 ? Math.abs(lastClose - estPrice) / Math.max(lastClose, estPrice) : 0;
-            if (lastClose > 0 && diffRatio > 0.0025) {
-              const scale = estPrice / lastClose;
-              candles = candles.map(c => ({
-                ...c,
-                open: c.open * scale,
-                high: c.high * scale,
-                low: c.low * scale,
-                close: c.close * scale
+      // 1. Prefer server klines proxy (handles Binance Vision + Binance USD-M Futures fapi for XMR/HYPE/etc.)
+      if (isServerRpcProxyAvailable()) {
+        try {
+          const srvRes = await fetch(
+            `/api/futures/klines/${encodeURIComponent(sym)}?interval=${encodeURIComponent(intv)}&limit=${targetCount}`,
+            { cache: 'no-store', signal: abortSignal }
+          );
+          if (srvRes.ok) {
+            const srvJson = await srvRes.json().catch(() => null);
+            if (srvJson?.success && Array.isArray(srvJson.candles) && srvJson.candles.length > 0) {
+              candles = srvJson.candles.map((k: any) => ({
+                time: Number(k.time),
+                open: Number(k.open),
+                high: Number(k.high),
+                low: Number(k.low),
+                close: Number(k.close),
+                volume: Number(k.volume || 0)
               }));
             }
           }
+        } catch {}
+      }
 
-          return enrichWithIndicators(candles);
+      // 2. Client direct fallback (data-api.binance.vision first, then api.binance.com)
+      if (candles.length === 0) {
+        const urls = [
+          `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`,
+          `https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`
+        ];
+        for (const u of urls) {
+          try {
+            const res = await fetch(u, { signal: abortSignal });
+            if (res.ok) {
+              const raw = await res.json();
+              if (Array.isArray(raw) && raw.length > 0) {
+                candles = raw.map((k: any) => ({
+                  time: Number(k[0]),
+                  open: parseFloat(k[1]),
+                  high: parseFloat(k[2]),
+                  low: parseFloat(k[3]),
+                  close: parseFloat(k[4]),
+                  volume: parseFloat(k[5])
+                }));
+                break;
+              }
+            }
+          } catch {}
         }
+      }
+
+      if (candles.length > 0) {
+        // Harmonize entire series proportionally if estPrice differs > 0.25% so last candle never forms a vertical cliff
+        if (estPrice && estPrice > 0) {
+          const lastClose = candles[candles.length - 1].close;
+          const diffRatio = lastClose > 0 ? Math.abs(lastClose - estPrice) / Math.max(lastClose, estPrice) : 0;
+          if (lastClose > 0 && diffRatio > 0.0025) {
+            const scale = estPrice / lastClose;
+            candles = candles.map(c => ({
+              ...c,
+              open: c.open * scale,
+              high: c.high * scale,
+              low: c.low * scale,
+              close: c.close * scale
+            }));
+          }
+        }
+
+        return enrichWithIndicators(candles);
       }
     } catch {
       if (abortSignal?.aborted) {
@@ -802,13 +882,39 @@ export async function fetchTokenKlineData(
           throw new DOMException('Aborted', 'AbortError');
         }
         if (gtCandles && gtCandles.length >= 4) {
+          let fullSeries = gtCandles.map(c => ({ ...c }));
+
+          // Left-pad sparse low-volume DEX pools (e.g. 10-15 bars) to full 55-candle chart width ending cleanly at gtCandles[0].open
+          if (fullSeries.length < targetCount) {
+            const missingCount = targetCount - fullSeries.length;
+            const stepMs =
+              fullSeries.length >= 2 && fullSeries[1].time > fullSeries[0].time
+                ? fullSeries[1].time - fullSeries[0].time
+                : getTimeframeDurationMs(timeframe);
+            const firstCandle = fullSeries[0];
+            const anchorOpen = firstCandle.open > 0 ? firstCandle.open : firstCandle.close;
+            const leadInRaw = generateDeterministicPriceSeries(`${sym}:PAD`, anchorOpen, 0, timeframe, Math.max(30, missingCount));
+            const leadInTail = leadInRaw.slice(-missingCount);
+            const lastLeadClose = leadInTail[leadInTail.length - 1]?.close || anchorOpen;
+            const alignScale = lastLeadClose > 0 ? anchorOpen / lastLeadClose : 1;
+            const paddedLead = leadInTail.map((c, idx) => ({
+              time: firstCandle.time - (leadInTail.length - idx) * stepMs,
+              open: c.open * alignScale,
+              high: c.high * alignScale,
+              low: c.low * alignScale,
+              close: idx === leadInTail.length - 1 ? anchorOpen : c.close * alignScale,
+              volume: Math.max(1, Math.round((firstCandle.volume || 50) * (0.4 + (idx % 4) * 0.15)))
+            }));
+            fullSeries = [...paddedLead, ...fullSeries].slice(-targetCount);
+          }
+
           const isLocked = isTokenPriceLocked(sym);
           if (estPrice && estPrice > 0) {
-            const last = gtCandles[gtCandles.length - 1];
+            const last = fullSeries[fullSeries.length - 1];
             const diffRatio = last.close > 0 ? Math.abs(last.close - estPrice) / Math.max(last.close, estPrice) : 0;
-            // Only rescale full history when admin locked price intentionally differs or quote diverges strongly
-            if ((!isLocked && diffRatio <= 0.08) || (isLocked && diffRatio <= 0.0025)) {
-              gtCandles[gtCandles.length - 1] = {
+            // Only rescale full history when difference is meaningful, keeping locked charts strictly un-rescaled
+            if ((!isLocked && diffRatio <= 0.02) || (isLocked && diffRatio <= 0.0025)) {
+              fullSeries[fullSeries.length - 1] = {
                 ...last,
                 close: estPrice,
                 high: Math.max(last.high, estPrice),
@@ -816,7 +922,7 @@ export async function fetchTokenKlineData(
               };
             } else {
               const scale = estPrice / (last.close || estPrice);
-              const scaled = gtCandles.map(c => ({
+              const scaled = fullSeries.map(c => ({
                 ...c,
                 open: c.open * scale,
                 high: c.high * scale,
@@ -826,7 +932,7 @@ export async function fetchTokenKlineData(
               return enrichWithIndicators(scaled);
             }
           }
-          return enrichWithIndicators(gtCandles);
+          return enrichWithIndicators(fullSeries);
         }
       }
     } catch {

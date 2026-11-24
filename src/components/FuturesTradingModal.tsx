@@ -450,7 +450,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     const BINANCE_MAJORS = new Set([
       'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT',
       'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL',
-      'TRX', 'TRON', 'ZEC', 'UNI', 'AAVE', 'MKR', 'INJ', 'APT', 'TIA', 'SEI', 'FET', 'RENDER',
+      'TRX', 'TRON', 'ZEC', 'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ', 'APT', 'TIA', 'SEI', 'FET', 'RENDER',
       'WLD', 'JUP', 'PYTH', 'ENA', 'PENDLE', 'ONDO', 'TAO', 'STX', 'IMX', 'GRT', 'LDO', 'CRV',
       'SNX', 'COMP', 'SUSHI', 'CAKE', 'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN'
     ]);
@@ -529,15 +529,37 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           liquidityUsd: dexPair.liquidityUsd || 0,
           pairAddress: dexPair.pairAddress,
           chainId: dexPair.chainId,
-          contractAddress: dexPair.baseToken?.address || validContract || undefined
+          contractAddress: dexPair.baseToken?.address || validContract || undefined,
+          source: 'dexscreener'
         });
+      } else if (!isStockPerp && BINANCE_MAJORS.has(baseSym) && currentPairMeta.globalSource !== 'dexscreener' && baseSym !== 'XMR') {
+        // Real-time sub-2s ticker refresh directly via Binance Vision when available
+        const tickerSym = baseSym === 'TRON' ? 'TRXUSDT' : `${baseSym}USDT`;
+        const bRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(tickerSym)}`, {
+          signal: AbortSignal.timeout(2500)
+        }).catch(() => null);
+        if (!cancelled && bRes && bRes.ok) {
+          const item = await bRes.json().catch(() => null);
+          const p = parseFloat(item?.lastPrice || '0');
+          const vol = parseFloat(item?.quoteVolume || '0');
+          if (Number.isFinite(p) && p > 0 && vol >= 1000 && !isTokenPriceLocked(baseSym)) {
+            upsertRealTimeDexQuote(baseSym, {
+              priceUsd: p,
+              change24h: parseFloat(item?.priceChangePercent || '0') || 0,
+              high24h: parseFloat(item?.highPrice || '0') || p * 1.02,
+              low24h: parseFloat(item?.lowPrice || '0') || p * 0.98,
+              volume24h: Math.round(vol),
+              source: 'binance'
+            });
+          }
+        }
       }
     };
 
     void pullQuotes();
     const intervalId = setInterval(() => {
       void pullQuotes();
-    }, isDexMemecoin ? 3500 : 3000);
+    }, isDexMemecoin ? 3000 : 1800);
 
     return () => {
       cancelled = true;

@@ -256,6 +256,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       const currentPo = getCustomPriceOverrides();
       const saved = await atomicSaveMarketPriceControl({
         priceOverrides: currentPo,
+        priceOverridesReplaceAll: true,
         futuresMarketConfig: normalized,
         ...(pairsModified ? { customFuturesPairs: getCustomFuturesPairs() } : {})
       });

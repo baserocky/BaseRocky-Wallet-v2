@@ -128,8 +128,10 @@ export function resolveFuturesPairMode(
   }
   if (isTokenPriceLocked(base)) return 'locked';
   if (pair.isPriceLocked || pair.priceMovementMode === 'locked') return 'locked';
-  // Custom tokens default strictly to Admin-controlled unless explicitly switched to 'live'
-  if (pair.isCustom) return 'locked';
+  // Legacy custom tokens with undefined lock/movement fields default to locked; explicitly unlocked ('organic' / false) stay live
+  if (pair.isCustom && pair.isPriceLocked !== false && !pair.priceMovementMode) {
+    return 'locked';
+  }
   return 'live';
 }
 
@@ -386,6 +388,7 @@ async function lookupExchangeTokenClientFallback(
       const pairTicker = `${baseSymbolGuess}USDT`;
       const urls = [
         `https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`,
+        `https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`,
         `https://api.binance.com/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`,
         `https://api.binance.us/api/v3/ticker/24hr?symbol=${encodeURIComponent(pairTicker)}`
       ];
@@ -395,7 +398,8 @@ async function lookupExchangeTokenClientFallback(
           if (r.ok) {
             const j = await r.json();
             const p = parseFloat(j?.lastPrice);
-            if (Number.isFinite(p) && p > 0) {
+            const vol = parseFloat(j?.quoteVolume || '0') || 0;
+            if (Number.isFinite(p) && p > 0 && vol >= 1000) {
               binanceResult = {
                 ticker: pairTicker,
                 symbol: baseSymbolGuess,
@@ -403,7 +407,7 @@ async function lookupExchangeTokenClientFallback(
                 change24h: Number((parseFloat(j?.priceChangePercent || '0') || 0).toFixed(2)),
                 high24h: parseFloat(j?.highPrice || '0') || p * 1.02,
                 low24h: parseFloat(j?.lowPrice || '0') || p * 0.98,
-                volumeRawUsd: Math.round(parseFloat(j?.quoteVolume || '0') || 0)
+                volumeRawUsd: Math.round(vol)
               };
               break;
             }
@@ -751,6 +755,7 @@ export function applyFuturesMarketAdminConfig(
   });
 
   // Apply explicit overrides to liveMarket
+  let anyUnlockedFromOverride = false;
   Object.entries(normalized.overrides).forEach(([sym, ov]) => {
     const localPo = existingOverrides[sym];
     const localPoTs = sanitizeClientTimestamp(localPo?.updatedAt, 0);
@@ -792,7 +797,8 @@ export function applyFuturesMarketAdminConfig(
         updatedAt: ovTs || Date.now()
       });
     } else if (ov.mode === 'live') {
-      if ((isTokenPriceLocked(sym) || (localPo && !localPo.isLocked)) && (ovTs === 0 || ovTs >= localPoTs)) {
+      if ((isTokenPriceLocked(sym) || Boolean(localPo)) && (ovTs === 0 || ovTs >= localPoTs)) {
+        anyUnlockedFromOverride = true;
         setTokenPriceLock(sym, false, {
           skipServerSync: true,
           skipResync: true,
@@ -817,7 +823,7 @@ export function applyFuturesMarketAdminConfig(
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: getCustomFuturesPairs() }));
   }
 
-  if (resyncLive && normalized.globalAutoSyncEnabled) {
+  if ((resyncLive || anyUnlockedFromOverride) && normalized.globalAutoSyncEnabled) {
     void syncFuturesGlobalMarketNow();
   }
 

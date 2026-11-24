@@ -308,7 +308,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
             const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-            if (!effectiveAdminControlled && diffRatio > 0.12) {
+            if (!effectiveAdminControlled && diffRatio > 0.015) {
               const scale = targetPrice / lastCandle.close;
               synced = synced.map(c => ({
                 ...c,
@@ -370,7 +370,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       !effectiveAdminControlled &&
       !isTokenPriceLocked(symbol);
     const refreshTimer = shouldPollLiveCandles
-      ? setInterval(() => loadCandles(true), pairAddress ? 5000 : 8000)
+      ? setInterval(() => loadCandles(true), pairAddress ? 4500 : 5500)
       : null;
 
     return () => {
@@ -391,7 +391,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
       const relDiff = last.close > 0 ? Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) : 0;
       const isLockedSym = effectiveAdminControlled || isTokenPriceLocked(symbol);
-      if (!isLockedSym && relDiff > 0.15) {
+      if (!isLockedSym && relDiff > 0.025) {
         const scale = currentTokenPrice / last.close;
         const rescaled = prev.map(c => ({
           ...c,

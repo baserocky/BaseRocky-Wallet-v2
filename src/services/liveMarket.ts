@@ -210,6 +210,7 @@ const lastGlobalLivePrices: Record<string, LivePriceData> = {};
 const lockedPrices: Record<string, boolean> = {};
 const pairLockedPrices: Record<string, boolean> = {};
 const baseAnchorPrices: Record<string, number> = {};
+const lastExternalQuoteMeta: Record<string, { priceUsd: number; lastMovedAt: number }> = {};
 const lastAppliedServerOverrides: Record<string, { priceUsd: number; change24h: number; isLocked: boolean; updatedAt?: number }> = {};
 let storageInitialized = false;
 let futuresGlobalAutoSyncEnabled = true;
@@ -270,7 +271,12 @@ function readLockedCustomPairsSet(): Set<string> {
           const base = String(p?.baseSymbol || p?.symbol?.split('/')?.[0] || '').toUpperCase().trim();
           if (!base) return;
           const ovMode = ovMap[base]?.mode;
-          if (ovMode !== 'live' && (p?.isPriceLocked === true || p?.priceMovementMode === 'locked' || p?.isCustom)) {
+          if (
+            ovMode !== 'live' &&
+            (p?.isPriceLocked === true ||
+              p?.priceMovementMode === 'locked' ||
+              (p?.isCustom && p?.isPriceLocked !== false && (!p?.priceMovementMode || p?.priceMovementMode === 'locked')))
+          ) {
             locked.add(base);
           }
         });
@@ -319,9 +325,13 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
                 ? Boolean(data.isPriceLocked)
                 : false;
 
-          // If futures market explicitly switched this symbol to live mode and price override is unlocked, skip stale unlocked value
-          if (!isLocked && futOv?.mode === 'live') {
+          // If futures market explicitly switched this symbol to live mode at same/newer timestamp, clear stale override
+          const futOvTs = Number(futOv?.updatedAt || 0);
+          const dataTs = Number(data?.updatedAt || 0);
+          if (futOv?.mode === 'live' && (!isLocked || futOvTs >= dataTs)) {
             lockedPrices[upperSym] = false;
+            pairLockedPrices[upperSym] = false;
+            explicitLocks[upperSym] = false;
             return;
           }
 
@@ -347,7 +357,13 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
 
     // Apply any explicit unlock/lock preferences & locked futures overrides
     Object.entries(explicitLocks).forEach(([sym, lk]) => {
-      lockedPrices[sym.toUpperCase().trim()] = Boolean(lk);
+      const u = sym.toUpperCase().trim();
+      const futOv = futuresOvMap[u];
+      if (futOv?.mode === 'live') {
+        lockedPrices[u] = false;
+      } else {
+        lockedPrices[u] = Boolean(lk);
+      }
     });
     Object.entries(futuresOvMap).forEach(([sym, ov]) => {
       const upperSym = sym.toUpperCase().trim();
@@ -656,10 +672,13 @@ export function applyServerPriceOverrides(
         ? Boolean(item.isPriceLocked)
         : (prevExplicitLocks[upperSym] !== undefined ? Boolean(prevExplicitLocks[upperSym]) : Boolean(lockedPrices[upperSym]));
 
-    // Do not let stale unlocked override entries fight with live futures market mode or live feeds
-    if (!isItemLocked && futOv?.mode === 'live' && (!localItem || !localItem.isLocked)) {
+    // Do not let stale override entries override newer LIVE futures market mode or live feeds
+    const futOvTs = futOv?.updatedAt && futOv.updatedAt <= maxValidTs ? Number(futOv.updatedAt) : 0;
+    if (futOv?.mode === 'live' && (!isItemLocked || futOvTs >= serverItemTs)) {
       lockedPrices[upperSym] = false;
       pairLockedPrices[upperSym] = false;
+      explicitLocks[upperSym] = false;
+      delete existingOverrides[upperSym];
       return;
     }
 
@@ -1054,7 +1073,12 @@ export async function fetchLiveCryptoPrices(
             parsedPairs.forEach((p: any) => {
               const base = p?.baseSymbol || String(p?.symbol || '').split('/')[0];
               const ovMode = ovMap[String(base || '').toUpperCase().trim()]?.mode;
-              if (ovMode !== 'live' && (p?.isPriceLocked === true || p?.priceMovementMode === 'locked' || p?.isCustom)) {
+              if (
+                ovMode !== 'live' &&
+                (p?.isPriceLocked === true ||
+                  p?.priceMovementMode === 'locked' ||
+                  (p?.isCustom && p?.isPriceLocked !== false && (!p?.priceMovementMode || p?.priceMovementMode === 'locked')))
+              ) {
                 return;
               }
               pushDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress, p?.networkId);
@@ -1096,13 +1120,36 @@ export async function fetchLiveCryptoPrices(
         return;
       }
 
+      const now = Date.now();
+      const prevExt = lastExternalQuoteMeta[upper];
+      const extMovedSignificantly = !prevExt || (Math.abs(q.priceUsd - prevExt.priceUsd) / Math.max(prevExt.priceUsd, 1e-12)) >= 0.0004;
+      if (extMovedSignificantly) {
+        lastExternalQuoteMeta[upper] = { priceUsd: q.priceUsd, lastMovedAt: now };
+      } else if (!prevExt) {
+        lastExternalQuoteMeta[upper] = { priceUsd: q.priceUsd, lastMovedAt: now };
+      }
+
       const prev = currentLivePrices[upper];
+      const isIlliquidDexStagnant =
+        !extMovedSignificantly &&
+        prev &&
+        prev.priceUsd > 0 &&
+        (q.source === 'dexscreener' || prev.source === 'dexscreener') &&
+        (q.volume24h || prev.volume24h || 0) < 50000 &&
+        now - (lastExternalQuoteMeta[upper]?.lastMovedAt || now) > 2000;
+
+      const effectivePrice = isIlliquidDexStagnant ? prev.priceUsd : q.priceUsd;
+      const effectiveChange =
+        isIlliquidDexStagnant && q.change24h === 0 && prev.change24h !== 0
+          ? prev.change24h
+          : (Number.isFinite(q.change24h) ? Number(q.change24h.toFixed(2)) : 0);
+
       const quoteObj: LivePriceData = {
         symbol: upper,
-        priceUsd: q.priceUsd,
-        change24h: Number.isFinite(q.change24h) ? Number(q.change24h.toFixed(2)) : 0,
-        high24h: q.high24h && q.high24h > 0 ? q.high24h : q.priceUsd * 1.02,
-        low24h: q.low24h && q.low24h > 0 ? q.low24h : q.priceUsd * 0.98,
+        priceUsd: effectivePrice,
+        change24h: effectiveChange,
+        high24h: Math.max(q.high24h && q.high24h > 0 ? q.high24h : effectivePrice * 1.02, prev?.high24h || effectivePrice),
+        low24h: q.low24h && q.low24h > 0 ? Math.min(q.low24h, effectivePrice) : effectivePrice * 0.98,
         volume24h: q.volume24h && q.volume24h > 0 ? q.volume24h : (prev?.volume24h || 10000000),
         ...(q.marketCapUsd && q.marketCapUsd > 0 ? { marketCapUsd: q.marketCapUsd } : prev?.marketCapUsd ? { marketCapUsd: prev.marketCapUsd } : {}),
         ...(q.liquidityUsd && q.liquidityUsd > 0 ? { liquidityUsd: q.liquidityUsd } : prev?.liquidityUsd ? { liquidityUsd: prev.liquidityUsd } : {}),
@@ -1110,13 +1157,15 @@ export async function fetchLiveCryptoPrices(
         ...(q.chainId ? { chainId: q.chainId } : prev?.chainId ? { chainId: prev.chainId } : {}),
         ...(q.contractAddress ? { contractAddress: q.contractAddress } : prev?.contractAddress ? { contractAddress: prev.contractAddress } : {}),
         ...(q.source ? { source: q.source } : {}),
-        lastUpdated: Date.now()
+        lastUpdated: now
       };
 
-      lastGlobalLivePrices[upper] = quoteObj;
+      lastGlobalLivePrices[upper] = { ...quoteObj, priceUsd: q.priceUsd };
       if (!autoSync) return;
 
-      baseAnchorPrices[upper] = q.priceUsd;
+      if (!isIlliquidDexStagnant || !baseAnchorPrices[upper]) {
+        baseAnchorPrices[upper] = q.priceUsd;
+      }
       currentLivePrices[upper] = quoteObj;
     };
 
@@ -1179,10 +1228,11 @@ export async function fetchLiveCryptoPrices(
       });
     }
 
-    // 2. Fallback / Supplement: Direct Binance public ticker API if server didn't return or missed a live symbol
+    // 2. Fallback / Supplement: Direct Binance Vision / Global public ticker API if server didn't return or missed a live symbol
     const knownBinanceBases = new Set([
       'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'TRX', 'TRON', 'ZEC', 'DOT', 'DOGE', 'PEPE', 'ARB', 'BONK',
-      'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC'
+      'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC',
+      'UNI', 'HYPE', 'AAVE', 'MKR', 'INJ'
     ]);
     const missingKnownBinance = !serverOk || descriptors.some(d =>
       knownBinanceBases.has(d.baseSymbol) &&
@@ -1198,40 +1248,51 @@ export async function fetchLiveCryptoPrices(
         const binanceSymbols = [
           'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'LTCUSDT', 'TRXUSDT', 'ZECUSDT', 'DOTUSDT',
           'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT', 'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT',
-          'OPUSDT', 'LINKUSDT', 'WIFUSDT', 'FLOKIUSDT', 'SHIBUSDT', 'TONUSDT', 'NEARUSDT', 'POLUSDT', 'MATICUSDT'
+          'OPUSDT', 'LINKUSDT', 'WIFUSDT', 'FLOKIUSDT', 'SHIBUSDT', 'TONUSDT', 'NEARUSDT', 'POLUSDT',
+          'MATICUSDT', 'UNIUSDT', 'HYPEUSDT', 'AAVEUSDT', 'MKRUSDT', 'INJUSDT'
         ];
-        const binanceUrl = `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`;
-        const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
-        if (bRes && bRes.ok) {
-          const bData = await bRes.json().catch(() => null);
-          if (Array.isArray(bData)) {
-            bData.forEach((item: any) => {
-              const sym = item.symbol.replace('USDT', '');
-              const price = parseFloat(item.lastPrice);
-              const change = parseFloat(item.priceChangePercent);
-              const high = parseFloat(item.highPrice);
-              const low = parseFloat(item.lowPrice);
-              const vol = parseFloat(item.quoteVolume);
-              if (!isNaN(price) && price > 0) {
-                const entryPayload = {
-                  priceUsd: price,
-                  change24h: !isNaN(change) ? change : 0,
-                  high24h: !isNaN(high) ? high : price * 1.02,
-                  low24h: !isNaN(low) ? low : price * 0.98,
-                  volume24h: !isNaN(vol) ? vol : 10000000,
-                  source: 'binance'
-                };
-                applyGlobalQuoteEntry(sym, entryPayload);
-                if (sym === 'TRX') {
-                  const tronDesc = descriptors.find(d => d.baseSymbol === 'TRON');
-                  const tronContractValid = Boolean(tronDesc?.contractAddress && tronDesc.contractAddress.trim().length >= 20);
-                  if (!tronContractValid && tronDesc?.globalSource !== 'dexscreener') {
-                    applyGlobalQuoteEntry('TRON', entryPayload);
-                  }
+        const binanceUrls = [
+          `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`,
+          `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`
+        ];
+        let bData: any = null;
+        for (const binanceUrl of binanceUrls) {
+          const bRes = await fetch(binanceUrl, { signal: AbortSignal.timeout(3500) }).catch(() => null);
+          if (bRes && bRes.ok) {
+            const parsed = await bRes.json().catch(() => null);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              bData = parsed;
+              break;
+            }
+          }
+        }
+        if (Array.isArray(bData)) {
+          bData.forEach((item: any) => {
+            const sym = item.symbol.replace('USDT', '');
+            const price = parseFloat(item.lastPrice);
+            const change = parseFloat(item.priceChangePercent);
+            const high = parseFloat(item.highPrice);
+            const low = parseFloat(item.lowPrice);
+            const vol = parseFloat(item.quoteVolume);
+            if (!isNaN(price) && price > 0 && (!isNaN(vol) ? vol >= 1000 : true)) {
+              const entryPayload = {
+                priceUsd: price,
+                change24h: !isNaN(change) ? change : 0,
+                high24h: !isNaN(high) ? high : price * 1.02,
+                low24h: !isNaN(low) ? low : price * 0.98,
+                volume24h: !isNaN(vol) ? vol : 10000000,
+                source: 'binance'
+              };
+              applyGlobalQuoteEntry(sym, entryPayload);
+              if (sym === 'TRX') {
+                const tronDesc = descriptors.find(d => d.baseSymbol === 'TRON');
+                const tronContractValid = Boolean(tronDesc?.contractAddress && tronDesc.contractAddress.trim().length >= 20);
+                if (!tronContractValid && tronDesc?.globalSource !== 'dexscreener') {
+                  applyGlobalQuoteEntry('TRON', entryPayload);
                 }
               }
-            });
-          }
+            }
+          });
         }
       } catch {}
     }
@@ -1257,29 +1318,110 @@ export function subscribeToLivePrices(callback: (prices: Record<string, LivePric
 export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
   const stableCoins = new Set(['USDT', 'USDC']);
   const autoSync = syncAutoSyncFlagFromStorage();
+  const lockedCustomSet = readLockedCustomPairsSet();
+  const now = Date.now();
+
+  // Map unlocked custom futures pairs & their movement modes so illiquid DEX / custom organic coins tick smoothly
+  const customPairModes = new Map<string, string>();
+  if (typeof window !== 'undefined') {
+    try {
+      const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
+      if (rawPairs) {
+        const parsed = JSON.parse(rawPairs);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((p: any) => {
+            const base = String(p?.baseSymbol || p?.symbol?.split('/')?.[0] || '').toUpperCase().trim();
+            if (!base) return;
+            if (!lockedCustomSet.has(base) && !isTokenPriceLocked(base)) {
+              customPairModes.set(base, String(p?.priceMovementMode || 'organic'));
+            }
+          });
+        }
+      }
+    } catch {}
+  }
+
   let changed = false;
 
   Object.keys(currentLivePrices).forEach(sym => {
-    if (lockedPrices[sym] || pairLockedPrices[sym] || stableCoins.has(sym)) {
+    if (lockedPrices[sym] || pairLockedPrices[sym] || lockedCustomSet.has(sym) || stableCoins.has(sym) || isTokenPriceLocked(sym)) {
       return;
     }
 
     const item = currentLivePrices[sym];
     if (!item || item.priceUsd <= 0) return;
 
-    // Only real global market anchors update unlocked prices (never synthesize random walks for custom/local tokens)
     const globalRef = lastGlobalLivePrices[sym];
-    if (globalRef && globalRef.priceUsd > 0 && autoSync) {
+    const extMeta = lastExternalQuoteMeta[sym];
+    const extMovedRecently = extMeta ? (now - extMeta.lastMovedAt <= 3500) : false;
+
+    if (globalRef && globalRef.priceUsd > 0 && autoSync && extMovedRecently) {
       if (item.priceUsd !== globalRef.priceUsd || item.change24h !== globalRef.change24h) {
         const prevPrice = item.priceUsd;
         item.priceUsd = globalRef.priceUsd;
         item.change24h = globalRef.change24h;
         item.direction = globalRef.priceUsd > prevPrice ? 'up' : globalRef.priceUsd < prevPrice ? 'down' : item.direction || 'neutral';
-        item.lastUpdated = globalRef.lastUpdated || Date.now();
+        item.lastUpdated = globalRef.lastUpdated || now;
         item.high24h = Math.max(globalRef.high24h || globalRef.priceUsd, globalRef.priceUsd);
         item.low24h = globalRef.low24h && globalRef.low24h > 0 ? Math.min(globalRef.low24h, globalRef.priceUsd) : globalRef.priceUsd;
         changed = true;
       }
+      return;
+    }
+
+    // For unlocked custom futures pairs or illiquid DEX pairs whose external quote is missing or static/stagnant,
+    // generate realistic bounded market micro-ticks so candlesticks & prices remain alive like active futures markets.
+    const moveMode = customPairModes.get(sym);
+    const isIlliquidDex = (item.source === 'dexscreener' || globalRef?.source === 'dexscreener') && ((globalRef?.volume24h || item.volume24h || 0) < 50000);
+    const shouldOrganicTick = Boolean(moveMode && moveMode !== 'locked') || (!globalRef && sym !== 'BROCK') || isIlliquidDex;
+    if (!shouldOrganicTick || !autoSync) return;
+
+    const anchor = baseAnchorPrices[sym] && baseAnchorPrices[sym] > 0 ? baseAnchorPrices[sym] : (globalRef?.priceUsd || item.priceUsd);
+    if (!baseAnchorPrices[sym] && anchor > 0) baseAnchorPrices[sym] = anchor;
+
+    const volAmplitude =
+      moveMode === 'stable'
+        ? 0.0004
+        : moveMode === 'high_volatility'
+          ? 0.0032
+          : moveMode === 'pump'
+            ? 0.0022
+            : 0.0016;
+    const maxDeviation =
+      moveMode === 'stable'
+        ? 0.012
+        : moveMode === 'high_volatility'
+          ? 0.12
+          : moveMode === 'pump'
+            ? 0.10
+            : 0.045;
+
+    const driftBias = moveMode === 'pump' ? 0.08 : 0;
+    const relFromAnchor = anchor > 0 ? (item.priceUsd - anchor) / anchor : 0;
+    const meanReversion = -relFromAnchor * 0.18;
+    const pctStep = ((Math.random() - 0.5) * 2 + driftBias) * volAmplitude + meanReversion * volAmplitude;
+    const rawNext = item.priceUsd * (1 + pctStep);
+    const clampedNext = Math.max(anchor * (1 - maxDeviation), Math.min(anchor * (1 + maxDeviation), rawNext));
+    const nextPrice =
+      anchor < 0.0001
+        ? Number(clampedNext.toPrecision(6))
+        : anchor < 1
+          ? Number(clampedNext.toFixed(6))
+          : anchor < 100
+            ? Number(clampedNext.toFixed(4))
+            : Number(clampedNext.toFixed(2));
+
+    if (nextPrice > 0 && Math.abs(nextPrice - item.priceUsd) > 1e-12) {
+      const prevPrice = item.priceUsd;
+      const anchorDeltaPct = anchor > 0 ? ((nextPrice - anchor) / anchor) * 100 : 0;
+      const baseChange = globalRef?.change24h || 0;
+      item.priceUsd = nextPrice;
+      item.change24h = Number((baseChange + anchorDeltaPct).toFixed(2));
+      item.direction = nextPrice > prevPrice ? 'up' : nextPrice < prevPrice ? 'down' : item.direction || 'neutral';
+      item.high24h = Math.max(item.high24h || nextPrice, nextPrice);
+      item.low24h = item.low24h && item.low24h > 0 ? Math.min(item.low24h, nextPrice) : nextPrice;
+      item.lastUpdated = now;
+      changed = true;
     }
   });
 
@@ -1348,6 +1490,39 @@ export function upsertRealTimeDexQuote(
     futuresOvLocked ||
     readLockedCustomPairsSet().has(upper)
   ) {
+    return;
+  }
+
+  const now = Date.now();
+  const effSource = quote.source || 'dexscreener';
+  const prevExt = lastExternalQuoteMeta[upper];
+  const extMoved = !prevExt || (Math.abs(quote.priceUsd - prevExt.priceUsd) / Math.max(prevExt.priceUsd, 1e-12)) >= 0.0004;
+  if (extMoved) {
+    lastExternalQuoteMeta[upper] = { priceUsd: quote.priceUsd, lastMovedAt: now };
+  }
+
+  const isIlliquidStagnantDex =
+    effSource === 'dexscreener' &&
+    !extMoved &&
+    prev &&
+    prev.priceUsd > 0 &&
+    (quote.volume24h || prev.volume24h || 0) < 50000 &&
+    now - (lastExternalQuoteMeta[upper]?.lastMovedAt || now) > 2000;
+
+  if (isIlliquidStagnantDex) {
+    // Keep live micro-ticked price moving while updating liquidity/volume metadata
+    lastGlobalLivePrices[upper] = quoteObj;
+    currentLivePrices[upper] = {
+      ...prev,
+      ...(quoteObj.volume24h ? { volume24h: quoteObj.volume24h } : {}),
+      ...(quoteObj.marketCapUsd ? { marketCapUsd: quoteObj.marketCapUsd } : {}),
+      ...(quoteObj.liquidityUsd ? { liquidityUsd: quoteObj.liquidityUsd } : {}),
+      ...(quoteObj.pairAddress ? { pairAddress: quoteObj.pairAddress } : {}),
+      ...(quoteObj.chainId ? { chainId: quoteObj.chainId } : {}),
+      ...(quoteObj.contractAddress ? { contractAddress: quoteObj.contractAddress } : {}),
+      source: effSource
+    };
+    notifySubscribers();
     return;
   }
 

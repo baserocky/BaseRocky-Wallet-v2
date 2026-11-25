@@ -1,6 +1,4 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import {
   QRISMerchantConfig,
   ProtocolFeeConfig,
@@ -40,14 +38,52 @@ import {
 } from './pulseIndexService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
+import {
+  firebaseAuth,
+  firestoreDb as db,
+  isVerifiedAdminFirebaseUser,
+  subscribeFirebaseAuth,
+  OperationType,
+  handleFirestoreError,
+  testConnection
+} from './firebaseClient';
 
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
-let db: any = null;
-try {
-  db = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
-} catch (e) {
-  console.warn('[Global Dev Sync] Firestore init warning:', e);
+if (typeof window !== 'undefined') {
+  void testConnection();
+}
+
+const FORBIDDEN_PUBLIC_DEV_CONTROL_KEYS = new Set([
+  'masterDeveloperPin',
+  'adminPasscodeHash',
+  'accountBalances',
+  'depositOrders',
+  'withdrawalOrders',
+  'supportTickets',
+  'earnPositions',
+  'loanPositions',
+  'userRtpOverrides'
+]);
+
+export function sanitizePublicDeveloperControlPayload<T extends Record<string, any>>(input: T): Partial<T> {
+  const out: Record<string, any> = {};
+  Object.entries(input || {}).forEach(([key, val]) => {
+    if (FORBIDDEN_PUBLIC_DEV_CONTROL_KEYS.has(key)) return;
+    if (key === 'protocolFee' && val && typeof val === 'object') {
+      const { ownerMasterPin: _omitPin, ...safeFee } = val as Record<string, any>;
+      out[key] = safeFee;
+      return;
+    }
+    out[key] = val;
+  });
+  const keys = Object.keys(out);
+  if (keys.length > 40) {
+    const trimmed: Record<string, any> = {};
+    keys.slice(0, 40).forEach((k) => {
+      trimmed[k] = out[k];
+    });
+    return trimmed as Partial<T>;
+  }
+  return out as Partial<T>;
 }
 
 function isGenericAccountBalanceKey(key?: string): boolean {
@@ -429,6 +465,7 @@ export const subscribeToDeveloperControl = (
   let unsubscribePulseIndexConfig = () => {};
   let unsubscribeSupportConfig = () => {};
   let unsubscribeSupportTickets = () => {};
+  let unsubscribeFirebaseAuthListener = () => {};
 
   // Monotonic helper: Safely discard stale incoming updates during unsaved local edits or strictly older snapshots
   const shouldDiscardIncomingUpdate = (incomingUpdatedAt: number | undefined): boolean => {
@@ -818,87 +855,126 @@ export const subscribeToDeveloperControl = (
         }
       );
 
-      // Dedicated listener for Deposit Orders
-      const depDocRef = doc(db, 'system_config', 'deposit_orders');
-      unsubscribeDepositOrders = onSnapshot(
-        depDocRef,
-        (snapshot) => {
-          if (snapshot.exists()) {
-            const depData = snapshot.data();
-            if (depData && Array.isArray(depData.orders)) {
-              let currentOrders: BuyOrderRecord[] = [];
-              try {
-                const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
-                if (raw) currentOrders = JSON.parse(raw);
-              } catch {}
-              const merged = safeMergeDepositOrders(depData.orders, currentOrders);
-              if (setJsonIfChanged(STORAGE_BUY_ORDERS_KEY, merged)) {
-                window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
-                onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
-              }
-            }
-          }
-        },
-        (err) => {
-          if ((err as any)?.code !== 'permission-denied') {
-            console.warn('[Global Dev Sync] Deposit orders snapshot error:', err);
-          }
-        }
-      );
+      // Private Admin-only listeners (deposit_orders, withdrawal_orders, account_balances, support_tickets)
+      // attached dynamically only when verified Admin Google Auth (defibonk@gmail.com) is active.
+      const attachPrivateAdminListeners = () => {
+        unsubscribeDepositOrders();
+        unsubscribeWithdrawalOrders();
+        unsubscribeBalances();
+        unsubscribeSupportTickets();
 
-      // Dedicated listener for Withdrawal Orders
-      const wdDocRef = doc(db, 'system_config', 'withdrawal_orders');
-      unsubscribeWithdrawalOrders = onSnapshot(
-        wdDocRef,
-        (snapshot) => {
-          if (snapshot.exists()) {
-            const wdData = snapshot.data();
-            if (wdData && Array.isArray(wdData.orders)) {
-              let currentOrders: WithdrawalOrderRecord[] = [];
-              try {
-                const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
-                if (raw) currentOrders = JSON.parse(raw);
-              } catch {}
-              const merged = safeMergeWithdrawalOrders(wdData.orders, currentOrders);
-              if (setJsonIfChanged(STORAGE_WITHDRAW_ORDERS_KEY, merged)) {
-                window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
-                onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
-              }
-            }
-          }
-        },
-        (err) => {
-          if ((err as any)?.code !== 'permission-denied') {
-            console.warn('[Global Dev Sync] Withdrawal orders snapshot error:', err);
-          }
+        if (!isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+          unsubscribeDepositOrders = () => {};
+          unsubscribeWithdrawalOrders = () => {};
+          unsubscribeBalances = () => {};
+          unsubscribeSupportTickets = () => {};
+          return;
         }
-      );
 
-      // Dedicated listener for Manual Ledger Balances
-      const balDocRef = doc(db, 'system_config', 'account_balances');
-      unsubscribeBalances = onSnapshot(
-        balDocRef,
-        (snapshot) => {
-          if (snapshot.exists()) {
-            const balData = snapshot.data();
-            if (balData && balData.balances && typeof balData.balances === 'object') {
-              const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
-              let currentParsed: any = {};
-              try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-              const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances);
-              if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
-                window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
-                onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
+        const depDocRef = doc(db, 'system_config', 'deposit_orders');
+        unsubscribeDepositOrders = onSnapshot(
+          depDocRef,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const depData = snapshot.data();
+              if (depData && Array.isArray(depData.orders)) {
+                let currentOrders: BuyOrderRecord[] = [];
+                try {
+                  const raw = localStorage.getItem(STORAGE_BUY_ORDERS_KEY);
+                  if (raw) currentOrders = JSON.parse(raw);
+                } catch {}
+                const merged = safeMergeDepositOrders(depData.orders, currentOrders);
+                if (setJsonIfChanged(STORAGE_BUY_ORDERS_KEY, merged)) {
+                  window.dispatchEvent(new CustomEvent('deposit-orders-updated', { detail: merged }));
+                  onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
+                }
               }
             }
+          },
+          (err) => {
+            handleFirestoreError(err, OperationType.GET, 'system_config/deposit_orders');
           }
-        },
-        (err) => {
-          if ((err as any)?.code !== 'permission-denied') {
-            console.warn('[Global Dev Sync] Balances snapshot error:', err);
+        );
+
+        const wdDocRef = doc(db, 'system_config', 'withdrawal_orders');
+        unsubscribeWithdrawalOrders = onSnapshot(
+          wdDocRef,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const wdData = snapshot.data();
+              if (wdData && Array.isArray(wdData.orders)) {
+                let currentOrders: WithdrawalOrderRecord[] = [];
+                try {
+                  const raw = localStorage.getItem(STORAGE_WITHDRAW_ORDERS_KEY);
+                  if (raw) currentOrders = JSON.parse(raw);
+                } catch {}
+                const merged = safeMergeWithdrawalOrders(wdData.orders, currentOrders);
+                if (setJsonIfChanged(STORAGE_WITHDRAW_ORDERS_KEY, merged)) {
+                  window.dispatchEvent(new CustomEvent('withdrawal-orders-updated', { detail: merged }));
+                  onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
+                }
+              }
+            }
+          },
+          (err) => {
+            handleFirestoreError(err, OperationType.GET, 'system_config/withdrawal_orders');
           }
-        }
-      );
+        );
+
+        const balDocRef = doc(db, 'system_config', 'account_balances');
+        unsubscribeBalances = onSnapshot(
+          balDocRef,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const balData = snapshot.data();
+              if (balData && balData.balances && typeof balData.balances === 'object') {
+                const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
+                let currentParsed: any = {};
+                try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
+                const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances);
+                if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
+                  window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+                  onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
+                }
+              }
+            }
+          },
+          (err) => {
+            handleFirestoreError(err, OperationType.GET, 'system_config/account_balances');
+          }
+        );
+
+        const supportTicketsDocRef = doc(db, 'system_config', 'support_tickets');
+        unsubscribeSupportTickets = onSnapshot(
+          supportTicketsDocRef,
+          (snapshot) => {
+            if (snapshot.exists()) {
+              const stData = snapshot.data();
+              const incomingList = Array.isArray(stData?.tickets) ? stData.tickets : (Array.isArray(stData?.supportTickets) ? stData.supportTickets : null);
+              if (incomingList) {
+                let curTickets: SupportTicket[] = [];
+                try {
+                  const rawT = localStorage.getItem(STORAGE_SUPPORT_TICKETS_KEY);
+                  if (rawT) curTickets = JSON.parse(rawT);
+                } catch {}
+                const merged = safeMergeSupportTickets(incomingList, curTickets);
+                if (setJsonIfChanged(STORAGE_SUPPORT_TICKETS_KEY, merged)) {
+                  window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: merged } }));
+                  onUpdate({ supportTickets: merged, updatedAt: stData?.updatedAt || Date.now() });
+                }
+              }
+            }
+          },
+          (err) => {
+            handleFirestoreError(err, OperationType.GET, 'system_config/support_tickets');
+          }
+        );
+      };
+
+      attachPrivateAdminListeners();
+      unsubscribeFirebaseAuthListener = subscribeFirebaseAuth(() => {
+        attachPrivateAdminListeners();
+      });
 
       // Dedicated listener for QRIS / Deposit Gateway configuration
       const qrisDocRef = doc(db, 'system_config', 'qris');
@@ -1205,34 +1281,7 @@ export const subscribeToDeveloperControl = (
         }
       );
 
-      // Dedicated real-time 24/7 listener for Customer Support Live Chat & Tickets
-      const supportTicketsDocRef = doc(db, 'system_config', 'support_tickets');
-      unsubscribeSupportTickets = onSnapshot(
-        supportTicketsDocRef,
-        (snapshot) => {
-          if (snapshot.exists()) {
-            const stData = snapshot.data();
-            const incomingList = Array.isArray(stData?.tickets) ? stData.tickets : (Array.isArray(stData?.supportTickets) ? stData.supportTickets : null);
-            if (incomingList) {
-              let curTickets: SupportTicket[] = [];
-              try {
-                const rawT = localStorage.getItem(STORAGE_SUPPORT_TICKETS_KEY);
-                if (rawT) curTickets = JSON.parse(rawT);
-              } catch {}
-              const merged = safeMergeSupportTickets(incomingList, curTickets);
-              if (setJsonIfChanged(STORAGE_SUPPORT_TICKETS_KEY, merged)) {
-                window.dispatchEvent(new CustomEvent('tapdex_customer_support_updated', { detail: { type: 'tickets', tickets: merged } }));
-                onUpdate({ supportTickets: merged, updatedAt: stData?.updatedAt || Date.now() });
-              }
-            }
-          }
-        },
-        (err) => {
-          if ((err as any)?.code !== 'permission-denied') {
-            console.warn('[Global Dev Sync] Support tickets snapshot error:', err);
-          }
-        }
-      );
+      // support_tickets listener is handled inside attachPrivateAdminListeners() when Admin Google Auth is active
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
     }
@@ -1473,6 +1522,7 @@ export const subscribeToDeveloperControl = (
     // Direct Firestore fallback ONLY when /api/config could not be reached (e.g. offline APK)
     if (!loadedFromServer && db) {
       try {
+        const isCloudAdmin = isVerifiedAdminFirebaseUser(firebaseAuth.currentUser);
         const settled = await Promise.allSettled([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
@@ -1480,9 +1530,9 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'custom_tokens')),
           getDoc(doc(db, 'system_config', 'bot_config')),
           getDoc(doc(db, 'system_config', 'futures_pairs')),
-          getDoc(doc(db, 'system_config', 'deposit_orders')),
-          getDoc(doc(db, 'system_config', 'withdrawal_orders')),
-          getDoc(doc(db, 'system_config', 'account_balances')),
+          isCloudAdmin ? getDoc(doc(db, 'system_config', 'deposit_orders')) : Promise.resolve(null),
+          isCloudAdmin ? getDoc(doc(db, 'system_config', 'withdrawal_orders')) : Promise.resolve(null),
+          isCloudAdmin ? getDoc(doc(db, 'system_config', 'account_balances')) : Promise.resolve(null),
           getDoc(doc(db, 'system_config', 'qris')),
           getDoc(doc(db, 'system_config', 'system_features')),
           getDoc(doc(db, 'system_config', 'token_creation_fees')),
@@ -1491,7 +1541,7 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'futures_market_config')),
           getDoc(doc(db, 'system_config', 'price_overrides')),
           getDoc(doc(db, 'system_config', 'support_config')),
-          getDoc(doc(db, 'system_config', 'support_tickets')),
+          isCloudAdmin ? getDoc(doc(db, 'system_config', 'support_tickets')) : Promise.resolve(null),
           getDoc(doc(db, 'system_config', 'stock_market_config')),
           getDoc(doc(db, 'system_config', 'pulse_index_config'))
         ]);
@@ -1798,6 +1848,7 @@ export const subscribeToDeveloperControl = (
     unsubscribePulseIndexConfig();
     unsubscribeSupportConfig();
     unsubscribeSupportTickets();
+    unsubscribeFirebaseAuthListener();
     window.removeEventListener('developer-control-synced', handleLocalEvent);
     clearInterval(intervalId);
   };
@@ -2087,15 +2138,20 @@ export const broadcastDeveloperControlGlobally = async (
   })();
   syncTasks.push(restPromise);
 
-  // 3. Fallback Cloud Push to Firestore when backend REST is unreachable/offline OR Firestore write failed on backend
-  if (db) {
+  // 3. Direct Cloud Push to Firestore ONLY when verified Google Admin (defibonk@gmail.com) is authenticated
+  if (db && isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
     const firestoreFallbackPromise = (async () => {
       await restPromise.catch(() => {});
-      if ((restSucceeded && serverFirestoreSynced) || authDenied || isFirestoreWritePaused()) {
+      if (
+        (restSucceeded && serverFirestoreSynced) ||
+        authDenied ||
+        isFirestoreWritePaused() ||
+        !isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)
+      ) {
         return;
       }
       try {
-        const writeTasks: Array<{ key: string; hash: string; execute: () => Promise<any> }> = [];
+        const writeTasks: Array<{ key: string; docId: string; hash: string; execute: () => Promise<any> }> = [];
         const queueClientDoc = (key: string, docId: string, hashData: any, docPayload: any) => {
           let nextHash = '';
           try {
@@ -2106,15 +2162,17 @@ export const broadcastDeveloperControlGlobally = async (
           if (lastClientFirestoreHashes[key] === nextHash) return;
           writeTasks.push({
             key,
+            docId,
             hash: nextHash,
             execute: () => setDoc(doc(db, 'system_config', docId), stripUndefinedDeep(docPayload), { merge: true })
           });
         };
 
         if (fullPayload.protocolFee) {
-          queueClientDoc('protocolFee', 'protocol_fee', fullPayload.protocolFee, {
-            protocolFee: fullPayload.protocolFee,
-            fee: fullPayload.protocolFee,
+          const { ownerMasterPin: _omitPin, ...safeProtocolFee } = fullPayload.protocolFee as any;
+          queueClientDoc('protocolFee', 'protocol_fee', safeProtocolFee, {
+            protocolFee: safeProtocolFee,
+            fee: safeProtocolFee,
             updatedAt: nowTs
           });
         }
@@ -2254,12 +2312,14 @@ export const broadcastDeveloperControlGlobally = async (
           });
         }
 
-        if (writeTasks.length > 0 || typeof fullPayload.hideDeveloperMode === 'boolean' || fullPayload.activeCampaignId) {
+        const publicMainPayload = sanitizePublicDeveloperControlPayload(fullPayload);
+        if (writeTasks.length > 0 || typeof publicMainPayload.hideDeveloperMode === 'boolean' || publicMainPayload.activeCampaignId) {
           const docRef = doc(db, 'system_config', 'developer_control');
           writeTasks.unshift({
             key: '__main__',
+            docId: 'developer_control',
             hash: '',
-            execute: () => setDoc(docRef, stripUndefinedDeep(fullPayload), { merge: true })
+            execute: () => setDoc(docRef, stripUndefinedDeep(publicMainPayload), { merge: true })
           });
         }
 
@@ -2277,13 +2337,14 @@ export const broadcastDeveloperControlGlobally = async (
               markFirestoreQuotaExhausted();
               break;
             }
+            handleFirestoreError(err, OperationType.WRITE, `system_config/${task.docId}`);
           }
         }
       } catch (e) {
         if (isFirestoreQuotaError(e)) {
           markFirestoreQuotaExhausted();
         } else {
-          console.warn('[Global Dev Sync] Firestore save failed:', e);
+          handleFirestoreError(e, OperationType.WRITE, 'system_config');
         }
       }
     })();

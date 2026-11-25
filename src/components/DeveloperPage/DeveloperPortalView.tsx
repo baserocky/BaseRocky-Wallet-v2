@@ -70,6 +70,16 @@ import {
   syncServerFirestoreQuotaStatus,
   FIRESTORE_CONSOLE_UPGRADE_URL
 } from '../../services/globalDeveloperSyncService';
+import {
+  ADMIN_PRIMARY_EMAIL,
+  firebaseAuth,
+  isVerifiedAdminFirebaseUser,
+  signInAdminWithGoogle,
+  signOutFirebaseAdmin,
+  subscribeFirebaseAuth,
+  testConnection as testFirebaseClientConnection
+} from '../../services/firebaseClient';
+import type { User as FirebaseUser } from 'firebase/auth';
 
 const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes auto-lock
 
@@ -103,6 +113,45 @@ export const DeveloperPortalView: React.FC = () => {
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isTestingConn, setIsTestingConn] = useState<boolean>(false);
   const [quotaPausedUntil, setQuotaPausedUntil] = useState<number>(() => getFirestoreQuotaPausedUntil());
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => firebaseAuth.currentUser);
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
+  const isCloudAdminSignedIn = isVerifiedAdminFirebaseUser(firebaseUser);
+
+  useEffect(() => {
+    const unsub = subscribeFirebaseAuth((user) => {
+      setFirebaseUser(user);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleConnectGoogleAdmin = useCallback(async () => {
+    setIsConnectingGoogle(true);
+    try {
+      const user = await signInAdminWithGoogle();
+      setFirebaseUser(user);
+      if (isVerifiedAdminFirebaseUser(user)) {
+        showToast(`Cloud Write Aktif terhubung sebagai ${user.email}`, 'success');
+      } else {
+        await signOutFirebaseAdmin().catch(() => {});
+        setFirebaseUser(null);
+        showToast(`Akun Google harus ${ADMIN_PRIMARY_EMAIL} (terverifikasi) untuk Cloud Firestore Write.`, 'error');
+      }
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        showToast('Gagal login Google Admin: ' + (err?.message || 'Dibatalkan'), 'error');
+      }
+    } finally {
+      setIsConnectingGoogle(false);
+    }
+  }, [showToast]);
+
+  const handleDisconnectGoogleAdmin = useCallback(async () => {
+    try {
+      await signOutFirebaseAdmin();
+      setFirebaseUser(null);
+      showToast('Koneksi Google Admin diputus (mode penyimpanan server lokal tetap aktif).', 'info');
+    } catch {}
+  }, [showToast]);
 
   useEffect(() => {
     let mounted = true;
@@ -187,10 +236,15 @@ export const DeveloperPortalView: React.FC = () => {
       return false;
     }
     try {
-      await getDoc(doc(db, 'system_config', 'developer_control'));
+      const reachable = await testFirebaseClientConnection();
+      if (!reachable) {
+        await getDoc(doc(db, 'system_config', 'developer_control'));
+      }
       setFirestoreStatus('connected');
       if (isFirestoreWritePaused()) {
         showToast('Pembacaan Firestore aktif, namun kuota tulis harian gratis habis (reset besok). Penyimpanan server lokal tetap aktif.', 'info');
+      } else if (!isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+        showToast('Koneksi baca Firestore aktif. Hubungkan Google Admin (defibonk@gmail.com) jika ingin sinkron tulis langsung ke Cloud.', 'info');
       } else {
         showToast('Koneksi Cloud Firestore Terverifikasi Aktif (ACID Transactions Ready)', 'success');
       }
@@ -584,9 +638,16 @@ export const DeveloperPortalView: React.FC = () => {
             {adminAuthStatus.serverReachable === false && (
               <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-                <span>
-                  Endpoint autentikasi server (/api/admin/auth) tidak terjangkau. Pastikan Anda membuka portal ini dari URL web server Node.js aktif (bukan mode offline/APK statis) atau muat ulang jika server baru restart.
-                </span>
+                <div className="space-y-1 min-w-0">
+                  <span className="block">
+                    Endpoint autentikasi server (/api/admin/auth) tidak terjangkau. Pastikan Anda membuka portal ini dari URL web server Node.js aktif (bukan mode offline/APK statis) atau muat ulang jika server baru restart.
+                  </span>
+                  {adminAuthStatus.diagnosticHint && (
+                    <span className="block font-mono text-[10px] text-amber-200/80 break-all">
+                      {adminAuthStatus.diagnosticHint}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -767,6 +828,8 @@ export const DeveloperPortalView: React.FC = () => {
                         <span>
                           {quotaPausedUntil > Date.now()
                             ? 'Server Local Mode (Kuota Harian Penuh)'
+                            : !isCloudAdminSignedIn
+                            ? 'Server Disk Mode (Read-Only Cloud)'
                             : firestoreStatus === 'connected'
                             ? 'Online ACID Active'
                             : firestoreStatus === 'syncing'
@@ -787,7 +850,28 @@ export const DeveloperPortalView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isCloudAdminSignedIn ? (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectGoogleAdmin}
+                      className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                      <span>Cloud Write: {firebaseUser?.email}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleConnectGoogleAdmin}
+                      disabled={isConnectingGoogle}
+                      className="px-2.5 py-1.5 bg-[#00f0ff]/10 hover:bg-[#00f0ff]/20 border border-[#00f0ff]/30 text-[#00f0ff] rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <KeyRound className={`w-3 h-3 ${isConnectingGoogle ? 'animate-spin' : ''}`} />
+                      <span>{isConnectingGoogle ? 'Menghubungkan...' : 'Hubungkan Google Admin (Cloud Sync)'}</span>
+                    </button>
+                  )}
+
                   <button
                     onClick={testConnection}
                     disabled={isTestingConn}

@@ -1,6 +1,4 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import { QRISMerchantConfig } from '../types';
 import {
   isFirestoreQuotaError,
@@ -8,15 +6,13 @@ import {
   markFirestoreQuotaExhausted
 } from './globalDeveloperSyncService';
 import { adminFetch } from './adminAuthService';
-
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
-let db: any = null;
-try {
-  db = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
-} catch (e) {
-  console.warn('[QRIS Sync] Firestore initialization warning:', e);
-}
+import {
+  firebaseAuth,
+  firestoreDb as db,
+  isVerifiedAdminFirebaseUser,
+  OperationType,
+  handleFirestoreError
+} from './firebaseClient';
 
 const LOCAL_STORAGE_KEY = 'baserocky_qris_config_v2';
 
@@ -151,8 +147,8 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
     console.warn('[QRIS Sync] Failed to post to Express backend:', err);
   }
 
-  // Fallback direct Firestore push only if backend REST failed (not auth-denied) and quota is not exhausted
-  if (!serverSaved && !authDenied && db && !isFirestoreWritePaused()) {
+  // Fallback direct Firestore push only if backend REST failed, user is verified Google Admin, and quota is not exhausted
+  if (!serverSaved && !authDenied && db && !isFirestoreWritePaused() && isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
     try {
       const qrisDocRef = doc(db, 'system_config', 'qris');
       await setDoc(qrisDocRef, config, { merge: true });
@@ -160,7 +156,7 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
       if (isFirestoreQuotaError(e)) {
         markFirestoreQuotaExhausted();
       } else {
-        console.warn('[QRIS Sync] Failed to save config to Firestore:', e);
+        handleFirestoreError(e, OperationType.WRITE, 'system_config/qris');
       }
     }
   }

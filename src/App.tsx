@@ -47,6 +47,7 @@ import { NativeBridge } from './services/nativeBridge';
 import { BaseRockyLogo } from './components/BaseRockyLogo';
 import { BitgetLoadingScreen } from './components/BitgetLoadingScreen';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { testConnection as testFirestoreConnection } from './services/firebaseClient';
 import {
   Compass,
   TrendingUp,
@@ -689,6 +690,7 @@ const MainAppRouter: React.FC = () => {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       (window as any).__BASEROCKY_APP_MOUNTED__ = true;
+      void testFirestoreConnection();
     }
   }, []);
 

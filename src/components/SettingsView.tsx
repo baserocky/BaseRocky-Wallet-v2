@@ -1479,11 +1479,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             {adminAuthStatus.serverReachable === false && (
               <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 text-left flex items-start gap-2">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
-                <span>
-                  {isId
-                    ? 'Server autentikasi (/api/admin/auth) tidak terjangkau dari halaman/APK lokal atau sedang restart. Buka dari URL server aktif untuk login admin.'
-                    : 'Auth backend (/api/admin/auth) is unreachable from offline/static APK or restarting. Open the active server URL to sign in.'}
-                </span>
+                <div className="space-y-1 min-w-0">
+                  <span className="block">
+                    {isId
+                      ? 'Server autentikasi (/api/admin/auth) tidak terjangkau dari halaman/APK lokal atau sedang restart. Buka dari URL server aktif untuk login admin.'
+                      : 'Auth backend (/api/admin/auth) is unreachable from offline/static APK or restarting. Open the active server URL to sign in.'}
+                  </span>
+                  {adminAuthStatus.diagnosticHint && (
+                    <span className="block font-mono text-[10px] text-amber-200/80 break-all">
+                      {adminAuthStatus.diagnosticHint}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 

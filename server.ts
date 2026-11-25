@@ -5,7 +5,7 @@ import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc, deleteDoc, deleteField, onSnapshot, type Firestore } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, onSnapshot, type Firestore } from 'firebase/firestore';
 
 // Prevent uncaught errors or rejections from terminating the dev server process
 process.on('uncaughtException', (err) => {
@@ -2053,11 +2053,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
   const db = getDb();
   if (!db) return null;
   try {
+    // Read only public catalog & market config docs from Firestore (private docs require Admin Auth)
     const settledSnaps = await Promise.allSettled([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
-      getDoc(doc(db, 'system_config', 'deposit_orders')),
-      getDoc(doc(db, 'system_config', 'withdrawal_orders')),
       getDoc(doc(db, 'system_config', 'custom_tokens')),
       getDoc(doc(db, 'system_config', 'qris')),
       getDoc(doc(db, 'system_config', 'system_features')),
@@ -2065,28 +2064,21 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'protocol_fee')),
       getDoc(doc(db, 'system_config', 'futures_config')),
       getDoc(doc(db, 'system_config', 'futures_pairs')),
-      getDoc(doc(db, 'system_config', 'account_balances')),
       getDoc(doc(db, 'system_config', 'price_overrides')),
       getDoc(doc(db, 'system_config', 'dapps')),
       getDoc(doc(db, 'system_config', 'bot_config')),
       getDoc(doc(db, 'system_config', 'earn_config')),
-      getDoc(doc(db, 'system_config', 'earn_positions')),
       getDoc(doc(db, 'system_config', 'loan_config')),
-      getDoc(doc(db, 'system_config', 'loan_positions')),
       getDoc(doc(db, 'system_config', 'support_config')),
-      getDoc(doc(db, 'system_config', 'support_tickets')),
       getDoc(doc(db, 'system_config', 'stock_market_config')),
       getDoc(doc(db, 'system_config', 'futures_market_config')),
-      getDoc(doc(db, 'system_config', 'pulse_index_config')),
-      getDoc(doc(db, 'system_config', 'user_rtp_overrides'))
+      getDoc(doc(db, 'system_config', 'pulse_index_config'))
     ]);
     const emptySnap: any = { exists: () => false, data: () => ({}) };
     const snapAt = (idx: number) => settledSnaps[idx]?.status === 'fulfilled' ? (settledSnaps[idx] as PromiseFulfilledResult<any>).value : emptySnap;
     const [
       devDocSnap,
       presaleSnap,
-      depSnap,
-      wdSnap,
       tokensSnap,
       qrisSnap,
       featSnap,
@@ -2094,21 +2086,23 @@ async function loadStateFromFirestore(): Promise<any | null> {
       protoFeeSnap,
       futConfigSnap,
       futuresPairsSnap,
-      balSnap,
       priceOverridesSnap,
       dappsSnap,
       botConfigSnap,
       earnConfigSnap,
-      earnPositionsSnap,
       loanConfigSnap,
-      loanPositionsSnap,
       supportConfigSnap,
-      supportTicketsSnap,
       stockMarketSnap,
       futuresMarketSnap,
-      pulseIndexSnap,
-      userRtpSnap
-    ] = Array.from({ length: 25 }, (_, i) => snapAt(i));
+      pulseIndexSnap
+    ] = Array.from({ length: 18 }, (_, i) => snapAt(i));
+    const depSnap = emptySnap;
+    const wdSnap = emptySnap;
+    const balSnap = emptySnap;
+    const earnPositionsSnap = emptySnap;
+    const loanPositionsSnap = emptySnap;
+    const supportTicketsSnap = emptySnap;
+    const userRtpSnap = emptySnap;
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
     const secTs: Record<string, number> = result.sectionTimestamps;
@@ -2654,387 +2648,11 @@ function stripOversizedDataUrls(input: any, maxLen = 2048): any {
   return input;
 }
 
-async function saveStateToFirestore(data: any): Promise<boolean> {
-  if (isServerFirestoreWritePaused()) return false;
-  const db = getDb();
-  if (!db) return false;
-  try {
-    const tasks: Array<{ key: string; hash: string; execute: () => Promise<any> }> = [];
-    const timestamp = Number(data.config?.updatedAt || data.savedAt || Date.now());
-    const secTs = data.sectionTimestamps || serverSectionTimestamps;
-
-    const changedKeys: string[] = [];
-    const mainPayload: any = {
-      updatedAt: timestamp,
-      savedAt: timestamp,
-      sectionTimestamps: secTs
-    };
-
-    const queueSubDoc = (
-      key: string,
-      hashSource: any,
-      docId: string,
-      docPayloadBuilder: () => any,
-      mainAssign: () => void,
-      mergeDoc: boolean = true
-    ) => {
-      const cleanHashObj = stripUndefinedDeep(hashSource);
-      const nextHash = stableSectionHash(cleanHashObj);
-      if (lastFirestoreSectionHashes[key] === nextHash) return;
-      changedKeys.push(key);
-      mainAssign();
-      const targetRef = doc(db, 'system_config', docId);
-      tasks.push({
-        key,
-        hash: nextHash,
-        execute: () => mergeDoc
-          ? setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()), { merge: true })
-          : setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()))
-      });
-    };
-
-    if (data.campaigns && Array.isArray(data.campaigns)) {
-      queueSubDoc(
-        'campaigns',
-        { campaigns: data.campaigns, activeCampaignId: data.activeCampaignId || null },
-        'presale_campaigns',
-        () => ({
-          campaigns: data.campaigns,
-          activeCampaignId: data.activeCampaignId || null,
-          updatedAt: Math.max(secTs.campaigns || 0, timestamp)
-        }),
-        () => {
-          mainPayload.campaigns = data.campaigns;
-          if (data.activeCampaignId) mainPayload.activeCampaignId = data.activeCampaignId;
-        }
-      );
-    } else if (data.activeCampaignId) {
-      const activeHash = stableSectionHash({ activeCampaignId: data.activeCampaignId });
-      if (lastFirestoreSectionHashes.activeCampaignId !== activeHash) {
-        changedKeys.push('activeCampaignId');
-        mainPayload.activeCampaignId = data.activeCampaignId;
-        lastFirestoreSectionHashes.activeCampaignId = activeHash;
-      }
-    }
-
-    if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
-      const delSyms = Array.isArray(data.deletedFuturesPairSymbols) ? data.deletedFuturesPairSymbols : serverDeletedFuturesPairSymbols;
-      queueSubDoc(
-        'customFuturesPairs',
-        { pairs: data.customFuturesPairs, deletedSymbols: delSyms },
-        'futures_pairs',
-        () => ({ pairs: data.customFuturesPairs, deletedSymbols: delSyms, updatedAt: Math.max(secTs.customFuturesPairs || 0, timestamp) }),
-        () => {
-          mainPayload.customFuturesPairs = data.customFuturesPairs;
-          mainPayload.deletedFuturesPairSymbols = delSyms;
-        }
-      );
-    }
-
-    if (data.priceOverrides && typeof data.priceOverrides === 'object') {
-      queueSubDoc(
-        'priceOverrides',
-        data.priceOverrides,
-        'price_overrides',
-        () => ({ overrides: data.priceOverrides, updatedAt: Math.max(secTs.priceOverrides || 0, timestamp) }),
-        () => { mainPayload.priceOverrides = data.priceOverrides; }
-      );
-    }
-
-    if (data.dapps && Array.isArray(data.dapps)) {
-      queueSubDoc(
-        'dapps',
-        data.dapps,
-        'dapps',
-        () => ({ dapps: data.dapps, updatedAt: Math.max(secTs.dapps || 0, timestamp) }),
-        () => { mainPayload.customDApps = data.dapps; }
-      );
-    }
-
-    if (data.botConfig && typeof data.botConfig === 'object') {
-      queueSubDoc(
-        'botConfig',
-        data.botConfig,
-        'bot_config',
-        () => ({ ...data.botConfig, updatedAt: Math.max(secTs.botConfig || 0, timestamp) }),
-        () => { mainPayload.botDevFeeConfig = data.botConfig; }
-      );
-    }
-
-    if (data.depositOrders && Array.isArray(data.depositOrders)) {
-      queueSubDoc(
-        'depositOrders',
-        data.depositOrders,
-        'deposit_orders',
-        () => ({ orders: data.depositOrders, updatedAt: Math.max(secTs.depositOrders || 0, timestamp) }),
-        () => { mainPayload.depositOrders = data.depositOrders; }
-      );
-    }
-
-    if (data.withdrawalOrders && Array.isArray(data.withdrawalOrders)) {
-      queueSubDoc(
-        'withdrawalOrders',
-        data.withdrawalOrders,
-        'withdrawal_orders',
-        () => ({ orders: data.withdrawalOrders, updatedAt: Math.max(secTs.withdrawalOrders || 0, timestamp) }),
-        () => { mainPayload.withdrawalOrders = data.withdrawalOrders; }
-      );
-    }
-
-    if (data.customTokens && Array.isArray(data.customTokens)) {
-      queueSubDoc(
-        'customTokens',
-        data.customTokens,
-        'custom_tokens',
-        () => ({ tokens: data.customTokens, updatedAt: Math.max(secTs.customTokens || 0, timestamp) }),
-        () => { mainPayload.customTokens = data.customTokens; }
-      );
-    }
-
-    if (data.config?.qrisConfig) {
-      queueSubDoc(
-        'qrisConfig',
-        data.config.qrisConfig,
-        'qris',
-        () => ({ ...data.config.qrisConfig, updatedAt: Math.max(secTs.qrisConfig || 0, timestamp) }),
-        () => { mainPayload.qrisConfig = data.config.qrisConfig; }
-      );
-    }
-
-    if (data.config?.systemFeatures) {
-      queueSubDoc(
-        'systemFeatures',
-        data.config.systemFeatures,
-        'system_features',
-        () => ({ features: data.config.systemFeatures, updatedAt: Math.max(secTs.systemFeatures || 0, timestamp) }),
-        () => { mainPayload.systemFeatures = data.config.systemFeatures; }
-      );
-    }
-
-    if (data.config?.protocolFee) {
-      const { ownerMasterPin: _omitOwnerPin, ...safeProtocolFee } = data.config.protocolFee as any;
-      queueSubDoc(
-        'protocolFee',
-        safeProtocolFee,
-        'protocol_fee',
-        () => ({ protocolFee: safeProtocolFee, fee: safeProtocolFee, updatedAt: Math.max(secTs.protocolFee || 0, timestamp) }),
-        () => { mainPayload.protocolFee = safeProtocolFee; }
-      );
-    }
-
-    if (data.config?.futuresConfig) {
-      queueSubDoc(
-        'futuresConfig',
-        data.config.futuresConfig,
-        'futures_config',
-        () => ({ futuresConfig: data.config.futuresConfig, updatedAt: Math.max(secTs.futuresConfig || 0, timestamp) }),
-        () => { mainPayload.futuresConfig = data.config.futuresConfig; }
-      );
-    }
-
-    if (data.config?.tokenCreationFees || data.tokenCreationFees) {
-      const tf = data.config?.tokenCreationFees || data.tokenCreationFees;
-      queueSubDoc(
-        'tokenCreationFees',
-        tf,
-        'token_creation_fees',
-        () => ({ fees: tf, tokenCreationFees: tf, updatedAt: Math.max(secTs.tokenCreationFees || 0, timestamp) }),
-        () => { mainPayload.tokenCreationFees = tf; }
-      );
-    }
-
-    if (data.accountBalances && typeof data.accountBalances === 'object') {
-      const sanitizedBal = sanitizeAccountBalances(data.accountBalances);
-      queueSubDoc(
-        'accountBalances',
-        sanitizedBal,
-        'account_balances',
-        () => ({ balances: sanitizedBal, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }),
-        () => { mainPayload.accountBalances = sanitizedBal; },
-        false
-      );
-    }
-
-    if (data.config?.earnConfig) {
-      queueSubDoc(
-        'earnConfig',
-        data.config.earnConfig,
-        'earn_config',
-        () => ({ earnConfig: data.config.earnConfig, updatedAt: Math.max(secTs.earnConfig || 0, timestamp) }),
-        () => { mainPayload.earnConfig = data.config.earnConfig; }
-      );
-    }
-
-    if (Array.isArray(data.earnPositions)) {
-      queueSubDoc(
-        'earnPositions',
-        data.earnPositions,
-        'earn_positions',
-        () => ({ positions: data.earnPositions, updatedAt: Math.max(secTs.earnPositions || 0, timestamp) }),
-        () => { mainPayload.earnPositions = data.earnPositions; }
-      );
-    }
-
-    if (data.config?.loanConfig) {
-      queueSubDoc(
-        'loanConfig',
-        data.config.loanConfig,
-        'loan_config',
-        () => ({ loanConfig: data.config.loanConfig, updatedAt: Math.max(secTs.loanConfig || 0, timestamp) }),
-        () => { mainPayload.loanConfig = data.config.loanConfig; }
-      );
-    }
-
-    if (Array.isArray(data.loanPositions)) {
-      queueSubDoc(
-        'loanPositions',
-        data.loanPositions,
-        'loan_positions',
-        () => ({ positions: data.loanPositions, updatedAt: Math.max(secTs.loanPositions || 0, timestamp) }),
-        () => { mainPayload.loanPositions = data.loanPositions; }
-      );
-    }
-
-    if (data.config?.supportConfig) {
-      queueSubDoc(
-        'supportConfig',
-        data.config.supportConfig,
-        'support_config',
-        () => ({ supportConfig: data.config.supportConfig, updatedAt: Math.max(secTs.supportConfig || 0, timestamp) }),
-        () => { mainPayload.supportConfig = data.config.supportConfig; }
-      );
-    }
-
-    if (Array.isArray(data.supportTickets)) {
-      queueSubDoc(
-        'supportTickets',
-        data.supportTickets,
-        'support_tickets',
-        () => ({ tickets: data.supportTickets, updatedAt: Math.max(secTs.supportTickets || 0, timestamp) }),
-        () => { mainPayload.supportTickets = data.supportTickets; }
-      );
-    }
-
-    if (data.config?.stockMarketConfig) {
-      queueSubDoc(
-        'stockMarketConfig',
-        data.config.stockMarketConfig,
-        'stock_market_config',
-        () => ({ stockMarketConfig: data.config.stockMarketConfig, updatedAt: Math.max(secTs.stockMarketConfig || 0, timestamp) }),
-        () => { mainPayload.stockMarketConfig = data.config.stockMarketConfig; }
-      );
-    }
-
-    if (data.config?.futuresMarketConfig) {
-      queueSubDoc(
-        'futuresMarketConfig',
-        data.config.futuresMarketConfig,
-        'futures_market_config',
-        () => ({ futuresMarketConfig: data.config.futuresMarketConfig, updatedAt: Math.max(secTs.futuresMarketConfig || 0, timestamp) }),
-        () => { mainPayload.futuresMarketConfig = data.config.futuresMarketConfig; }
-      );
-    }
-
-    if (data.config?.pulseIndexConfig) {
-      queueSubDoc(
-        'pulseIndexConfig',
-        data.config.pulseIndexConfig,
-        'pulse_index_config',
-        () => ({ pulseIndexConfig: data.config.pulseIndexConfig, updatedAt: Math.max(secTs.pulseIndexConfig || 0, timestamp) }),
-        () => { mainPayload.pulseIndexConfig = data.config.pulseIndexConfig; }
-      );
-    }
-
-    if (data.config?.userRtpOverrides) {
-      queueSubDoc(
-        'userRtpOverrides',
-        data.config.userRtpOverrides,
-        'user_rtp_overrides',
-        () => ({ userRtpOverrides: data.config.userRtpOverrides, updatedAt: Math.max(secTs.userRtpOverrides || 0, timestamp) }),
-        () => { mainPayload.userRtpOverrides = data.config.userRtpOverrides; }
-      );
-    }
-
-    const coreHash = stableSectionHash({
-      hideDeveloperMode: data.config?.hideDeveloperMode
-    });
-    if (lastFirestoreSectionHashes.coreConfig !== coreHash) {
-      changedKeys.push('coreConfig');
-      if (data.config?.hideDeveloperMode !== undefined) mainPayload.hideDeveloperMode = data.config.hideDeveloperMode;
-    }
-
-    if (changedKeys.length === 0) {
-      return true;
-    }
-
-    // Never persist sensitive private ledgers, orders, tickets, or admin PINs to public developer_control doc
-    delete mainPayload.masterDeveloperPin;
-    delete mainPayload.accountBalances;
-    delete mainPayload.depositOrders;
-    delete mainPayload.withdrawalOrders;
-    delete mainPayload.supportTickets;
-    delete mainPayload.earnPositions;
-    delete mainPayload.loanPositions;
-    delete mainPayload.userRtpOverrides;
-
-    // Keep developer_control well below Firestore's 1 MiB doc limit while full logos live in dedicated sub-docs
-    let safeMainPayload = stripUndefinedDeep(mainPayload);
-    try {
-      if (Buffer.byteLength(JSON.stringify(safeMainPayload), 'utf8') > 720_000) {
-        safeMainPayload = stripUndefinedDeep(stripOversizedDataUrls(safeMainPayload, 1024));
-      }
-    } catch {}
-
-    const mainRef = doc(db, 'system_config', 'developer_control');
-    const mainWritePayload = { ...safeMainPayload };
-    tasks.push({
-      key: '__main__',
-      hash: stableSectionHash(safeMainPayload),
-      execute: () => setDoc(mainRef, mainWritePayload, { merge: true })
-    });
-
-    let firstOtherErr: any = null;
-    let allPermissionDenied = tasks.length > 0;
-    for (const task of tasks) {
-      if (isServerFirestoreWritePaused()) break;
-      try {
-        await task.execute();
-        allPermissionDenied = false;
-        if (task.key !== '__main__') {
-          lastFirestoreSectionHashes[task.key] = task.hash;
-        } else if (lastFirestoreSectionHashes.coreConfig !== coreHash) {
-          lastFirestoreSectionHashes.coreConfig = coreHash;
-        }
-      } catch (err: any) {
-        if (err?.code === 'permission-denied') {
-          continue;
-        }
-        allPermissionDenied = false;
-        if (isFirestoreQuotaError(err)) {
-          markServerFirestoreQuotaExhausted();
-          break;
-        } else if (!firstOtherErr) {
-          firstOtherErr = err;
-        }
-      }
-    }
-
-    if (allPermissionDenied) {
-      return false;
-    }
-    if (firstOtherErr && !isServerFirestoreWritePaused()) {
-      console.warn('[Server Firestore] Partial save warning:', firstOtherErr?.message || firstOtherErr);
-      return false;
-    }
-    return !isServerFirestoreWritePaused();
-  } catch (err) {
-    if (isFirestoreQuotaError(err)) {
-      markServerFirestoreQuotaExhausted();
-    } else {
-      console.warn('[Server Firestore] Save state error:', err);
-    }
-    return false;
-  }
+async function saveStateToFirestore(_data: any): Promise<boolean> {
+  // Server-side writes via unauthenticated Web SDK always fail with 7 PERMISSION_DENIED on Starter Tier;
+  // server state is authoritatively persisted in data/server_db.json & public/api/config.json,
+  // while authenticated Google Admin browser sessions sync directly to Cloud Firestore.
+  return false;
 }
 
 function setupFirestoreServerListener(onUpdate: (field: string, payload: { value: any; updatedAt: number; deletedSymbols?: string[] }) => void): (() => void) {
@@ -3101,25 +2719,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
       }, () => {})
     );
 
-    const depRef = doc(db, 'system_config', 'deposit_orders');
-    unsubs.push(
-      onSnapshot(depRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d.orders)) onUpdate('depositOrders', { value: d.orders, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
-
-    const wdRef = doc(db, 'system_config', 'withdrawal_orders');
-    unsubs.push(
-      onSnapshot(wdRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d.orders)) onUpdate('withdrawalOrders', { value: d.orders, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
+    // deposit_orders and withdrawal_orders are private (require Admin Auth) — skipped in unauthenticated server listener
 
     const qrisRef = doc(db, 'system_config', 'qris');
     unsubs.push(
@@ -3153,15 +2753,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
       }, () => {})
     );
 
-    const balRef = doc(db, 'system_config', 'account_balances');
-    unsubs.push(
-      onSnapshot(balRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (d?.balances) onUpdate('accountBalances', { value: d.balances, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
+    // account_balances is private (requires Admin Auth) — skipped in unauthenticated server listener
 
     const fpRef = doc(db, 'system_config', 'futures_pairs');
     unsubs.push(
@@ -3230,18 +2822,6 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
       }, () => {})
     );
 
-    const epRef = doc(db, 'system_config', 'earn_positions');
-    unsubs.push(
-      onSnapshot(epRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d?.positions)) {
-            onUpdate('earnPositions', { value: d.positions, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
     const lcRef = doc(db, 'system_config', 'loan_config');
     unsubs.push(
       onSnapshot(lcRef, (snap) => {
@@ -3250,18 +2830,6 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
           const cfg = d?.loanConfig || d;
           if (cfg && cfg.borrowAssets) {
             onUpdate('loanConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const lpRef = doc(db, 'system_config', 'loan_positions');
-    unsubs.push(
-      onSnapshot(lpRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d?.positions)) {
-            onUpdate('loanPositions', { value: d.positions, updatedAt: docTs(d) });
           }
         }
       }, () => {})
@@ -3280,17 +2848,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
       }, () => {})
     );
 
-    const stRef = doc(db, 'system_config', 'support_tickets');
-    unsubs.push(
-      onSnapshot(stRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d?.tickets)) {
-            onUpdate('supportTickets', { value: d.tickets, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
+    // earn_positions, loan_positions, support_tickets are private (require Admin Auth) — skipped in unauthenticated server listener
 
     const smRef = doc(db, 'system_config', 'stock_market_config');
     unsubs.push(
@@ -3331,18 +2889,7 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
       }, () => {})
     );
 
-    const urRef = doc(db, 'system_config', 'user_rtp_overrides');
-    unsubs.push(
-      onSnapshot(urRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const map = d?.userRtpOverrides || d;
-          if (map && typeof map === 'object') {
-            onUpdate('userRtpOverrides', { value: map, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
+    // user_rtp_overrides is private (requires Admin Auth) — skipped in unauthenticated server listener
   } catch (err) {
     console.warn('[Server Firestore] Listener setup error:', err);
   }
@@ -4459,22 +4006,7 @@ async function startServer() {
       return res.json({ success: false, found: false });
     }
     const tokenHash = hashSessionToken(rawToken);
-    let record = serverWalletVaults[tokenHash];
-    if (!record) {
-      const db = getDb();
-      if (db) {
-        try {
-          const snap = await getDoc(doc(db, 'wallet_vaults', tokenHash));
-          if (snap.exists()) {
-            const d = snap.data();
-            if (d && d.encryptedVault && Array.isArray(d.encryptedVault.accounts)) {
-              record = d;
-              serverWalletVaults[tokenHash] = record;
-            }
-          }
-        } catch {}
-      }
-    }
+    const record = serverWalletVaults[tokenHash];
     if (!record || !record.encryptedVault || !Array.isArray(record.encryptedVault.accounts) || record.encryptedVault.accounts.length === 0) {
       return res.json({ success: false, found: false });
     }
@@ -4569,11 +4101,6 @@ async function startServer() {
     pruneOldWalletVaults();
     saveDatabase(false, false);
 
-    const db = getDb();
-    if (db && !isServerFirestoreWritePaused()) {
-      setDoc(doc(db, 'wallet_vaults', tokenHash), record, { merge: true }).catch(() => {});
-    }
-
     res.setHeader('Set-Cookie', buildVaultSessionCookie(req, rawToken, 2592000));
     return res.json({ success: true, updatedAt: nowTs });
   });
@@ -4588,10 +4115,6 @@ async function startServer() {
       const tokenHash = hashSessionToken(rawToken);
       delete serverWalletVaults[tokenHash];
       saveDatabase(false, false);
-      const db = getDb();
-      if (db && !isServerFirestoreWritePaused()) {
-        deleteDoc(doc(db, 'wallet_vaults', tokenHash)).catch(() => {});
-      }
     }
     res.setHeader('Set-Cookie', buildVaultSessionCookie(req, '', 0));
     return res.json({ success: true });

@@ -1,12 +1,9 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  getFirestore,
   doc,
   runTransaction,
   writeBatch,
   Firestore
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 import {
   SystemFeatureFlags,
   DEFAULT_SYSTEM_FEATURES,
@@ -26,68 +23,29 @@ import {
   isFirestoreQuotaError,
   isFirestoreWritePaused,
   markFirestoreQuotaExhausted,
-  syncServerFirestoreQuotaStatus
+  syncServerFirestoreQuotaStatus,
+  sanitizePublicDeveloperControlPayload
 } from './globalDeveloperSyncService';
 import { applyStockMarketAdminConfig } from './stockMarketService';
 import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch } from './adminAuthService';
+import {
+  firebaseAuth,
+  firestoreDb,
+  isVerifiedAdminFirebaseUser,
+  OperationType,
+  FirestoreErrorInfo,
+  handleFirestoreError
+} from './firebaseClient';
 
-// Initialize Firebase App & Firestore with explicit database ID
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
+export { OperationType, handleFirestoreError };
+export type { FirestoreErrorInfo };
 
-let dbInstance: Firestore | null = null;
-try {
-  dbInstance = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
-} catch (err) {
-  console.warn('[Admin Atomic Firestore] Firestore initialization error:', err);
-}
+export const getAdminFirestoreDb = (): Firestore | null => firestoreDb;
 
-export const getAdminFirestoreDb = (): Firestore | null => dbInstance;
-
-export enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
-}
-
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
-export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: null,
-      email: null,
-      emailVerified: null,
-      isAnonymous: null,
-      tenantId: null,
-      providerInfo: []
-    },
-    operationType,
-    path
-  };
-  console.error('[Admin Firestore Error]:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+function canAttemptDirectFirestoreWrite(db: Firestore | null): db is Firestore {
+  return Boolean(db && !isFirestoreWritePaused() && isVerifiedAdminFirebaseUser(firebaseAuth.currentUser));
 }
 
 // Local Storage Keys for fast local reactivity
@@ -399,11 +357,7 @@ export async function atomicSaveMarketPriceControl(payload: {
     return false;
   }
 
-  if (serverSaved && firestoreSynced) {
-    return true;
-  }
-
-  if (!db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || !canAttemptDirectFirestoreWrite(db)) {
     return serverSaved;
   }
 
@@ -463,8 +417,10 @@ export async function atomicSaveMarketPriceControl(payload: {
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
+      return serverSaved;
     }
-    return serverSaved;
+    if (serverSaved) return true;
+    handleFirestoreError(err, OperationType.WRITE, 'system_config/developer_control');
   }
 }
 
@@ -492,7 +448,7 @@ export async function atomicToggleFeatureFlag(
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ systemFeatures: curFeatures }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return curFeatures;
   }
 
@@ -582,7 +538,7 @@ export async function atomicUpdateFeatureFlags(
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ systemFeatures: merged }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return merged;
   }
 
@@ -641,7 +597,7 @@ export async function atomicUpdateQRISConfig(
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ qrisConfig }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return qrisConfig;
   }
 
@@ -741,11 +697,7 @@ export async function atomicAddCustomFuturesPair(
     }
   } catch {}
 
-  if ((serverSaved && firestoreSynced) || authDenied) {
-    return nextLocalPairs;
-  }
-
-  if (!db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return nextLocalPairs;
   }
 
@@ -884,7 +836,7 @@ export async function atomicDeleteCustomFuturesPair(
     if (fallback.authDenied) authDenied = true;
   }
 
-  if ((serverSaved && firestoreSynced) || authDenied || !db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return nextLocalPairs;
   }
 
@@ -967,7 +919,7 @@ export async function atomicSavePresaleCampaign(
     { presaleCampaigns: localList, activeCampaignId: makeActive ? campaign.id : undefined },
     nowTs
   );
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return localList;
   }
 
@@ -1035,17 +987,18 @@ export async function atomicUpdateProtocolFee(
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ protocolFee }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return protocolFee;
   }
 
   try {
     const feeRef = doc(db, 'system_config', 'protocol_fee');
     const devDocRef = doc(db, 'system_config', 'developer_control');
+    const { ownerMasterPin: _omitPin, ...safeProtocolFee } = protocolFee as any;
 
     const batch = writeBatch(db);
-    batch.set(feeRef, stripUndefinedDeep({ protocolFee, fee: protocolFee, updatedAt: nowTs }), { merge: true });
-    batch.set(devDocRef, stripUndefinedDeep({ protocolFee, updatedAt: nowTs }), { merge: true });
+    batch.set(feeRef, stripUndefinedDeep({ protocolFee: safeProtocolFee, fee: safeProtocolFee, updatedAt: nowTs }), { merge: true });
+    batch.set(devDocRef, stripUndefinedDeep({ protocolFee: safeProtocolFee, updatedAt: nowTs }), { merge: true });
     await batch.commit();
 
     return protocolFee;
@@ -1074,7 +1027,7 @@ export async function atomicUpdateFuturesConfig(
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ futuresConfig }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return futuresConfig;
   }
 
@@ -1113,7 +1066,7 @@ export async function atomicUpdateTokenCreationFees(
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ tokenCreationFees: fees }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return fees;
   }
 
@@ -1148,7 +1101,7 @@ export async function atomicSaveDeveloperControl(
   const cleanPayload = stripUndefinedDeep(payload);
 
   const syncRes = await syncServerAndLocalDetailed(cleanPayload, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return;
   }
 
@@ -1167,7 +1120,8 @@ export async function atomicSaveDeveloperControl(
     if (cleanPayload.customDApps) secTs.dapps = nowTs;
     if (cleanPayload.priceOverrides) secTs.priceOverrides = nowTs;
 
-    batch.set(devDocRef, stripUndefinedDeep({ ...cleanPayload, sectionTimestamps: secTs, updatedAt: nowTs }), { merge: true });
+    const safeDevPayload = sanitizePublicDeveloperControlPayload({ ...cleanPayload, sectionTimestamps: secTs, updatedAt: nowTs });
+    batch.set(devDocRef, stripUndefinedDeep(safeDevPayload), { merge: true });
 
     if (cleanPayload.systemFeatures) {
       batch.set(doc(db, 'system_config', 'system_features'), { features: cleanPayload.systemFeatures, updatedAt: nowTs }, { merge: true });
@@ -1176,7 +1130,8 @@ export async function atomicSaveDeveloperControl(
       batch.set(doc(db, 'system_config', 'qris'), { ...cleanPayload.qrisConfig, updatedAt: nowTs }, { merge: true });
     }
     if (cleanPayload.protocolFee) {
-      batch.set(doc(db, 'system_config', 'protocol_fee'), { protocolFee: cleanPayload.protocolFee, fee: cleanPayload.protocolFee, updatedAt: nowTs }, { merge: true });
+      const { ownerMasterPin: _omitPin, ...safeFee } = cleanPayload.protocolFee as any;
+      batch.set(doc(db, 'system_config', 'protocol_fee'), { protocolFee: safeFee, fee: safeFee, updatedAt: nowTs }, { merge: true });
     }
     if (cleanPayload.futuresConfig) {
       batch.set(doc(db, 'system_config', 'futures_config'), { futuresConfig: cleanPayload.futuresConfig, updatedAt: nowTs }, { merge: true });
@@ -1270,11 +1225,7 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
     }
   } catch {}
 
-  if ((serverSaved && firestoreSynced) || authDenied) {
-    return nextLocal;
-  }
-
-  if (!db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return nextLocal;
   }
 
@@ -1377,7 +1328,7 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
     if (fallback.authDenied) authDenied = true;
   }
 
-  if ((serverSaved && firestoreSynced) || authDenied || !db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return nextLocal;
   }
 
@@ -1443,7 +1394,7 @@ export async function atomicDeletePresaleCampaign(id: string): Promise<PresaleCa
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ presaleCampaigns: nextLocal }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return nextLocal;
   }
 
@@ -1499,7 +1450,7 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
   } catch {}
 
   const syncRes = await syncServerAndLocalDetailed({ customDApps: nextLocal }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return nextLocal;
   }
 
@@ -1601,7 +1552,7 @@ export async function atomicUpdatePriceOverrides(
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { priceOverrides: finalMap, updatedAt: nowTs } }));
   } catch {}
 
-  if (serverSaved || authDenied || !db || isFirestoreWritePaused()) {
+  if (serverSaved || authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return finalMap;
   }
 
@@ -1676,7 +1627,7 @@ export async function atomicUpdateEarnConfig(
   }
 
   const syncRes = await syncServerAndLocalDetailed({ earnConfig: cleanCfg }, nowTs);
-  if (serverSaved || syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (serverSaved || syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return cleanCfg;
   }
 
@@ -1733,7 +1684,7 @@ export async function atomicUpdateLoanConfig(
   }
 
   const syncRes = await syncServerAndLocalDetailed({ loanConfig: cleanCfg }, nowTs);
-  if (serverSaved || syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (serverSaved || syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return cleanCfg;
   }
 
@@ -1770,7 +1721,7 @@ export async function atomicUpdateStockMarketConfig(
   applyStockMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: true });
 
   const syncRes = await syncServerAndLocalDetailed({ stockMarketConfig: cleanCfg }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return cleanCfg;
   }
 
@@ -1807,7 +1758,7 @@ export async function atomicUpdateFuturesMarketConfig(
   applyFuturesMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: cleanCfg.globalAutoSyncEnabled });
 
   const syncRes = await syncServerAndLocalDetailed({ futuresMarketConfig: cleanCfg }, nowTs);
-  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !canAttemptDirectFirestoreWrite(db)) {
     return cleanCfg;
   }
 

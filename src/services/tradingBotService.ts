@@ -31,6 +31,7 @@ import { NotificationService } from './notificationService';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
 import { deriveSolanaAddress } from './crypto';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
+import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
 
 const STORAGE_CUSTOM_PAIRS = 'baserocky_custom_futures_pairs';
 const STORAGE_CHART_BOTS = 'baserocky_chart_bots';
@@ -162,8 +163,8 @@ export function saveCustomFuturesPairs(
     void persistAuxDataToDurableStore('customFuturesPairs', cleanPairs);
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: cleanPairs }));
 
-    if (!options?.skipServerPost) {
-      fetch('/api/admin/config', {
+    if (!options?.skipServerPost && isAdminSessionActiveSync()) {
+      adminFetch('/api/admin/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -175,7 +176,7 @@ export function saveCustomFuturesPairs(
       }).catch(() => {});
     }
 
-    if (!options?.skipFirestoreBroadcast) {
+    if (!options?.skipFirestoreBroadcast && isAdminSessionActiveSync()) {
       // Broadcast globally to Firestore and other channels
       broadcastDeveloperControlGlobally({ customFuturesPairs: cleanPairs }).catch((err) => {
         console.warn('[Trading Bot Service] Broadcast futures pairs error:', err);
@@ -288,10 +289,10 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         void persistAuxDataToDurableStore('customFuturesPairs', merged);
       }
 
-      if (needsPush) {
+      if (needsPush && isAdminSessionActiveSync()) {
         const pushTs = Math.max(Date.now(), localUpdatedAt);
         localStorage.setItem(STORAGE_CUSTOM_PAIRS_TS, String(pushTs));
-        fetch('/api/admin/config', {
+        adminFetch('/api/admin/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ customFuturesPairs: merged, updatedAt: pushTs }),
@@ -377,8 +378,8 @@ export function addCustomFuturesPair(
     updatedAt: nowTs
   });
 
-  if (!options?.skipServerPost && typeof fetch !== 'undefined') {
-    fetch('/api/admin/futures-pairs/upsert', {
+  if (!options?.skipServerPost && isAdminSessionActiveSync() && typeof fetch !== 'undefined') {
+    adminFetch('/api/admin/futures-pairs/upsert', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pair: newPair }),
@@ -579,8 +580,8 @@ export function removeCustomFuturesPair(
   });
 
   // 3. Sync deletion to server via POST delete-pair (authoritative atomic deletion)
-  if (!options?.skipServerPost && typeof fetch !== 'undefined') {
-    fetch('/api/futures/delete-pair', {
+  if (!options?.skipServerPost && isAdminSessionActiveSync() && typeof fetch !== 'undefined') {
+    adminFetch('/api/futures/delete-pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ symbol: cleanSymbol }),
@@ -2081,9 +2082,10 @@ const STORAGE_SUBVAULT_WALLET = 'baserocky_subvault_wallet_credentials_v1';
  */
 export function getOrCreateBotSubVaultCredentials(): BotSubVaultCredentials {
   if (typeof window === 'undefined') {
+    const ephemeral = ethers.Wallet.createRandom();
     return {
-      address: '0x395b00F298F2fA982C944c688c2227d8961726aA',
-      privateKey: '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      address: ephemeral.address,
+      privateKey: ephemeral.privateKey,
       createdAt: Date.now(),
       autoSignEnabled: true
     };

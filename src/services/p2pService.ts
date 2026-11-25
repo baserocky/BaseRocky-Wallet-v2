@@ -1,4 +1,5 @@
 import { P2POffer, P2POrder, P2PChatMessage, P2PPaymentMethod, NetworkId } from '../types';
+import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
 
 const STORAGE_OFFERS_KEY = 'baserocky_p2p_offers_v1';
 const STORAGE_ORDERS_KEY = 'baserocky_p2p_orders_v1';
@@ -190,8 +191,10 @@ class P2PService {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
     }
-    // Also notify server
-    fetch('/api/p2p/offers/purge-simulation', { method: 'POST' }).catch(() => {});
+    // Also notify server when admin session is active
+    if (isAdminSessionActiveSync()) {
+      adminFetch('/api/p2p/offers/purge-simulation', { method: 'POST' }).catch(() => {});
+    }
     return removedCount;
   }
 
@@ -245,23 +248,6 @@ class P2PService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(offer)
     }).catch(() => {});
-
-    // If marked as merchant or has verification badge, also ensure merchant profile is registered globally
-    if (offer.isMerchant && offer.creatorAddress) {
-      fetch('/api/p2p/merchants', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          walletAddress: offer.creatorAddress,
-          name: offer.creatorName || 'Merchant Mandiri',
-          badge: offer.verificationBadge || 'blue',
-          depositBondUsd: 1000,
-          completionRate: offer.creatorCompletionRate || 100.0,
-          ordersCompleted: offer.creatorOrdersCompleted || 1,
-          isActive: true
-        })
-      }).catch(() => {});
-    }
 
     return offer;
   }

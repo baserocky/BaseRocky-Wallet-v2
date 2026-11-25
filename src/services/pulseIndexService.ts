@@ -9,6 +9,7 @@ import {
   PlayerRecentRoundLog,
   LivePlayerActivityRecord
 } from '../types';
+import { adminFetch } from './adminAuthService';
 
 export const PULSE_INDEX_CONFIG_STORAGE_KEY = 'baserocky_pulse_index_config_v1';
 export const PULSE_INDEX_CONFIG_UPDATED_EVENT = 'pulse-index-config-updated';
@@ -595,7 +596,7 @@ export const pulseIndexService = {
 
   async fetchAdminPlayers(): Promise<AdminPlayersResponse | null> {
     try {
-      const res = await fetch(`/api/admin/players?_t=${Date.now()}`, { cache: 'no-store' });
+      const res = await adminFetch(`/api/admin/players?_t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) return null;
       const data = await res.json();
       if (!data?.success) return null;
@@ -618,7 +619,7 @@ export const pulseIndexService = {
     userRtpOverrides: Record<string, UserGameRtpOverride>;
   } | null> {
     try {
-      const res = await fetch('/api/admin/user-rtp', {
+      const res = await adminFetch('/api/admin/user-rtp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params)

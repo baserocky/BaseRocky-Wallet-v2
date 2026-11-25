@@ -1,4 +1,5 @@
 import { FuturesMarketPair } from '../types';
+import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
 
 export interface LivePriceData {
   symbol: string;
@@ -513,8 +514,8 @@ export function setCustomTokenPrice(
   }
 
   // Sync to server backend with keepalive unless caller coordinates a single unified atomic save
-  if (!options?.skipServerSync && typeof fetch !== 'undefined') {
-    fetch('/api/prices/overrides', {
+  if (!options?.skipServerSync && isAdminSessionActiveSync() && typeof fetch !== 'undefined') {
+    adminFetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ symbol: sym, priceUsd: validPrice, change24h: validChange, isLocked, isPriceLocked: isLocked, updatedAt: nowTs }),
@@ -561,8 +562,8 @@ export function removeCustomTokenPrice(
     } catch {}
   }
 
-  if (!options?.skipServerSync && typeof fetch !== 'undefined') {
-    fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
+  if (!options?.skipServerSync && isAdminSessionActiveSync() && typeof fetch !== 'undefined') {
+    adminFetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
       method: 'DELETE',
       keepalive: true
     }).catch(() => {});
@@ -885,8 +886,8 @@ export function setTokenPriceLock(
           localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
         }
 
-        if (!options?.skipServerSync) {
-          fetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
+        if (!options?.skipServerSync && isAdminSessionActiveSync()) {
+          adminFetch(`/api/prices/overrides/${encodeURIComponent(sym)}`, {
             method: 'DELETE',
             keepalive: true
           }).catch(() => {});
@@ -939,8 +940,8 @@ export function setTokenPriceLock(
       }
 
       // 3. Immediately sync to server backend unless caller coordinates a single unified atomic save
-      if (!options?.skipServerSync) {
-        fetch('/api/prices/overrides', {
+      if (!options?.skipServerSync && isAdminSessionActiveSync()) {
+        adminFetch('/api/prices/overrides', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

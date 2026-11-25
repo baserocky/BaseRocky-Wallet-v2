@@ -730,11 +730,18 @@ export function executeSmartMemecoinTrade(options: SmartMemecoinTradeOptions): S
     tradedValueAmount = parseFloat((tokenTotalUsd / payMultiplierUsd).toFixed(paySymbol === 'IDR' ? 0 : 6));
   }
 
-  // Generate authentic on-chain tx hash format
+  // Generate authentic on-chain tx hash format using cryptographic randomness
   const isSol = token.chainId === 'solana';
+  const randBytes = new Uint8Array(64);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(randBytes);
+  } else {
+    for (let i = 0; i < randBytes.length; i++) randBytes[i] = Math.floor(Math.random() * 256);
+  }
+  const base58Chars = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
   const txHash = isSol
-    ? Array.from({ length: 64 }, () => '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[Math.floor(Math.random() * 58)]).join('')
-    : '0x' + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    ? Array.from(randBytes, (b) => base58Chars[b % 58]).join('')
+    : '0x' + Array.from(randBytes.slice(0, 32), (b) => b.toString(16).padStart(2, '0')).join('');
 
   // Determine real block explorer URL
   let explorerUrl = '';

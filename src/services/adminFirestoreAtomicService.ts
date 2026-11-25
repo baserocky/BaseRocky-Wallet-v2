@@ -31,6 +31,7 @@ import {
 import { applyStockMarketAdminConfig } from './stockMarketService';
 import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
+import { adminFetch } from './adminAuthService';
 
 // Initialize Firebase App & Firestore with explicit database ID
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -178,9 +179,10 @@ function syncMergedConfigArraysToLocal(data: any, ts: number): void {
 async function syncServerAndLocalDetailed(
   patch: Partial<GlobalDeveloperControlPayload> & Record<string, any>,
   nowTs: number
-): Promise<{ ok: boolean; firestoreSynced: boolean; data?: any }> {
+): Promise<{ ok: boolean; firestoreSynced: boolean; authDenied?: boolean; data?: any }> {
   let serverSaved = false;
   let firestoreSynced = false;
+  let authDenied = false;
   let responseData: any = null;
   try {
     const cleanPatch = stripUndefinedDeep(patch);
@@ -194,13 +196,15 @@ async function syncServerAndLocalDetailed(
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { ...cleanPatch, updatedAt: nowTs } }));
 
-    const res = await fetch('/api/admin/config', {
+    const res = await adminFetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...cleanPatch, updatedAt: nowTs }),
       keepalive: true
     });
-    if (res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      authDenied = true;
+    } else if (res.ok) {
       serverSaved = true;
       let ackTs: unknown = nowTs;
       try {
@@ -217,7 +221,7 @@ async function syncServerAndLocalDetailed(
       markServerSyncAcknowledged(ackTs);
     }
   } catch {}
-  return { ok: serverSaved, firestoreSynced, data: responseData };
+  return { ok: serverSaved, firestoreSynced, authDenied, data: responseData };
 }
 
 async function syncServerAndLocal(
@@ -355,16 +359,19 @@ export async function atomicSaveMarketPriceControl(payload: {
 
   let serverSaved = false;
   let firestoreSynced = false;
+  let authDenied = false;
   let effectivePairs = cleanPayload.customFuturesPairs;
   let effectiveTokens = cleanPayload.customTokens;
   try {
-    const res = await fetch('/api/admin/config', {
+    const res = await adminFetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(requestBody),
       keepalive: true
     });
-    if (res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      authDenied = true;
+    } else if (res.ok) {
       serverSaved = true;
       let ackTs: unknown = nowTs;
       try {
@@ -387,6 +394,10 @@ export async function atomicSaveMarketPriceControl(payload: {
       markServerSyncAcknowledged(ackTs);
     }
   } catch {}
+
+  if (authDenied) {
+    return false;
+  }
 
   if (serverSaved && firestoreSynced) {
     return true;
@@ -480,8 +491,8 @@ export async function atomicToggleFeatureFlag(
     window.dispatchEvent(new CustomEvent('system-features-updated', { detail: curFeatures }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ systemFeatures: curFeatures }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ systemFeatures: curFeatures }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return curFeatures;
   }
 
@@ -570,8 +581,8 @@ export async function atomicUpdateFeatureFlags(
     window.dispatchEvent(new CustomEvent('system-features-updated', { detail: merged }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ systemFeatures: merged }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ systemFeatures: merged }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return merged;
   }
 
@@ -629,8 +640,8 @@ export async function atomicUpdateQRISConfig(
     window.dispatchEvent(new CustomEvent('qris-config-updated', { detail: qrisConfig }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ qrisConfig }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ qrisConfig }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return qrisConfig;
   }
 
@@ -705,14 +716,17 @@ export async function atomicAddCustomFuturesPair(
 
   let serverSaved = false;
   let firestoreSynced = false;
+  let authDenied = false;
   try {
-    const res = await fetch('/api/admin/futures-pairs/upsert', {
+    const res = await adminFetch('/api/admin/futures-pairs/upsert', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pair: cleanPair }),
       keepalive: true
     });
-    if (res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      authDenied = true;
+    } else if (res.ok) {
       serverSaved = true;
       const resJson = await res.json().catch(() => null);
       firestoreSynced = resJson?.firestoreSynced !== false;
@@ -727,7 +741,7 @@ export async function atomicAddCustomFuturesPair(
     }
   } catch {}
 
-  if (serverSaved && firestoreSynced) {
+  if ((serverSaved && firestoreSynced) || authDenied) {
     return nextLocalPairs;
   }
 
@@ -838,14 +852,17 @@ export async function atomicDeleteCustomFuturesPair(
 
   let serverSaved = false;
   let firestoreSynced = false;
+  let authDenied = false;
   try {
-    const delRes = await fetch('/api/futures/delete-pair', {
+    const delRes = await adminFetch('/api/futures/delete-pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ symbol: cleanSym }),
       keepalive: true
     });
-    if (delRes.ok) {
+    if (delRes.status === 401 || delRes.status === 403) {
+      authDenied = true;
+    } else if (delRes.ok) {
       serverSaved = true;
       const delJson = await delRes.json().catch(() => null);
       firestoreSynced = delJson?.firestoreSynced !== false;
@@ -857,16 +874,17 @@ export async function atomicDeleteCustomFuturesPair(
     }
   } catch {}
 
-  if (!serverSaved) {
+  if (!serverSaved && !authDenied) {
     const fallback = await syncServerAndLocalDetailed(
       { customFuturesPairs: nextLocalPairs, customFuturesPairsReplaceAll: true },
       nowTs
     );
     serverSaved = fallback.ok;
     firestoreSynced = fallback.firestoreSynced;
+    if (fallback.authDenied) authDenied = true;
   }
 
-  if ((serverSaved && firestoreSynced) || !db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || authDenied || !db || isFirestoreWritePaused()) {
     return nextLocalPairs;
   }
 
@@ -945,11 +963,11 @@ export async function atomicSavePresaleCampaign(
     window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: localList }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal(
+  const syncRes = await syncServerAndLocalDetailed(
     { presaleCampaigns: localList, activeCampaignId: makeActive ? campaign.id : undefined },
     nowTs
   );
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return localList;
   }
 
@@ -1016,8 +1034,8 @@ export async function atomicUpdateProtocolFee(
     window.dispatchEvent(new CustomEvent('baserocky-protocol-fee-updated', { detail: protocolFee }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ protocolFee }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ protocolFee }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return protocolFee;
   }
 
@@ -1055,8 +1073,8 @@ export async function atomicUpdateFuturesConfig(
     window.dispatchEvent(new CustomEvent('futures-config-updated', { detail: futuresConfig }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ futuresConfig }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ futuresConfig }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return futuresConfig;
   }
 
@@ -1094,8 +1112,8 @@ export async function atomicUpdateTokenCreationFees(
     window.dispatchEvent(new CustomEvent('token_creation_fees_updated', { detail: fees }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ tokenCreationFees: fees }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ tokenCreationFees: fees }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return fees;
   }
 
@@ -1129,8 +1147,8 @@ export async function atomicSaveDeveloperControl(
   const path = 'system_config/developer_control';
   const cleanPayload = stripUndefinedDeep(payload);
 
-  const serverSaved = await syncServerAndLocal(cleanPayload, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed(cleanPayload, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return;
   }
 
@@ -1230,14 +1248,17 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
 
   let serverSaved = false;
   let firestoreSynced = false;
+  let authDenied = false;
   try {
-    const res = await fetch('/api/custom-tokens', {
+    const res = await adminFetch('/api/custom-tokens', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cleanToken),
       keepalive: true
     });
-    if (res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      authDenied = true;
+    } else if (res.ok) {
       serverSaved = true;
       const resJson = await res.json().catch(() => null);
       firestoreSynced = resJson?.firestoreSynced !== false;
@@ -1249,7 +1270,7 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
     }
   } catch {}
 
-  if (serverSaved && firestoreSynced) {
+  if ((serverSaved && firestoreSynced) || authDenied) {
     return nextLocal;
   }
 
@@ -1326,12 +1347,15 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
 
   let serverSaved = false;
   let firestoreSynced = false;
+  let authDenied = false;
   try {
-    const res = await fetch(
+    const res = await adminFetch(
       `/api/custom-tokens/${encodeURIComponent(address)}?networkId=${encodeURIComponent(networkId || 'all')}`,
       { method: 'DELETE', keepalive: true }
     );
-    if (res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      authDenied = true;
+    } else if (res.ok) {
       serverSaved = true;
       const resJson = await res.json().catch(() => null);
       firestoreSynced = resJson?.firestoreSynced !== false;
@@ -1343,16 +1367,17 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
     }
   } catch {}
 
-  if (!serverSaved) {
+  if (!serverSaved && !authDenied) {
     const fallback = await syncServerAndLocalDetailed(
       { customTokens: nextLocal, customTokensReplaceAll: true },
       nowTs
     );
     serverSaved = fallback.ok;
     firestoreSynced = fallback.firestoreSynced;
+    if (fallback.authDenied) authDenied = true;
   }
 
-  if ((serverSaved && firestoreSynced) || !db || isFirestoreWritePaused()) {
+  if ((serverSaved && firestoreSynced) || authDenied || !db || isFirestoreWritePaused()) {
     return nextLocal;
   }
 
@@ -1417,8 +1442,8 @@ export async function atomicDeletePresaleCampaign(id: string): Promise<PresaleCa
     window.dispatchEvent(new CustomEvent('baserocky-presale-campaigns-updated', { detail: nextLocal }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ presaleCampaigns: nextLocal }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ presaleCampaigns: nextLocal }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return nextLocal;
   }
 
@@ -1473,8 +1498,8 @@ export async function atomicSaveDApp(dapp: any): Promise<any[]> {
     localStorage.setItem(STORAGE_DAPPS_KEY, JSON.stringify(nextLocal));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ customDApps: nextLocal }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ customDApps: nextLocal }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return nextLocal;
   }
 
@@ -1543,14 +1568,17 @@ export async function atomicUpdatePriceOverrides(
 
   let finalMap: Record<string, any> = normalized;
   let serverSaved = false;
+  let authDenied = false;
   try {
-    const res = await fetch('/api/prices/overrides', {
+    const res = await adminFetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ overrides: normalized, replaceAll }),
       keepalive: true
     });
-    if (res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      authDenied = true;
+    } else if (res.ok) {
       serverSaved = true;
       let ackTs: unknown = nowTs;
       try {
@@ -1567,18 +1595,18 @@ export async function atomicUpdatePriceOverrides(
 
   try {
     localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(finalMap));
-    if (!serverSaved) {
+    if (!serverSaved && !authDenied) {
       localStorage.setItem(STORAGE_DEV_TS_KEY, String(nowTs));
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { priceOverrides: finalMap, updatedAt: nowTs } }));
   } catch {}
 
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  if (serverSaved || authDenied || !db || isFirestoreWritePaused()) {
     return finalMap;
   }
 
-  const configSaved = await syncServerAndLocal({ priceOverrides: finalMap }, nowTs);
-  if (configSaved) {
+  const syncRes = await syncServerAndLocalDetailed({ priceOverrides: finalMap }, nowTs);
+  if (syncRes.ok || syncRes.authDenied) {
     return finalMap;
   }
 
@@ -1631,18 +1659,24 @@ export async function atomicUpdateEarnConfig(
   } catch {}
 
   let serverSaved = false;
+  let authDenied = false;
   try {
-    const res = await fetch('/api/admin/earn/config', {
+    const res = await adminFetch('/api/admin/earn/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ earnConfig: cleanCfg }),
       keepalive: true
     });
-    if (res.ok) serverSaved = true;
+    if (res.status === 401 || res.status === 403) authDenied = true;
+    else if (res.ok) serverSaved = true;
   } catch {}
 
-  const configSaved = await syncServerAndLocal({ earnConfig: cleanCfg }, nowTs);
-  if (serverSaved || configSaved || !db || isFirestoreWritePaused()) {
+  if (authDenied) {
+    return cleanCfg;
+  }
+
+  const syncRes = await syncServerAndLocalDetailed({ earnConfig: cleanCfg }, nowTs);
+  if (serverSaved || syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return cleanCfg;
   }
 
@@ -1682,18 +1716,24 @@ export async function atomicUpdateLoanConfig(
   } catch {}
 
   let serverSaved = false;
+  let authDenied = false;
   try {
-    const res = await fetch('/api/admin/loan/config', {
+    const res = await adminFetch('/api/admin/loan/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ loanConfig: cleanCfg }),
       keepalive: true
     });
-    if (res.ok) serverSaved = true;
+    if (res.status === 401 || res.status === 403) authDenied = true;
+    else if (res.ok) serverSaved = true;
   } catch {}
 
-  const configSaved = await syncServerAndLocal({ loanConfig: cleanCfg }, nowTs);
-  if (serverSaved || configSaved || !db || isFirestoreWritePaused()) {
+  if (authDenied) {
+    return cleanCfg;
+  }
+
+  const syncRes = await syncServerAndLocalDetailed({ loanConfig: cleanCfg }, nowTs);
+  if (serverSaved || syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return cleanCfg;
   }
 
@@ -1729,8 +1769,8 @@ export async function atomicUpdateStockMarketConfig(
 
   applyStockMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: true });
 
-  const serverSaved = await syncServerAndLocal({ stockMarketConfig: cleanCfg }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ stockMarketConfig: cleanCfg }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return cleanCfg;
   }
 
@@ -1766,8 +1806,8 @@ export async function atomicUpdateFuturesMarketConfig(
 
   applyFuturesMarketAdminConfig(cleanCfg, { saveLocal: true, resyncLive: cleanCfg.globalAutoSyncEnabled });
 
-  const serverSaved = await syncServerAndLocal({ futuresMarketConfig: cleanCfg }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  const syncRes = await syncServerAndLocalDetailed({ futuresMarketConfig: cleanCfg }, nowTs);
+  if (syncRes.ok || syncRes.authDenied || !db || isFirestoreWritePaused()) {
     return cleanCfg;
   }
 

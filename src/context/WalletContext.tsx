@@ -208,6 +208,32 @@ import {
   eraseAllDurableVaultState,
   requestDurableOriginStorage
 } from '../services/vaultPersistence';
+import { adminFetch, isAdminSessionActiveSync } from '../services/adminAuthService';
+
+function getActiveWalletAddressHint(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const direct = localStorage.getItem('baserocky_active_wallet_address');
+    if (direct && direct.trim().length >= 20) return direct.trim();
+    const rawVault = localStorage.getItem('baserocky_vault_v2');
+    if (rawVault) {
+      const parsed = JSON.parse(rawVault);
+      const firstAddr = parsed?.accounts?.[0]?.address;
+      if (typeof firstAddr === 'string' && firstAddr.trim().length >= 20) {
+        return firstAddr.trim();
+      }
+    }
+  } catch {}
+  return '';
+}
+
+function buildUserScopedUrl(basePath: string, explicitAddress?: string): string {
+  if (isAdminSessionActiveSync()) return basePath;
+  const addr = (explicitAddress || getActiveWalletAddressHint()).trim();
+  if (!addr) return basePath;
+  const sep = basePath.includes('?') ? '&' : '?';
+  return `${basePath}${sep}address=${encodeURIComponent(addr)}`;
+}
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
 const STORAGE_TX_KEY = 'baserocky_txs_v2';
@@ -956,9 +982,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(STORAGE_ACTIVE_PRESALE_ID_KEY, id);
     } catch {}
 
-    if (broadcast) {
+    if (broadcast && isAdminSessionActiveSync()) {
       // 1. Sync to Express server
-      fetch('/api/admin/presale/active', {
+      adminFetch('/api/admin/presale/active', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ campaignId: id })
@@ -2195,7 +2221,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Immediate Server Hydration on Startup (Ensures Phone A, Phone B, and newly installed APKs get fresh global state)
-      fetch('/api/config', { cache: 'no-store' })
+      fetch('/api/config', { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data && data.success) {
@@ -2299,7 +2325,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(err => console.warn('[WalletContext] Server config startup fetch error:', err));
 
-      fetch('/api/withdrawals')
+      fetch(buildUserScopedUrl('/api/withdrawals'), { credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data && data.success && Array.isArray(data.orders)) {
@@ -2577,6 +2603,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const timeoutId = controller ? setTimeout(() => controller.abort(), 2000) : null;
             const res = await fetch(ep, {
               cache: 'no-store',
+              credentials: 'include',
               signal: controller ? controller.signal : undefined
             }).finally(() => {
               if (timeoutId) clearTimeout(timeoutId);
@@ -2855,13 +2882,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const isLocalPresaleNewer = lastPresaleSaveTs > 0 && lastPresaleSaveTs > serverCampaignUpdatedAt;
 
           if (isIncomingDefaultOnly && hasLocalCustomizations && isLocalPresaleNewer) {
-            // Restore user's newer customized campaigns back to server
-            const activeId = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) || localList[0]?.id;
-            fetch('/api/admin/presale/bulk', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ campaigns: localList, activeCampaignId: activeId })
-            }).catch(() => {});
+            if (isAdminSessionActiveSync()) {
+              const activeId = localStorage.getItem(STORAGE_ACTIVE_PRESALE_ID_KEY) || localList[0]?.id;
+              adminFetch('/api/admin/presale/bulk', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ campaigns: localList, activeCampaignId: activeId })
+              }).catch(() => {});
+            }
             setPresaleCampaigns(localList);
           } else {
             setPresaleCampaigns(list);
@@ -2871,7 +2899,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Sync server deposit orders in background (MERGE SAFELY - NEVER OVERWRITE COMPLETED/PROCESSING)
-      fetch('/api/deposits')
+      fetch(buildUserScopedUrl('/api/deposits'), { credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
@@ -2887,7 +2915,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Sync server withdrawal orders in background (MERGE SAFELY - NEVER OVERWRITE COMPLETED/PROCESSING)
-      fetch('/api/withdrawals')
+      fetch(buildUserScopedUrl('/api/withdrawals'), { credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.orders)) {
@@ -2920,7 +2948,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      fetch('/api/futures/positions')
+      fetch(buildUserScopedUrl('/api/futures/positions'), { credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.positions) && data.positions.length > 0) {
@@ -2933,7 +2961,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      fetch('/api/earn/positions', { cache: 'no-store' })
+      fetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data?.success) {
@@ -2953,7 +2981,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
         .catch(() => {});
 
-      fetch('/api/loan/positions', { cache: 'no-store' })
+      fetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data?.success) {
@@ -3206,6 +3234,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             try {
               const cfgRes = await fetch(ep, {
                 cache: 'no-store',
+                credentials: 'include',
                 signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
               }).catch(() => null);
               if (cfgRes && cfgRes.ok) {
@@ -3380,10 +3409,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // 5. Sync deposit & withdrawal orders from server with intelligent merge
         try {
             const [depRes, wdRes] = await Promise.all([
-              fetch('/api/deposits', {
+              fetch(buildUserScopedUrl('/api/deposits'), {
+                credentials: 'include',
                 signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
               }).catch(() => null),
-              fetch('/api/withdrawals', {
+              fetch(buildUserScopedUrl('/api/withdrawals'), {
+                credentials: 'include',
                 signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
               }).catch(() => null)
             ]);
@@ -3540,11 +3571,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const isLocalPresaleNewer = lastPresaleSaveTs > 0 && lastPresaleSaveTs > serverSyncUpdatedAt;
 
             if (isServerSeedOnly && isUserCustomized && isLocalPresaleNewer) {
-              fetch('/api/admin/presale/bulk', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ campaigns: localList, activeCampaignId: activeCampaignId || localList[0]?.id })
-              }).catch(() => {});
+              if (isAdminSessionActiveSync()) {
+                adminFetch('/api/admin/presale/bulk', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ campaigns: localList, activeCampaignId: activeCampaignId || localList[0]?.id })
+                }).catch(() => {});
+              }
               setPresaleCampaigns(localList);
             } else {
               setPresaleCampaigns(syncData.campaigns);
@@ -3577,7 +3610,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Broadcast function for admin / developer to push global state to all wallets
   const broadcastGlobalKeystore = useCallback(async (message?: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch('/api/global-keystore/broadcast', {
+      const res = await adminFetch('/api/global-keystore/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: message || 'Developer Broadcast' })
@@ -3798,9 +3831,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             detail: { account: normAccKey, networkId: normNetId, symbol: upperSymbol, balance: balanceStr }
           }));
         } catch {}
-        if (Object.keys(changedBalances).length > 0) {
+        if (Object.keys(changedBalances).length > 0 && isAdminSessionActiveSync()) {
           broadcastDeveloperControlGlobally({ accountBalances: changedBalances }).catch(() => {});
-          fetch('/api/admin/config', {
+          adminFetch('/api/admin/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ accountBalances: changedBalances }),
@@ -4349,6 +4382,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => clearTimeout(timer);
   }, [isInitialized, encryptedVault, activeAccountId, transactions, futuresPositions, settings, contacts]);
 
+  // Keep active wallet address hint synced for scoped customer support & user API queries
+  useEffect(() => {
+    try {
+      const addr = activeAccount?.address || '';
+      if (addr) {
+        localStorage.setItem('baserocky_active_wallet_address', addr);
+      } else {
+        localStorage.removeItem('baserocky_active_wallet_address');
+      }
+      window.dispatchEvent(new CustomEvent('baserocky-active-wallet-changed', { detail: { address: addr } }));
+    } catch {}
+  }, [activeAccount?.address]);
+
   useEffect(() => {
     const handleUserActivity = () => {
       resetAutoLockTimer();
@@ -4724,7 +4770,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Remove ONLY the target account
     const remainingAccounts = vaultAccounts.filter(a => a.id !== accountId);
 
-    const pin = currentPinRef.current || '888888';
+    const pin = currentPinRef.current;
+    if (!pin) {
+      throw new Error(isIndo ? 'Dompet terkunci. Buka kunci dengan PIN Anda terlebih dahulu.' : 'Wallet is locked. Please unlock with your PIN first.');
+    }
     const updatedVaultContent: DecryptedVaultContent = {
       ...(memoryVaultRef.current || { accounts: [], mnemonic: undefined }),
       accounts: remainingAccounts
@@ -5802,9 +5851,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     void persistAuxDataToDurableStore('customTokens', updated);
 
-    if (!options?.skipServerSync) {
+    if (!options?.skipServerSync && isAdminSessionActiveSync()) {
       try {
-        const res = await fetch('/api/custom-tokens', {
+        const res = await adminFetch('/api/custom-tokens', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -5862,8 +5911,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     void persistAuxDataToDurableStore('customTokens', updated);
 
-    if (!options?.skipServerSync) {
-      fetch(`/api/custom-tokens/${encodeURIComponent(address)}?networkId=${encodeURIComponent(networkId || 'all')}`, {
+    if (!options?.skipServerSync && isAdminSessionActiveSync()) {
+      adminFetch(`/api/custom-tokens/${encodeURIComponent(address)}?networkId=${encodeURIComponent(networkId || 'all')}`, {
         method: 'DELETE',
         keepalive: true
       })
@@ -5904,8 +5953,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     void persistAuxDataToDurableStore('customTokens', updated);
 
-    if (!options?.skipServerSync) {
-      fetch('/api/custom-tokens', {
+    if (!options?.skipServerSync && isAdminSessionActiveSync()) {
+      adminFetch('/api/custom-tokens', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(token),
@@ -6116,7 +6165,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Persist approval to server with full order backup
     try {
-      await fetch('/api/admin/deposits/review', {
+      await adminFetch('/api/admin/deposits/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6196,7 +6245,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Persist rejection to server with full order backup
     try {
-      await fetch('/api/admin/deposits/review', {
+      await adminFetch('/api/admin/deposits/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6252,7 +6301,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         localStorage.setItem('baserocky_deleted_deposit_orders', JSON.stringify(deletedList));
       }
     } catch {}
-    fetch(`/api/admin/deposits/${orderId}`, { method: 'DELETE' }).catch(() => {});
+    adminFetch(`/api/admin/deposits/${orderId}`, { method: 'DELETE' }).catch(() => {});
     broadcastDeveloperControlGlobally({ depositOrders: updatedOrders }).catch(() => {});
 
     // Also remove matching transactions from history and persist
@@ -6600,7 +6649,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Persist approval to server with full order backup
     try {
-      await fetch('/api/admin/withdrawals/review', {
+      await adminFetch('/api/admin/withdrawals/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6708,7 +6757,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Persist processing to server with full order backup
     try {
-      await fetch('/api/admin/withdrawals/review', {
+      await adminFetch('/api/admin/withdrawals/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6806,7 +6855,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Persist rejection to server with full order backup
     try {
-      await fetch('/api/admin/withdrawals/review', {
+      await adminFetch('/api/admin/withdrawals/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6882,7 +6931,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         localStorage.setItem('baserocky_deleted_withdrawal_orders', JSON.stringify(deletedList));
       }
     } catch {}
-    fetch(`/api/admin/withdrawals/${orderId}`, { method: 'DELETE' }).catch(() => {});
+    adminFetch(`/api/admin/withdrawals/${orderId}`, { method: 'DELETE' }).catch(() => {});
     broadcastDeveloperControlGlobally({ withdrawalOrders: updatedOrders }).catch(() => {});
 
     // Also remove matching transactions from history and persist
@@ -7165,13 +7214,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         presaleCampaigns: updated,
         activeCampaignId: targetActiveId
       }).catch(() => null),
-      fetch('/api/admin/presale/campaigns', {
+      adminFetch('/api/admin/presale/campaigns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...campaign, activeCampaignId: targetActiveId, setAsActive: makeActive }),
         keepalive: true
       }).catch(() => null),
-      fetch('/api/admin/presale/bulk', {
+      adminFetch('/api/admin/presale/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ campaigns: updated, activeCampaignId: targetActiveId }),
@@ -7201,11 +7250,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Delete on server and update bulk list
     const deletePromise = Promise.allSettled([
-      fetch(`/api/admin/presale/campaigns/${id}`, {
+      adminFetch(`/api/admin/presale/campaigns/${id}`, {
         method: 'DELETE',
         keepalive: true
       }).catch(() => null),
-      fetch('/api/admin/presale/bulk', {
+      adminFetch('/api/admin/presale/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ campaigns: updated, activeCampaignId: nextActiveId }),
@@ -7237,7 +7286,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // 1. Approve on server
     try {
-      await fetch(`/api/admin/presale/campaigns/${id}/approve`, { method: 'POST' });
+      await adminFetch(`/api/admin/presale/campaigns/${id}/approve`, { method: 'POST' });
     } catch (e) {
       console.warn('Server presale approve warning:', e);
     }
@@ -7277,7 +7326,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // 1. Reject on server
     try {
-      await fetch(`/api/admin/presale/campaigns/${id}/reject`, {
+      await adminFetch(`/api/admin/presale/campaigns/${id}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: defaultReason })
@@ -7330,7 +7379,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerDepositOrders = async () => {
     try {
-      const res = await fetch('/api/deposits', { cache: 'no-store' });
+      const res = await fetch(buildUserScopedUrl('/api/deposits'), { cache: 'no-store', credentials: 'include' });
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
         setBuyOrders(prev => {
@@ -7351,7 +7400,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerWithdrawalOrders = async () => {
     try {
-      const res = await fetch('/api/withdrawals', { cache: 'no-store' });
+      const res = await fetch(buildUserScopedUrl('/api/withdrawals'), { cache: 'no-store', credentials: 'include' });
       const data = await res.json();
       if (data.success && Array.isArray(data.orders)) {
         setWithdrawalOrders(prev => {
@@ -9650,7 +9699,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerFuturesPositions = async () => {
     try {
-      const res = await fetch('/api/futures/positions', { cache: 'no-store' });
+      const res = await fetch(buildUserScopedUrl('/api/futures/positions'), { cache: 'no-store', credentials: 'include' });
       const rawText = await res.text();
       const data = safeParseJsonText(rawText);
       if (data?.success && Array.isArray(data.positions)) {
@@ -9706,7 +9755,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // 1. Try syncing with backend Express API cleanly (never throw on HTML / <!doctype fallback)
     let serverData: any = null;
     try {
-      const res = await fetch('/api/admin/futures/close-position', {
+      const res = await adminFetch('/api/admin/futures/close-position', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -9800,7 +9849,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     let serverMessage = '';
     try {
-      const res = await fetch(`/api/admin/futures/position/${encodeURIComponent(positionId)}`, {
+      const res = await adminFetch(`/api/admin/futures/position/${encodeURIComponent(positionId)}`, {
         method: 'DELETE'
       });
       const rawText = await res.text();
@@ -9883,7 +9932,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const fetchServerEarnData = useCallback(async () => {
     try {
-      const res = await fetch('/api/earn/positions', { cache: 'no-store' });
+      const res = await fetch(buildUserScopedUrl('/api/earn/positions'), { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
       if (data?.success) {
@@ -9934,7 +9983,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
 
     await Promise.allSettled([
-      fetch('/api/admin/earn/config', {
+      adminFetch('/api/admin/earn/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ earnConfig: updated })
@@ -10461,7 +10510,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ==========================================
   const fetchServerLoanData = useCallback(async () => {
     try {
-      const res = await fetch('/api/loan/positions', { cache: 'no-store' });
+      const res = await fetch(buildUserScopedUrl('/api/loan/positions'), { cache: 'no-store', credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
       if (data?.success) {
@@ -10526,7 +10575,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
 
     await Promise.allSettled([
-      fetch('/api/admin/loan/config', {
+      adminFetch('/api/admin/loan/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ loanConfig: updated })
@@ -11197,7 +11246,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveAccountTokenBalance(pos.userAddress, pos.collateralNetworkId, pos.collateralSymbol, nextCol.toFixed(6).replace(/\.?0+$/, '') || '0', true);
     }
 
-    await fetch(`/api/admin/loan/${positionId}/action`, {
+    await adminFetch(`/api/admin/loan/${positionId}/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, note })
@@ -11245,32 +11294,30 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    // Global real-time broadcast and server sync for Developer Control parameters
-    if (newSettings.protocolFee || typeof newSettings.hideDeveloperMode === 'boolean' || newSettings.systemFeatures) {
+    // Global real-time broadcast and server sync for Developer Control parameters (admin only)
+    if ((newSettings.protocolFee || typeof newSettings.hideDeveloperMode === 'boolean' || newSettings.systemFeatures) && isAdminSessionActiveSync()) {
       broadcastDeveloperControlGlobally({
         protocolFee: updated.protocolFee,
         hideDeveloperMode: updated.hideDeveloperMode,
-        masterDeveloperPin: updated.protocolFee?.ownerMasterPin,
         systemFeatures: updated.systemFeatures,
         tokenCreationFees: getTokenCreationFees()
       }).catch(err => {
         console.warn('[Developer Control] Failed to broadcast settings globally:', err);
       });
 
-      fetch('/api/admin/config', {
+      adminFetch('/api/admin/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           protocolFee: updated.protocolFee,
           hideDeveloperMode: updated.hideDeveloperMode,
-          masterDeveloperPin: updated.protocolFee?.ownerMasterPin,
           systemFeatures: updated.systemFeatures,
           tokenCreationFees: getTokenCreationFees()
         }),
         keepalive: true
       }).catch(() => null);
 
-      fetch('/api/admin/features', {
+      adminFetch('/api/admin/features', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

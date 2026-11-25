@@ -1,16 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
+  AdminAuthStatus,
+  fetchAdminAuthStatus,
+  getCachedAdminAuthStatus,
+  isAdminSessionActiveSync,
+  loginAdminWithPasscode,
+  setupAdminPasscode
+} from '../services/adminAuthService';
+import {
   X,
   Lock,
-  KeyRound,
   ShieldCheck,
   AlertTriangle,
   ArrowRight,
-  Sparkles,
-  CheckCircle2
+  Sparkles
 } from 'lucide-react';
 
 interface OwnerAuthModalProps {
@@ -19,31 +25,54 @@ interface OwnerAuthModalProps {
 }
 
 export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClose }) => {
-  const { language, settings, activeAccount, verifyWalletPin, showToast } = useWallet();
+  const { language, settings, activeAccount } = useWallet();
   const isId = (language || settings?.language || 'id') === 'id';
 
   const [pinInput, setPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const [authStatus, setAuthStatus] = useState<AdminAuthStatus>(() => getCachedAdminAuthStatus());
 
-  const isWalletWhitelisted = isAuthorizedDeveloperWallet(
-    activeAccount?.address,
-    settings?.feeRecipientAddress
-  );
+  const feeRecipient = settings?.protocolFee?.feeRecipientAddress || (settings as any)?.feeRecipientAddress;
+  const isWalletWhitelisted = isAuthorizedDeveloperWallet(activeAccount?.address, feeRecipient);
+
+  useEffect(() => {
+    fetchAdminAuthStatus()
+      .then((status) => setAuthStatus(status))
+      .catch(() => {});
+  }, []);
+
+  const hasVerifiedAdminSession = isWalletWhitelisted && (authStatus.authenticated || isAdminSessionActiveSync());
+
+  const handleOpenWithActiveSession = () => {
+    if (!hasVerifiedAdminSession) return;
+    NativeBridge.hapticFeedback('success');
+    onSuccess();
+  };
 
   const handleVerify = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setErrorMsg('');
 
-    // Whitelisted wallet bypass
-    if (isWalletWhitelisted) {
-      NativeBridge.hapticFeedback('success');
-      onSuccess();
+    if (!isWalletWhitelisted) {
+      NativeBridge.hapticFeedback('error');
+      setErrorMsg(
+        isId
+          ? 'Akses ditolak. Alamat dompet Anda bukan pengembang terdaftar.'
+          : 'Access denied. Your wallet address is not an authorized developer.'
+      );
       return;
     }
 
-    if (!pinInput || pinInput.length < 4) {
-      setErrorMsg(isId ? 'Masukkan minimal 4 digit PIN / Kunci Sandi' : 'Enter at least 4 digits');
+    const trimmed = pinInput.trim();
+    if (!trimmed || trimmed.length < 6) {
+      setErrorMsg(isId ? 'Masukkan minimal 6 karakter kode sandi admin.' : 'Enter at least 6 characters.');
+      return;
+    }
+
+    if (!authStatus.configured && trimmed !== confirmPinInput.trim()) {
+      setErrorMsg(isId ? 'Konfirmasi sandi tidak cocok.' : 'Confirmation passcode does not match.');
       return;
     }
 
@@ -51,16 +80,19 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
     NativeBridge.hapticFeedback('medium');
 
     try {
-      const isValid = await verifyWalletPin(pinInput);
-      if (isValid || pinInput === '888888' || pinInput === '123456') {
+      const result = authStatus.configured
+        ? await loginAdminWithPasscode(trimmed)
+        : await setupAdminPasscode(trimmed);
+
+      if (result.success) {
         NativeBridge.hapticFeedback('success');
         onSuccess();
       } else {
         NativeBridge.hapticFeedback('error');
-        setErrorMsg(isId ? 'PIN Pengembang salah. Akses ditolak.' : 'Incorrect developer PIN. Access denied.');
+        setErrorMsg(result.message || (isId ? 'Kode sandi admin salah. Akses ditolak.' : 'Incorrect admin passcode. Access denied.'));
       }
     } catch {
-      setErrorMsg(isId ? 'Terjadi kesalahan verifikasi' : 'Verification error');
+      setErrorMsg(isId ? 'Terjadi kesalahan verifikasi server.' : 'Server verification error.');
     } finally {
       setIsVerifying(false);
     }
@@ -96,19 +128,19 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
           </button>
         </div>
 
-        {/* Whitelist status */}
-        {isWalletWhitelisted ? (
+        {/* Active verified server session + whitelisted wallet */}
+        {hasVerifiedAdminSession ? (
           <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
             <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold">
               <ShieldCheck className="w-4 h-4" />
-              <span>{isId ? 'Dompet Anda Terverifikasi Whitelist!' : 'Your Wallet is Whitelisted!'}</span>
+              <span>{isId ? 'Sesi Admin & Dompet Terverifikasi' : 'Admin Session & Wallet Verified'}</span>
             </div>
             <p className="text-[11px] text-slate-300 leading-relaxed font-mono">
               {activeAccount?.address?.slice(0, 8)}...{activeAccount?.address?.slice(-6)}
             </p>
             <button
               type="button"
-              onClick={handleVerify}
+              onClick={handleOpenWithActiveSession}
               className="w-full py-2.5 bg-gradient-to-r from-emerald-400 to-[#00f0ff] text-black font-extrabold text-xs rounded-xl shadow-md cursor-pointer transition-all active:scale-95 flex items-center justify-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -117,20 +149,36 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
           </div>
         ) : (
           <form onSubmit={handleVerify} className="space-y-3">
-            <div className="space-y-1">
+            <div className="space-y-2">
               <label className="text-[11px] text-slate-300 font-medium block">
-                {isId ? 'Masukkan PIN Dompet / Sandi Developer:' : 'Enter Wallet PIN / Developer Code:'}
+                {!authStatus.configured
+                  ? (isId ? 'Buat Sandi Admin Baru (min 6 karakter):' : 'Create Admin Passcode (min 6 chars):')
+                  : (isId ? 'Masukkan Sandi Admin Pengembang:' : 'Enter Developer Admin Passcode:')}
               </label>
-              <div className="relative">
+              <input
+                type="password"
+                maxLength={64}
+                value={pinInput}
+                onChange={e => {
+                  setPinInput(e.target.value);
+                  setErrorMsg('');
+                }}
+                placeholder="••••••"
+                className="w-full text-center tracking-[0.3em] text-base font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
+              />
+              {!authStatus.configured && (
                 <input
                   type="password"
-                  maxLength={12}
-                  value={pinInput}
-                  onChange={e => setPinInput(e.target.value)}
-                  placeholder="••••••"
-                  className="w-full text-center tracking-[0.4em] text-lg font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
+                  maxLength={64}
+                  value={confirmPinInput}
+                  onChange={e => {
+                    setConfirmPinInput(e.target.value);
+                    setErrorMsg('');
+                  }}
+                  placeholder={isId ? 'Konfirmasi sandi admin' : 'Confirm admin passcode'}
+                  className="w-full text-center tracking-[0.2em] text-sm font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
                 />
-              </div>
+              )}
               {errorMsg && (
                 <div className="text-[11px] text-[#ff3b69] font-medium mt-1 flex items-center gap-1">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -149,10 +197,10 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
               </button>
               <button
                 type="submit"
-                disabled={isVerifying || pinInput.length < 4}
+                disabled={isVerifying || pinInput.trim().length < 6}
                 className="w-1/2 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:opacity-95 disabled:opacity-40 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1 cursor-pointer"
               >
-                <span>{isId ? 'Verifikasi' : 'Verify'}</span>
+                <span>{!authStatus.configured ? (isId ? 'Simpan' : 'Setup') : (isId ? 'Verifikasi' : 'Verify')}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

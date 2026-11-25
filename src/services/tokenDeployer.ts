@@ -10,6 +10,7 @@ import {
 } from './networks';
 import { deployRealSolanaSplToken } from './solana';
 import { ERC20_ABI, ERC20_BYTECODE } from '../contracts/erc20Token';
+import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
 
 export const STORAGE_DEPLOYED_TOKENS_KEY = 'baserocky_deployed_tokens_v1';
 export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
@@ -50,14 +51,16 @@ export function saveTokenCreationFees(fees: Record<string, { feeAmount: number; 
     console.warn('[TokenDeployer] Failed to save token creation fees:', e);
   }
 
-  // Also push to server directly so changes immediately reach the server database and other devices
-  try {
-    fetch('/api/admin/token-creation-fees', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tokenCreationFees: fees })
-    }).catch(() => {});
-  } catch {}
+  // Also push to server directly when admin session is active
+  if (isAdminSessionActiveSync()) {
+    try {
+      adminFetch('/api/admin/token-creation-fees', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tokenCreationFees: fees })
+      }).catch(() => {});
+    } catch {}
+  }
 }
 
 export async function syncTokenCreationFeesFromServer(): Promise<Record<string, { feeAmount: number; currencySymbol: string; isEnabled?: boolean }>> {

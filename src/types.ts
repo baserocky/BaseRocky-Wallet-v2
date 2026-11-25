@@ -224,7 +224,7 @@ export interface ProtocolFeeConfig {
   futuresMaxLeverage?: number; // Max leverage (e.g. 100)
   futuresEnabled?: boolean; // Toggle futures trading
   enabled: boolean;
-  ownerMasterPin?: string; // Secret master developer PIN (default: '888888')
+  ownerMasterPin?: string; // Deprecated: legacy field stripped by server; admin auth uses server passcode session
 }
 
 export interface FuturesPosition {

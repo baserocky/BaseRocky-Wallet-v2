@@ -5,6 +5,7 @@ import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { CryptoIcon } from './CryptoIcon';
 import { formatAddress } from '../services/crypto';
+import { changeAdminPasscode } from '../services/adminAuthService';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -55,14 +56,15 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
   const currentFeeConfig: ProtocolFeeConfig = settings.protocolFee || {
     feePercent: 0.35,
     feeRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-    enabled: true,
-    ownerMasterPin: '888888'
+    enabled: true
   };
 
   const [feePercent, setFeePercent] = useState<number>(currentFeeConfig.feePercent);
   const [recipientAddress, setRecipientAddress] = useState<string>(currentFeeConfig.feeRecipientAddress);
   const [isFeeEnabled, setIsFeeEnabled] = useState<boolean>(currentFeeConfig.enabled);
-  const [newMasterPin, setNewMasterPin] = useState<string>(currentFeeConfig.ownerMasterPin || '888888');
+  const [currentAdminPin, setCurrentAdminPin] = useState<string>('');
+  const [newAdminPin, setNewAdminPin] = useState<string>('');
+  const [isUpdatingPin, setIsUpdatingPin] = useState<boolean>(false);
   const [hideDeveloperMode, setHideDeveloperMode] = useState<boolean>(settings.hideDeveloperMode || false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
@@ -118,8 +120,7 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
     const updatedFee: ProtocolFeeConfig = {
       feePercent: Math.max(0.01, Math.min(5.0, Number(feePercent))),
       feeRecipientAddress: recipientAddress.trim() || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-      enabled: isFeeEnabled,
-      ownerMasterPin: newMasterPin.trim() || '888888'
+      enabled: isFeeEnabled
     };
 
     updateSettings({
@@ -133,6 +134,32 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
       `Fee ${feePercent}% aktif. Developer mode ${hideDeveloperMode ? 'disembunyikan dari tampilan semua user' : 'tampil di menu'}.`
     );
     setTimeout(() => setSavedSuccess(false), 3000);
+  };
+
+  const handleChangeAdminPasscode = async () => {
+    const cur = currentAdminPin.trim();
+    const next = newAdminPin.trim();
+    if (!cur || next.length < 6) {
+      triggerToast('Input Tidak Valid', 'Masukkan sandi admin lama dan sandi baru minimal 6 karakter.', 'info');
+      return;
+    }
+    setIsUpdatingPin(true);
+    try {
+      const res = await changeAdminPasscode(cur, next);
+      if (res.success) {
+        setCurrentAdminPin('');
+        setNewAdminPin('');
+        NativeBridge.hapticFeedback('success');
+        triggerToast('Sandi Admin Diperbarui', 'Kunci sandi admin server berhasil diperbarui.');
+      } else {
+        NativeBridge.hapticFeedback('error');
+        triggerToast('Gagal Memperbarui Sandi', res.message || 'Sandi admin lama salah.', 'info');
+      }
+    } catch {
+      triggerToast('Kesalahan Jaringan', 'Gagal menghubungi server.', 'info');
+    } finally {
+      setIsUpdatingPin(false);
+    }
   };
 
   const handleSaveQRIS = () => {
@@ -710,20 +737,38 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
                   </div>
                 </div>
 
-                {/* Change Developer Master PIN */}
-                <div className="space-y-1.5 pt-1 border-t border-[#212835]">
+                {/* Change Admin Passcode (Server-Side) */}
+                <div className="space-y-2 pt-2 border-t border-[#212835]">
                   <label className="text-xs text-slate-400 font-semibold flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5 text-[#00f0ff]" />
-                    <span>Ubah Developer Master PIN (Privat)</span>
+                    <span>Ubah Sandi Admin Server (Privat)</span>
                   </label>
-                  <input
-                    type="text"
-                    maxLength={8}
-                    value={newMasterPin}
-                    onChange={e => setNewMasterPin(e.target.value)}
-                    placeholder="6-8 digit PIN"
-                    className="w-full bg-[#1c2430] border border-[#2b3749] rounded-2xl py-2 px-3.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] font-mono"
-                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      maxLength={64}
+                      value={currentAdminPin}
+                      onChange={e => setCurrentAdminPin(e.target.value)}
+                      placeholder="Sandi admin saat ini"
+                      className="w-full bg-[#1c2430] border border-[#2b3749] rounded-2xl py-2 px-3.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] font-mono"
+                    />
+                    <input
+                      type="password"
+                      maxLength={64}
+                      value={newAdminPin}
+                      onChange={e => setNewAdminPin(e.target.value)}
+                      placeholder="Sandi baru (min 6 karakter)"
+                      className="w-full bg-[#1c2430] border border-[#2b3749] rounded-2xl py-2 px-3.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleChangeAdminPasscode}
+                    disabled={isUpdatingPin || !currentAdminPin.trim() || newAdminPin.trim().length < 6}
+                    className="px-3 py-1.5 bg-[#1b2434] hover:bg-[#232f44] disabled:opacity-50 border border-[#00f0ff]/30 text-[#00f0ff] text-[11px] font-bold rounded-xl transition-colors"
+                  >
+                    {isUpdatingPin ? 'Memperbarui...' : 'Perbarui Sandi Admin'}
+                  </button>
                 </div>
 
                 {/* Hide Developer Mode Toggle */}
@@ -755,7 +800,7 @@ export const RevenueDashboardModal: React.FC<RevenueDashboardModalProps> = ({ on
 
                 {hideDeveloperMode && (
                   <div className="p-2.5 bg-[#0e1218] border border-[#212835] rounded-xl text-[10px] text-slate-400 leading-tight">
-                    💡 <span className="text-slate-300 font-semibold">Petunjuk Buka Kunci Rahasia:</span> Jika disembunyikan, Developer dapat membuka menu ini dengan mengetuk versi aplikasi di menu Pengaturan sebanyak 5 kali lalu memasukkan Master PIN.
+                    💡 <span className="text-slate-300 font-semibold">Petunjuk Buka Kunci Rahasia:</span> Jika disembunyikan, Developer dapat membuka menu ini dengan mengetuk About BaseRocky Wallet di menu Pengaturan sebanyak 7 kali lalu memasukkan Sandi Admin.
                   </div>
                 )}
 

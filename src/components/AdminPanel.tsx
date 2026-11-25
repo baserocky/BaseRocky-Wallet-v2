@@ -148,6 +148,7 @@ import {
 } from '../services/tradingBotService';
 import { getLocalDeployedTokens } from '../services/tokenDeployer';
 import { FuturesMarketPair, ChartBotConfig, BotDevFeeConfig, CustomFuturesPairInput } from '../types';
+import { adminFetch, changeAdminPasscode } from '../services/adminAuthService';
 
 import {
   AdminAtomicPersistenceController,
@@ -510,7 +511,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         localStorage.setItem('baserocky_dev_control_local_timestamp_v1', Date.now().toString());
         window.dispatchEvent(new CustomEvent('system-features-updated', { detail: optimistic }));
       } catch {}
-      fetch('/api/admin/features', {
+      adminFetch('/api/admin/features', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ systemFeatures: optimistic })
@@ -704,7 +705,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     } catch {}
 
     // Broadcast directly to Express server merchants endpoint for immediate global visibility across devices
-    fetch('/api/p2p/merchants', {
+    adminFetch('/api/p2p/merchants', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -790,7 +791,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     } catch {}
 
     // Broadcast badge update to server
-    fetch('/api/p2p/merchants', {
+    adminFetch('/api/p2p/merchants', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -877,7 +878,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     } catch {}
 
     // Broadcast deletion to server
-    fetch(`/api/p2p/merchants/${encodeURIComponent(cleanAddr)}`, {
+    adminFetch(`/api/p2p/merchants/${encodeURIComponent(cleanAddr)}`, {
       method: 'DELETE'
     }).catch(() => {});
 
@@ -914,7 +915,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
       // 2. Purge server side
       try {
-        await fetch('/api/p2p/offers/purge-simulation', { method: 'POST' });
+        await adminFetch('/api/p2p/offers/purge-simulation', { method: 'POST' });
       } catch (e) {
         console.warn('Server purge call failed, client purged:', e);
       }
@@ -1837,8 +1838,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             feePercent: parsed.feePercent,
             feeRecipientAddress: parsed.feeRecipientAddress || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
             presaleListingFeeEth: parsed.presaleListingFeeEth ?? 0.002,
-            enabled: parsed.enabled ?? true,
-            ownerMasterPin: parsed.ownerMasterPin || '888888'
+            enabled: parsed.enabled ?? true
           };
         }
       }
@@ -1847,8 +1847,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       feePercent: 0.35,
       feeRecipientAddress: activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
       presaleListingFeeEth: 0.002,
-      enabled: true,
-      ownerMasterPin: '888888'
+      enabled: true
     };
   })();
 
@@ -1856,7 +1855,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [presaleListingFeeEth, setPresaleListingFeeEth] = useState<number>(currentFeeConfig.presaleListingFeeEth ?? 0.002);
   const [recipientAddress, setRecipientAddress] = useState<string>(currentFeeConfig.feeRecipientAddress);
   const [isFeeEnabled, setIsFeeEnabled] = useState<boolean>(currentFeeConfig.enabled);
-  const [newMasterPin, setNewMasterPin] = useState<string>(currentFeeConfig.ownerMasterPin || '888888');
+  const [currentAdminPinInput, setCurrentAdminPinInput] = useState<string>('');
+  const [newAdminPinInput, setNewAdminPinInput] = useState<string>('');
+  const [isUpdatingAdminPin, setIsUpdatingAdminPin] = useState<boolean>(false);
   const [hideDeveloperMode, setHideDeveloperMode] = useState<boolean>(settings.hideDeveloperMode || false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [tokenCreationFees, setTokenCreationFees] = useState(() => getTokenCreationFees());
@@ -1873,9 +1874,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         setRecipientAddress(settings.protocolFee.feeRecipientAddress);
       }
       setIsFeeEnabled(settings.protocolFee.enabled ?? true);
-      if (settings.protocolFee.ownerMasterPin) {
-        setNewMasterPin(settings.protocolFee.ownerMasterPin);
-      }
     }
     if (typeof settings.hideDeveloperMode === 'boolean') {
       setHideDeveloperMode(settings.hideDeveloperMode);
@@ -1896,7 +1894,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
       // Pull latest protocol fee and token fees directly from server for instant parity across all devices
       const configUrl = '/api/config';
-      fetch(configUrl, { signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined })
+      fetch(configUrl, {
+        credentials: 'include',
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
+      })
         .then(async (r) => {
           const txt = (await r.text()).trim();
           return txt && !txt.startsWith('<') ? JSON.parse(txt) : {};
@@ -1919,9 +1920,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             }
             if (data.protocolFee.enabled !== undefined) {
               setIsFeeEnabled(data.protocolFee.enabled);
-            }
-            if (data.protocolFee.ownerMasterPin) {
-              setNewMasterPin(data.protocolFee.ownerMasterPin);
             }
           }
           if (data.tokenCreationFees && typeof data.tokenCreationFees === 'object') {
@@ -2162,8 +2160,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const handleSaveVisibilitySettings = () => {
     NativeBridge.hapticFeedback('success');
     const updatedProtocolFee: ProtocolFeeConfig = {
-      ...currentFeeConfig,
-      ownerMasterPin: newMasterPin.trim() || '888888'
+      feePercent: currentFeeConfig.feePercent,
+      presaleListingFeeEth: currentFeeConfig.presaleListingFeeEth,
+      feeRecipientAddress: currentFeeConfig.feeRecipientAddress,
+      enabled: currentFeeConfig.enabled
     };
 
     if (atomicController) {
@@ -2187,6 +2187,48 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         : 'Admin Panel sekarang TERLIHAT di menu Settings.'
     });
     setTimeout(() => setSavedSuccess(false), 3500);
+  };
+
+  const handleUpdateAdminPasscode = async () => {
+    const cur = currentAdminPinInput.trim();
+    const next = newAdminPinInput.trim();
+    if (!cur || next.length < 6) {
+      showToast({
+        type: 'error',
+        title: 'Input Sandi Tidak Valid',
+        message: 'Masukkan sandi saat ini dan sandi baru minimal 6 karakter.'
+      });
+      return;
+    }
+    setIsUpdatingAdminPin(true);
+    try {
+      const res = await changeAdminPasscode(cur, next);
+      if (res.success) {
+        setCurrentAdminPinInput('');
+        setNewAdminPinInput('');
+        NativeBridge.hapticFeedback('success');
+        showToast({
+          type: 'success',
+          title: 'Sandi Admin Diperbarui',
+          message: 'Kunci sandi admin server berhasil diperbarui secara aman.'
+        });
+      } else {
+        NativeBridge.hapticFeedback('error');
+        showToast({
+          type: 'error',
+          title: 'Gagal Memperbarui Sandi',
+          message: res.message || 'Sandi admin saat ini tidak cocok.'
+        });
+      }
+    } catch {
+      showToast({
+        type: 'error',
+        title: 'Kesalahan Server',
+        message: 'Gagal menghubungi server autentikasi.'
+      });
+    } finally {
+      setIsUpdatingAdminPin(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -3366,8 +3408,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       feePercent: Math.max(0.01, Math.min(5.0, Number(feePercent))),
       presaleListingFeeEth: Math.max(0, Number(presaleListingFeeEth) || 0.002),
       feeRecipientAddress: recipientAddress.trim() || activeAccount?.address || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435',
-      enabled: isFeeEnabled,
-      ownerMasterPin: newMasterPin.trim() || '888888'
+      enabled: isFeeEnabled
     };
 
     // 1. Immediately persist to localStorage for instant local reactivity
@@ -3400,7 +3441,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     } catch {}
 
     // Direct POST to backend server
-    fetch('/api/admin/config', {
+    adminFetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3459,13 +3500,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
     await Promise.allSettled([
       saveQRISConfigGlobally(newConfig).catch(() => {}),
-      fetch('/api/admin/config', {
+      adminFetch('/api/admin/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qrisConfig: newConfig }),
         keepalive: true
       }).catch(() => {}),
-      fetch('/api/admin/qris/config', {
+      adminFetch('/api/admin/qris/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qrisConfig: newConfig }),
@@ -9360,20 +9401,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <span className="text-[10px] text-slate-400">Dipotong langsung on-chain saat user klik "Pilih untuk Presale" dari live scan.</span>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-300">Master PIN Developer</label>
-                    <input
-                      type="password"
-                      maxLength={8}
-                      value={newMasterPin}
-                      onChange={e => {
-                        feeEditedByUserRef.current = true;
-                        lastFeeEditTimeRef.current = Date.now();
-                        setNewMasterPin(e.target.value);
-                      }}
-                      className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2.5 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
-                    />
-                    <span className="text-[10px] text-slate-400">PIN master akses developer hub.</span>
+                  <div className="space-y-1 flex flex-col justify-center">
+                    <label className="text-xs font-semibold text-slate-300">Autentikasi Sandi Admin</label>
+                    <div className="bg-[#0d121a] border border-emerald-500/30 rounded-xl py-2 px-3 text-[11px] text-emerald-300 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>Terproteksi sesi cookie server terenkripsi. Ubah sandi di tab Pengaturan Admin.</span>
+                    </div>
                   </div>
                 </div>
 
@@ -10090,20 +10123,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   </div>
                 </div>
 
-                {/* Master PIN Customization */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Master PIN Admin (6 Digit)</label>
-                  <input
-                    type="password"
-                    maxLength={10}
-                    value={newMasterPin}
-                    onChange={e => setNewMasterPin(e.target.value)}
-                    placeholder="Masukkan PIN rahasia baru"
-                    className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
-                  />
-                  <p className="text-[10px] text-slate-400">
-                    PIN ini digunakan untuk mengautentikasi akses rahasia ke Developer Control Hub.
-                  </p>
+                {/* Server-Side Admin Passcode Update */}
+                <div className="space-y-2 p-3.5 rounded-2xl bg-[#0d121a] border border-[#212c3d]">
+                  <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#00f0ff]" />
+                    <span>Ubah Sandi Admin Server (Min 6 Karakter)</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      maxLength={64}
+                      value={currentAdminPinInput}
+                      onChange={e => setCurrentAdminPinInput(e.target.value)}
+                      placeholder="Sandi admin saat ini"
+                      className="w-full bg-[#141b26] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                    />
+                    <input
+                      type="password"
+                      maxLength={64}
+                      value={newAdminPinInput}
+                      onChange={e => setNewAdminPinInput(e.target.value)}
+                      placeholder="Sandi baru (min 6 karakter)"
+                      className="w-full bg-[#141b26] border border-[#212c3d] rounded-xl py-2 px-3 text-xs font-mono text-white focus:outline-none focus:border-[#00f0ff]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <p className="text-[10px] text-slate-400">
+                      Sandi diverifikasi server menggunakan hash scrypt dan sesi HTTP-only.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleUpdateAdminPasscode}
+                      disabled={isUpdatingAdminPin || !currentAdminPinInput.trim() || newAdminPinInput.trim().length < 6}
+                      className="shrink-0 px-3 py-1.5 bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 disabled:opacity-40 border border-[#00f0ff]/40 text-[#00f0ff] font-bold text-[11px] rounded-xl transition-colors"
+                    >
+                      {isUpdatingAdminPin ? 'Memperbarui...' : 'Perbarui Sandi'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Save Button */}
@@ -13134,7 +13190,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             type="button"
                             onClick={async () => {
                               if (!confirm(`Hapus catatan staking ${pos.id}?`)) return;
-                              await fetch(`/api/admin/earn/position/${pos.id}`, { method: 'DELETE' }).catch(() => {});
+                              await adminFetch(`/api/admin/earn/position/${pos.id}`, { method: 'DELETE' }).catch(() => {});
                               await fetchServerEarnData?.();
                             }}
                             className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20"

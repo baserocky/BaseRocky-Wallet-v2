@@ -9,6 +9,11 @@ import {
   broadcastDeveloperControlGlobally,
   safeMergeSupportTickets
 } from './globalDeveloperSyncService';
+import {
+  adminFetch,
+  isAdminSessionActiveSync,
+  ADMIN_AUTH_CHANGED_EVENT
+} from './adminAuthService';
 
 export const STORAGE_CS_CONFIG_KEY = 'tapdex_customer_support_config_v2';
 export const STORAGE_CS_TICKETS_KEY = 'tapdex_customer_support_tickets_v2';
@@ -142,14 +147,38 @@ const applyIncomingTickets = (incomingList: any[], replaceAll = false): SupportT
   }
 };
 
-const postJsonKeepAlive = async (url: string, method: 'POST' | 'PATCH' | 'DELETE', body?: any): Promise<any | null> => {
+function getActiveWalletAddressForSupport(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const direct = localStorage.getItem('baserocky_active_wallet_address');
+    if (direct && direct.trim().length >= 20) return direct.trim();
+    const rawVault = localStorage.getItem('baserocky_vault_v2');
+    if (rawVault) {
+      const parsed = JSON.parse(rawVault);
+      const firstAddr = parsed?.accounts?.[0]?.address;
+      if (typeof firstAddr === 'string' && firstAddr.trim().length >= 20) {
+        return firstAddr.trim();
+      }
+    }
+  } catch {}
+  return '';
+}
+
+const postJsonKeepAlive = async (
+  url: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body?: any,
+  useAdmin: boolean = false
+): Promise<any | null> => {
   try {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
-    const res = await fetch(url, {
+    const fetcher = useAdmin ? adminFetch : fetch;
+    const res = await fetcher(url, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: 'include',
       keepalive: true,
       cache: 'no-store',
       signal: controller ? controller.signal : undefined
@@ -173,10 +202,18 @@ export const customerSupportService = {
     serverTime: number;
   }> {
     try {
+      const isAdmin = isAdminSessionActiveSync();
+      const addr = isAdmin ? '' : getActiveWalletAddressForSupport();
+      const qs = new URLSearchParams({ _t: String(Date.now()) });
+      if (!isAdmin && addr) {
+        qs.set('address', addr);
+      }
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
-      const res = await fetch(`/api/support?_t=${Date.now()}`, {
+      const fetcher = isAdmin ? adminFetch : fetch;
+      const res = await fetcher(`/api/support?${qs.toString()}`, {
         cache: 'no-store',
+        credentials: 'include',
         signal: controller ? controller.signal : undefined
       }).finally(() => {
         if (timeoutId) clearTimeout(timeoutId);
@@ -186,7 +223,7 @@ export const customerSupportService = {
         if (data?.supportConfig) {
           applyIncomingConfig(data.supportConfig);
         }
-        if (Array.isArray(data?.supportTickets)) {
+        if ((isAdmin || addr) && Array.isArray(data?.supportTickets)) {
           applyIncomingTickets(data.supportTickets);
         }
         return {
@@ -218,16 +255,24 @@ export const customerSupportService = {
       if (!closed) onStatusChange?.(true);
     });
 
+    const buildStreamUrl = () => {
+      if (isAdminSessionActiveSync()) return '/api/support/stream';
+      const addr = getActiveWalletAddressForSupport();
+      return addr ? `/api/support/stream?address=${encodeURIComponent(addr)}` : '/api/support/stream';
+    };
+
     const connectSSE = () => {
       if (closed || typeof EventSource === 'undefined') return;
       try {
-        eventSource = new EventSource('/api/support/stream');
+        eventSource = new EventSource(buildStreamUrl(), { withCredentials: true });
 
         eventSource.addEventListener('init', (ev: MessageEvent) => {
           try {
             const payload = JSON.parse(ev.data);
             if (payload?.supportConfig) applyIncomingConfig(payload.supportConfig);
-            if (Array.isArray(payload?.supportTickets)) applyIncomingTickets(payload.supportTickets);
+            if ((isAdminSessionActiveSync() || getActiveWalletAddressForSupport()) && Array.isArray(payload?.supportTickets)) {
+              applyIncomingTickets(payload.supportTickets);
+            }
             onStatusChange?.(true);
           } catch {}
         });
@@ -242,7 +287,7 @@ export const customerSupportService = {
         eventSource.addEventListener('support_tickets', (ev: MessageEvent) => {
           try {
             const payload = JSON.parse(ev.data);
-            if (Array.isArray(payload?.supportTickets)) {
+            if ((isAdminSessionActiveSync() || getActiveWalletAddressForSupport()) && Array.isArray(payload?.supportTickets)) {
               const isDeletion = payload.deleted === true;
               applyIncomingTickets(payload.supportTickets, isDeletion);
             }
@@ -268,6 +313,21 @@ export const customerSupportService = {
       }
     };
 
+    const handleReconnect = () => {
+      if (closed) return;
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      void this.syncFromServer();
+      connectSSE();
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener(ADMIN_AUTH_CHANGED_EVENT, handleReconnect);
+      window.addEventListener('baserocky-active-wallet-changed', handleReconnect);
+    }
+
     connectSSE();
 
     // Gentle background safety poll every 6s when visible (in case proxy buffers SSE)
@@ -279,6 +339,10 @@ export const customerSupportService = {
 
     return () => {
       closed = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(ADMIN_AUTH_CHANGED_EVENT, handleReconnect);
+        window.removeEventListener('baserocky-active-wallet-changed', handleReconnect);
+      }
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (fallbackPollTimer) clearInterval(fallbackPollTimer);
       if (eventSource) {
@@ -320,10 +384,12 @@ export const customerSupportService = {
       emitCSUpdate({ type: 'config', config: updated, source: 'local' });
 
       // Dedicated real-time server endpoint + global Firestore broadcast
-      postJsonKeepAlive('/api/support/config', 'POST', { supportConfig: updated });
-      broadcastDeveloperControlGlobally({
-        supportConfig: updated
-      }).catch(() => {});
+      postJsonKeepAlive('/api/support/config', 'POST', { supportConfig: updated }, true);
+      if (isAdminSessionActiveSync()) {
+        broadcastDeveloperControlGlobally({
+          supportConfig: updated
+        }).catch(() => {});
+      }
     } catch (e) {
       console.warn('[CS Service] Error saving config:', e);
     }
@@ -426,9 +492,6 @@ export const customerSupportService = {
     } catch {}
 
     postJsonKeepAlive('/api/support/tickets', 'POST', { ticket: newTicket });
-    broadcastDeveloperControlGlobally({
-      supportTickets: updated
-    }).catch(() => {});
 
     return newTicket;
   },
@@ -477,11 +540,13 @@ export const customerSupportService = {
       sender,
       senderName: newMsg.senderName,
       message: newMsg.message
-    });
+    }, sender === 'developer');
 
-    broadcastDeveloperControlGlobally({
-      supportTickets: nextAll
-    }).catch(() => {});
+    if (sender === 'developer' && isAdminSessionActiveSync()) {
+      broadcastDeveloperControlGlobally({
+        supportTickets: nextAll
+      }).catch(() => {});
+    }
 
     return updatedTicket;
   },
@@ -507,10 +572,12 @@ export const customerSupportService = {
       emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
     } catch {}
 
-    postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { status });
-    broadcastDeveloperControlGlobally({
-      supportTickets: nextAll
-    }).catch(() => {});
+    postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { status }, true);
+    if (isAdminSessionActiveSync()) {
+      broadcastDeveloperControlGlobally({
+        supportTickets: nextAll
+      }).catch(() => {});
+    }
 
     return updatedTicket;
   },
@@ -528,8 +595,10 @@ export const customerSupportService = {
         localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(nextAll));
         emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
       } catch {}
-      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { unreadByAdmin: false });
-      broadcastDeveloperControlGlobally({ supportTickets: nextAll }).catch(() => {});
+      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { unreadByAdmin: false }, true);
+      if (isAdminSessionActiveSync()) {
+        broadcastDeveloperControlGlobally({ supportTickets: nextAll }).catch(() => {});
+      }
     }
   },
 
@@ -547,7 +616,6 @@ export const customerSupportService = {
         emitCSUpdate({ type: 'tickets', tickets: nextAll, source: 'local' });
       } catch {}
       postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'PATCH', { unreadByUser: false });
-      broadcastDeveloperControlGlobally({ supportTickets: nextAll }).catch(() => {});
     }
   },
 
@@ -562,10 +630,12 @@ export const customerSupportService = {
         localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(filtered));
         emitCSUpdate({ type: 'tickets', tickets: filtered, source: 'local' });
       } catch {}
-      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'DELETE');
-      broadcastDeveloperControlGlobally({
-        supportTickets: filtered
-      }).catch(() => {});
+      postJsonKeepAlive(`/api/support/tickets/${encodeURIComponent(ticketId)}`, 'DELETE', undefined, true);
+      if (isAdminSessionActiveSync()) {
+        broadcastDeveloperControlGlobally({
+          supportTickets: filtered
+        }).catch(() => {});
+      }
       return true;
     }
     return false;
@@ -644,9 +714,11 @@ export const customerSupportService = {
     try {
       localStorage.setItem(STORAGE_CS_TICKETS_KEY, JSON.stringify(tickets));
       emitCSUpdate({ type: 'tickets', tickets, source: 'local' });
-      broadcastDeveloperControlGlobally({
-        supportTickets: tickets
-      }).catch(() => {});
+      if (isAdminSessionActiveSync()) {
+        broadcastDeveloperControlGlobally({
+          supportTickets: tickets
+        }).catch(() => {});
+      }
     } catch (e) {
       console.warn('[CS Service] Error persisting tickets:', e);
     }

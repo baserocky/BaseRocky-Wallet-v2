@@ -39,6 +39,7 @@ import {
   normalizeUserRtpOverridesMap
 } from './pulseIndexService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
+import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -90,7 +91,6 @@ export interface GlobalDeveloperControlPayload {
   protocolFee?: ProtocolFeeConfig;
   futuresConfig?: FuturesConfig;
   hideDeveloperMode?: boolean;
-  masterDeveloperPin?: string;
   priceOverrides?: Record<string, { priceUsd: number; change24h: number }>;
   presaleCampaigns?: PresaleCampaign[];
   activeCampaignId?: string;
@@ -676,7 +676,9 @@ export const subscribeToDeveloperControl = (
           }
         },
         (err) => {
-          console.warn('[Global Dev Sync] Firestore onSnapshot error:', err);
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Firestore onSnapshot error:', err);
+          }
         }
       );
 
@@ -704,7 +706,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Presale snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Presale snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for DApps
@@ -725,7 +731,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] DApps snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] DApps snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Custom Tokens
@@ -750,7 +760,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Custom tokens snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Custom tokens snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Bot Dev Fee Config
@@ -771,7 +785,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Bot config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Bot config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Custom Futures Pairs
@@ -793,7 +811,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Futures pairs snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Futures pairs snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Deposit Orders
@@ -817,7 +839,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Deposit orders snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Deposit orders snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Withdrawal Orders
@@ -841,7 +867,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Withdrawal orders snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Withdrawal orders snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Manual Ledger Balances
@@ -863,7 +893,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Balances snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Balances snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for QRIS / Deposit Gateway configuration
@@ -889,7 +923,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] QRIS snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] QRIS snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for System Features (Deposit, Withdraw, Maintenance Toggles)
@@ -922,7 +960,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] System Features snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] System Features snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Token Creation Fees
@@ -944,7 +986,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Token fees snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Token fees snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Protocol Fee & Monetization
@@ -966,7 +1012,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Protocol Fee snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Protocol Fee snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Price Overrides
@@ -986,7 +1036,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Price overrides snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Price overrides snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Futures Config
@@ -1005,7 +1059,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Futures config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Futures config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Bunga & Earn Staking Config
@@ -1024,7 +1082,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Earn config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Earn config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Crypto Loan Config
@@ -1043,7 +1105,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Loan config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Loan config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Global & IDX Stock Market Control
@@ -1062,7 +1128,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Stock Market config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Stock Market config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Global & Manual Futures Market Control
@@ -1081,7 +1151,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Futures Market config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Futures Market config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated listener for Pulse Index Up/Down RTP Control
@@ -1101,7 +1175,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Pulse Index config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Pulse Index config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated real-time 24/7 listener for Customer Support Config
@@ -1120,7 +1198,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Support config snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Support config snapshot error:', err);
+          }
+        }
       );
 
       // Dedicated real-time 24/7 listener for Customer Support Live Chat & Tickets
@@ -1145,7 +1227,11 @@ export const subscribeToDeveloperControl = (
             }
           }
         },
-        (err) => console.warn('[Global Dev Sync] Support tickets snapshot error:', err)
+        (err) => {
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[Global Dev Sync] Support tickets snapshot error:', err);
+          }
+        }
       );
     } catch (e) {
       console.warn('[Global Dev Sync] Firestore subscription error:', e);
@@ -1191,6 +1277,7 @@ export const subscribeToDeveloperControl = (
           const timeoutId = controller ? setTimeout(() => controller.abort(), 2500) : null;
           const res = await fetch(url, {
             cache: 'no-store',
+            credentials: 'include',
             signal: controller ? controller.signal : undefined
           }).finally(() => {
             if (timeoutId) clearTimeout(timeoutId);
@@ -1372,7 +1459,6 @@ export const subscribeToDeveloperControl = (
               tokenCreationFees: data.tokenCreationFees,
               depositOrders: data.depositOrders,
               withdrawalOrders: data.withdrawalOrders,
-              masterDeveloperPin: data.masterDeveloperPin,
               hideDeveloperMode: data.hideDeveloperMode,
               updatedAt: data.updatedAt
             });
@@ -1387,28 +1473,7 @@ export const subscribeToDeveloperControl = (
     // Direct Firestore fallback ONLY when /api/config could not be reached (e.g. offline APK)
     if (!loadedFromServer && db) {
       try {
-        const [
-          snap,
-          presaleSnap,
-          dappsSnap,
-          tokensSnap,
-          botSnap,
-          pairsSnap,
-          depSnap,
-          wdSnap,
-          balSnap,
-          qrisSnap,
-          featSnap,
-          tokenFeesSnap,
-          protoFeeSnap,
-          futConfigSnap,
-          futMarketSnap,
-          poSnap,
-          supportCfgSnap,
-          supportTicketsSnap,
-          stockMarketSnap,
-          pulseIndexSnap
-        ] = await Promise.all([
+        const settled = await Promise.allSettled([
           getDoc(doc(db, 'system_config', 'developer_control')),
           getDoc(doc(db, 'system_config', 'presale_campaigns')),
           getDoc(doc(db, 'system_config', 'dapps')),
@@ -1430,7 +1495,28 @@ export const subscribeToDeveloperControl = (
           getDoc(doc(db, 'system_config', 'stock_market_config')),
           getDoc(doc(db, 'system_config', 'pulse_index_config'))
         ]);
-        if (snap.exists()) {
+        const getSnap = (idx: number) => (settled[idx]?.status === 'fulfilled' ? (settled[idx] as PromiseFulfilledResult<any>).value : null);
+        const snap = getSnap(0);
+        const presaleSnap = getSnap(1);
+        const dappsSnap = getSnap(2);
+        const tokensSnap = getSnap(3);
+        const botSnap = getSnap(4);
+        const pairsSnap = getSnap(5);
+        const depSnap = getSnap(6);
+        const wdSnap = getSnap(7);
+        const balSnap = getSnap(8);
+        const qrisSnap = getSnap(9);
+        const featSnap = getSnap(10);
+        const tokenFeesSnap = getSnap(11);
+        const protoFeeSnap = getSnap(12);
+        const futConfigSnap = getSnap(13);
+        const futMarketSnap = getSnap(14);
+        const poSnap = getSnap(15);
+        const supportCfgSnap = getSnap(16);
+        const supportTicketsSnap = getSnap(17);
+        const stockMarketSnap = getSnap(18);
+        const pulseIndexSnap = getSnap(19);
+        if (snap && snap.exists()) {
           const data = snap.data() as GlobalDeveloperControlPayload;
           if (data && !shouldDiscardIncomingUpdate(data.updatedAt)) {
             if (data.priceOverrides) {
@@ -1470,7 +1556,7 @@ export const subscribeToDeveloperControl = (
             onUpdate(sanitizedData);
           }
         }
-        if (presaleSnap.exists()) {
+        if (presaleSnap && presaleSnap.exists()) {
           const pData = presaleSnap.data();
           if (pData && Array.isArray(pData.campaigns) && pData.campaigns.length > 0 && !shouldDiscardIncomingUpdate(pData.updatedAt)) {
             safeSavePresaleCampaignsToStorage(STORAGE_PRESALE_CAMPAIGNS_KEY, pData.campaigns);
@@ -1485,7 +1571,7 @@ export const subscribeToDeveloperControl = (
             });
           }
         }
-        if (dappsSnap.exists()) {
+        if (dappsSnap && dappsSnap.exists()) {
           const dData = dappsSnap.data();
           if (dData && Array.isArray(dData.dapps) && !shouldDiscardIncomingUpdate(dData.updatedAt)) {
             localStorage.setItem(STORAGE_CUSTOM_DAPPS_KEY, JSON.stringify(dData.dapps));
@@ -1493,7 +1579,7 @@ export const subscribeToDeveloperControl = (
             onUpdate({ customDApps: dData.dapps, updatedAt: dData.updatedAt });
           }
         }
-        if (tokensSnap.exists()) {
+        if (tokensSnap && tokensSnap.exists()) {
           const tData = tokensSnap.data();
           if (tData && Array.isArray(tData.tokens) && tData.tokens.length > 0 && !shouldDiscardIncomingUpdate(tData.updatedAt)) {
             const tokStr = JSON.stringify(tData.tokens);
@@ -1504,7 +1590,7 @@ export const subscribeToDeveloperControl = (
             onUpdate({ customTokens: tData.tokens, updatedAt: tData.updatedAt });
           }
         }
-        if (botSnap.exists()) {
+        if (botSnap && botSnap.exists()) {
           const bData = botSnap.data() as BotDevFeeConfig;
           if (bData && typeof bData.feePercent === 'number' && !shouldDiscardIncomingUpdate((bData as any).updatedAt)) {
             localStorage.setItem(STORAGE_BOT_DEV_FEE_KEY, JSON.stringify(bData));
@@ -1512,7 +1598,7 @@ export const subscribeToDeveloperControl = (
             onUpdate({ botDevFeeConfig: bData });
           }
         }
-        if (pairsSnap.exists()) {
+        if (pairsSnap && pairsSnap.exists()) {
           const fpData = pairsSnap.data();
           const fpTs = Number(fpData?.updatedAt || 0);
           if (fpData && Array.isArray(fpData.pairs) && !shouldDiscardIncomingUpdate(fpTs)) {
@@ -1522,7 +1608,7 @@ export const subscribeToDeveloperControl = (
             }
           }
         }
-        if (depSnap.exists()) {
+        if (depSnap && depSnap.exists()) {
           const depData = depSnap.data();
           if (depData && Array.isArray(depData.orders)) {
             let currentOrders: BuyOrderRecord[] = [];
@@ -1536,7 +1622,7 @@ export const subscribeToDeveloperControl = (
             onUpdate({ depositOrders: merged, updatedAt: depData.updatedAt });
           }
         }
-        if (wdSnap.exists()) {
+        if (wdSnap && wdSnap.exists()) {
           const wdData = wdSnap.data();
           if (wdData && Array.isArray(wdData.orders)) {
             let currentOrders: WithdrawalOrderRecord[] = [];
@@ -1550,7 +1636,7 @@ export const subscribeToDeveloperControl = (
             onUpdate({ withdrawalOrders: merged, updatedAt: wdData.updatedAt });
           }
         }
-        if (balSnap.exists()) {
+        if (balSnap && balSnap.exists()) {
           const balData = balSnap.data();
           if (balData && balData.balances && typeof balData.balances === 'object') {
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -1562,7 +1648,7 @@ export const subscribeToDeveloperControl = (
             onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
           }
         }
-        if (qrisSnap.exists()) {
+        if (qrisSnap && qrisSnap.exists()) {
           const qData = qrisSnap.data() as QRISMerchantConfig;
           if (qData && qData.merchantName) {
             const qrisTs = Number((qData as any).updatedAt || 0);
@@ -1576,7 +1662,7 @@ export const subscribeToDeveloperControl = (
             }
           }
         }
-        if (featSnap.exists()) {
+        if (featSnap && featSnap.exists()) {
           const fData = featSnap.data();
           if (fData && (fData.features || fData.depositEnabled !== undefined)) {
             const featTs = Number(fData.updatedAt || 0);
@@ -1588,7 +1674,7 @@ export const subscribeToDeveloperControl = (
             }
           }
         }
-        if (tokenFeesSnap.exists()) {
+        if (tokenFeesSnap && tokenFeesSnap.exists()) {
           const tfData = tokenFeesSnap.data();
           const fees = tfData?.fees || tfData?.tokenCreationFees;
           if (fees && typeof fees === 'object' && !shouldDiscardIncomingUpdate(tfData.updatedAt)) {
@@ -1767,7 +1853,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.userRtpOverrides) sectionTimestamps.userRtpOverrides = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
-  if (typeof payload.hideDeveloperMode === 'boolean' || payload.masterDeveloperPin) sectionTimestamps.coreConfig = nowTs;
+  if (typeof payload.hideDeveloperMode === 'boolean') sectionTimestamps.coreConfig = nowTs;
 
   const fullPayload = stripUndefinedDeep({
     ...payload,
@@ -1917,13 +2003,17 @@ export const broadcastDeveloperControlGlobally = async (
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
 
+  if (!isAdminSessionActiveSync()) {
+    return;
+  }
+
   const syncTasks: Promise<any>[] = [];
 
-  // Helper for reliable fetch with 12000ms timeout
+  // Helper for reliable authenticated fetch with 12000ms timeout
   const fastFetch = (url: string, options: RequestInit = {}) => {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
-    return fetch(url, {
+    return adminFetch(url, {
       ...options,
       signal: controller ? controller.signal : undefined
     }).finally(() => {
@@ -1934,6 +2024,7 @@ export const broadcastDeveloperControlGlobally = async (
   // 2. Lightweight Save to Server REST API (which also handles immediate server-side Firestore sync)
   let restSucceeded = false;
   let serverFirestoreSynced = false;
+  let authDenied = false;
   const restPromise = (async () => {
     try {
       const postRequests: Promise<any>[] = [];
@@ -1945,7 +2036,9 @@ export const broadcastDeveloperControlGlobally = async (
         body: jsonPayload,
         keepalive: true
       }).then(async (res) => {
-        if (res && res.ok) {
+        if (res && (res.status === 401 || res.status === 403)) {
+          authDenied = true;
+        } else if (res && res.ok) {
           restSucceeded = true;
           try {
             const ackJson = await res.clone().json().catch(() => null);
@@ -1998,7 +2091,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (db) {
     const firestoreFallbackPromise = (async () => {
       await restPromise.catch(() => {});
-      if ((restSucceeded && serverFirestoreSynced) || isFirestoreWritePaused()) {
+      if ((restSucceeded && serverFirestoreSynced) || authDenied || isFirestoreWritePaused()) {
         return;
       }
       try {
@@ -2161,7 +2254,7 @@ export const broadcastDeveloperControlGlobally = async (
           });
         }
 
-        if (writeTasks.length > 0 || typeof fullPayload.hideDeveloperMode === 'boolean' || fullPayload.masterDeveloperPin || fullPayload.activeCampaignId) {
+        if (writeTasks.length > 0 || typeof fullPayload.hideDeveloperMode === 'boolean' || fullPayload.activeCampaignId) {
           const docRef = doc(db, 'system_config', 'developer_control');
           writeTasks.unshift({
             key: '__main__',

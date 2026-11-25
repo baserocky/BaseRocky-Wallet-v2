@@ -43,6 +43,8 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.5.3",
-    "@rolldown/pluginutils": "^1.0.1"
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@rolldown/pluginutils": "^1.0.1",
+    "eslint": "^10.15.0"
   }
 }

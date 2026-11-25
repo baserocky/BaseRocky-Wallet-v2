@@ -37,6 +37,7 @@ import {
   Wallet
 } from 'lucide-react';
 import { NativeBridge } from '../services/nativeBridge';
+import { adminFetch, isAdminSessionActiveSync } from '../services/adminAuthService';
 import confetti from 'canvas-confetti';
 import {
   MemecoinBotConfig,
@@ -356,11 +357,13 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     const updated = { ...autoSniperConfig, ...partial };
     setAutoSniperConfig(updated);
     saveAutoSniperConfig(updated);
-    fetch('/api/bot/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(partial)
-    }).catch(() => {});
+    if (isAdminSessionActiveSync()) {
+      void adminFetch('/api/bot/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(partial)
+      }).catch(() => {});
+    }
   };
 
   const handleToggleSniperNetwork = (netId: string) => {

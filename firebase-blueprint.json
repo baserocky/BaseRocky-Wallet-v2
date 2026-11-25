@@ -1,8 +1,57 @@
 {
   "entities": {
+    "admins": {
+      "title": "Authorized Admins",
+      "description": "Authorized admin records indexed by Firebase Auth UID for role-based Firestore access control.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Verified admin Google email address"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "superadmin"],
+          "description": "Admin role identifier"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Creation timestamp in milliseconds"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last update timestamp in milliseconds"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "wallet_vaults": {
+      "title": "Encrypted Wallet Vault Sessions (Server-Only)",
+      "description": "Client-encrypted wallet vaults keyed by hashed session cookie token. Blocked from direct client Firestore access.",
+      "type": "object",
+      "properties": {
+        "encryptedVault": {
+          "type": "object",
+          "description": "AES-GCM encrypted client vault payload"
+        },
+        "activeAccountId": {
+          "type": "string",
+          "description": "Active wallet account ID"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of last vault update"
+        },
+        "lastSeenAt": {
+          "type": "number",
+          "description": "Timestamp of last vault heartbeat"
+        }
+      },
+      "required": ["encryptedVault", "updatedAt"]
+    },
     "developer_control": {
-      "title": "Developer Control Configuration",
-      "description": "Global developer control configuration, presale campaigns, and system parameters broadcasted in real time across web and APK.",
+      "title": "Public System & Catalog Summary",
+      "description": "Non-sensitive global feature toggles, market configs, and public catalog parameters.",
       "type": "object",
       "properties": {
         "systemFeatures": {
@@ -15,7 +64,7 @@
         },
         "protocolFee": {
           "type": "object",
-          "description": "Protocol fee parameters and recipient"
+          "description": "Protocol fee parameters and recipient (never includes admin PINs)"
         },
         "futuresConfig": {
           "type": "object",
@@ -55,23 +104,23 @@
         },
         "loanConfig": {
           "type": "object",
-          "description": "Global Crypto Loan / Pinjaman LTV, APR, collateral, and developer escrow wallet configuration"
+          "description": "Global Crypto Loan LTV, APR, collateral, and developer escrow wallet configuration"
         },
         "stockMarketConfig": {
           "type": "object",
-          "description": "Global and Indonesia (IDX) Stock Market admin controls, custom stocks, per-stock live/locked overrides, fee, and leverage settings"
+          "description": "Global and Indonesia (IDX) Stock Market admin controls"
         },
         "futuresMarketConfig": {
           "type": "object",
-          "description": "Global vs Manual price controls for Futures Market pairs (Binance, Yahoo Finance, DexScreener, CoinGecko) and per-pair live/locked overrides"
+          "description": "Global vs Manual price controls for Futures Market pairs"
+        },
+        "pulseIndexConfig": {
+          "type": "object",
+          "description": "Pulse Index game market configuration"
         },
         "supportConfig": {
           "type": "object",
-          "description": "Global 24/7 Customer Support configuration synced between Admin Panel and User Help Desk"
-        },
-        "supportTickets": {
-          "type": "array",
-          "description": "Live 24/7 user support tickets and message threads"
+          "description": "Global 24/7 Customer Support public contact configuration"
         },
         "updatedAt": {
           "type": "number",
@@ -88,6 +137,10 @@
         "campaigns": {
           "type": "array",
           "description": "Array of PresaleCampaign items"
+        },
+        "activeCampaignId": {
+          "type": "string",
+          "description": "Currently highlighted presale campaign ID"
         },
         "updatedAt": {
           "type": "number",
@@ -152,6 +205,22 @@
       },
       "required": ["feePercent", "updatedAt"]
     },
+    "futures_config": {
+      "title": "Futures Global Parameters",
+      "description": "Global futures leverage, maintenance margin, and fee configuration.",
+      "type": "object",
+      "properties": {
+        "futuresConfig": {
+          "type": "object",
+          "description": "FuturesConfig settings"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
     "futures_pairs": {
       "title": "Custom Futures Pairs",
       "description": "Custom listed perpetual futures pairs for bot and trading engine.",
@@ -161,6 +230,10 @@
           "type": "array",
           "description": "Array of FuturesMarketPair objects"
         },
+        "deletedSymbols": {
+          "type": "array",
+          "description": "Array of deleted symbol identifiers"
+        },
         "updatedAt": {
           "type": "number",
           "description": "Timestamp of update"
@@ -168,9 +241,77 @@
       },
       "required": ["pairs", "updatedAt"]
     },
+    "system_features": {
+      "title": "System Feature Toggles",
+      "description": "Global feature flags controlling swaps, deposits, withdrawals, P2P, and maintenance mode.",
+      "type": "object",
+      "properties": {
+        "features": {
+          "type": "object",
+          "description": "SystemFeatureFlags map"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "protocol_fee": {
+      "title": "Protocol Fee Configuration",
+      "description": "Swap and listing fee rates and treasury address.",
+      "type": "object",
+      "properties": {
+        "protocolFee": {
+          "type": "object",
+          "description": "ProtocolFeeConfig object (excluding secret admin passcode)"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "qris": {
+      "title": "QRIS Merchant Configuration",
+      "description": "Active QRIS merchant details and conversion rate.",
+      "type": "object",
+      "properties": {
+        "merchantName": {
+          "type": "string",
+          "description": "Display merchant name"
+        },
+        "exchangeRateIdrPerUsd": {
+          "type": "number",
+          "description": "IDR per USD rate"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "token_creation_fees": {
+      "title": "Token Creation Fee Schedule",
+      "description": "Per-network token deployment fee schedule.",
+      "type": "object",
+      "properties": {
+        "fees": {
+          "type": "object",
+          "description": "Fee schedule map"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
     "deposit_orders": {
-      "title": "Deposit Orders Registry",
-      "description": "QRIS and fiat-to-crypto deposit order status sync.",
+      "title": "Deposit Orders Registry (Admin Only)",
+      "description": "QRIS and fiat-to-crypto deposit order status sync restricted to authorized admins.",
       "type": "object",
       "properties": {
         "orders": {
@@ -185,8 +326,8 @@
       "required": ["orders", "updatedAt"]
     },
     "withdrawal_orders": {
-      "title": "Withdrawal Orders Registry",
-      "description": "Crypto withdrawal orders approval and status sync.",
+      "title": "Withdrawal Orders Registry (Admin Only)",
+      "description": "Crypto withdrawal orders approval and status sync restricted to authorized admins.",
       "type": "object",
       "properties": {
         "orders": {
@@ -201,8 +342,8 @@
       "required": ["orders", "updatedAt"]
     },
     "account_balances": {
-      "title": "Manual Ledger Account Balances",
-      "description": "User account balances adjusted via Developer Control or verified deposits.",
+      "title": "Manual Ledger Account Balances (Admin Only)",
+      "description": "User account balances restricted to authorized admins.",
       "type": "object",
       "properties": {
         "balances": {
@@ -234,12 +375,12 @@
     },
     "earn_config": {
       "title": "Bunga & Earn Staking Configuration",
-      "description": "Global staking pool APY settings (BNB, SOL, ETH, USDT, USDC, IDR) and developer staking receiver wallet addresses.",
+      "description": "Global staking pool APY settings and developer staking receiver wallet addresses.",
       "type": "object",
       "properties": {
         "earnConfig": {
           "type": "object",
-          "description": "EarnGlobalConfig object with enabled flag, dev wallets, and asset APYs"
+          "description": "EarnGlobalConfig object"
         },
         "updatedAt": {
           "type": "number",
@@ -249,8 +390,8 @@
       "required": ["earnConfig", "updatedAt"]
     },
     "earn_positions": {
-      "title": "Global User Staking Positions",
-      "description": "Active and completed user staking positions routed to the developer staking vault.",
+      "title": "Global User Staking Positions (Admin Only)",
+      "description": "User staking positions restricted to authorized admins.",
       "type": "object",
       "properties": {
         "positions": {
@@ -266,7 +407,7 @@
     },
     "loan_config": {
       "title": "Crypto Loan Global Configuration",
-      "description": "Global Crypto Loan LTV thresholds, APR borrow settings (USDT, USDC, IDR), collateral settings, and developer escrow wallets.",
+      "description": "Global Crypto Loan LTV thresholds, APR borrow settings, and collateral configuration.",
       "type": "object",
       "properties": {
         "loanConfig": {
@@ -281,8 +422,8 @@
       "required": ["loanConfig", "updatedAt"]
     },
     "loan_positions": {
-      "title": "Global User Crypto Loan Positions",
-      "description": "Active, pending, repaid, and liquidated user loan positions with collateral locked in developer escrow.",
+      "title": "Global User Crypto Loan Positions (Admin Only)",
+      "description": "User loan positions restricted to authorized admins.",
       "type": "object",
       "properties": {
         "positions": {
@@ -298,7 +439,7 @@
     },
     "stock_market_config": {
       "title": "Global & IDX Stock Market Configuration",
-      "description": "Admin control settings for Stock Market (Global US/ETF/Commodity & Indonesia IDX), custom stocks, visibility toggles, and per-stock live/manual overrides.",
+      "description": "Admin control settings for Stock Market.",
       "type": "object",
       "properties": {
         "stockMarketConfig": {
@@ -314,7 +455,7 @@
     },
     "futures_market_config": {
       "title": "Futures Market Global vs Manual Price Configuration",
-      "description": "Admin control settings for Futures Market pairs including Global Live Auto-Sync toggle, Global Feed Source/Symbol overrides, and per-pair Live Global vs Manual Locked controls.",
+      "description": "Admin control settings for Futures Market pairs.",
       "type": "object",
       "properties": {
         "futuresMarketConfig": {
@@ -328,9 +469,41 @@
       },
       "required": ["futuresMarketConfig", "updatedAt"]
     },
+    "pulse_index_config": {
+      "title": "Pulse Index Game Configuration",
+      "description": "Public Pulse Index market game parameters.",
+      "type": "object",
+      "properties": {
+        "pulseIndexConfig": {
+          "type": "object",
+          "description": "PulseIndexConfig object"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "user_rtp_overrides": {
+      "title": "Per-User RTP Overrides (Admin Only)",
+      "description": "Admin-controlled per-user RTP overrides restricted to authorized admins.",
+      "type": "object",
+      "properties": {
+        "userRtpOverrides": {
+          "type": "object",
+          "description": "Map of wallet address to RTP override settings"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Timestamp of update"
+        }
+      },
+      "required": ["updatedAt"]
+    },
     "support_config": {
       "title": "Global 24/7 Customer Support Configuration",
-      "description": "Official Telegram CS contact, 24/7 availability status, bilingual greeting templates, and global announcements.",
+      "description": "Official Telegram CS contact and public support settings.",
       "type": "object",
       "properties": {
         "supportConfig": {
@@ -345,8 +518,8 @@
       "required": ["supportConfig", "updatedAt"]
     },
     "support_tickets": {
-      "title": "Live 24/7 Customer Support Tickets",
-      "description": "Real-time bidirectional support tickets and developer chat threads across web and APK.",
+      "title": "Live 24/7 Customer Support Tickets (Admin Only)",
+      "description": "User support tickets and chat threads restricted to authorized admins.",
       "type": "object",
       "properties": {
         "tickets": {
@@ -359,6 +532,116 @@
         }
       },
       "required": ["tickets", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": "admins",
+      "description": "Admin role records"
+    },
+    "/wallet_vaults/{tokenHash}": {
+      "schema": "wallet_vaults",
+      "description": "Server-only encrypted vault backups"
+    },
+    "/system_config/developer_control": {
+      "schema": "developer_control",
+      "description": "Public global developer configuration summary (excluding sensitive/private fields)"
+    },
+    "/system_config/presale_campaigns": {
+      "schema": "presale_campaigns",
+      "description": "Public presale campaigns catalog"
+    },
+    "/system_config/dapps": {
+      "schema": "dapps",
+      "description": "Public Web3 DApps registry"
+    },
+    "/system_config/custom_tokens": {
+      "schema": "custom_tokens",
+      "description": "Public custom tokens registry"
+    },
+    "/system_config/bot_config": {
+      "schema": "bot_config",
+      "description": "Trading bot fee configuration"
+    },
+    "/system_config/futures_config": {
+      "schema": "futures_config",
+      "description": "Futures leverage and fee configuration"
+    },
+    "/system_config/futures_pairs": {
+      "schema": "futures_pairs",
+      "description": "Public futures pairs catalog"
+    },
+    "/system_config/system_features": {
+      "schema": "system_features",
+      "description": "Global system feature flags"
+    },
+    "/system_config/protocol_fee": {
+      "schema": "protocol_fee",
+      "description": "Public protocol fee parameters"
+    },
+    "/system_config/qris": {
+      "schema": "qris",
+      "description": "Public QRIS merchant payment details"
+    },
+    "/system_config/token_creation_fees": {
+      "schema": "token_creation_fees",
+      "description": "Token deployer fee schedule"
+    },
+    "/system_config/price_overrides": {
+      "schema": "price_overrides",
+      "description": "Public custom token price overrides"
+    },
+    "/system_config/earn_config": {
+      "schema": "earn_config",
+      "description": "Public earn staking APY settings"
+    },
+    "/system_config/loan_config": {
+      "schema": "loan_config",
+      "description": "Public crypto loan LTV/APR settings"
+    },
+    "/system_config/stock_market_config": {
+      "schema": "stock_market_config",
+      "description": "Public stock market settings"
+    },
+    "/system_config/futures_market_config": {
+      "schema": "futures_market_config",
+      "description": "Public futures market feed settings"
+    },
+    "/system_config/pulse_index_config": {
+      "schema": "pulse_index_config",
+      "description": "Public pulse index game parameters"
+    },
+    "/system_config/support_config": {
+      "schema": "support_config",
+      "description": "Public 24/7 customer support contact details"
+    },
+    "/system_config/deposit_orders": {
+      "schema": "deposit_orders",
+      "description": "Private deposit orders (Admin only)"
+    },
+    "/system_config/withdrawal_orders": {
+      "schema": "withdrawal_orders",
+      "description": "Private withdrawal orders (Admin only)"
+    },
+    "/system_config/account_balances": {
+      "schema": "account_balances",
+      "description": "Private user ledger balances (Admin only)"
+    },
+    "/system_config/earn_positions": {
+      "schema": "earn_positions",
+      "description": "Private earn staking positions (Admin only)"
+    },
+    "/system_config/loan_positions": {
+      "schema": "loan_positions",
+      "description": "Private crypto loan positions (Admin only)"
+    },
+    "/system_config/support_tickets": {
+      "schema": "support_tickets",
+      "description": "Private customer support tickets (Admin only)"
+    },
+    "/system_config/user_rtp_overrides": {
+      "schema": "user_rtp_overrides",
+      "description": "Private per-user RTP overrides (Admin only)"
     }
   }
 }

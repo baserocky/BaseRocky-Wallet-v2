@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { randomBytes, createHash } from 'crypto';
+import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
 import { initializeApp, getApps, getApp } from 'firebase/app';
@@ -395,8 +395,9 @@ const INITIAL_SEED_WITHDRAWALS: ServerWithdrawalOrder[] = [
 
 let serverWithdrawalOrders: ServerWithdrawalOrder[] = [...INITIAL_SEED_WITHDRAWALS];
 
+let serverAdminPasscodeHash: string | null = null;
+
 let serverConfig = {
-  masterDeveloperPin: '888888',
   systemFeatures: {
     depositEnabled: true,
     withdrawEnabled: true,
@@ -1986,16 +1987,31 @@ function reconcileMarketOverridesState(): boolean {
 }
 
 let serverSupportTickets: any[] = [];
-const supportStreamClients = new Set<express.Response>();
+interface SupportStreamClient {
+  res: express.Response;
+  isAdmin: boolean;
+  address: string;
+}
+const supportStreamClients = new Set<SupportStreamClient>();
 
 function broadcastSupportStreamEvent(eventName: string, data: any) {
   if (supportStreamClients.size === 0) return;
-  const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
-  supportStreamClients.forEach((clientRes) => {
+  supportStreamClients.forEach((client) => {
     try {
-      clientRes.write(payload);
+      let scopedData = data;
+      if (!client.isAdmin && data && Array.isArray(data.supportTickets)) {
+        const clientAddr = client.address;
+        scopedData = {
+          ...data,
+          supportTickets: clientAddr
+            ? data.supportTickets.filter((t: any) => String(t?.userAddress || '').toLowerCase() === clientAddr)
+            : []
+        };
+      }
+      const payload = `event: ${eventName}\ndata: ${JSON.stringify(scopedData)}\n\n`;
+      client.res.write(payload);
     } catch {
-      supportStreamClients.delete(clientRes);
+      supportStreamClients.delete(client);
     }
   });
 }
@@ -2037,33 +2053,7 @@ async function loadStateFromFirestore(): Promise<any | null> {
   const db = getDb();
   if (!db) return null;
   try {
-    const [
-      devDocSnap,
-      presaleSnap,
-      depSnap,
-      wdSnap,
-      tokensSnap,
-      qrisSnap,
-      featSnap,
-      tokenFeesSnap,
-      protoFeeSnap,
-      futConfigSnap,
-      futuresPairsSnap,
-      balSnap,
-      priceOverridesSnap,
-      dappsSnap,
-      botConfigSnap,
-      earnConfigSnap,
-      earnPositionsSnap,
-      loanConfigSnap,
-      loanPositionsSnap,
-      supportConfigSnap,
-      supportTicketsSnap,
-      stockMarketSnap,
-      futuresMarketSnap,
-      pulseIndexSnap,
-      userRtpSnap
-    ] = await Promise.all([
+    const settledSnaps = await Promise.allSettled([
       getDoc(doc(db, 'system_config', 'developer_control')),
       getDoc(doc(db, 'system_config', 'presale_campaigns')),
       getDoc(doc(db, 'system_config', 'deposit_orders')),
@@ -2090,6 +2080,35 @@ async function loadStateFromFirestore(): Promise<any | null> {
       getDoc(doc(db, 'system_config', 'pulse_index_config')),
       getDoc(doc(db, 'system_config', 'user_rtp_overrides'))
     ]);
+    const emptySnap: any = { exists: () => false, data: () => ({}) };
+    const snapAt = (idx: number) => settledSnaps[idx]?.status === 'fulfilled' ? (settledSnaps[idx] as PromiseFulfilledResult<any>).value : emptySnap;
+    const [
+      devDocSnap,
+      presaleSnap,
+      depSnap,
+      wdSnap,
+      tokensSnap,
+      qrisSnap,
+      featSnap,
+      tokenFeesSnap,
+      protoFeeSnap,
+      futConfigSnap,
+      futuresPairsSnap,
+      balSnap,
+      priceOverridesSnap,
+      dappsSnap,
+      botConfigSnap,
+      earnConfigSnap,
+      earnPositionsSnap,
+      loanConfigSnap,
+      loanPositionsSnap,
+      supportConfigSnap,
+      supportTicketsSnap,
+      stockMarketSnap,
+      futuresMarketSnap,
+      pulseIndexSnap,
+      userRtpSnap
+    ] = Array.from({ length: 25 }, (_, i) => snapAt(i));
 
     const result: any = { config: {}, sectionTimestamps: {} as Record<string, number> };
     const secTs: Record<string, number> = result.sectionTimestamps;
@@ -2225,9 +2244,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
         secTs.userRtpOverrides = getDevSecTs('userRtpOverrides');
       }
       if (devData.config && typeof devData.config === 'object') {
+        const { masterDeveloperPin: _omitPin, ...cleanInnerCfg } = devData.config;
         result.config = {
           ...result.config,
-          ...devData.config,
+          ...cleanInnerCfg,
           ...(devData.config.updatedAt !== undefined
             ? { updatedAt: sanitizeCloudSectionTs(devData.config.updatedAt) }
             : {})
@@ -2235,10 +2255,6 @@ async function loadStateFromFirestore(): Promise<any | null> {
       }
       if (typeof devData.hideDeveloperMode === 'boolean') {
         result.config.hideDeveloperMode = devData.hideDeveloperMode;
-        secTs.coreConfig = getDevSecTs('coreConfig');
-      }
-      if (devData.masterDeveloperPin) {
-        result.config.masterDeveloperPin = devData.masterDeveloperPin;
         secTs.coreConfig = getDevSecTs('coreConfig');
       }
       if (devTs > 0) result.updatedAt = devTs;
@@ -2796,12 +2812,13 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
     }
 
     if (data.config?.protocolFee) {
+      const { ownerMasterPin: _omitOwnerPin, ...safeProtocolFee } = data.config.protocolFee as any;
       queueSubDoc(
         'protocolFee',
-        data.config.protocolFee,
+        safeProtocolFee,
         'protocol_fee',
-        () => ({ protocolFee: data.config.protocolFee, fee: data.config.protocolFee, updatedAt: Math.max(secTs.protocolFee || 0, timestamp) }),
-        () => { mainPayload.protocolFee = data.config.protocolFee; }
+        () => ({ protocolFee: safeProtocolFee, fee: safeProtocolFee, updatedAt: Math.max(secTs.protocolFee || 0, timestamp) }),
+        () => { mainPayload.protocolFee = safeProtocolFee; }
       );
     }
 
@@ -2939,18 +2956,26 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
     }
 
     const coreHash = stableSectionHash({
-      hideDeveloperMode: data.config?.hideDeveloperMode,
-      masterDeveloperPin: data.config?.masterDeveloperPin
+      hideDeveloperMode: data.config?.hideDeveloperMode
     });
     if (lastFirestoreSectionHashes.coreConfig !== coreHash) {
       changedKeys.push('coreConfig');
       if (data.config?.hideDeveloperMode !== undefined) mainPayload.hideDeveloperMode = data.config.hideDeveloperMode;
-      if (data.config?.masterDeveloperPin) mainPayload.masterDeveloperPin = data.config.masterDeveloperPin;
     }
 
     if (changedKeys.length === 0) {
       return true;
     }
+
+    // Never persist sensitive private ledgers, orders, tickets, or admin PINs to public developer_control doc
+    delete mainPayload.masterDeveloperPin;
+    delete mainPayload.accountBalances;
+    delete mainPayload.depositOrders;
+    delete mainPayload.withdrawalOrders;
+    delete mainPayload.supportTickets;
+    delete mainPayload.earnPositions;
+    delete mainPayload.loanPositions;
+    delete mainPayload.userRtpOverrides;
 
     // Keep developer_control well below Firestore's 1 MiB doc limit while full logos live in dedicated sub-docs
     let safeMainPayload = stripUndefinedDeep(mainPayload);
@@ -2962,16 +2987,6 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
 
     const mainRef = doc(db, 'system_config', 'developer_control');
     const mainWritePayload = { ...safeMainPayload };
-    if (mainWritePayload.accountBalances && typeof mainWritePayload.accountBalances === 'object') {
-      mainWritePayload.accountBalances = {
-        ...mainWritePayload.accountBalances,
-        acc_0: deleteField(),
-        acc_1: deleteField(),
-        'account-1': deleteField(),
-        default_account: deleteField(),
-        guest: deleteField()
-      };
-    }
     tasks.push({
       key: '__main__',
       hash: stableSectionHash(safeMainPayload),
@@ -2979,16 +2994,22 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
     });
 
     let firstOtherErr: any = null;
+    let allPermissionDenied = tasks.length > 0;
     for (const task of tasks) {
       if (isServerFirestoreWritePaused()) break;
       try {
         await task.execute();
+        allPermissionDenied = false;
         if (task.key !== '__main__') {
           lastFirestoreSectionHashes[task.key] = task.hash;
         } else if (lastFirestoreSectionHashes.coreConfig !== coreHash) {
           lastFirestoreSectionHashes.coreConfig = coreHash;
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (err?.code === 'permission-denied') {
+          continue;
+        }
+        allPermissionDenied = false;
         if (isFirestoreQuotaError(err)) {
           markServerFirestoreQuotaExhausted();
           break;
@@ -2998,6 +3019,9 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
       }
     }
 
+    if (allPermissionDenied) {
+      return false;
+    }
     if (firstOtherErr && !isServerFirestoreWritePaused()) {
       console.warn('[Server Firestore] Partial save warning:', firstOtherErr?.message || firstOtherErr);
       return false;
@@ -3534,11 +3558,6 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
           adoptedFromCloud = true;
         }
-        if (cloudState.config.masterDeveloperPin && shouldTakeSection('coreConfig')) {
-          serverConfig.masterDeveloperPin = cloudState.config.masterDeveloperPin;
-          serverSectionTimestamps.coreConfig = safeAdoptedTs(cloudSecTs.coreConfig);
-          adoptedFromCloud = true;
-        }
       }
 
       const cleanedReconcile = reconcileMarketOverridesState();
@@ -3655,11 +3674,6 @@ async function syncFromCloudFirestore() {
         }
         if (typeof val.hideDeveloperMode === 'boolean' && allowDevSection('coreConfig')) {
           serverConfig.hideDeveloperMode = val.hideDeveloperMode;
-          serverSectionTimestamps.coreConfig = safeSnapTs(incomingSecTs.coreConfig);
-          changed = true;
-        }
-        if (val.masterDeveloperPin && allowDevSection('coreConfig')) {
-          serverConfig.masterDeveloperPin = val.masterDeveloperPin;
           serverSectionTimestamps.coreConfig = safeSnapTs(incomingSecTs.coreConfig);
           changed = true;
         }
@@ -4020,37 +4034,59 @@ function loadDatabase() {
                 }
               }
             : serverConfig.loanConfig;
+          const { masterDeveloperPin: legacyDiskPin, ...cleanParsedCfg } = parsed.config;
+          const cleanProtocolFee = cleanParsedCfg.protocolFee
+            ? (() => {
+                const { ownerMasterPin: _omitOwnerPin, ...pf } = cleanParsedCfg.protocolFee;
+                return pf;
+              })()
+            : serverConfig.protocolFee;
           serverConfig = {
             ...serverConfig,
-            ...parsed.config,
+            ...cleanParsedCfg,
+            protocolFee: cleanProtocolFee,
             earnConfig: mergedEarnCfg,
             loanConfig: mergedLoanCfg,
-            qrisConfig: parsed.config.qrisConfig
+            qrisConfig: cleanParsedCfg.qrisConfig
               ? {
                   ...serverConfig.qrisConfig,
-                  ...parsed.config.qrisConfig,
-                  updatedAt: sanitizeServerTimestamp(parsed.config.qrisConfig.updatedAt, now)
+                  ...cleanParsedCfg.qrisConfig,
+                  updatedAt: sanitizeServerTimestamp(cleanParsedCfg.qrisConfig.updatedAt, now)
                 }
               : serverConfig.qrisConfig,
-            stockMarketConfig: parsed.config.stockMarketConfig
-              ? mergeMarketConfigObjects(serverConfig.stockMarketConfig, parsed.config.stockMarketConfig)
+            stockMarketConfig: cleanParsedCfg.stockMarketConfig
+              ? mergeMarketConfigObjects(serverConfig.stockMarketConfig, cleanParsedCfg.stockMarketConfig)
               : serverConfig.stockMarketConfig,
-            futuresMarketConfig: parsed.config.futuresMarketConfig
-              ? mergeMarketConfigObjects(serverConfig.futuresMarketConfig, parsed.config.futuresMarketConfig)
+            futuresMarketConfig: cleanParsedCfg.futuresMarketConfig
+              ? mergeMarketConfigObjects(serverConfig.futuresMarketConfig, cleanParsedCfg.futuresMarketConfig)
               : serverConfig.futuresMarketConfig,
-            supportConfig: parsed.config.supportConfig
-              ? { ...serverConfig.supportConfig, ...parsed.config.supportConfig }
+            supportConfig: cleanParsedCfg.supportConfig
+              ? { ...serverConfig.supportConfig, ...cleanParsedCfg.supportConfig }
               : serverConfig.supportConfig,
-            pulseIndexConfig: parsed.config.pulseIndexConfig
-              ? { ...serverConfig.pulseIndexConfig, ...parsed.config.pulseIndexConfig }
+            pulseIndexConfig: cleanParsedCfg.pulseIndexConfig
+              ? { ...serverConfig.pulseIndexConfig, ...cleanParsedCfg.pulseIndexConfig }
               : serverConfig.pulseIndexConfig,
-            userRtpOverrides: parsed.config.userRtpOverrides
-              ? normalizeUserRtpOverridesMapServer(parsed.config.userRtpOverrides)
+            userRtpOverrides: cleanParsedCfg.userRtpOverrides
+              ? normalizeUserRtpOverridesMapServer(cleanParsedCfg.userRtpOverrides)
               : serverConfig.userRtpOverrides,
             updatedAt: diskTs
           };
+          if (typeof parsed.adminAuth?.passcodeHash === 'string' && parsed.adminAuth.passcodeHash.startsWith('scrypt:')) {
+            serverAdminPasscodeHash = parsed.adminAuth.passcodeHash;
+          } else if (
+            typeof legacyDiskPin === 'string' &&
+            legacyDiskPin.trim().length >= 6 &&
+            !['888888', '999999', '123456', '000000'].includes(legacyDiskPin.trim())
+          ) {
+            const salt = randomBytes(16).toString('hex');
+            const derived = scryptSync(legacyDiskPin.trim(), salt, 64).toString('hex');
+            serverAdminPasscodeHash = `scrypt:${salt}:${derived}`;
+          }
         } else if (diskTs > 0) {
           serverConfig.updatedAt = diskTs;
+        }
+        if (typeof parsed.adminAuth?.passcodeHash === 'string' && parsed.adminAuth.passcodeHash.startsWith('scrypt:')) {
+          serverAdminPasscodeHash = parsed.adminAuth.passcodeHash;
         }
         if (parsed.playerActivities && typeof parsed.playerActivities === 'object') {
           serverPlayerActivities = parsed.playerActivities;
@@ -4229,18 +4265,21 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
       supportConfig: serverConfig.supportConfig,
+      adminAuth: {
+        passcodeHash: serverAdminPasscodeHash
+      },
       savedAt: serverConfig.updatedAt
     };
     atomicWriteFileSync(DB_FILE_PATH, JSON.stringify(data, null, 2));
 
-    // Also mirror to public/api/config.json so static requests and direct APK fetches get the exact same live state
+    // Mirror ONLY non-sensitive public catalog/config to public/api/config.json (never secrets, balances, orders, or RTP overrides)
     try {
       const publicConfigPath = path.join(process.cwd(), 'public', 'api', 'config.json');
+      const { ownerMasterPin: _omitPublicOwnerPin, ...publicProtocolFee } = (serverConfig.protocolFee || {}) as any;
       const publicData = {
         success: true,
-        protocolFee: serverConfig.protocolFee,
+        protocolFee: publicProtocolFee,
         hideDeveloperMode: serverConfig.hideDeveloperMode,
-        masterDeveloperPin: serverConfig.masterDeveloperPin,
         systemFeatures: serverConfig.systemFeatures,
         futuresConfig: serverConfig.futuresConfig,
         earnConfig: serverConfig.earnConfig,
@@ -4248,7 +4287,6 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         stockMarketConfig: serverConfig.stockMarketConfig,
         futuresMarketConfig: serverConfig.futuresMarketConfig,
         pulseIndexConfig: serverConfig.pulseIndexConfig,
-        userRtpOverrides: serverConfig.userRtpOverrides,
         supportConfig: serverConfig.supportConfig,
         qrisConfig: serverConfig.qrisConfig,
         campaigns: serverCampaigns,
@@ -4259,10 +4297,6 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         priceOverrides: serverPriceOverrides,
         dapps: serverDapps,
         botConfig: serverBotConfig,
-        depositOrders: serverDepositOrders,
-        withdrawalOrders: serverWithdrawalOrders,
-        supportTickets: serverSupportTickets,
-        accountBalances: serverAccountBalances,
         verifiedMerchants: serverVerifiedMerchants,
         tokenCreationFees: serverConfig.tokenCreationFees,
         sectionTimestamps: serverSectionTimestamps,
@@ -4596,7 +4630,128 @@ async function startServer() {
     res.json({ success: true, count: pushSubscriptions.length });
   });
 
-  app.post('/api/push/send-test', async (req, res) => {
+  // --- SERVER-SIDE ADMIN AUTH, SCRYPT PASSCODE, RATE LIMITING & SESSION MIDDLEWARE ---
+  const ADMIN_COOKIE_NAME = 'br_admin_session';
+  const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  const TRIVIAL_ADMIN_PASSCODES = new Set(['888888', '999999', '123456', '000000', '111111', '654321']);
+  const serverAdminSessions = new Map<string, { role: string; createdAt: number; expiresAt: number }>();
+  const adminAuthRateLimits = new Map<string, { failures: number; windowStart: number; lockedUntil: number }>();
+
+  const hashPasscodeScrypt = (passcode: string): string => {
+    const salt = randomBytes(16).toString('hex');
+    const derived = scryptSync(passcode, salt, 64).toString('hex');
+    return `scrypt:${salt}:${derived}`;
+  };
+
+  const verifyPasscodeScrypt = (candidate: string, storedHash: string): boolean => {
+    if (!candidate || !storedHash || !storedHash.startsWith('scrypt:')) return false;
+    const parts = storedHash.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, hexDigest] = parts;
+    try {
+      const expected = Buffer.from(hexDigest, 'hex');
+      const actual = scryptSync(candidate, salt, expected.length);
+      return actual.length === expected.length && timingSafeEqual(actual, expected);
+    } catch {
+      return false;
+    }
+  };
+
+  const verifyConstantTimeStrings = (a: string, b: string): boolean => {
+    const bufA = createHash('sha256').update(a).digest();
+    const bufB = createHash('sha256').update(b).digest();
+    return timingSafeEqual(bufA, bufB);
+  };
+
+  const getEnvAdminPasscode = (): string => String(process.env.ADMIN_PASSCODE || '').trim();
+  const isAdminPasscodeConfigured = (): boolean => Boolean(getEnvAdminPasscode() || serverAdminPasscodeHash);
+
+  const verifyAdminCredentials = (pin: string): boolean => {
+    const clean = String(pin || '').trim();
+    if (clean.length < 6) return false;
+    const envPass = getEnvAdminPasscode();
+    if (envPass && verifyConstantTimeStrings(clean, envPass)) {
+      return true;
+    }
+    if (serverAdminPasscodeHash && verifyPasscodeScrypt(clean, serverAdminPasscodeHash)) {
+      return true;
+    }
+    return false;
+  };
+
+  const buildAdminSessionCookie = (req: express.Request, token: string, maxAgeSec: number): string => {
+    const secure = isRequestHttps(req);
+    if (secure) {
+      return `${ADMIN_COOKIE_NAME}=${token}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`;
+    }
+    return `${ADMIN_COOKIE_NAME}=${token}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax`;
+  };
+
+  const getClientIpKey = (req: express.Request): string => {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    return fwd || req.ip || 'local';
+  };
+
+  const isSameOriginHost = (req: express.Request): boolean => {
+    const originHeader = String(req.headers.origin || '').trim();
+    if (!originHeader) return true;
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+      if (!rawHostHeader) return true;
+      return originHost === rawHostHeader || originHost.split(':')[0] === rawHostHeader.split(':')[0];
+    } catch {
+      return false;
+    }
+  };
+
+  const isAdminAuthenticated = (req: express.Request): boolean => {
+    const rawToken = parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
+    if (!rawToken || !/^[a-f0-9]{64}$/i.test(rawToken)) return false;
+    const tokenHash = hashSessionToken(rawToken);
+    const session = serverAdminSessions.get(tokenHash);
+    if (!session) return false;
+    if (session.expiresAt <= Date.now()) {
+      serverAdminSessions.delete(tokenHash);
+      return false;
+    }
+    return true;
+  };
+
+  const requireAdminAuth: express.RequestHandler = (req, res, next) => {
+    if (!isSameOriginHost(req)) {
+      return res.status(403).json({ success: false, message: 'Akses ditolak: Origin tidak sah.' });
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const hasCustomHeader = String(req.headers['x-requested-with'] || '') === 'BaseRocky';
+      if (!hasCustomHeader && req.headers.origin) {
+        return res.status(403).json({ success: false, message: 'Akses ditolak: Header keamanan tidak valid.' });
+      }
+    }
+    if (!isAdminAuthenticated(req)) {
+      return res.status(401).json({ success: false, message: 'Autentikasi Admin diperlukan. Silakan masuk ulang.' });
+    }
+    return next();
+  };
+
+  const issueAdminSessionCookie = (req: express.Request, res: express.Response) => {
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = hashSessionToken(rawToken);
+    const now = Date.now();
+    serverAdminSessions.set(tokenHash, {
+      role: 'master_developer',
+      createdAt: now,
+      expiresAt: now + ADMIN_SESSION_TTL_MS
+    });
+    if (serverAdminSessions.size > 100) {
+      for (const [k, s] of serverAdminSessions.entries()) {
+        if (s.expiresAt <= now) serverAdminSessions.delete(k);
+      }
+    }
+    res.setHeader('Set-Cookie', buildAdminSessionCookie(req, rawToken, Math.floor(ADMIN_SESSION_TTL_MS / 1000)));
+  };
+
+  app.post('/api/push/send-test', requireAdminAuth, async (req, res) => {
     const { title, body, delaySeconds } = req.body;
     const finalTitle = title || 'BTC breaks out';
     const finalBody = body || 'BTC breaks above $81,000, now at $81,014.';
@@ -4641,9 +4796,16 @@ async function startServer() {
     });
   });
 
-  // Background Periodic Sync endpoint
-  app.get('/api/push/pending-alerts', (_req, res) => {
-    const recentWd = serverWithdrawalOrders.slice(0, 3).map(o => ({
+  // Background Periodic Sync endpoint (scoped per user address unless admin)
+  app.get('/api/push/pending-alerts', (req, res) => {
+    const isAdmin = isAdminAuthenticated(req);
+    const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    const scopedOrders = isAdmin
+      ? serverWithdrawalOrders
+      : (qAddr
+          ? serverWithdrawalOrders.filter(o => String(o.userAddress || '').toLowerCase() === qAddr)
+          : []);
+    const recentWd = scopedOrders.slice(0, 3).map(o => ({
       title: o.status === 'completed' ? `Penarikan Selesai! (#${o.orderId})` : (o.status === 'processing' ? `Penarikan Diproses (#${o.orderId})` : `Penarikan (#${o.orderId}): ${o.status}`),
       body: `Order ${o.orderId}: ${o.destination?.providerName || 'Transfer'} IDR ${Number(o.fiatAmount || 0).toLocaleString('id-ID')}`
     }));
@@ -4729,21 +4891,125 @@ async function startServer() {
     });
   });
 
-  // --- DEVELOPER & ADMIN API ROUTES ---
+  app.get('/api/admin/auth/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    const authenticated = isAdminAuthenticated(req);
+    return res.json({
+      success: true,
+      configured: isAdminPasscodeConfigured(),
+      authenticated,
+      role: authenticated ? 'master_developer' : undefined,
+      viaEnv: Boolean(getEnvAdminPasscode())
+    });
+  });
 
-  // 1. Developer Auth Endpoint
+  app.post('/api/admin/auth/setup', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    if (!isSameOriginHost(req)) {
+      return res.status(403).json({ success: false, message: 'Origin tidak diizinkan.' });
+    }
+    if (isAdminPasscodeConfigured()) {
+      return res.status(403).json({ success: false, message: 'Kunci sandi admin sudah dikonfigurasi. Gunakan endpoint login atau ubah kunci sandi setelah masuk.' });
+    }
+    const cleanPin = String(req.body?.pin || '').trim();
+    if (cleanPin.length < 6 || cleanPin.length > 64) {
+      return res.status(400).json({ success: false, message: 'Kunci sandi admin minimal 6 karakter.' });
+    }
+    if (TRIVIAL_ADMIN_PASSCODES.has(cleanPin)) {
+      return res.status(400).json({ success: false, message: 'Gunakan kunci sandi yang lebih kuat (hindari 888888 / 999999 / 123456).' });
+    }
+    serverAdminPasscodeHash = hashPasscodeScrypt(cleanPin);
+    saveDatabase(false, false);
+    issueAdminSessionCookie(req, res);
+    return res.json({
+      success: true,
+      message: 'Kunci sandi admin berhasil ditetapkan dan sesi aktif.',
+      role: 'master_developer'
+    });
+  });
+
+  // 1. Developer Auth Endpoint (Rate-limited + scrypt verification + HttpOnly cookie session)
   app.post('/api/admin/auth', (req, res) => {
-    const { pin } = req.body;
-    const isMasterValid = pin === serverConfig.masterDeveloperPin || pin === '888888' || pin === '999999';
-    if (isMasterValid) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    if (!isSameOriginHost(req)) {
+      return res.status(403).json({ success: false, message: 'Origin tidak diizinkan.' });
+    }
+    const ipKey = getClientIpKey(req);
+    const now = Date.now();
+    const rateEntry = adminAuthRateLimits.get(ipKey);
+    if (rateEntry && rateEntry.lockedUntil > now) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((rateEntry.lockedUntil - now) / 1000));
+      return res.status(429).json({
+        success: false,
+        retryAfterSeconds,
+        message: `Terlalu banyak percobaan gagal. Coba lagi dalam ${retryAfterSeconds} detik.`
+      });
+    }
+
+    if (!isAdminPasscodeConfigured()) {
+      return res.status(409).json({
+        success: false,
+        needsSetup: true,
+        message: 'Kunci sandi admin belum diatur. Lakukan pengaturan awal terlebih dahulu.'
+      });
+    }
+
+    const pin = String(req.body?.pin || '').trim();
+    if (verifyAdminCredentials(pin)) {
+      adminAuthRateLimits.delete(ipKey);
+      issueAdminSessionCookie(req, res);
       return res.json({
         success: true,
         message: 'Developer authenticated successfully',
-        role: 'master_developer',
-        token: `dev_token_${Date.now()}`
+        role: 'master_developer'
       });
     }
-    return res.status(401).json({ success: false, message: 'Invalid Developer Master PIN' });
+
+    const windowExpired = !rateEntry || (now - rateEntry.windowStart > 5 * 60 * 1000);
+    const failures = windowExpired ? 1 : (rateEntry.failures + 1);
+    const lockedUntil = failures >= 5 ? now + 5 * 60 * 1000 : 0;
+    adminAuthRateLimits.set(ipKey, {
+      failures,
+      windowStart: windowExpired ? now : rateEntry.windowStart,
+      lockedUntil
+    });
+    if (lockedUntil > now) {
+      return res.status(429).json({
+        success: false,
+        retryAfterSeconds: 300,
+        message: 'Terlalu banyak percobaan salah. Akses dikunci selama 5 menit.'
+      });
+    }
+    return res.status(401).json({
+      success: false,
+      message: `Kunci sandi pengembang salah. Sisa percobaan: ${Math.max(0, 5 - failures)}.`
+    });
+  });
+
+  app.post('/api/admin/auth/logout', (req, res) => {
+    const rawToken = parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
+    if (rawToken) {
+      serverAdminSessions.delete(hashSessionToken(rawToken));
+    }
+    res.setHeader('Set-Cookie', buildAdminSessionCookie(req, '', 0));
+    return res.json({ success: true });
+  });
+
+  app.post('/api/admin/auth/change-pin', requireAdminAuth, (req, res) => {
+    const currentPin = String(req.body?.currentPin || '').trim();
+    const newPin = String(req.body?.newPin || '').trim();
+    if (newPin.length < 6 || newPin.length > 64) {
+      return res.status(400).json({ success: false, message: 'Kunci sandi baru minimal 6 karakter.' });
+    }
+    if (TRIVIAL_ADMIN_PASSCODES.has(newPin)) {
+      return res.status(400).json({ success: false, message: 'Gunakan kunci sandi yang lebih kuat.' });
+    }
+    if (currentPin && !verifyAdminCredentials(currentPin)) {
+      return res.status(401).json({ success: false, message: 'Kunci sandi saat ini tidak cocok.' });
+    }
+    serverAdminPasscodeHash = hashPasscodeScrypt(newPin);
+    saveDatabase(false, false);
+    return res.json({ success: true, message: 'Kunci sandi admin berhasil diperbarui secara aman.' });
   });
 
   // 2. Presale Campaigns API
@@ -4757,7 +5023,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/presale/campaigns', (req, res) => {
+  app.post('/api/admin/presale/campaigns', requireAdminAuth, (req, res) => {
     const campaign: ServerPresaleCampaign = req.body;
     if (!campaign.id) {
       campaign.id = `campaign_${Date.now()}`;
@@ -4782,7 +5048,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/presale/bulk', (req, res) => {
+  app.post('/api/admin/presale/bulk', requireAdminAuth, (req, res) => {
     const { campaigns, activeCampaignId } = req.body;
     if (Array.isArray(campaigns) && campaigns.length > 0) {
       serverCampaigns = campaigns;
@@ -4800,7 +5066,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/presale/active', (req, res) => {
+  app.post('/api/admin/presale/active', requireAdminAuth, (req, res) => {
     const { campaignId } = req.body;
     if (campaignId && typeof campaignId === 'string') {
       serverActiveCampaignId = campaignId;
@@ -4815,7 +5081,7 @@ async function startServer() {
     return res.status(400).json({ success: false, message: 'Missing campaignId' });
   });
 
-  app.delete('/api/admin/presale/campaigns/:id', (req, res) => {
+  app.delete('/api/admin/presale/campaigns/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     serverCampaigns = serverCampaigns.filter(c => c.id !== id);
     markSectionUpdated('campaigns');
@@ -4827,7 +5093,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/presale/campaigns/:id/approve', (req, res) => {
+  app.post('/api/admin/presale/campaigns/:id/approve', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     const idx = serverCampaigns.findIndex(c => c.id === id);
     if (idx >= 0) {
@@ -4849,7 +5115,7 @@ async function startServer() {
     return res.status(404).json({ success: false, message: 'Campaign not found' });
   });
 
-  app.post('/api/admin/presale/campaigns/:id/reject', (req, res) => {
+  app.post('/api/admin/presale/campaigns/:id/reject', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     const { reason } = req.body;
     const idx = serverCampaigns.findIndex(c => c.id === id);
@@ -4874,9 +5140,16 @@ async function startServer() {
   });
 
   // 3. Deposit & Withdrawal Orders API
-  app.get('/api/deposits', (_req, res) => {
+  app.get('/api/deposits', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
-    res.json({ success: true, orders: serverDepositOrders });
+    if (isAdminAuthenticated(req)) {
+      return res.json({ success: true, orders: serverDepositOrders });
+    }
+    const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    const filtered = qAddr
+      ? serverDepositOrders.filter(o => String(o.userAddress || '').toLowerCase() === qAddr)
+      : [];
+    return res.json({ success: true, orders: filtered });
   });
 
   app.post('/api/deposits/create', (req, res) => {
@@ -4911,7 +5184,7 @@ async function startServer() {
     res.json({ success: true, order });
   });
 
-  app.post('/api/admin/deposits/review', (req, res) => {
+  app.post('/api/admin/deposits/review', requireAdminAuth, (req, res) => {
     const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'reject'
     let target = serverDepositOrders.find(o => o.orderId === orderId || o.id === orderId);
     if (!target && clientOrder) {
@@ -4972,7 +5245,7 @@ async function startServer() {
     res.json({ success: true, order: target, allOrders: serverDepositOrders, balances: serverAccountBalances });
   });
 
-  app.delete('/api/admin/deposits/:id', (req, res) => {
+  app.delete('/api/admin/deposits/:id', requireAdminAuth, (req, res) => {
     const id = req.params.id;
     serverDepositOrders = serverDepositOrders.filter(o => o.id !== id && o.orderId !== id);
     markSectionUpdated('depositOrders');
@@ -4981,9 +5254,16 @@ async function startServer() {
   });
 
   // Withdrawal Orders API
-  app.get('/api/withdrawals', (_req, res) => {
+  app.get('/api/withdrawals', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
-    res.json({ success: true, orders: serverWithdrawalOrders });
+    if (isAdminAuthenticated(req)) {
+      return res.json({ success: true, orders: serverWithdrawalOrders });
+    }
+    const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    const filtered = qAddr
+      ? serverWithdrawalOrders.filter(o => String(o.userAddress || '').toLowerCase() === qAddr)
+      : [];
+    return res.json({ success: true, orders: filtered });
   });
 
   app.post('/api/withdrawals/create', (req, res) => {
@@ -5019,7 +5299,7 @@ async function startServer() {
     res.json({ success: true, order });
   });
 
-  app.post('/api/admin/withdrawals/review', (req, res) => {
+  app.post('/api/admin/withdrawals/review', requireAdminAuth, (req, res) => {
     const { orderId, action, adminNote, txHash, order: clientOrder } = req.body; // action: 'approve' | 'process' | 'reject'
     let target = serverWithdrawalOrders.find(o => o.orderId === orderId || o.id === orderId);
     if (!target && clientOrder) {
@@ -5085,7 +5365,7 @@ async function startServer() {
     res.json({ success: true, order: target, allOrders: serverWithdrawalOrders, balances: serverAccountBalances });
   });
 
-  app.delete('/api/admin/withdrawals/:id', (req, res) => {
+  app.delete('/api/admin/withdrawals/:id', requireAdminAuth, (req, res) => {
     const id = req.params.id;
     serverWithdrawalOrders = serverWithdrawalOrders.filter(o => o.id !== id && o.orderId !== id);
     markSectionUpdated('withdrawalOrders');
@@ -5098,7 +5378,7 @@ async function startServer() {
     res.json({ success: true, futuresConfig: serverConfig.futuresConfig, stats: serverFuturesStats });
   });
 
-  app.post('/api/admin/futures/config', (req, res) => {
+  app.post('/api/admin/futures/config', requireAdminAuth, (req, res) => {
     const { futuresConfig } = req.body;
     if (futuresConfig) {
       const rawMm = Number(futuresConfig.maintenanceMarginPercent ?? serverConfig.futuresConfig.maintenanceMarginPercent);
@@ -5115,10 +5395,11 @@ async function startServer() {
   });
 
   app.get('/api/futures/positions', (req, res) => {
-    const userAddress = (req.query.address as string)?.toLowerCase();
+    const userAddress = (req.query.address as string)?.trim().toLowerCase();
+    const isAdmin = isAdminAuthenticated(req);
     const positions = userAddress
-      ? serverFuturesPositions.filter(p => p.userAddress.toLowerCase() === userAddress)
-      : serverFuturesPositions;
+      ? serverFuturesPositions.filter(p => (p.userAddress || '').toLowerCase() === userAddress)
+      : (isAdmin ? serverFuturesPositions : []);
     res.json({ success: true, positions, stats: serverFuturesStats });
   });
 
@@ -5234,7 +5515,7 @@ async function startServer() {
   });
 
   // Admin: Force close user position from Admin Panel
-  app.post('/api/admin/futures/close-position', (req, res) => {
+  app.post('/api/admin/futures/close-position', requireAdminAuth, (req, res) => {
     const { positionId, closePrice: reqClosePrice, realizedPnlUsd: reqPnlUsd, position: fallbackPos } = req.body || {};
     if (!positionId || typeof positionId !== 'string') {
       return res.status(400).json({ success: false, message: 'ID posisi tidak valid.' });
@@ -5307,7 +5588,7 @@ async function startServer() {
   });
 
   // Admin: Delete position from server
-  app.delete('/api/admin/futures/position/:id', (req, res) => {
+  app.delete('/api/admin/futures/position/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     const existing = serverFuturesPositions.find(p => p.id === id);
     if (existing && existing.status === 'open') {
@@ -5340,7 +5621,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/earn/config', (req, res) => {
+  app.post('/api/admin/earn/config', requireAdminAuth, (req, res) => {
     const incoming = req.body?.earnConfig || req.body;
     if (incoming && typeof incoming === 'object') {
       const prevPools = (serverConfig.earnConfig?.pools || {}) as Record<string, any>;
@@ -5376,7 +5657,8 @@ async function startServer() {
 
   app.get('/api/earn/positions', (req, res) => {
     const { address } = req.query;
-    let filtered = serverEarnPositions;
+    const isAdmin = isAdminAuthenticated(req);
+    let filtered = isAdmin ? serverEarnPositions : [];
     if (address && typeof address === 'string' && address.trim()) {
       const target = address.trim().toLowerCase();
       filtered = serverEarnPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
@@ -5484,7 +5766,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/admin/earn/position/:id', (req, res) => {
+  app.delete('/api/admin/earn/position/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     serverEarnPositions = serverEarnPositions.filter(p => p.id !== id);
     markSectionUpdated('earnPositions');
@@ -5507,7 +5789,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/loan/config', (req, res) => {
+  app.post('/api/admin/loan/config', requireAdminAuth, (req, res) => {
     const incoming = req.body?.loanConfig || req.body;
     if (incoming && typeof incoming === 'object') {
       const prevBorrow = (serverConfig.loanConfig?.borrowAssets || {}) as Record<string, any>;
@@ -5558,7 +5840,8 @@ async function startServer() {
 
   app.get('/api/loan/positions', (req, res) => {
     const { address } = req.query;
-    let filtered = serverLoanPositions;
+    const isAdmin = isAdminAuthenticated(req);
+    let filtered = isAdmin ? serverLoanPositions : [];
     if (address && typeof address === 'string' && address.trim()) {
       const target = address.trim().toLowerCase();
       filtered = serverLoanPositions.filter(p => (p.userAddress || '').toLowerCase() === target);
@@ -5734,7 +6017,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/loan/:id/action', (req, res) => {
+  app.post('/api/admin/loan/:id/action', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     const { action, note } = req.body || {};
     const idx = serverLoanPositions.findIndex(p => p.id === id);
@@ -5777,7 +6060,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/admin/loan/position/:id', (req, res) => {
+  app.delete('/api/admin/loan/position/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     serverLoanPositions = serverLoanPositions.filter(p => p.id !== id);
     markSectionUpdated('loanPositions');
@@ -5788,27 +6071,33 @@ async function startServer() {
     });
   });
 
+  const stripProtocolFeeSecrets = (pf: any) => {
+    if (!pf || typeof pf !== 'object') return {};
+    const { ownerMasterPin: _omitPin, ...safe } = pf;
+    return safe;
+  };
+
   // 5. Server Configuration & QRIS API (Supports /api/config, /api/config.php, /api/config.json)
-  const handleGetConfig = (_req: express.Request, res: express.Response) => {
+  const handleGetConfig = (req: express.Request, res: express.Response) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const isAdmin = isAdminAuthenticated(req);
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     res.json({
       success: true,
       systemFeatures: serverConfig.systemFeatures,
-      protocolFee: serverConfig.protocolFee,
+      protocolFee: stripProtocolFeeSecrets(serverConfig.protocolFee),
       futuresConfig: serverConfig.futuresConfig,
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
-      userRtpOverrides: serverConfig.userRtpOverrides,
+      ...(isAdmin ? { userRtpOverrides: serverConfig.userRtpOverrides } : {}),
       supportConfig: serverConfig.supportConfig,
-      supportTickets: serverSupportTickets,
+      ...(isAdmin ? { supportTickets: serverSupportTickets } : {}),
       qrisConfig: serverConfig.qrisConfig,
       hideDeveloperMode: serverConfig.hideDeveloperMode,
-      masterDeveloperPin: serverConfig.masterDeveloperPin,
       campaigns: sanitizeCampaigns(serverCampaigns),
       activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
@@ -5817,9 +6106,11 @@ async function startServer() {
       priceOverrides: serverPriceOverrides,
       dapps: serverDapps,
       botConfig: serverBotConfig,
-      depositOrders: serverDepositOrders,
-      withdrawalOrders: serverWithdrawalOrders,
-      accountBalances: serverAccountBalances,
+      ...(isAdmin ? {
+        depositOrders: serverDepositOrders,
+        withdrawalOrders: serverWithdrawalOrders,
+        accountBalances: serverAccountBalances
+      } : {}),
       verifiedMerchants: serverVerifiedMerchants,
       p2pVerifiedMerchants: serverVerifiedMerchants,
       tokenCreationFees: serverConfig.tokenCreationFees,
@@ -5860,8 +6151,8 @@ async function startServer() {
     });
   };
 
-  app.post('/api/admin/token-creation-fees', handlePostTokenCreationFees);
-  app.post('/api/token-creation-fees', handlePostTokenCreationFees);
+  app.post('/api/admin/token-creation-fees', requireAdminAuth, handlePostTokenCreationFees);
+  app.post('/api/token-creation-fees', requireAdminAuth, handlePostTokenCreationFees);
 
   app.get('/api/qris/config', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=UTF-8');
@@ -5872,7 +6163,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/qris/config', (req, res) => {
+  app.post('/api/admin/qris/config', requireAdminAuth, (req, res) => {
     const { qrisConfig } = req.body;
     if (qrisConfig) {
       const payload = qrisConfig.qrisPayload || qrisConfig.qrisRawPayload || serverConfig.qrisConfig.qrisRawPayload || '';
@@ -5895,7 +6186,6 @@ async function startServer() {
       futuresConfig,
       qrisConfig,
       tokenCreationFees,
-      masterDeveloperPin,
       hideDeveloperMode,
       presaleCampaigns,
       campaigns,
@@ -5936,7 +6226,7 @@ async function startServer() {
       markSectionUpdated('systemFeatures', nowTs);
     }
     if (protocolFee) {
-      serverConfig.protocolFee = { ...serverConfig.protocolFee, ...protocolFee };
+      serverConfig.protocolFee = stripProtocolFeeSecrets({ ...serverConfig.protocolFee, ...protocolFee });
       markSectionUpdated('protocolFee', nowTs);
     }
     if (futuresConfig) {
@@ -6168,10 +6458,6 @@ async function startServer() {
       };
       markSectionUpdated('qrisConfig', nowTs);
     }
-    if (masterDeveloperPin) {
-      serverConfig.masterDeveloperPin = masterDeveloperPin;
-      markSectionUpdated('coreConfig', nowTs);
-    }
     const incomingCampaigns = presaleCampaigns || campaigns;
     if (Array.isArray(incomingCampaigns) && incomingCampaigns.length > 0) {
       serverCampaigns = sanitizeCampaigns(incomingCampaigns);
@@ -6256,9 +6542,10 @@ async function startServer() {
     );
     const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
 
+    const { masterDeveloperPin: _omitCfgPin, ...safeServerConfig } = serverConfig as any;
     res.json({
       success: true,
-      config: serverConfig,
+      config: { ...safeServerConfig, protocolFee: stripProtocolFeeSecrets(serverConfig.protocolFee) },
       earnConfig: serverConfig.earnConfig,
       loanConfig: serverConfig.loanConfig,
       stockMarketConfig: serverConfig.stockMarketConfig,
@@ -6286,12 +6573,19 @@ async function startServer() {
   };
 
   // Dedicated 24/7 Global Support Endpoints + Real-Time SSE Stream
-  app.get('/api/support', (_req, res) => {
+  app.get('/api/support', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const isAdmin = isAdminAuthenticated(req);
+    const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    const scopedTickets = isAdmin
+      ? serverSupportTickets
+      : (qAddr
+          ? serverSupportTickets.filter(t => String(t.userAddress || '').toLowerCase() === qAddr)
+          : []);
     res.json({
       success: true,
       supportConfig: serverConfig.supportConfig,
-      supportTickets: serverSupportTickets,
+      supportTickets: scopedTickets,
       serverTime: Date.now(),
       updatedAt: Math.max(
         Number(serverSectionTimestamps.supportConfig || 0),
@@ -6307,11 +6601,20 @@ async function startServer() {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    supportStreamClients.add(res);
+    const isAdmin = isAdminAuthenticated(req);
+    const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    const streamClient: SupportStreamClient = { res, isAdmin, address: qAddr };
+    supportStreamClients.add(streamClient);
+
+    const initialTickets = isAdmin
+      ? serverSupportTickets
+      : (qAddr
+          ? serverSupportTickets.filter(t => String(t.userAddress || '').toLowerCase() === qAddr)
+          : []);
     res.write(
       `event: init\ndata: ${JSON.stringify({
         supportConfig: serverConfig.supportConfig,
-        supportTickets: serverSupportTickets,
+        supportTickets: initialTickets,
         serverTime: Date.now()
       })}\n\n`
     );
@@ -6321,17 +6624,17 @@ async function startServer() {
         res.write(`: ping ${Date.now()}\n\n`);
       } catch {
         clearInterval(heartbeat);
-        supportStreamClients.delete(res);
+        supportStreamClients.delete(streamClient);
       }
     }, 20_000);
 
     req.on('close', () => {
       clearInterval(heartbeat);
-      supportStreamClients.delete(res);
+      supportStreamClients.delete(streamClient);
     });
   });
 
-  app.post('/api/support/config', (req, res) => {
+  app.post('/api/support/config', requireAdminAuth, (req, res) => {
     const incoming = req.body?.supportConfig || req.body;
     if (!incoming || typeof incoming !== 'object') {
       return res.status(400).json({ success: false, error: 'Invalid supportConfig payload' });
@@ -6360,10 +6663,13 @@ async function startServer() {
     serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
     saveDatabase(true, true);
     broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
+    const created = serverSupportTickets.find((t) => t.id === incomingTicket.id) || incomingTicket;
+    const ownerAddr = String(created.userAddress || '').toLowerCase();
+    const isAdmin = isAdminAuthenticated(req);
     return res.json({
       success: true,
-      ticket: serverSupportTickets.find((t) => t.id === incomingTicket.id) || incomingTicket,
-      supportTickets: serverSupportTickets,
+      ticket: created,
+      supportTickets: isAdmin ? serverSupportTickets : serverSupportTickets.filter(t => String(t.userAddress || '').toLowerCase() === ownerAddr),
       updatedAt: nowTs
     });
   });
@@ -6373,6 +6679,14 @@ async function startServer() {
     const msgObj = req.body?.messageObj;
     const messageText = String(msgObj?.message || req.body?.message || '').trim();
     const sender = (msgObj?.sender || req.body?.sender) === 'developer' ? 'developer' : 'user';
+    if (sender === 'developer') {
+      if (!isSameOriginHost(req) || (req.headers.origin && String(req.headers['x-requested-with'] || '') !== 'BaseRocky')) {
+        return res.status(403).json({ success: false, error: 'Akses ditolak' });
+      }
+      if (!isAdminAuthenticated(req)) {
+        return res.status(401).json({ success: false, error: 'Autentikasi Admin diperlukan untuk membalas sebagai Developer.' });
+      }
+    }
     const senderName = String(msgObj?.senderName || req.body?.senderName || (sender === 'developer' ? 'Tim Support 24/7' : 'User'));
     if (!ticketId || !messageText) {
       return res.status(400).json({ success: false, error: 'Ticket ID and message are required' });
@@ -6411,7 +6725,14 @@ async function startServer() {
     serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
     saveDatabase(true, true);
     broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
-    return res.json({ success: true, ticket: updatedTicket, supportTickets: serverSupportTickets, updatedAt: nowTs });
+    const ownerAddr = String(updatedTicket.userAddress || '').toLowerCase();
+    const isAdmin = isAdminAuthenticated(req);
+    return res.json({
+      success: true,
+      ticket: updatedTicket,
+      supportTickets: isAdmin ? serverSupportTickets : serverSupportTickets.filter(t => String(t.userAddress || '').toLowerCase() === ownerAddr),
+      updatedAt: nowTs
+    });
   });
 
   app.patch('/api/support/tickets/:id', (req, res) => {
@@ -6420,10 +6741,20 @@ async function startServer() {
     if (idx === -1) {
       return res.status(404).json({ success: false, error: 'Ticket not found' });
     }
+    const isAdmin = isAdminAuthenticated(req);
+    const wantsAdminUpdate = typeof req.body?.status === 'string' || typeof req.body?.unreadByAdmin === 'boolean';
+    if (wantsAdminUpdate) {
+      if (!isSameOriginHost(req) || (req.headers.origin && String(req.headers['x-requested-with'] || '') !== 'BaseRocky')) {
+        return res.status(403).json({ success: false, error: 'Akses ditolak' });
+      }
+      if (!isAdmin) {
+        return res.status(401).json({ success: false, error: 'Autentikasi Admin diperlukan untuk mengubah status tiket.' });
+      }
+    }
     const nowTs = Date.now();
     const patch: any = {};
-    if (typeof req.body?.status === 'string') patch.status = req.body.status;
-    if (typeof req.body?.unreadByAdmin === 'boolean') patch.unreadByAdmin = req.body.unreadByAdmin;
+    if (isAdmin && typeof req.body?.status === 'string') patch.status = req.body.status;
+    if (isAdmin && typeof req.body?.unreadByAdmin === 'boolean') patch.unreadByAdmin = req.body.unreadByAdmin;
     if (typeof req.body?.unreadByUser === 'boolean') patch.unreadByUser = req.body.unreadByUser;
     serverSupportTickets[idx] = {
       ...serverSupportTickets[idx],
@@ -6434,10 +6765,16 @@ async function startServer() {
     serverConfig.updatedAt = Math.max(serverConfig.updatedAt || 0, nowTs);
     saveDatabase(true, true);
     broadcastSupportStreamEvent('support_tickets', { supportTickets: serverSupportTickets, updatedAt: nowTs });
-    return res.json({ success: true, ticket: serverSupportTickets[idx], supportTickets: serverSupportTickets, updatedAt: nowTs });
+    const ownerAddr = String(serverSupportTickets[idx].userAddress || '').toLowerCase();
+    return res.json({
+      success: true,
+      ticket: serverSupportTickets[idx],
+      supportTickets: isAdmin ? serverSupportTickets : serverSupportTickets.filter(t => String(t.userAddress || '').toLowerCase() === ownerAddr),
+      updatedAt: nowTs
+    });
   });
 
-  app.delete('/api/support/tickets/:id', (req, res) => {
+  app.delete('/api/support/tickets/:id', requireAdminAuth, (req, res) => {
     const ticketId = String(req.params.id || '').trim();
     const nextList = serverSupportTickets.filter((t) => t.id !== ticketId);
     if (nextList.length === serverSupportTickets.length) {
@@ -6452,10 +6789,10 @@ async function startServer() {
     return res.json({ success: true, supportTickets: serverSupportTickets, updatedAt: nowTs });
   });
 
-  app.post('/api/admin/config', handlePostConfig);
-  app.post('/api/config', handlePostConfig);
-  app.post('/api/config.php', handlePostConfig);
-  app.post('/api/config.json', handlePostConfig);
+  app.post('/api/admin/config', requireAdminAuth, handlePostConfig);
+  app.post('/api/config', requireAdminAuth, handlePostConfig);
+  app.post('/api/config.php', requireAdminAuth, handlePostConfig);
+  app.post('/api/config.json', requireAdminAuth, handlePostConfig);
 
   // Live Player Activity & Per-User RTP Control API (Disk-backed real-time telemetry, zero Firestore spam)
   app.post('/api/games/activity', (req, res) => {
@@ -6670,7 +7007,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/admin/players', (_req, res) => {
+  app.get('/api/admin/players', requireAdminAuth, (_req, res) => {
     const now = Date.now();
     const addrMap = new Map<string, string>();
     const registerAddr = (raw: any) => {
@@ -6795,7 +7132,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/user-rtp', (req, res) => {
+  app.post('/api/admin/user-rtp', requireAdminAuth, (req, res) => {
     const { walletAddress, action = 'upsert', override } = req.body || {};
     const cleanAddr = typeof walletAddress === 'string' ? walletAddress.trim() : '';
     if (!cleanAddr || cleanAddr.length < 6 || cleanAddr.length > 128) {
@@ -6857,7 +7194,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/features', (req, res) => {
+  app.post('/api/admin/features', requireAdminAuth, (req, res) => {
     const incomingFeatures = req.body.systemFeatures || req.body.features || (req.body.maintenanceMode !== undefined || req.body.withdrawEnabled !== undefined || req.body.depositEnabled !== undefined ? req.body : null);
     const { verifiedMerchants, p2pVerifiedMerchants } = req.body;
     if (incomingFeatures && typeof incomingFeatures === 'object') {
@@ -6917,7 +7254,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/global-keystore/broadcast', (req, res) => {
+  app.post('/api/global-keystore/broadcast', requireAdminAuth, (req, res) => {
     const { message } = req.body || {};
     serverConfig.updatedAt = Date.now();
     saveDatabase(true, true);
@@ -6939,7 +7276,7 @@ async function startServer() {
     res.json({ success: true, tokens: serverCustomTokens, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
   });
 
-  app.post('/api/custom-tokens', async (req, res) => {
+  app.post('/api/custom-tokens', requireAdminAuth, async (req, res) => {
     const token: ServerCustomToken = req.body;
     if (!token.address || !token.symbol) {
       return res.status(400).json({ success: false, message: 'Address and symbol required' });
@@ -6988,7 +7325,7 @@ async function startServer() {
     res.json({ success: true, token: tokenObj, allTokens: serverCustomTokens, firestoreSynced, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
   });
 
-  app.delete('/api/custom-tokens/:address', async (req, res) => {
+  app.delete('/api/custom-tokens/:address', requireAdminAuth, async (req, res) => {
     const { address } = req.params;
     const { networkId } = req.query;
     const clean = address.trim().toLowerCase();
@@ -7013,7 +7350,7 @@ async function startServer() {
     res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverSectionTimestamps.priceOverrides || serverConfig.updatedAt });
   });
 
-  app.post('/api/prices/overrides', (req, res) => {
+  app.post('/api/prices/overrides', requireAdminAuth, (req, res) => {
     const { symbol, priceUsd, change24h, isLocked, overrides, replaceAll } = req.body;
     const nowTs = Date.now();
     const syncRelatedStores = (sym: string, priceVal: number, changeVal: number, lockVal: boolean, tsVal: number) => {
@@ -7172,7 +7509,7 @@ async function startServer() {
     res.json({ success: true, overrides: serverPriceOverrides, updatedAt: serverConfig.updatedAt });
   });
 
-  app.delete('/api/prices/overrides/:symbol', (req, res) => {
+  app.delete('/api/prices/overrides/:symbol', requireAdminAuth, (req, res) => {
     const sym = decodeURIComponent(req.params.symbol || '').toUpperCase().trim();
     const nowTs = Date.now();
     if (sym) {
@@ -7568,7 +7905,7 @@ async function startServer() {
     res.json({ success: true, dapps: serverDapps });
   });
 
-  app.post('/api/admin/dapps', (req, res) => {
+  app.post('/api/admin/dapps', requireAdminAuth, (req, res) => {
     const dapp: ServerDApp = req.body;
     if (!dapp.id) dapp.id = `dapp_${Date.now()}`;
     const idx = serverDapps.findIndex(d => d.id === dapp.id);
@@ -7582,7 +7919,7 @@ async function startServer() {
     res.json({ success: true, dapp, allDapps: serverDapps });
   });
 
-  app.delete('/api/admin/dapps/:id', (req, res) => {
+  app.delete('/api/admin/dapps/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     serverDapps = serverDapps.filter(d => d.id !== id);
     markSectionUpdated('dapps');
@@ -7591,7 +7928,7 @@ async function startServer() {
   });
 
   // Bulk DApps synchronization
-  app.post('/api/admin/dapps/bulk', (req, res) => {
+  app.post('/api/admin/dapps/bulk', requireAdminAuth, (req, res) => {
     const { dapps } = req.body;
     if (Array.isArray(dapps)) {
       serverDapps = dapps;
@@ -7602,7 +7939,7 @@ async function startServer() {
   });
 
   // Bulk Custom Tokens synchronization
-  app.post('/api/admin/custom-tokens/bulk', async (req, res) => {
+  app.post('/api/admin/custom-tokens/bulk', requireAdminAuth, async (req, res) => {
     const { tokens, replaceAll } = req.body || {};
     if (Array.isArray(tokens)) {
       const nowTs = Date.now();
@@ -7623,7 +7960,7 @@ async function startServer() {
     res.json({ success: true, botConfig: serverBotConfig });
   });
 
-  app.post('/api/admin/bot-config', (req, res) => {
+  app.post('/api/admin/bot-config', requireAdminAuth, (req, res) => {
     const { botDevFeeConfig } = req.body;
     if (botDevFeeConfig && typeof botDevFeeConfig === 'object') {
       serverBotConfig = {
@@ -7647,7 +7984,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/futures-pairs/upsert', async (req, res) => {
+  app.post('/api/admin/futures-pairs/upsert', requireAdminAuth, async (req, res) => {
     const rawPair = req.body?.pair || req.body;
     const base = getFuturesPairBaseKey(rawPair);
     const fullSym = getFuturesPairFullKey(rawPair);
@@ -7691,7 +8028,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/futures-pairs/bulk', async (req, res) => {
+  app.post('/api/admin/futures-pairs/bulk', requireAdminAuth, async (req, res) => {
     const { pairs, replaceAll, deletedSymbols } = req.body || {};
     if (Array.isArray(deletedSymbols)) {
       deletedSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
@@ -7758,7 +8095,7 @@ async function startServer() {
     return await flushCloudSaveNow(5000);
   };
 
-  app.post('/api/futures/delete-pair', async (req, res) => {
+  app.post('/api/futures/delete-pair', requireAdminAuth, async (req, res) => {
     const sym = req.body?.symbol || req.query?.symbol;
     const firestoreSynced = sym ? await deleteFuturesPairHelper(String(sym)) : false;
     res.json({
@@ -7770,7 +8107,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/futures/pairs/*', async (req, res) => {
+  app.delete('/api/futures/pairs/*', requireAdminAuth, async (req, res) => {
     const rawSym = req.params[0] || req.body?.symbol || req.query?.symbol;
     const firestoreSynced = rawSym ? await deleteFuturesPairHelper(decodeURIComponent(String(rawSym))) : false;
     res.json({
@@ -7782,7 +8119,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/futures-pairs/*', async (req, res) => {
+  app.delete('/api/futures-pairs/*', requireAdminAuth, async (req, res) => {
     const rawSym = req.params[0] || req.body?.symbol || req.query?.symbol;
     const firestoreSynced = rawSym ? await deleteFuturesPairHelper(decodeURIComponent(String(rawSym))) : false;
     res.json({
@@ -7794,7 +8131,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/futures/pairs/:symbol', async (req, res) => {
+  app.delete('/api/futures/pairs/:symbol', requireAdminAuth, async (req, res) => {
     const firestoreSynced = await deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
     res.json({
       success: true,
@@ -7805,7 +8142,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/futures-pairs/:symbol', async (req, res) => {
+  app.delete('/api/futures-pairs/:symbol', requireAdminAuth, async (req, res) => {
     const firestoreSynced = await deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
     res.json({
       success: true,
@@ -7817,7 +8154,7 @@ async function startServer() {
   });
 
   // Bulk Deposit Orders synchronization
-  app.post('/api/admin/deposits/bulk', (req, res) => {
+  app.post('/api/admin/deposits/bulk', requireAdminAuth, (req, res) => {
     const { orders } = req.body;
     if (Array.isArray(orders)) {
       serverDepositOrders = orders;
@@ -7828,7 +8165,7 @@ async function startServer() {
   });
 
   // Bulk Withdrawal Orders synchronization
-  app.post('/api/admin/withdrawals/bulk', (req, res) => {
+  app.post('/api/admin/withdrawals/bulk', requireAdminAuth, (req, res) => {
     const { orders } = req.body;
     if (Array.isArray(orders)) {
       serverWithdrawalOrders = orders;
@@ -7838,12 +8175,25 @@ async function startServer() {
     res.json({ success: true, orders: serverWithdrawalOrders });
   });
 
-  // Global Ledger Account Balances synchronization
-  app.get('/api/balances', (_req, res) => {
-    res.json({ success: true, balances: serverAccountBalances });
+  // Global Ledger Account Balances synchronization (scoped by address unless admin)
+  app.get('/api/balances', (req, res) => {
+    if (isAdminAuthenticated(req)) {
+      return res.json({ success: true, balances: serverAccountBalances });
+    }
+    const qAddr = String(req.query.address || req.query.userAddress || '').trim().toLowerCase();
+    if (!qAddr) {
+      return res.json({ success: true, balances: {} });
+    }
+    const matchedEntries: Record<string, any> = {};
+    for (const [k, v] of Object.entries(serverAccountBalances || {})) {
+      if (k.toLowerCase() === qAddr) {
+        matchedEntries[k] = v;
+      }
+    }
+    return res.json({ success: true, balances: matchedEntries });
   });
 
-  app.post('/api/admin/balances/bulk', (req, res) => {
+  app.post('/api/admin/balances/bulk', requireAdminAuth, (req, res) => {
     const { balances } = req.body;
     if (balances && typeof balances === 'object') {
       serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...balances });
@@ -8109,6 +8459,10 @@ async function startServer() {
     }
 
     const cleanAddr = address.trim();
+    const isValidContractFormat = /^0x[a-fA-F0-9]{40}$/.test(cleanAddr) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanAddr);
+    if (!isValidContractFormat) {
+      return res.status(400).json({ isValid: false, error: 'Format alamat kontrak harus EVM (0x...) atau Solana Mint Base58 yang valid.' });
+    }
     const targetNet = networkId || 'base-mainnet';
 
     // 0. Instant Local Database & Deployed / Custom Tokens Match (0ms response)
@@ -8530,7 +8884,7 @@ async function startServer() {
     res.json({ success: true, token: tokenData, allTokens: serverDeployedTokens });
   });
 
-  app.put('/api/admin/tokens/:id', (req, res) => {
+  app.put('/api/admin/tokens/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     const updates = req.body;
     const idx = serverDeployedTokens.findIndex(t => t.id === id);
@@ -8542,7 +8896,7 @@ async function startServer() {
     res.status(404).json({ success: false, message: 'Token not found' });
   });
 
-  app.delete('/api/admin/tokens/:id', (req, res) => {
+  app.delete('/api/admin/tokens/:id', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     serverDeployedTokens = serverDeployedTokens.filter(t => t.id !== id);
     saveDatabase(true, true);
@@ -9073,11 +9427,7 @@ async function startServer() {
     if (isSolanaNet) {
       generatedHash = generateServerSolanaSignature();
     } else {
-      const hexChars = '0123456789abcdef';
-      generatedHash = '0x';
-      for (let i = 0; i < 64; i++) {
-        generatedHash += hexChars[Math.floor(Math.random() * hexChars.length)];
-      }
+      generatedHash = '0x' + randomBytes(32).toString('hex');
     }
 
     // Calldata standar router DEX: exactInputSingle
@@ -9158,7 +9508,7 @@ async function startServer() {
   });
 
   // 5. Update Server-side Bot Configuration
-  app.post('/api/bot/config', (req, res) => {
+  app.post('/api/bot/config', requireAdminAuth, (req, res) => {
     const { executionMode, autoSnipeEnabled, minSafetyScore, defaultSlippagePercent, gasPriority } = req.body;
     if (executionMode) serverBotConfig.executionMode = executionMode;
     if (typeof autoSnipeEnabled === 'boolean') serverBotConfig.autoSnipeEnabled = autoSnipeEnabled;
@@ -9270,7 +9620,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/p2p/merchants', (req, res) => {
+  app.post('/api/p2p/merchants', requireAdminAuth, (req, res) => {
     const merchant = req.body;
     if (!merchant || !merchant.walletAddress) {
       return res.status(400).json({ success: false, error: 'Alamat wallet merchant wajib diisi' });
@@ -9300,7 +9650,7 @@ async function startServer() {
     res.json({ success: true, merchant: merchantRecord, merchants: serverVerifiedMerchants });
   });
 
-  app.delete('/api/p2p/merchants/:address', (req, res) => {
+  app.delete('/api/p2p/merchants/:address', requireAdminAuth, (req, res) => {
     const cleanAddr = req.params.address.toLowerCase().trim();
     serverVerifiedMerchants = serverVerifiedMerchants.filter(
       m => (m.walletAddress || '').toLowerCase().trim() !== cleanAddr
@@ -9369,7 +9719,7 @@ async function startServer() {
   });
 
   // 4b. Purge all simulation/mock offers
-  app.post('/api/p2p/offers/purge-simulation', (_req, res) => {
+  app.post('/api/p2p/offers/purge-simulation', requireAdminAuth, (_req, res) => {
     const countBefore = serverP2POffers.length;
     serverP2POffers = serverP2POffers.filter(o => {
       const id = String(o?.id || '').toLowerCase();
@@ -9393,18 +9743,21 @@ async function startServer() {
     res.json({ success: true, removedCount, remainingOffers: serverP2POffers.length });
   });
 
-  // 5. Get orders
+  // 5. Get orders (scoped by userAddress unless admin)
   app.get('/api/p2p/orders', (req, res) => {
     const { userAddress } = req.query;
-    if (userAddress && typeof userAddress === 'string') {
-      const addr = userAddress.toLowerCase();
-      const filtered = serverP2POrders.filter(o => 
+    if (userAddress && typeof userAddress === 'string' && userAddress.trim()) {
+      const addr = userAddress.trim().toLowerCase();
+      const filtered = serverP2POrders.filter(o =>
         (o.buyerAddress && o.buyerAddress.toLowerCase() === addr) ||
         (o.sellerAddress && o.sellerAddress.toLowerCase() === addr)
       );
       return res.json({ success: true, orders: filtered });
     }
-    res.json({ success: true, orders: serverP2POrders });
+    if (isAdminAuthenticated(req)) {
+      return res.json({ success: true, orders: serverP2POrders });
+    }
+    return res.json({ success: true, orders: [] });
   });
 
   // 6. Create trade order
@@ -9543,7 +9896,7 @@ async function startServer() {
   });
 
   // 12. Admin resolve dispute
-  app.post('/api/admin/p2p/orders/:id/resolve', (req, res) => {
+  app.post('/api/admin/p2p/orders/:id/resolve', requireAdminAuth, (req, res) => {
     const { id } = req.params;
     const { resolution, adminAddress, notes } = req.body; // 'release_to_buyer' | 'refund_to_seller'
     const order = serverP2POrders.find(o => o.id === id);

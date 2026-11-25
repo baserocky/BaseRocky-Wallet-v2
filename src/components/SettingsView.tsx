@@ -10,6 +10,13 @@ import { BaseRockyLogo } from './BaseRockyLogo';
 import { AdminPanel } from './AdminPanel';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
+  AdminAuthStatus,
+  fetchAdminAuthStatus,
+  getCachedAdminAuthStatus,
+  loginAdminWithPasscode,
+  setupAdminPasscode
+} from '../services/adminAuthService';
+import {
   ArrowLeft,
   ChevronRight,
   Shield,
@@ -113,11 +120,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showDevPinModal, setShowDevPinModal] = useState(false);
   const [devPinInput, setDevPinInput] = useState('');
+  const [confirmDevPin, setConfirmDevPin] = useState('');
   const [devPinError, setDevPinError] = useState('');
+  const [isVerifyingDevPin, setIsVerifyingDevPin] = useState(false);
+  const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus>(() => getCachedAdminAuthStatus());
   const [devTapCount, setDevTapCount] = useState(0);
   const lastTapTimeRef = useRef<number>(0);
 
-  const handleSecretDevTap = (e?: React.MouseEvent) => {
+  const handleSecretDevTap = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
 
     // STRICT CHECK: Hanya alamat dompet pengembang yang sah yang dapat memicu Easter Egg ini
@@ -138,7 +148,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         closeModal();
         NativeBridge.hapticFeedback('success');
         setDevPinInput('');
+        setConfirmDevPin('');
         setDevPinError('');
+        try {
+          const status = await fetchAdminAuthStatus();
+          setAdminAuthStatus(status);
+          if (status.authenticated) {
+            setShowAdminModal(true);
+            return;
+          }
+        } catch {}
         setShowDevPinModal(true);
         return;
       }
@@ -149,7 +168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
     lastTapTimeRef.current = now;
   };
 
-  const handleDevPinSubmit = (e?: React.FormEvent) => {
+  const handleDevPinSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
     // Re-verifikasi alamat wallet developer
@@ -160,17 +179,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
       return;
     }
 
-    const configuredPin = settings.protocolFee?.ownerMasterPin;
-    const storedPin = localStorage.getItem('baserocky_master_developer_pin') || configuredPin || '888888';
-    if (devPinInput === storedPin || (configuredPin && devPinInput === configuredPin)) {
-      setShowDevPinModal(false);
-      setDevPinInput('');
-      setDevPinError('');
-      setShowAdminModal(true);
-      NativeBridge.hapticFeedback('success');
-    } else {
-      setDevPinError('PIN Pengembang tidak valid.');
+    const trimmed = devPinInput.trim();
+    if (trimmed.length < 6) {
+      setDevPinError(isId ? 'Minimal 6 karakter kunci sandi admin.' : 'Minimum 6 characters required.');
       NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    if (!adminAuthStatus.configured && trimmed !== confirmDevPin.trim()) {
+      setDevPinError(isId ? 'Konfirmasi sandi tidak cocok.' : 'Passcode confirmation does not match.');
+      NativeBridge.hapticFeedback('error');
+      return;
+    }
+
+    setIsVerifyingDevPin(true);
+    setDevPinError('');
+    try {
+      const res = adminAuthStatus.configured
+        ? await loginAdminWithPasscode(trimmed)
+        : await setupAdminPasscode(trimmed);
+
+      if (res.success) {
+        setShowDevPinModal(false);
+        setDevPinInput('');
+        setConfirmDevPin('');
+        setDevPinError('');
+        setShowAdminModal(true);
+        NativeBridge.hapticFeedback('success');
+      } else {
+        setDevPinError(res.message || (isId ? 'Kunci sandi admin tidak valid.' : 'Invalid admin passcode.'));
+        NativeBridge.hapticFeedback('error');
+      }
+    } catch {
+      setDevPinError(isId ? 'Gagal memverifikasi sesi server.' : 'Failed to verify server session.');
+      NativeBridge.hapticFeedback('error');
+    } finally {
+      setIsVerifyingDevPin(false);
     }
   };
 
@@ -1391,7 +1435,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
         </div>
       )}
 
-      {/* Modal: Developer PIN Verification (In-APK Admin Access) */}
+      {/* Modal: Developer Passcode Verification / Setup (In-APK Admin Access) */}
       {showDevPinModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-xs bg-[#161c24] border border-[#00f0ff]/40 rounded-3xl p-6 space-y-4 shadow-2xl text-center">
@@ -1400,27 +1444,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
             </div>
 
             <div className="space-y-1">
-              <h3 className="text-base font-bold text-white">{isId ? 'PIN Pengembang' : 'Developer PIN'}</h3>
+              <h3 className="text-base font-bold text-white">
+                {!adminAuthStatus.configured
+                  ? (isId ? 'Buat Sandi Pengembang' : 'Setup Developer Passcode')
+                  : (isId ? 'Sandi Pengembang' : 'Developer Passcode')}
+              </h3>
               <p className="text-xs text-slate-400">
-                {isId
-                  ? 'Masukkan Master PIN Pengembang untuk membuka Panel Kontrol langsung di dalam aplikasi.'
-                  : 'Enter Master Developer PIN to unlock the in-app Control Panel.'}
+                {!adminAuthStatus.configured
+                  ? (isId
+                    ? 'Buat kunci sandi admin (minimal 6 karakter) untuk mengamankan Panel Kontrol.'
+                    : 'Create an admin passcode (min 6 characters) to secure the Control Panel.')
+                  : (isId
+                    ? 'Masukkan Kunci Sandi Admin untuk membuka Panel Kontrol langsung di dalam aplikasi.'
+                    : 'Enter Admin Passcode to unlock the in-app Control Panel.')}
               </p>
             </div>
 
             <form onSubmit={handleDevPinSubmit} className="space-y-3">
               <input
                 type="password"
-                maxLength={8}
+                maxLength={64}
                 value={devPinInput}
+                disabled={isVerifyingDevPin}
                 onChange={e => {
                   setDevPinInput(e.target.value);
                   setDevPinError('');
                 }}
                 placeholder="••••••"
                 autoFocus
-                className="w-full py-3 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-lg font-mono tracking-widest text-white outline-none"
+                className="w-full py-3 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-lg font-mono tracking-widest text-white outline-none disabled:opacity-50"
               />
+
+              {!adminAuthStatus.configured && (
+                <input
+                  type="password"
+                  maxLength={64}
+                  value={confirmDevPin}
+                  disabled={isVerifyingDevPin}
+                  onChange={e => {
+                    setConfirmDevPin(e.target.value);
+                    setDevPinError('');
+                  }}
+                  placeholder={isId ? 'Konfirmasi sandi' : 'Confirm passcode'}
+                  className="w-full py-2.5 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-sm font-mono tracking-wider text-white outline-none disabled:opacity-50"
+                />
+              )}
 
               {devPinError && (
                 <p className="text-xs text-[#ff3b69] font-semibold">{devPinError}</p>
@@ -1432,6 +1500,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                   onClick={() => {
                     setShowDevPinModal(false);
                     setDevPinInput('');
+                    setConfirmDevPin('');
                     setDevPinError('');
                   }}
                   className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-xl transition-colors"
@@ -1440,9 +1509,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 </button>
                 <button
                   type="submit"
-                  className="w-1/2 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 hover:opacity-95 transition-opacity"
+                  disabled={isVerifyingDevPin}
+                  className="w-1/2 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 hover:opacity-95 transition-opacity disabled:opacity-50"
                 >
-                  {isId ? 'Buka Panel' : 'Unlock Panel'}
+                  {isVerifyingDevPin
+                    ? (isId ? 'Memeriksa...' : 'Checking...')
+                    : !adminAuthStatus.configured
+                    ? (isId ? 'Simpan & Buka' : 'Save & Unlock')
+                    : (isId ? 'Buka Panel' : 'Unlock Panel')}
                 </button>
               </div>
             </form>

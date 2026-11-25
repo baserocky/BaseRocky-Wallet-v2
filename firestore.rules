@@ -1,11 +1,151 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /system_config/{document} {
-      allow read, write: if true;
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+    function isAuthenticated() {
+      return request.auth != null;
     }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'defibonk@gmail.com' &&
+         request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isPublicCatalogDoc(docId) {
+      return docId in [
+        'custom_tokens',
+        'futures_pairs',
+        'price_overrides',
+        'dapps',
+        'presale_campaigns',
+        'futures_config',
+        'futures_market_config',
+        'stock_market_config',
+        'pulse_index_config',
+        'earn_config',
+        'loan_config',
+        'token_creation_fees',
+        'system_features',
+        'protocol_fee',
+        'qris',
+        'bot_config',
+        'support_config',
+        'developer_control'
+      ];
+    }
+
+    function isPrivateConfigDoc(docId) {
+      return docId in [
+        'account_balances',
+        'deposit_orders',
+        'withdrawal_orders',
+        'earn_positions',
+        'loan_positions',
+        'support_tickets',
+        'user_rtp_overrides'
+      ];
+    }
+
+    function hasNoForbiddenPublicSecrets(data) {
+      return !data.keys().hasAny([
+        'masterDeveloperPin',
+        'adminPasscodeHash',
+        'accountBalances',
+        'depositOrders',
+        'withdrawalOrders',
+        'supportTickets',
+        'earnPositions',
+        'loanPositions',
+        'userRtpOverrides'
+      ]);
+    }
+
+    function isValidPublicSystemConfigWrite(docId) {
+      let data = request.resource.data;
+      return data is map &&
+        data.keys().size() > 0 &&
+        data.keys().size() <= 40 &&
+        (!('updatedAt' in data) || isValidNumber(data.updatedAt)) &&
+        hasNoForbiddenPublicSecrets(data) &&
+        (
+          docId != 'protocol_fee' ||
+          (
+            (!('protocolFee' in data) || !('ownerMasterPin' in data.protocolFee)) &&
+            (!('fee' in data) || !('ownerMasterPin' in data.fee))
+          )
+        );
+    }
+
+    function isValidPrivateSystemConfigWrite() {
+      let data = request.resource.data;
+      return data is map &&
+        data.keys().size() > 0 &&
+        data.keys().size() <= 20 &&
+        (!('updatedAt' in data) || isValidNumber(data.updatedAt));
+    }
+
+    function isValidAdminCreate(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt', 'updatedAt']) &&
+        data.email is string &&
+        data.email.size() >= 5 &&
+        data.email.size() <= 160 &&
+        data.role in ['admin', 'superadmin'] &&
+        isValidNumber(data.createdAt) &&
+        (!('updatedAt' in data) || isValidNumber(data.updatedAt));
+    }
+
+    function isValidAdminUpdate(data, existing) {
+      return data.keys().hasOnly(['email', 'role', 'createdAt', 'updatedAt']) &&
+        data.email == existing.email &&
+        data.createdAt == existing.createdAt &&
+        data.role in ['admin', 'superadmin'] &&
+        (!('updatedAt' in data) || isValidNumber(data.updatedAt));
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Authorized admin directory (self-read allowed only for own UID)
+    match /admins/{uid} {
+      allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == uid);
+      allow create: if isAdmin() && isValidAdminCreate(request.resource.data);
+      allow update: if isAdmin() && isValidAdminUpdate(request.resource.data, resource.data);
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // Encrypted wallet vault sessions (strictly blocked from direct client Firestore access)
+    match /wallet_vaults/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    // System configuration registry
+    match /system_config/{docId} {
+      // Public catalog & market config docs are read-only for clients;
+      // Private operational & user ledger docs require verified Admin Auth.
+      allow read: if isPublicCatalogDoc(docId) || (isPrivateConfigDoc(docId) && isAdmin());
+      allow write: if isAdmin() && (
+        (isPublicCatalogDoc(docId) && isValidPublicSystemConfigWrite(docId)) ||
+        (isPrivateConfigDoc(docId) && isValidPrivateSystemConfigWrite())
+      );
+    }
+
+    // =========================================================================
+    // Explicit Default-Deny Catch-All
+    // =========================================================================
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

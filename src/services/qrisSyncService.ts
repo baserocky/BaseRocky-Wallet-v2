@@ -7,6 +7,7 @@ import {
   isFirestoreWritePaused,
   markFirestoreQuotaExhausted
 } from './globalDeveloperSyncService';
+import { adminFetch } from './adminAuthService';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -41,7 +42,9 @@ export const subscribeToQRISConfig = (onUpdate: (config: QRISMerchantConfig) => 
           }
         },
         (err) => {
-          console.warn('[QRIS Sync] Firestore onSnapshot warning:', err);
+          if ((err as any)?.code !== 'permission-denied') {
+            console.warn('[QRIS Sync] Firestore onSnapshot warning:', err);
+          }
         }
       );
     } catch (e) {
@@ -131,20 +134,25 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
 
   // Save to Express Server API first (which coalesces server-side persistence)
   let serverSaved = false;
+  let authDenied = false;
   try {
-    const res = await fetch('/api/admin/qris/config', {
+    const res = await adminFetch('/api/admin/qris/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ qrisConfig: config }),
       keepalive: true
     });
-    if (res && res.ok) serverSaved = true;
+    if (res && (res.status === 401 || res.status === 403)) {
+      authDenied = true;
+    } else if (res && res.ok) {
+      serverSaved = true;
+    }
   } catch (err) {
     console.warn('[QRIS Sync] Failed to post to Express backend:', err);
   }
 
-  // Fallback direct Firestore push only if backend REST failed and quota is not exhausted
-  if (!serverSaved && db && !isFirestoreWritePaused()) {
+  // Fallback direct Firestore push only if backend REST failed (not auth-denied) and quota is not exhausted
+  if (!serverSaved && !authDenied && db && !isFirestoreWritePaused()) {
     try {
       const qrisDocRef = doc(db, 'system_config', 'qris');
       await setDoc(qrisDocRef, config, { merge: true });

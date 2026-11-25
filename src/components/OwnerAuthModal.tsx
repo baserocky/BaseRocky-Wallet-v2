@@ -3,6 +3,7 @@ import { useWallet } from '../context/WalletContext';
 import { NativeBridge } from '../services/nativeBridge';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
+  ADMIN_AUTH_CHANGED_EVENT,
   AdminAuthStatus,
   fetchAdminAuthStatus,
   getCachedAdminAuthStatus,
@@ -41,6 +42,13 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
     fetchAdminAuthStatus()
       .then((status) => setAuthStatus(status))
       .catch(() => {});
+
+    const handleAuthChanged = (e: Event) => {
+      const detail = (e as CustomEvent<AdminAuthStatus>).detail;
+      setAuthStatus(detail || getCachedAdminAuthStatus());
+    };
+    window.addEventListener(ADMIN_AUTH_CHANGED_EVENT, handleAuthChanged);
+    return () => window.removeEventListener(ADMIN_AUTH_CHANGED_EVENT, handleAuthChanged);
   }, []);
 
   const hasVerifiedAdminSession = isWalletWhitelisted && (authStatus.authenticated || isAdminSessionActiveSync());
@@ -149,12 +157,29 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
           </div>
         ) : (
           <form onSubmit={handleVerify} className="space-y-3">
+            {authStatus.serverReachable === false && (
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                <span>
+                  {isId
+                    ? 'Server autentikasi (/api/admin/auth) tidak terjangkau dari mode offline/APK statis atau sedang restart.'
+                    : 'Auth server (/api/admin/auth) is unreachable from offline/static APK or restarting.'}
+                </span>
+              </div>
+            )}
             <div className="space-y-2">
-              <label className="text-[11px] text-slate-300 font-medium block">
-                {!authStatus.configured
-                  ? (isId ? 'Buat Sandi Admin Baru (min 6 karakter):' : 'Create Admin Passcode (min 6 chars):')
-                  : (isId ? 'Masukkan Sandi Admin Pengembang:' : 'Enter Developer Admin Passcode:')}
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] text-slate-300 font-medium block">
+                  {!authStatus.configured
+                    ? (isId ? 'Buat Sandi Admin Baru (min 6 karakter):' : 'Create Admin Passcode (min 6 chars):')
+                    : (isId ? 'Masukkan Sandi Admin Pengembang:' : 'Enter Developer Admin Passcode:')}
+                </label>
+                {authStatus.viaEnv && authStatus.configured && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#00f0ff]/10 border border-[#00f0ff]/25 text-[#00f0ff] font-semibold shrink-0">
+                    ADMIN_PASSCODE
+                  </span>
+                )}
+              </div>
               <input
                 type="password"
                 maxLength={64}

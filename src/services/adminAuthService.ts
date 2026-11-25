@@ -5,6 +5,7 @@ export interface AdminAuthStatus {
   authenticated: boolean;
   role?: string;
   viaEnv?: boolean;
+  serverReachable?: boolean;
 }
 
 let cachedStatus: AdminAuthStatus = {
@@ -17,6 +18,38 @@ function notifyAuthChange(next: AdminAuthStatus) {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(ADMIN_AUTH_CHANGED_EVENT, { detail: cachedStatus }));
   }
+}
+
+export function isNativeLocalhostOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  const proto = String(window.location?.protocol || '').toLowerCase();
+  const host = String(window.location?.hostname || '').toLowerCase();
+  const isCapacitorNative = Boolean((window as any).Capacitor?.isNativePlatform?.());
+  if (proto === 'capacitor:' || proto === 'ionic:' || proto === 'file:') {
+    return true;
+  }
+  return isCapacitorNative && (host === 'localhost' || host === '127.0.0.1');
+}
+
+async function parseApiJson(res: Response): Promise<{ okJson: boolean; data: any }> {
+  try {
+    const text = await res.text();
+    if (!text) return { okJson: false, data: null };
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      return { okJson: true, data: parsed };
+    }
+    return { okJson: false, data: null };
+  } catch {
+    return { okJson: false, data: null };
+  }
+}
+
+function buildNonJsonErrorMessage(status: number): string {
+  if (isNativeLocalhostOrigin()) {
+    return `Koneksi backend tidak tersedia di mode offline/APK lokal (${window.location.origin}). Buka dari URL web server aplikasi (Node.js) untuk login admin.`;
+  }
+  return `Endpoint autentikasi server tidak mengembalikan JSON (HTTP ${status}). Pastikan Anda mengakses URL aplikasi aktif (bukan file statis) atau muat ulang halaman jika server baru saja restart.`;
 }
 
 export function isAdminSessionActiveSync(): boolean {
@@ -54,18 +87,33 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
       cache: 'no-store',
       headers: getAdminRequestHeaders()
     });
-    if (!res.ok) return cachedStatus;
-    const data = await res.json();
+    const { okJson, data } = await parseApiJson(res);
+    if (!res.ok || !okJson || typeof data?.configured !== 'boolean') {
+      const unreachable: AdminAuthStatus = {
+        ...cachedStatus,
+        authenticated: false,
+        serverReachable: false
+      };
+      notifyAuthChange(unreachable);
+      return unreachable;
+    }
     const next: AdminAuthStatus = {
-      configured: Boolean(data?.configured),
-      authenticated: Boolean(data?.authenticated),
-      role: typeof data?.role === 'string' ? data.role : undefined,
-      viaEnv: Boolean(data?.viaEnv)
+      configured: Boolean(data.configured),
+      authenticated: Boolean(data.authenticated),
+      role: typeof data.role === 'string' ? data.role : undefined,
+      viaEnv: Boolean(data.viaEnv),
+      serverReachable: true
     };
     notifyAuthChange(next);
     return next;
   } catch {
-    return cachedStatus;
+    const unreachable: AdminAuthStatus = {
+      ...cachedStatus,
+      authenticated: false,
+      serverReachable: false
+    };
+    notifyAuthChange(unreachable);
+    return unreachable;
   }
 }
 
@@ -74,6 +122,7 @@ export interface AdminLoginResult {
   message?: string;
   retryAfterSeconds?: number;
   statusCode?: number;
+  needsSetup?: boolean;
 }
 
 export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginResult> {
@@ -84,25 +133,50 @@ export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginRes
       headers: getAdminRequestHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ pin })
     });
-    const data = await res.json().catch(() => ({}));
+    const { okJson, data } = await parseApiJson(res);
+    if (!okJson) {
+      notifyAuthChange({ ...cachedStatus, authenticated: false, serverReachable: false });
+      return {
+        success: false,
+        message: buildNonJsonErrorMessage(res.status),
+        statusCode: res.status
+      };
+    }
+
     if (res.ok && data?.success) {
       notifyAuthChange({
         configured: true,
         authenticated: true,
-        role: data.role || 'master_developer'
+        role: data.role || 'master_developer',
+        viaEnv: cachedStatus.viaEnv,
+        serverReachable: true
       });
       return { success: true, message: data.message };
     }
+
+    if (res.status === 409 && data?.needsSetup) {
+      notifyAuthChange({
+        configured: false,
+        authenticated: false,
+        viaEnv: false,
+        serverReachable: true
+      });
+    }
+
     return {
       success: false,
-      message: data?.message || 'Kunci sandi pengembang salah.',
+      message: data?.message || `Kunci sandi pengembang ditolak server (HTTP ${res.status}).`,
       retryAfterSeconds: data?.retryAfterSeconds,
-      statusCode: res.status
+      statusCode: res.status,
+      needsSetup: Boolean(data?.needsSetup)
     };
   } catch {
+    notifyAuthChange({ ...cachedStatus, authenticated: false, serverReachable: false });
     return {
       success: false,
-      message: 'Gagal terhubung ke server autentikasi admin.'
+      message: isNativeLocalhostOrigin()
+        ? `Koneksi backend tidak tersedia di mode offline/APK lokal (${window.location.origin}). Buka dari URL web server aplikasi (Node.js).`
+        : 'Gagal terhubung ke server autentikasi admin.'
     };
   }
 }
@@ -115,12 +189,22 @@ export async function setupAdminPasscode(pin: string): Promise<AdminLoginResult>
       headers: getAdminRequestHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ pin })
     });
-    const data = await res.json().catch(() => ({}));
+    const { okJson, data } = await parseApiJson(res);
+    if (!okJson) {
+      notifyAuthChange({ ...cachedStatus, authenticated: false, serverReachable: false });
+      return {
+        success: false,
+        message: buildNonJsonErrorMessage(res.status),
+        statusCode: res.status
+      };
+    }
     if (res.ok && data?.success) {
       notifyAuthChange({
         configured: true,
         authenticated: true,
-        role: data.role || 'master_developer'
+        role: data.role || 'master_developer',
+        viaEnv: cachedStatus.viaEnv,
+        serverReachable: true
       });
       return { success: true, message: data.message };
     }
@@ -130,6 +214,7 @@ export async function setupAdminPasscode(pin: string): Promise<AdminLoginResult>
       statusCode: res.status
     };
   } catch {
+    notifyAuthChange({ ...cachedStatus, authenticated: false, serverReachable: false });
     return {
       success: false,
       message: 'Gagal terhubung ke server.'
@@ -144,7 +229,14 @@ export async function changeAdminPasscode(currentPin: string, newPin: string): P
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ currentPin, newPin })
     });
-    const data = await res.json().catch(() => ({}));
+    const { okJson, data } = await parseApiJson(res);
+    if (!okJson) {
+      return {
+        success: false,
+        message: buildNonJsonErrorMessage(res.status),
+        statusCode: res.status
+      };
+    }
     return {
       success: Boolean(res.ok && data?.success),
       message: data?.message,

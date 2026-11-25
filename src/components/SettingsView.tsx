@@ -10,6 +10,7 @@ import { BaseRockyLogo } from './BaseRockyLogo';
 import { AdminPanel } from './AdminPanel';
 import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 import {
+  ADMIN_AUTH_CHANGED_EVENT,
   AdminAuthStatus,
   fetchAdminAuthStatus,
   getCachedAdminAuthStatus,
@@ -126,6 +127,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
   const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus>(() => getCachedAdminAuthStatus());
   const [devTapCount, setDevTapCount] = useState(0);
   const lastTapTimeRef = useRef<number>(0);
+
+  useEffect(() => {
+    const handleAuthChanged = (e: Event) => {
+      const detail = (e as CustomEvent<AdminAuthStatus>).detail;
+      setAdminAuthStatus(detail || getCachedAdminAuthStatus());
+    };
+    window.addEventListener(ADMIN_AUTH_CHANGED_EVENT, handleAuthChanged);
+    return () => window.removeEventListener(ADMIN_AUTH_CHANGED_EVENT, handleAuthChanged);
+  }, []);
 
   const handleSecretDevTap = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -1443,7 +1453,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               <SlidersHorizontal className="w-6 h-6" />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <h3 className="text-base font-bold text-white">
                 {!adminAuthStatus.configured
                   ? (isId ? 'Buat Sandi Pengembang' : 'Setup Developer Passcode')
@@ -1458,7 +1468,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                     ? 'Masukkan Kunci Sandi Admin untuk membuka Panel Kontrol langsung di dalam aplikasi.'
                     : 'Enter Admin Passcode to unlock the in-app Control Panel.')}
               </p>
+              {adminAuthStatus.viaEnv && adminAuthStatus.configured && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 text-[10px] font-semibold text-[#00f0ff]">
+                  <Key className="w-3 h-3 shrink-0" />
+                  <span>{isId ? 'Mode Secret Server (ADMIN_PASSCODE) aktif' : 'Server Secret Mode (ADMIN_PASSCODE) active'}</span>
+                </div>
+              )}
             </div>
+
+            {adminAuthStatus.serverReachable === false && (
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 text-left flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                <span>
+                  {isId
+                    ? 'Server autentikasi (/api/admin/auth) tidak terjangkau dari halaman/APK lokal atau sedang restart. Buka dari URL server aktif untuk login admin.'
+                    : 'Auth backend (/api/admin/auth) is unreachable from offline/static APK or restarting. Open the active server URL to sign in.'}
+                </span>
+              </div>
+            )}
 
             <form onSubmit={handleDevPinSubmit} className="space-y-3">
               <input

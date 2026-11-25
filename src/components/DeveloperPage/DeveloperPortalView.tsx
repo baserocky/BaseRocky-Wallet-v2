@@ -572,8 +572,23 @@ export const DeveloperPortalView: React.FC = () => {
                     ? 'Buat kunci sandi admin (minimal 6 karakter) untuk mengaktifkan sesi terproteksi server pada Portal Pengembang.'
                     : 'Masukkan Kunci Sandi Admin untuk membuka konfigurasi protokol, presale, pasar futures, dan QRIS.'}
                 </p>
+                {adminAuthStatus.viaEnv && adminAuthStatus.configured && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 mt-1 rounded-lg bg-[#00f0ff]/10 border border-[#00f0ff]/25 text-[10px] font-semibold text-[#00f0ff]">
+                    <KeyRound className="w-3 h-3 shrink-0" />
+                    <span>Mode Secret Server (ADMIN_PASSCODE) aktif</span>
+                  </div>
+                )}
               </div>
             </div>
+
+            {adminAuthStatus.serverReachable === false && (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <span>
+                  Endpoint autentikasi server (/api/admin/auth) tidak terjangkau. Pastikan Anda membuka portal ini dari URL web server Node.js aktif (bukan mode offline/APK statis) atau muat ulang jika server baru restart.
+                </span>
+              </div>
+            )}
 
             {/* Lockout Warning Banner */}
             {countdown > 0 && (

@@ -138,7 +138,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       if (raw) {
         const parsed = JSON.parse(raw);
         const normAddr = activeAccount?.address?.toLowerCase();
-        for (const k of [normAddr, activeAccount?.address, 'account-1']) {
+        for (const k of [normAddr, activeAccount?.address]) {
           if (!k) continue;
           const natVal = parsed[k]?.[net]?.[sym] || (isSol ? parsed[k]?.['solana']?.['SOL'] : null);
           if (natVal !== undefined && parseFloat(natVal) >= 0) {
@@ -146,7 +146,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
             break;
           }
         }
-        for (const k of [normAddr, activeAccount?.address, 'account-1']) {
+        for (const k of [normAddr, activeAccount?.address]) {
           if (!k) continue;
           const uVal = parsed[k]?.[net]?.['USDT'] || parsed[k]?.['arbitrum']?.['USDT'] || parsed[k]?.['solana']?.['USDC'];
           if (uVal !== undefined && parseFloat(uVal) >= 0) {

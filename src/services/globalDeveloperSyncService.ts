@@ -49,6 +49,41 @@ try {
   console.warn('[Global Dev Sync] Firestore init warning:', e);
 }
 
+function isGenericAccountBalanceKey(key?: string): boolean {
+  const k = String(key || '').trim().toLowerCase();
+  if (!k) return true;
+  return (
+    /^acc_\d+(_\d+)?$/i.test(k) ||
+    /^account[-_]?\d+$/i.test(k) ||
+    k === 'default_account' ||
+    k === 'guest' ||
+    k === 'undefined' ||
+    k === 'null'
+  );
+}
+
+function sanitizeAndMergeAccountBalances(current: any, incoming: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  const applySource = (src: any) => {
+    if (!src || typeof src !== 'object') return;
+    Object.entries(src).forEach(([accKey, netMap]) => {
+      if (isGenericAccountBalanceKey(accKey)) return;
+      if (!netMap || typeof netMap !== 'object') return;
+      if (!out[accKey]) out[accKey] = {};
+      Object.entries(netMap as Record<string, any>).forEach(([netKey, tokMap]) => {
+        if (!tokMap || typeof tokMap !== 'object') return;
+        if (!out[accKey][netKey]) out[accKey][netKey] = {};
+        Object.entries(tokMap as Record<string, any>).forEach(([sym, bal]) => {
+          out[accKey][netKey][sym] = String(bal);
+        });
+      });
+    });
+  };
+  applySource(current);
+  applySource(incoming);
+  return out;
+}
+
 export interface GlobalDeveloperControlPayload {
   systemFeatures?: SystemFeatureFlags;
   qrisConfig?: QRISMerchantConfig;
@@ -820,7 +855,7 @@ export const subscribeToDeveloperControl = (
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-              const merged = { ...currentParsed, ...balData.balances };
+              const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances);
               if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                 window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                 onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
@@ -1245,7 +1280,7 @@ export const subscribeToDeveloperControl = (
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
               let currentParsed: any = {};
               try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-              const merged = { ...currentParsed, ...data.accountBalances };
+              const merged = sanitizeAndMergeAccountBalances(currentParsed, data.accountBalances);
               if (setJsonIfChanged(STORAGE_BALANCES_KEY, merged)) {
                 window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
               }
@@ -1521,7 +1556,7 @@ export const subscribeToDeveloperControl = (
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             try { if (currentRaw) currentParsed = JSON.parse(currentRaw); } catch {}
-            const merged = { ...currentParsed, ...balData.balances };
+            const merged = sanitizeAndMergeAccountBalances(currentParsed, balData.balances);
             localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
             window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
             onUpdate({ accountBalances: merged, updatedAt: balData.updatedAt });
@@ -1840,7 +1875,7 @@ export const broadcastDeveloperControlGlobally = async (
       try {
         const curRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
         const curParsed = curRaw ? JSON.parse(curRaw) : {};
-        const merged = { ...curParsed, ...payload.accountBalances };
+        const merged = sanitizeAndMergeAccountBalances(curParsed, payload.accountBalances);
         localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
       } catch {}
@@ -2052,8 +2087,9 @@ export const broadcastDeveloperControlGlobally = async (
           });
         }
         if (fullPayload.accountBalances && typeof fullPayload.accountBalances === 'object') {
-          queueClientDoc('accountBalances', 'account_balances', fullPayload.accountBalances, {
-            balances: fullPayload.accountBalances,
+          const cleanBal = sanitizeAndMergeAccountBalances({}, fullPayload.accountBalances);
+          queueClientDoc('accountBalances', 'account_balances', cleanBal, {
+            balances: cleanBal,
             updatedAt: nowTs
           });
         }

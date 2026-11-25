@@ -228,6 +228,41 @@ const STORAGE_FUTURES_CONFIG_KEY = 'baserocky_futures_config_v2';
 const STORAGE_DEMO_FUTURES_BAL_KEY = 'baserocky_demo_futures_balance_v1';
 const STORAGE_WEB3_CONN_KEY = 'baserocky_web3_conn_v2';
 
+function isGenericAccountKey(key?: string): boolean {
+  const k = String(key || '').trim().toLowerCase();
+  if (!k) return true;
+  return (
+    /^acc_\d+(_\d+)?$/i.test(k) ||
+    /^account[-_]?\d+$/i.test(k) ||
+    k === 'default_account' ||
+    k === 'guest' ||
+    k === 'undefined' ||
+    k === 'null'
+  );
+}
+
+function sanitizeAndMergeBalancesMap(current: any, incoming?: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  const applySrc = (src: any) => {
+    if (!src || typeof src !== 'object') return;
+    Object.entries(src).forEach(([acc, netObj]) => {
+      if (isGenericAccountKey(acc)) return;
+      if (!netObj || typeof netObj !== 'object') return;
+      if (!out[acc]) out[acc] = {};
+      Object.entries(netObj as Record<string, any>).forEach(([net, tokObj]) => {
+        if (!tokObj || typeof tokObj !== 'object') return;
+        if (!out[acc][net]) out[acc][net] = {};
+        Object.entries(tokObj as Record<string, any>).forEach(([sym, bal]) => {
+          out[acc][net][sym] = String(bal);
+        });
+      });
+    });
+  };
+  applySrc(current);
+  applySrc(incoming);
+  return out;
+}
+
 export const DEFAULT_FUTURES_CONFIG: FuturesConfig = {
   enabled: true,
   tradingFeePercent: 0.08, // 0.08% opening/closing developer fee on total position size
@@ -2253,20 +2288,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 if (currentRaw) {
                   try { currentParsed = JSON.parse(currentRaw); } catch {}
                 }
-                const merged = { ...currentParsed };
-                Object.entries(data.accountBalances).forEach(([acc, netObj]: [string, any]) => {
-                  if (typeof netObj === 'object' && netObj) {
-                    if (!merged[acc]) merged[acc] = {};
-                    Object.entries(netObj).forEach(([net, tokObj]: [string, any]) => {
-                      if (typeof tokObj === 'object' && tokObj) {
-                        if (!merged[acc][net]) merged[acc][net] = {};
-                        Object.entries(tokObj).forEach(([sym, bal]) => {
-                          merged[acc][net][sym] = String(bal);
-                        });
-                      }
-                    });
-                  }
-                });
+                const merged = sanitizeAndMergeBalancesMap(currentParsed, data.accountBalances);
                 localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
                 window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: {} }));
               } catch (e) {
@@ -2482,7 +2504,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
             let currentParsed: any = {};
             if (currentRaw) currentParsed = JSON.parse(currentRaw);
-            const merged = { ...currentParsed, ...latest.accountBalances };
+            const merged = sanitizeAndMergeBalancesMap(currentParsed, latest.accountBalances);
             const mergedStr = JSON.stringify(merged);
             if (mergedStr !== currentRaw) {
               localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
@@ -2655,7 +2677,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                       let currentParsed: any = {};
                       if (currentRaw) currentParsed = JSON.parse(currentRaw);
-                      const merged = { ...currentParsed, ...data.accountBalances };
+                      const merged = sanitizeAndMergeBalancesMap(currentParsed, data.accountBalances);
                       localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(merged));
                       window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                     } catch {}
@@ -3264,7 +3286,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                         const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
                         let currentParsed: any = {};
                         if (currentRaw) currentParsed = JSON.parse(currentRaw);
-                        const merged = { ...currentParsed, ...cfgData.accountBalances };
+                        const merged = sanitizeAndMergeBalancesMap(currentParsed, cfgData.accountBalances);
                         const mergedStr = JSON.stringify(merged);
                         if (mergedStr !== currentRaw) {
                           localStorage.setItem(STORAGE_BALANCES_KEY, mergedStr);
@@ -3593,79 +3615,83 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
       if (!raw) return {};
 
-      // Purge legacy mock seed balances if present in localStorage
+      // Purge legacy mock seed balances AND shared generic account IDs (acc_0, account-1, default_account)
       let parsed = JSON.parse(raw);
-      if (raw.includes('50000.0000') || raw.includes('50000') || raw.includes('0.5000')) {
-        let changed = false;
-        Object.keys(parsed).forEach(k => {
-          ['base-mainnet', 'ethereum', 'bsc'].forEach(net => {
-            if (parsed[k]?.[net]) {
-              if (parsed[k][net]['BROCK'] === '50000.0000' || parsed[k][net]['BROCK'] === '50000') {
-                delete parsed[k][net]['BROCK'];
-                changed = true;
-              }
-              if (parsed[k][net]['ETH'] === '0.5000' || parsed[k][net]['ETH'] === '0.5') {
-                delete parsed[k][net]['ETH'];
-                changed = true;
-              }
-              if (parsed[k][net]['USDC'] === '50.0000' || parsed[k][net]['USDC'] === '50') {
-                delete parsed[k][net]['USDC'];
-                changed = true;
-              }
-              if (parsed[k][net]['USDT'] === '25.0000' || parsed[k][net]['USDT'] === '25') {
-                delete parsed[k][net]['USDT'];
-                changed = true;
-              }
-              if (parsed[k][net]['BNB'] === '0.5000' || parsed[k][net]['BNB'] === '0.5') {
-                delete parsed[k][net]['BNB'];
-                changed = true;
-              }
-            }
-          });
-        });
-        if (changed) {
-          try { localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(parsed)); } catch {}
+      let changed = false;
+      Object.keys(parsed).forEach(k => {
+        if (isGenericAccountKey(k)) {
+          delete parsed[k];
+          changed = true;
+          return;
         }
+        ['base-mainnet', 'ethereum', 'bsc'].forEach(net => {
+          if (parsed[k]?.[net]) {
+            if (parsed[k][net]['BROCK'] === '50000.0000' || parsed[k][net]['BROCK'] === '50000') {
+              delete parsed[k][net]['BROCK'];
+              changed = true;
+            }
+            if (parsed[k][net]['ETH'] === '0.5000' || parsed[k][net]['ETH'] === '0.5') {
+              delete parsed[k][net]['ETH'];
+              changed = true;
+            }
+            if (parsed[k][net]['USDC'] === '50.0000' || parsed[k][net]['USDC'] === '50') {
+              delete parsed[k][net]['USDC'];
+              changed = true;
+            }
+            if (parsed[k][net]['USDT'] === '25.0000' || parsed[k][net]['USDT'] === '25') {
+              delete parsed[k][net]['USDT'];
+              changed = true;
+            }
+            if (parsed[k][net]['BNB'] === '0.5000' || parsed[k][net]['BNB'] === '0.5') {
+              delete parsed[k][net]['BNB'];
+              changed = true;
+            }
+          }
+        });
+      });
+      if (changed) {
+        try { localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(parsed)); } catch {}
       }
 
+      if (!accAddressKey) return {};
       const normKey = ethers.isAddress(accAddressKey) ? ethers.getAddress(accAddressKey) : accAddressKey;
       const lowerKey = typeof accAddressKey === 'string' ? accAddressKey.toLowerCase() : '';
       const normNetId = normalizeNetworkId(networkId);
 
       const vaultAccounts = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
-      const matched = vaultAccounts.find(a =>
-        a.id === accAddressKey ||
-        (a.address && lowerKey && a.address.toLowerCase() === lowerKey) ||
-        (a.address && ethers.isAddress(a.address) && normKey && ethers.getAddress(a.address) === normKey) ||
-        (a.address && deriveSolanaAddress(a.address) === accAddressKey)
-      );
+      const matched = !isGenericAccountKey(accAddressKey)
+        ? vaultAccounts.find(a =>
+            a.id === accAddressKey ||
+            (a.address && lowerKey && a.address.toLowerCase() === lowerKey) ||
+            (a.address && ethers.isAddress(a.address) && normKey && ethers.getAddress(a.address) === normKey) ||
+            (a.address && deriveSolanaAddress(a.address) === accAddressKey)
+          )
+        : vaultAccounts.find(a => a.id === accAddressKey);
 
-      const possibleKeys: string[] = [normKey, lowerKey, accAddressKey];
-
-      // For Solana network queries, always add derived Solana address to lookup keys
-      if (normNetId === 'solana' || networkId === 'solana') {
-        try {
-          possibleKeys.push(deriveSolanaAddress(accAddressKey));
-        } catch {}
-      }
-
-      if (matched) {
-        if (matched.id) possibleKeys.push(matched.id);
-        if (matched.address) {
-          possibleKeys.push(matched.address.toLowerCase());
-          if (ethers.isAddress(matched.address)) {
-            possibleKeys.push(ethers.getAddress(matched.address));
-          }
+      const possibleKeys: string[] = [];
+      if (!isGenericAccountKey(accAddressKey)) {
+        possibleKeys.push(normKey, lowerKey, accAddressKey);
+        if (normNetId === 'solana' || networkId === 'solana') {
           try {
-            possibleKeys.push(deriveSolanaAddress(matched.address));
+            possibleKeys.push(deriveSolanaAddress(accAddressKey));
           } catch {}
         }
       }
 
-      // Merge balances across matched keys for THIS account only
+      if (matched?.address) {
+        possibleKeys.push(matched.address.toLowerCase());
+        if (ethers.isAddress(matched.address)) {
+          possibleKeys.push(ethers.getAddress(matched.address));
+        }
+        try {
+          possibleKeys.push(deriveSolanaAddress(matched.address));
+        } catch {}
+      }
+
+      // Merge balances across matched address keys for THIS specific wallet only
       const merged: Record<string, string> = {};
       for (const k of possibleKeys) {
-        if (!k || !parsed[k] || typeof parsed[k] !== 'object') continue;
+        if (!k || isGenericAccountKey(k) || !parsed[k] || typeof parsed[k] !== 'object') continue;
         const netMap = parsed[k][normNetId] || parsed[k][networkId];
         if (netMap && typeof netMap === 'object') {
           Object.entries(netMap).forEach(([sym, val]) => {
@@ -3693,14 +3719,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ) => {
     try {
       if (!accAddressKey || !networkId || !tokenSymbol) return;
+      const vaultAccounts = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+      let effectiveKey = accAddressKey;
+      if (isGenericAccountKey(accAddressKey)) {
+        const matchedGeneric = vaultAccounts.find(a => a.id === accAddressKey)
+          || (accAddressKey === 'default_account' ? (vaultAccounts.find(a => a.id === activeAccountId) || vaultAccounts[0]) : undefined);
+        if (!matchedGeneric?.address) return;
+        effectiveKey = matchedGeneric.address;
+      }
+
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
       let parsed: any = {};
       try {
-        if (raw) parsed = JSON.parse(raw);
+        if (raw) parsed = sanitizeAndMergeBalancesMap(JSON.parse(raw));
       } catch {}
 
-      const normAccKey = ethers.isAddress(accAddressKey) ? ethers.getAddress(accAddressKey) : accAddressKey;
-      const lowerAccKey = typeof accAddressKey === 'string' ? accAddressKey.toLowerCase() : '';
+      const normAccKey = ethers.isAddress(effectiveKey) ? ethers.getAddress(effectiveKey) : effectiveKey;
+      const lowerAccKey = typeof effectiveKey === 'string' ? effectiveKey.toLowerCase() : '';
       const normNetId = normalizeNetworkId(networkId);
       const upperSymbol = tokenSymbol.toUpperCase();
 
@@ -3710,36 +3745,35 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
-      const keysToUpdate = new Set<string>([normAccKey]);
-      if (lowerAccKey) keysToUpdate.add(lowerAccKey);
-      if (accAddressKey) keysToUpdate.add(accAddressKey);
+      const keysToUpdate = new Set<string>();
+      if (!isGenericAccountKey(normAccKey)) keysToUpdate.add(normAccKey);
+      if (lowerAccKey && !isGenericAccountKey(lowerAccKey)) keysToUpdate.add(lowerAccKey);
+      if (effectiveKey && !isGenericAccountKey(effectiveKey)) keysToUpdate.add(effectiveKey);
 
       // If this is Solana or we have an EVM address, also update the derived Solana address
       if (normNetId === 'solana') {
         try {
-          keysToUpdate.add(deriveSolanaAddress(accAddressKey));
+          const solDerived = deriveSolanaAddress(effectiveKey);
+          if (!isGenericAccountKey(solDerived)) keysToUpdate.add(solDerived);
         } catch {}
       }
 
-      // If the address corresponds to an account in the vault, link ONLY that account's ID and address variants
-      const vaultAccounts = encryptedVault?.accounts || memoryVaultRef.current?.accounts || [];
+      // Link ONLY this account's genuine blockchain address variants (never generic acc_0 / account-1 IDs)
       const matchedAccount = vaultAccounts.find(a =>
         (a.address && a.address.toLowerCase() === lowerAccKey) ||
-        a.id === accAddressKey ||
-        (a.address && deriveSolanaAddress(a.address) === accAddressKey)
+        (a.address && deriveSolanaAddress(a.address) === effectiveKey)
       );
-      if (matchedAccount) {
-        if (matchedAccount.id) keysToUpdate.add(matchedAccount.id);
-        if (matchedAccount.address) {
-          keysToUpdate.add(matchedAccount.address.toLowerCase());
-          if (ethers.isAddress(matchedAccount.address)) {
-            keysToUpdate.add(ethers.getAddress(matchedAccount.address));
-          }
-          try {
-            keysToUpdate.add(deriveSolanaAddress(matchedAccount.address));
-          } catch {}
+      if (matchedAccount?.address) {
+        keysToUpdate.add(matchedAccount.address.toLowerCase());
+        if (ethers.isAddress(matchedAccount.address)) {
+          keysToUpdate.add(ethers.getAddress(matchedAccount.address));
         }
+        try {
+          keysToUpdate.add(deriveSolanaAddress(matchedAccount.address));
+        } catch {}
       }
+
+      if (keysToUpdate.size === 0) return;
 
       keysToUpdate.forEach(k => {
         if (!parsed[k] || typeof parsed[k] !== 'object') parsed[k] = {};
@@ -3757,25 +3791,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (broadcast) {
         const changedBalances: Record<string, any> = {};
         keysToUpdate.forEach(k => {
-          if (parsed[k]) changedBalances[k] = parsed[k];
+          if (parsed[k] && !isGenericAccountKey(k)) changedBalances[k] = parsed[k];
         });
         try {
           window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
             detail: { account: normAccKey, networkId: normNetId, symbol: upperSymbol, balance: balanceStr }
           }));
         } catch {}
-        broadcastDeveloperControlGlobally({ accountBalances: changedBalances }).catch(() => {});
-        fetch('/api/admin/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accountBalances: changedBalances }),
-          keepalive: true
-        }).catch(() => {});
+        if (Object.keys(changedBalances).length > 0) {
+          broadcastDeveloperControlGlobally({ accountBalances: changedBalances }).catch(() => {});
+          fetch('/api/admin/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountBalances: changedBalances }),
+            keepalive: true
+          }).catch(() => {});
+        }
       }
     } catch (e) {
       console.warn('Failed to save account balance:', e);
     }
-  }, [encryptedVault]);
+  }, [encryptedVault, activeAccountId]);
 
   // Universal token balance getter for any symbol, network, and account
   const getTokenBalance = useCallback((
@@ -3790,25 +3826,36 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const vaultAccounts = encryptedVault?.accounts || [];
       const activeAcc = vaultAccounts.find(a => a.id === activeAccountId) || vaultAccounts[0];
-      const targetAddr = accountAddress || activeAcc?.address || activeAccountId || 'default_account';
+      const targetAddr = accountAddress || activeAcc?.address || '';
+      if (!targetAddr || isGenericAccountKey(targetAddr)) return 0;
       const normKey = ethers.isAddress(targetAddr) ? ethers.getAddress(targetAddr) : targetAddr;
       const lowerKey = typeof targetAddr === 'string' ? targetAddr.toLowerCase() : '';
 
-      // 1. Check in-memory tokens state first (instant 0ms)
-      const matchingTok = tokens.find(t =>
-        t.symbol.toUpperCase() === sym &&
-        (targetNetId === 'all' || normalizeNetworkId(t.networkId || activeNetworkId) === targetNetId)
-      );
+      // 1. Check in-memory tokens state first (instant 0ms) when matching active account
+      const isMatchingActiveAddr = !accountAddress || !activeAcc?.address || activeAcc.address.toLowerCase() === lowerKey;
+      const matchingTok = isMatchingActiveAddr
+        ? tokens.find(t =>
+            t.symbol.toUpperCase() === sym &&
+            (targetNetId === 'all' || normalizeNetworkId(t.networkId || activeNetworkId) === targetNetId)
+          )
+        : undefined;
       if (matchingTok && matchingTok.balance !== undefined) {
         const parsedVal = parseFloat(matchingTok.balance);
         if (!isNaN(parsedVal)) return parsedVal;
       }
 
-      // 2. Check localStorage persistent store
+      // 2. Check localStorage persistent store (strictly by real wallet address)
       const raw = localStorage.getItem(STORAGE_BALANCES_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        const accMap = parsed[normKey] || (lowerKey ? parsed[lowerKey] : null) || parsed[targetAddr] || parsed[activeAccountId] || {};
+        let solAddr = '';
+        try { solAddr = deriveSolanaAddress(targetAddr); } catch {}
+        const accMap =
+          parsed[normKey] ||
+          (lowerKey ? parsed[lowerKey] : null) ||
+          parsed[targetAddr] ||
+          (solAddr ? parsed[solAddr] : null) ||
+          {};
         
         if (targetNetId === 'all') {
           let maxVal = 0;
@@ -3852,6 +3899,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [activeAccountId, activeNetworkId, encryptedVault, tokens]);
 
+  const prevSyncedAccKeyRef = useRef<string>('');
+
   // 3. Sync tokens & live prices when network/account/prices change (Strict Multi-Wallet Isolation)
   useEffect(() => {
     const vaultAccounts = encryptedVault?.accounts || [];
@@ -3862,7 +3911,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ? (isValidSolanaAddress(activeAddress) ? activeAddress : deriveSolanaAddress(activeAddress))
       : (activeAddress && ethers.isAddress(activeAddress)
           ? ethers.getAddress(activeAddress)
-          : (activeAccountId || 'default_account'));
+          : activeAddress);
+    const isSameAccountAsPrevSync = Boolean(accKey) && prevSyncedAccKeyRef.current === accKey;
+    prevSyncedAccKeyRef.current = accKey;
 
     // 1. Base tokens for the network
     let baseList: Token[] = [];
@@ -3943,15 +3994,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setTokens(prevTokens => {
       const prevTokenMap = new Map<string, Token>(
-        (prevTokens || [])
-          .filter(t => t && typeof t.symbol === 'string')
-          .map(t => [`${t.symbol.toUpperCase()}_${t.networkId || activeNetworkId}`, t])
+        isSameAccountAsPrevSync
+          ? (prevTokens || [])
+              .filter(t => t && typeof t.symbol === 'string')
+              .map(t => [`${t.symbol.toUpperCase()}_${t.networkId || activeNetworkId}`, t])
+          : []
       );
 
       return combinedTokens.map(tok => {
         const sym = (tok.symbol || '').toUpperCase();
         const tokenNetId = tok.networkId || activeNetworkId;
-        const savedAccBalances = getAccountBalances(accKey, tokenNetId);
+        const savedAccBalances = accKey ? getAccountBalances(accKey, tokenNetId) : {};
         const priceInfo = livePrices[tok.symbol] || livePrices[sym];
         const customBal = savedAccBalances[sym] || savedAccBalances[tok.symbol];
 
@@ -3969,12 +4022,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           effectiveBalance = '0.00';
         } else if (customBal !== undefined && customBal !== '') {
           effectiveBalance = customBal;
-        } else if (prevBal !== undefined && prevBal !== '') {
+        } else if (isSameAccountAsPrevSync && prevBal !== undefined && prevBal !== '') {
           effectiveBalance = prevBal;
         } else if (isSecondaryAccount) {
           effectiveBalance = '0.00';
         } else {
-          effectiveBalance = tok.balance || '0.00';
+          effectiveBalance = '0.00';
         }
 
         return {
@@ -4010,12 +4063,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const targetAcc = (detail.account || '').toLowerCase();
       const actId = (activeAccountId || '').toLowerCase();
 
-      // If target matches active account, account ID, or no specific account specified
       const isMatch = !targetAcc || 
         !currentAddr || 
         targetAcc === currentAddr || 
-        targetAcc === actId || 
-        targetAcc === 'account-1' ||
+        (!isGenericAccountKey(actId) && targetAcc === actId) || 
         targetAcc.includes(currentAddr?.slice(2, 10) || '___');
 
       if (isMatch) {
@@ -4369,11 +4420,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const encrypted = await encryptVault(vaultContent, pin);
       localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(encrypted));
 
-      // Reset transactions, futures positions, and memory caches for true fresh wallet state
+      // Reset transactions, futures positions, generic stale balances, and memory caches for true fresh wallet state
       localStorage.setItem(STORAGE_TX_KEY, JSON.stringify([]));
       localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify([]));
+      try {
+        const rawBals = localStorage.getItem(STORAGE_BALANCES_KEY);
+        if (rawBals) {
+          localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(sanitizeAndMergeBalancesMap(JSON.parse(rawBals))));
+        }
+      } catch {}
       setTransactions([]);
       setFuturesPositions([]);
+      setTokens(prev => prev.map(t => ({ ...t, balance: '0.00' })));
       prevBalancesRef.current = {};
 
       setEncryptedVault(encrypted);
@@ -4419,8 +4477,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Reset state for fresh wallet
       localStorage.setItem(STORAGE_TX_KEY, JSON.stringify([]));
       localStorage.setItem(STORAGE_FUTURES_POSITIONS_KEY, JSON.stringify([]));
+      try {
+        const rawBals = localStorage.getItem(STORAGE_BALANCES_KEY);
+        if (rawBals) {
+          localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(sanitizeAndMergeBalancesMap(JSON.parse(rawBals))));
+        }
+      } catch {}
       setTransactions([]);
       setFuturesPositions([]);
+      setTokens(prev => prev.map(t => ({ ...t, balance: '0.00' })));
       prevBalancesRef.current = {};
 
       setEncryptedVault(encrypted);
@@ -4462,7 +4527,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const encrypted = await encryptVault(vaultContent, pin);
       localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(encrypted));
 
-      // Reset memory caches for clean import
+      // Reset memory caches and stale generic balances for clean import
+      try {
+        const rawBals = localStorage.getItem(STORAGE_BALANCES_KEY);
+        if (rawBals) {
+          localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(sanitizeAndMergeBalancesMap(JSON.parse(rawBals))));
+        }
+      } catch {}
+      setTokens(prev => prev.map(t => ({ ...t, balance: '0.00' })));
       prevBalancesRef.current = {};
 
       setEncryptedVault(encrypted);
@@ -4503,7 +4575,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const encrypted = await encryptVault(vaultContent, pin);
       localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(encrypted));
 
-      // Reset memory caches for clean import
+      // Reset memory caches and stale generic balances for clean import
+      try {
+        const rawBals = localStorage.getItem(STORAGE_BALANCES_KEY);
+        if (rawBals) {
+          localStorage.setItem(STORAGE_BALANCES_KEY, JSON.stringify(sanitizeAndMergeBalancesMap(JSON.parse(rawBals))));
+        }
+      } catch {}
+      setTokens(prev => prev.map(t => ({ ...t, balance: '0.00' })));
       prevBalancesRef.current = {};
 
       setEncryptedVault(encrypted);
@@ -4942,7 +5021,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         saveAccountTokenBalance(currentAcc.address, 'solana', token.symbol, newBalStr, true);
         saveAccountTokenBalance(senderSolAddr, 'solana', token.symbol, newBalStr, true);
-        saveAccountTokenBalance('account-1', 'solana', token.symbol, newBalStr, true);
 
         window.dispatchEvent(new CustomEvent('baserocky_balances_updated', {
           detail: { account: senderSolAddr, networkId: 'solana', symbol: token.symbol, balance: newBalStr }

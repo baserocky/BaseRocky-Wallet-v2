@@ -5,7 +5,7 @@ import { randomBytes, createHash } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc, deleteDoc, onSnapshot, type Firestore } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, deleteField, onSnapshot, type Firestore } from 'firebase/firestore';
 
 // Prevent uncaught errors or rejections from terminating the dev server process
 process.on('uncaughtException', (err) => {
@@ -1215,10 +1215,24 @@ function normalizeUserRtpOverridesMapServer(raw: any): Record<string, any> {
 }
 let serverPresaleReferrals: any[] = [];
 
+function isGenericAccountBalanceKey(addr: string): boolean {
+  const k = String(addr || '').trim().toLowerCase();
+  if (!k) return true;
+  return (
+    /^acc_\d+(_\d+)?$/i.test(k) ||
+    /^account[-_]?\d+$/i.test(k) ||
+    k === 'default_account' ||
+    k === 'guest' ||
+    k === 'undefined' ||
+    k === 'null'
+  );
+}
+
 function sanitizeAccountBalances(rawBalances: Record<string, any>): Record<string, any> {
   if (!rawBalances || typeof rawBalances !== 'object') return {};
   const cleaned: Record<string, any> = {};
   Object.entries(rawBalances).forEach(([addr, netMap]) => {
+    if (isGenericAccountBalanceKey(addr)) return;
     if (netMap && typeof netMap === 'object') {
       const cleanedNets: Record<string, any> = {};
       Object.entries(netMap).forEach(([net, tokMap]: [string, any]) => {
@@ -2125,6 +2139,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
         result.deletedFuturesPairSymbols = devData.deletedFuturesPairSymbols;
       }
       if (devData.accountBalances && typeof devData.accountBalances === 'object') {
+        if (Object.keys(devData.accountBalances).some(k => isGenericAccountBalanceKey(k))) {
+          result.hadGenericAccountBalances = true;
+        }
         result.accountBalances = devData.accountBalances;
         secTs.accountBalances = getDevSecTs('accountBalances');
       }
@@ -2285,10 +2302,21 @@ async function loadStateFromFirestore(): Promise<any | null> {
       hasCloudData = true;
       const bData = balSnap.data();
       const subTs = sanitizeCloudSectionTs(bData?.updatedAt || bData?.savedAt || 0);
-      if (bData?.balances && typeof bData.balances === 'object' && (!result.accountBalances || subTs >= (secTs.accountBalances || 0))) {
-        result.accountBalances = bData.balances;
-        secTs.accountBalances = Math.max(secTs.accountBalances || 0, subTs);
+      if (bData?.balances && typeof bData.balances === 'object') {
+        if (Object.keys(bData.balances).some(k => isGenericAccountBalanceKey(k))) {
+          result.hadGenericAccountBalances = true;
+        }
+        if (!result.accountBalances || subTs >= (secTs.accountBalances || 0)) {
+          result.accountBalances = sanitizeAccountBalances(bData.balances);
+          secTs.accountBalances = Math.max(secTs.accountBalances || 0, subTs);
+        }
       }
+    }
+    if (result.accountBalances && typeof result.accountBalances === 'object') {
+      if (Object.keys(result.accountBalances).some(k => isGenericAccountBalanceKey(k))) {
+        result.hadGenericAccountBalances = true;
+      }
+      result.accountBalances = sanitizeAccountBalances(result.accountBalances);
     }
 
     if (priceOverridesSnap && priceOverridesSnap.exists()) {
@@ -2631,7 +2659,8 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
       hashSource: any,
       docId: string,
       docPayloadBuilder: () => any,
-      mainAssign: () => void
+      mainAssign: () => void,
+      mergeDoc: boolean = true
     ) => {
       const cleanHashObj = stripUndefinedDeep(hashSource);
       const nextHash = stableSectionHash(cleanHashObj);
@@ -2642,7 +2671,9 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
       tasks.push({
         key,
         hash: nextHash,
-        execute: () => setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()), { merge: true })
+        execute: () => mergeDoc
+          ? setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()), { merge: true })
+          : setDoc(targetRef, stripUndefinedDeep(docPayloadBuilder()))
       });
     };
 
@@ -2796,12 +2827,14 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
     }
 
     if (data.accountBalances && typeof data.accountBalances === 'object') {
+      const sanitizedBal = sanitizeAccountBalances(data.accountBalances);
       queueSubDoc(
         'accountBalances',
-        data.accountBalances,
+        sanitizedBal,
         'account_balances',
-        () => ({ balances: data.accountBalances, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }),
-        () => { mainPayload.accountBalances = data.accountBalances; }
+        () => ({ balances: sanitizedBal, updatedAt: Math.max(secTs.accountBalances || 0, timestamp) }),
+        () => { mainPayload.accountBalances = sanitizedBal; },
+        false
       );
     }
 
@@ -2928,10 +2961,21 @@ async function saveStateToFirestore(data: any): Promise<boolean> {
     } catch {}
 
     const mainRef = doc(db, 'system_config', 'developer_control');
+    const mainWritePayload = { ...safeMainPayload };
+    if (mainWritePayload.accountBalances && typeof mainWritePayload.accountBalances === 'object') {
+      mainWritePayload.accountBalances = {
+        ...mainWritePayload.accountBalances,
+        acc_0: deleteField(),
+        acc_1: deleteField(),
+        'account-1': deleteField(),
+        default_account: deleteField(),
+        guest: deleteField()
+      };
+    }
     tasks.push({
       key: '__main__',
       hash: stableSectionHash(safeMainPayload),
-      execute: () => setDoc(mainRef, safeMainPayload, { merge: true })
+      execute: () => setDoc(mainRef, mainWritePayload, { merge: true })
     });
 
     let firstOtherErr: any = null;
@@ -3368,9 +3412,19 @@ async function syncFromCloudFirestore() {
         adoptedFromCloud = true;
       }
 
+      const rawCloudAccKeys = cloudState.accountBalances && typeof cloudState.accountBalances === 'object'
+        ? Object.keys(cloudState.accountBalances)
+        : [];
+      const hadCloudGenericBalKeys = Boolean(cloudState.hadGenericAccountBalances) || rawCloudAccKeys.some(k => isGenericAccountBalanceKey(k));
       if (cloudState.accountBalances && typeof cloudState.accountBalances === 'object' && shouldTakeSection('accountBalances')) {
         serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...cloudState.accountBalances });
-        serverSectionTimestamps.accountBalances = safeAdoptedTs(cloudSecTs.accountBalances);
+        serverSectionTimestamps.accountBalances = hadCloudGenericBalKeys
+          ? Math.max(nowSync, safeAdoptedTs(cloudSecTs.accountBalances))
+          : safeAdoptedTs(cloudSecTs.accountBalances);
+        adoptedFromCloud = true;
+      } else if (hadCloudGenericBalKeys) {
+        serverAccountBalances = sanitizeAccountBalances(serverAccountBalances);
+        markSectionUpdated('accountBalances', nowSync);
         adoptedFromCloud = true;
       }
 
@@ -3492,7 +3546,7 @@ async function syncFromCloudFirestore() {
         serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), cloudTs <= 1 ? nowSync : cloudTs);
         serverDbInitialized = true;
         console.log(`[Database] Cloud Firestore state merged cleanly (cloudTs=${cloudTs}, localTs=${localTs}, reconciled=${cleanedReconcile}).`);
-        saveDatabase(cleanedReconcile, false);
+        saveDatabase(cleanedReconcile || hadCloudGenericBalKeys, false);
       } else if (localTs > cloudTs || localNewerThanCloud) {
         console.log(`[Database] Local disk data is newer (${localTs} > ${cloudTs}); serving persisted disk state cleanly without startup cloud write burst.`);
       }
@@ -6140,6 +6194,7 @@ async function startServer() {
     if (accountBalances && typeof accountBalances === 'object') {
       const mergedAccounts: Record<string, any> = { ...serverAccountBalances };
       Object.entries(accountBalances).forEach(([accKey, netMap]) => {
+        if (isGenericAccountBalanceKey(accKey)) return;
         if (!netMap || typeof netMap !== 'object') return;
         const existingAcc = mergedAccounts[accKey] && typeof mergedAccounts[accKey] === 'object' ? mergedAccounts[accKey] : {};
         const nextAcc: Record<string, any> = { ...existingAcc };

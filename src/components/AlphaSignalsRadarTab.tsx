@@ -614,8 +614,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             const parsed = JSON.parse(raw);
             const val = parsed[normAddr]?.[netKey]?.[targetSym] ||
               parsed[activeAccount.address]?.[netKey]?.[targetSym] ||
-              parsed[targetAddr]?.[netKey]?.[targetSym] ||
-              parsed['account-1']?.[netKey]?.[targetSym];
+              parsed[targetAddr]?.[netKey]?.[targetSym];
             if (val !== undefined && !isNaN(parseFloat(val)) && parseFloat(val) > 0) {
               savedVal = parseFloat(val);
             }
@@ -623,9 +622,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             // Sync USDT/USDC as well
             const uVal = parsed[normAddr]?.[netKey]?.['USDT'] ||
               parsed[activeAccount.address]?.[netKey]?.['USDT'] ||
-              parsed[targetAddr]?.[netKey]?.['USDC'] ||
-              parsed['account-1']?.[netKey]?.['USDT'] ||
-              parsed['account-1']?.['arbitrum']?.['USDT'];
+              parsed[targetAddr]?.[netKey]?.['USDC'];
             if (uVal !== undefined && !isNaN(parseFloat(uVal))) {
               setLiveUsdtBal(parseFloat(uVal).toFixed(2));
             }

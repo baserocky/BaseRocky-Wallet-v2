@@ -242,12 +242,13 @@ export function createNewMnemonicWallet(): {
 
   const hdNode = ethers.HDNodeWallet.fromMnemonic(mnemonicObj, "m/44'/60'/0'/0/0");
 
+  const checksumAddr = ethers.getAddress(hdNode.address);
   return {
     mnemonic,
     account: {
-      id: 'acc_0',
+      id: `acc_${checksumAddr.slice(2, 10).toLowerCase()}`,
       name: 'Account 1',
-      address: ethers.getAddress(hdNode.address),
+      address: checksumAddr,
       privateKey: hdNode.privateKey,
       index: 0
     }
@@ -298,12 +299,13 @@ export function importFromMnemonic(mnemonicPhrase: string): {
   const mnemonicObj = ethers.Mnemonic.fromPhrase(cleanMnemonic);
   const hdNode = ethers.HDNodeWallet.fromMnemonic(mnemonicObj, "m/44'/60'/0'/0/0");
 
+  const checksumAddr = ethers.getAddress(hdNode.address);
   return {
     mnemonic: cleanMnemonic,
     account: {
-      id: 'acc_0',
+      id: `acc_${checksumAddr.slice(2, 10).toLowerCase()}`,
       name: 'Account 1',
-      address: ethers.getAddress(hdNode.address),
+      address: checksumAddr,
       privateKey: hdNode.privateKey,
       index: 0
     }

@@ -215,7 +215,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
   const persistMarketConfig = async (
     nextCfg: FuturesMarketAdminConfig,
     msgTitle?: string,
-    msgBody?: string
+    msgBody?: string,
+    options?: { includeCustomPairs?: boolean }
   ) => {
     setIsSaving(true);
     try {
@@ -224,7 +225,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
       // Sync customFuturesPairs entries that match overrides so pair initialPriceUsd / lock state stay aligned
       const customPairs = getCustomFuturesPairs();
-      let pairsModified = false;
+      let pairsModified = Boolean(options?.includeCustomPairs);
       customPairs.forEach((cp) => {
         const base = (cp.baseSymbol || cp.symbol || '').toUpperCase().replace('/USDT', '').trim();
         const ov = normalized.overrides[base];
@@ -248,7 +249,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
               priceMovementMode: nextMoveMode,
               ...(nextPrice !== undefined ? { initialPriceUsd: nextPrice } : {})
             },
-            { skipFirestoreBroadcast: true }
+            { skipFirestoreBroadcast: true, skipServerPost: true }
           );
         }
       });
@@ -466,7 +467,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       updateCustomFuturesPair(pair.symbol, {
         globalSource: nextSource,
         ...(nextSym ? { globalSymbol: nextSym } : {})
-      }, { skipFirestoreBroadcast: true });
+      }, { skipFirestoreBroadcast: true, skipServerPost: true });
     }
 
     const nextCfg = buildUpdatedFuturesPairMetadataConfig(base, {
@@ -477,7 +478,8 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     await persistMarketConfig(
       nextCfg,
       `Sumber Feed ${pair.symbol} Diperbarui`,
-      `Menggunakan sumber ${nextSource.toUpperCase()}${nextSym ? ` (${nextSym})` : ''}.`
+      `Menggunakan sumber ${nextSource.toUpperCase()}${nextSym ? ` (${nextSym})` : ''}.`,
+      { includeCustomPairs: Boolean(pair.isCustom) }
     );
     await syncFuturesGlobalMarketNow();
   };
@@ -523,16 +525,20 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     await persistMarketConfig(nextCfg);
   };
 
-  const handleSavePairCreator = (symbol: string, wallet: string, sharePct: number) => {
+  const handleSavePairCreator = async (symbol: string, wallet: string, sharePct: number) => {
     NativeBridge.hapticFeedback('medium');
-    const updated = updateCustomFuturesPairCreator(symbol, wallet, sharePct, { skipFirestoreBroadcast: true });
+    const updated = updateCustomFuturesPairCreator(symbol, wallet, sharePct, {
+      skipFirestoreBroadcast: true,
+      skipServerPost: true
+    });
     if (updated) {
-      const atomicPromise = atomicController
-        ? atomicController.addFuturesPairAtomic(updated)
-        : atomicAddCustomFuturesPair(updated);
-      atomicPromise.catch(() => {
-        broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-      });
+      try {
+        await (atomicController
+          ? atomicController.addFuturesPairAtomic(updated)
+          : atomicAddCustomFuturesPair(updated));
+      } catch {
+        await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+      }
       setPairs([...getAllFuturesPairs(true)]);
       setEditingCreator(null);
       onToast?.({
@@ -545,12 +551,13 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       const promoted = updateCustomFuturesPair(symbol, {
         creatorWalletAddress: wallet.trim() || undefined,
         creatorFeeSharePercent: sharePct
-      }, { skipFirestoreBroadcast: true });
+      }, { skipFirestoreBroadcast: true, skipServerPost: true });
       if (promoted) {
-        const atomicPromise = atomicController
-          ? atomicController.addFuturesPairAtomic(promoted)
-          : atomicAddCustomFuturesPair(promoted);
-        atomicPromise.catch(() => {});
+        try {
+          await (atomicController
+            ? atomicController.addFuturesPairAtomic(promoted)
+            : atomicAddCustomFuturesPair(promoted));
+        } catch {}
         setPairs([...getAllFuturesPairs(true)]);
         setEditingCreator(null);
         onToast?.({
@@ -563,13 +570,14 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
   const handleDeletePair = async (pairSymbol: string) => {
     NativeBridge.hapticFeedback('medium');
-    removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true });
-    const atomicPromise = atomicController
-      ? atomicController.deleteFuturesPairAtomic(pairSymbol)
-      : atomicDeleteCustomFuturesPair(pairSymbol);
-    atomicPromise.catch(() => {
-      broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-    });
+    removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true, skipServerPost: true });
+    try {
+      await (atomicController
+        ? atomicController.deleteFuturesPairAtomic(pairSymbol)
+        : atomicDeleteCustomFuturesPair(pairSymbol));
+    } catch {
+      await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    }
     setConfirmDeleteSym(null);
     setPairs([...getAllFuturesPairs(true)]);
     onToast?.({
@@ -693,13 +701,14 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       verificationBadge: addForm.verificationBadge
     };
 
-    const added = addCustomFuturesPair(payload, { skipFirestoreBroadcast: true });
-    const atomicPairPromise = atomicController
-      ? atomicController.addFuturesPairAtomic(added)
-      : atomicAddCustomFuturesPair(added);
-    atomicPairPromise.catch(() => {
-      broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-    });
+    const added = addCustomFuturesPair(payload, { skipFirestoreBroadcast: true, skipServerPost: true });
+    try {
+      await (atomicController
+        ? atomicController.addFuturesPairAtomic(added)
+        : atomicAddCustomFuturesPair(added));
+    } catch {
+      await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    }
 
     const nextCfg = buildUpdatedFuturesPairModeConfig(
       cleanBase,
@@ -718,8 +727,10 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       `Pair Futures ${added.symbol} Ditambahkan`,
       isLocked
         ? `Terkunci di ${formatFuturesUsd(priceNum)}.`
-        : `Tersambung ke feed Live Global (${getFuturesGlobalFeedLabel(added, nextCfg)}).`
+        : `Tersambung ke feed Live Global (${getFuturesGlobalFeedLabel(added, nextCfg)}).`,
+      { includeCustomPairs: true }
     );
+    setPairs([...getAllFuturesPairs(true)]);
 
     if (!isLocked) {
       await syncFuturesGlobalMarketNow();

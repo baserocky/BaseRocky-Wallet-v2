@@ -30,6 +30,7 @@ import {
 } from './globalDeveloperSyncService';
 import { applyStockMarketAdminConfig } from './stockMarketService';
 import { applyFuturesMarketAdminConfig } from './futuresMarketControlService';
+import { persistAuxDataToDurableStore } from './vaultPersistence';
 
 // Initialize Firebase App & Firestore with explicit database ID
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
@@ -137,20 +138,59 @@ function stripUndefinedDeep<T>(input: T): T {
   return input;
 }
 
+function syncMergedConfigArraysToLocal(data: any, ts: number): void {
+  if (!data || typeof data !== 'object' || typeof window === 'undefined') return;
+  try {
+    if (Array.isArray(data.deletedFuturesPairSymbols)) {
+      localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(data.deletedFuturesPairSymbols));
+      void persistAuxDataToDurableStore('deletedFuturesPairs', data.deletedFuturesPairSymbols);
+    }
+    const mergedPairs = Array.isArray(data.customFuturesPairs)
+      ? data.customFuturesPairs
+      : (Array.isArray(data.pairs) ? data.pairs : null);
+    if (Array.isArray(mergedPairs)) {
+      const cleanPairs = stripUndefinedDeep(mergedPairs);
+      const pairsJson = JSON.stringify(cleanPairs);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
+      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, pairsJson);
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(ts));
+      void persistAuxDataToDurableStore('customFuturesPairs', cleanPairs);
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: cleanPairs }));
+    }
+    const mergedTokens = Array.isArray(data.customTokens)
+      ? data.customTokens
+      : (Array.isArray(data.allTokens) ? data.allTokens : null);
+    if (Array.isArray(mergedTokens)) {
+      const cleanTokens = stripUndefinedDeep(mergedTokens);
+      const tokensJson = JSON.stringify(cleanTokens);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tokensJson);
+      localStorage.setItem('baserocky_custom_tokens', tokensJson);
+      void persistAuxDataToDurableStore('customTokens', cleanTokens);
+      window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: cleanTokens }));
+    }
+  } catch {}
+}
+
 /**
- * Notify Express backend (primary authoritative persistence + coalesced Firestore sync)
- * and broadcast locally. Returns true if the Express server persisted the update.
+ * Notify Express backend (primary authoritative persistence + immediate Firestore sync)
+ * and broadcast locally. Returns detailed server + Firestore sync status.
  */
-async function syncServerAndLocal(
-  patch: Partial<GlobalDeveloperControlPayload>,
+async function syncServerAndLocalDetailed(
+  patch: Partial<GlobalDeveloperControlPayload> & Record<string, any>,
   nowTs: number
-): Promise<boolean> {
+): Promise<{ ok: boolean; firestoreSynced: boolean; data?: any }> {
   let serverSaved = false;
+  let firestoreSynced = false;
+  let responseData: any = null;
   try {
     const cleanPatch = stripUndefinedDeep(patch);
     localStorage.setItem(STORAGE_DEV_TS_KEY, nowTs.toString());
     if (Array.isArray(cleanPatch.customFuturesPairs)) {
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, nowTs.toString());
+      void persistAuxDataToDurableStore('customFuturesPairs', cleanPatch.customFuturesPairs);
+    }
+    if (Array.isArray(cleanPatch.customTokens)) {
+      void persistAuxDataToDurableStore('customTokens', cleanPatch.customTokens);
     }
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: { ...cleanPatch, updatedAt: nowTs } }));
 
@@ -164,25 +204,28 @@ async function syncServerAndLocal(
       serverSaved = true;
       let ackTs: unknown = nowTs;
       try {
-        const data = await res.json();
-        if (data?.updatedAt) ackTs = data.updatedAt;
-        if (data?.firestoreQuotaUntil) {
-          syncServerFirestoreQuotaStatus(data.firestoreQuotaUntil);
+        responseData = await res.json();
+        if (responseData?.updatedAt) ackTs = responseData.updatedAt;
+        if (responseData?.firestoreQuotaUntil) {
+          syncServerFirestoreQuotaStatus(responseData.firestoreQuotaUntil);
         }
-      } catch {}
+        firestoreSynced = responseData?.firestoreSynced !== false;
+        syncMergedConfigArraysToLocal(responseData, Number(ackTs) || nowTs);
+      } catch {
+        firestoreSynced = true;
+      }
       markServerSyncAcknowledged(ackTs);
     }
-
-    if (Array.isArray(cleanPatch.customFuturesPairs)) {
-      await fetch('/api/admin/futures-pairs/bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pairs: cleanPatch.customFuturesPairs }),
-        keepalive: true
-      }).catch(() => {});
-    }
   } catch {}
-  return serverSaved;
+  return { ok: serverSaved, firestoreSynced, data: responseData };
+}
+
+async function syncServerAndLocal(
+  patch: Partial<GlobalDeveloperControlPayload> & Record<string, any>,
+  nowTs: number
+): Promise<boolean> {
+  const res = await syncServerAndLocalDetailed(patch, nowTs);
+  return res.ok;
 }
 
 /**
@@ -196,7 +239,9 @@ export async function atomicSaveMarketPriceControl(payload: {
   futuresMarketConfig?: FuturesMarketAdminConfig;
   stockMarketConfig?: StockMarketAdminConfig;
   customFuturesPairs?: FuturesMarketPair[];
+  customFuturesPairsReplaceAll?: boolean;
   customTokens?: Token[];
+  customTokensReplaceAll?: boolean;
 }): Promise<boolean> {
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
@@ -261,11 +306,13 @@ export async function atomicSaveMarketPriceControl(payload: {
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
       localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, pairsJson);
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+      void persistAuxDataToDurableStore('customFuturesPairs', cleanPayload.customFuturesPairs);
     }
     if (Array.isArray(cleanPayload.customTokens)) {
       const tokensJson = JSON.stringify(cleanPayload.customTokens);
       localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tokensJson);
       localStorage.setItem('baserocky_custom_tokens', tokensJson);
+      void persistAuxDataToDurableStore('customTokens', cleanPayload.customTokens);
     }
     window.dispatchEvent(
       new CustomEvent('developer-control-synced', {
@@ -293,10 +340,23 @@ export async function atomicSaveMarketPriceControl(payload: {
   }
   if (cleanPayload.futuresMarketConfig) requestBody.futuresMarketConfig = cleanPayload.futuresMarketConfig;
   if (cleanPayload.stockMarketConfig) requestBody.stockMarketConfig = cleanPayload.stockMarketConfig;
-  if (Array.isArray(cleanPayload.customFuturesPairs)) requestBody.customFuturesPairs = cleanPayload.customFuturesPairs;
-  if (Array.isArray(cleanPayload.customTokens)) requestBody.customTokens = cleanPayload.customTokens;
+  if (Array.isArray(cleanPayload.customFuturesPairs)) {
+    requestBody.customFuturesPairs = cleanPayload.customFuturesPairs;
+    if (cleanPayload.customFuturesPairsReplaceAll) {
+      requestBody.customFuturesPairsReplaceAll = true;
+    }
+  }
+  if (Array.isArray(cleanPayload.customTokens)) {
+    requestBody.customTokens = cleanPayload.customTokens;
+    if (cleanPayload.customTokensReplaceAll) {
+      requestBody.customTokensReplaceAll = true;
+    }
+  }
 
   let serverSaved = false;
+  let firestoreSynced = false;
+  let effectivePairs = cleanPayload.customFuturesPairs;
+  let effectiveTokens = cleanPayload.customTokens;
   try {
     const res = await fetch('/api/admin/config', {
       method: 'POST',
@@ -313,26 +373,27 @@ export async function atomicSaveMarketPriceControl(payload: {
         if (resJson?.firestoreQuotaUntil) {
           syncServerFirestoreQuotaStatus(resJson.firestoreQuotaUntil);
         }
-      } catch {}
+        firestoreSynced = resJson?.firestoreSynced !== false;
+        if (Array.isArray(resJson?.customFuturesPairs)) {
+          effectivePairs = resJson.customFuturesPairs;
+        }
+        if (Array.isArray(resJson?.customTokens)) {
+          effectiveTokens = resJson.customTokens;
+        }
+        syncMergedConfigArraysToLocal(resJson, Number(ackTs) || nowTs);
+      } catch {
+        firestoreSynced = true;
+      }
       markServerSyncAcknowledged(ackTs);
-    }
-
-    if (Array.isArray(cleanPayload.customFuturesPairs)) {
-      await fetch('/api/admin/futures-pairs/bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pairs: cleanPayload.customFuturesPairs }),
-        keepalive: true
-      }).catch(() => {});
     }
   } catch {}
 
-  if (serverSaved) {
+  if (serverSaved && firestoreSynced) {
     return true;
   }
 
   if (!db || isFirestoreWritePaused()) {
-    return false;
+    return serverSaved;
   }
 
   try {
@@ -344,8 +405,8 @@ export async function atomicSaveMarketPriceControl(payload: {
         ...(normalizedOverrides ? { priceOverrides: normalizedOverrides } : {}),
         ...(cleanPayload.futuresMarketConfig ? { futuresMarketConfig: cleanPayload.futuresMarketConfig } : {}),
         ...(cleanPayload.stockMarketConfig ? { stockMarketConfig: cleanPayload.stockMarketConfig } : {}),
-        ...(Array.isArray(cleanPayload.customFuturesPairs) ? { customFuturesPairs: cleanPayload.customFuturesPairs } : {}),
-        ...(Array.isArray(cleanPayload.customTokens) ? { customTokens: cleanPayload.customTokens } : {}),
+        ...(Array.isArray(effectivePairs) ? { customFuturesPairs: effectivePairs } : {}),
+        ...(Array.isArray(effectiveTokens) ? { customTokens: effectiveTokens } : {}),
         sectionTimestamps,
         updatedAt: nowTs
       }),
@@ -372,17 +433,17 @@ export async function atomicSaveMarketPriceControl(payload: {
         { merge: true }
       );
     }
-    if (Array.isArray(cleanPayload.customFuturesPairs)) {
+    if (Array.isArray(effectivePairs)) {
       batch.set(
         doc(db, 'system_config', 'futures_pairs'),
-        stripUndefinedDeep({ pairs: cleanPayload.customFuturesPairs, updatedAt: nowTs }),
+        stripUndefinedDeep({ pairs: effectivePairs, updatedAt: nowTs }),
         { merge: true }
       );
     }
-    if (Array.isArray(cleanPayload.customTokens)) {
+    if (Array.isArray(effectiveTokens)) {
       batch.set(
         doc(db, 'system_config', 'custom_tokens'),
-        stripUndefinedDeep({ tokens: cleanPayload.customTokens, updatedAt: nowTs }),
+        stripUndefinedDeep({ tokens: effectiveTokens, updatedAt: nowTs }),
         { merge: true }
       );
     }
@@ -392,7 +453,7 @@ export async function atomicSaveMarketPriceControl(payload: {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
     }
-    return false;
+    return serverSaved;
   }
 }
 
@@ -630,7 +691,7 @@ export async function atomicAddCustomFuturesPair(
   };
 
   const localPairs = getLocalNonDeletedPairs();
-  const nextLocalPairs = localPairs.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanPairSym);
+  let nextLocalPairs = localPairs.filter(p => (p.symbol || '').toUpperCase().trim() !== cleanPairSym);
   nextLocalPairs.unshift(cleanPair);
 
   try {
@@ -638,11 +699,39 @@ export async function atomicAddCustomFuturesPair(
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
     localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+    void persistAuxDataToDurableStore('customFuturesPairs', nextLocalPairs);
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: nextLocalPairs }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ customFuturesPairs: nextLocalPairs }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  let serverSaved = false;
+  let firestoreSynced = false;
+  try {
+    const res = await fetch('/api/admin/futures-pairs/upsert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pair: cleanPair }),
+      keepalive: true
+    });
+    if (res.ok) {
+      serverSaved = true;
+      const resJson = await res.json().catch(() => null);
+      firestoreSynced = resJson?.firestoreSynced !== false;
+      if (resJson?.firestoreQuotaUntil) {
+        syncServerFirestoreQuotaStatus(resJson.firestoreQuotaUntil);
+      }
+      if (Array.isArray(resJson?.pairs)) {
+        nextLocalPairs = stripUndefinedDeep(resJson.pairs);
+        syncMergedConfigArraysToLocal(resJson, Number(resJson?.updatedAt) || nowTs);
+      }
+      markServerSyncAcknowledged(resJson?.updatedAt || nowTs);
+    }
+  } catch {}
+
+  if (serverSaved && firestoreSynced) {
+    return nextLocalPairs;
+  }
+
+  if (!db || isFirestoreWritePaused()) {
     return nextLocalPairs;
   }
 
@@ -698,6 +787,7 @@ export async function atomicAddCustomFuturesPair(
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
       localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+      void persistAuxDataToDurableStore('customFuturesPairs', resultPairs);
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
     } catch {}
     return resultPairs;
@@ -706,6 +796,7 @@ export async function atomicAddCustomFuturesPair(
       markFirestoreQuotaExhausted();
       return nextLocalPairs;
     }
+    if (serverSaved) return nextLocalPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -734,18 +825,48 @@ export async function atomicDeleteCustomFuturesPair(
     const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY);
     if (raw) current = JSON.parse(raw);
   } catch {}
-  const nextLocalPairs = stripUndefinedDeep(current.filter(p => !matchesTarget(p)));
+  let nextLocalPairs = stripUndefinedDeep(current.filter(p => !matchesTarget(p)));
 
   try {
     const json = JSON.stringify(nextLocalPairs);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
     localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+    void persistAuxDataToDurableStore('customFuturesPairs', nextLocalPairs);
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: nextLocalPairs }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ customFuturesPairs: nextLocalPairs }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  let serverSaved = false;
+  let firestoreSynced = false;
+  try {
+    const delRes = await fetch('/api/futures/delete-pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: cleanSym }),
+      keepalive: true
+    });
+    if (delRes.ok) {
+      serverSaved = true;
+      const delJson = await delRes.json().catch(() => null);
+      firestoreSynced = delJson?.firestoreSynced !== false;
+      if (Array.isArray(delJson?.pairs)) {
+        nextLocalPairs = stripUndefinedDeep(delJson.pairs);
+      }
+      syncMergedConfigArraysToLocal(delJson, Number(delJson?.updatedAt) || nowTs);
+      markServerSyncAcknowledged(delJson?.updatedAt || nowTs);
+    }
+  } catch {}
+
+  if (!serverSaved) {
+    const fallback = await syncServerAndLocalDetailed(
+      { customFuturesPairs: nextLocalPairs, customFuturesPairsReplaceAll: true },
+      nowTs
+    );
+    serverSaved = fallback.ok;
+    firestoreSynced = fallback.firestoreSynced;
+  }
+
+  if ((serverSaved && firestoreSynced) || !db || isFirestoreWritePaused()) {
     return nextLocalPairs;
   }
 
@@ -784,6 +905,7 @@ export async function atomicDeleteCustomFuturesPair(
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
       localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+      void persistAuxDataToDurableStore('customFuturesPairs', resultPairs);
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
     } catch {}
     return resultPairs;
@@ -792,6 +914,7 @@ export async function atomicDeleteCustomFuturesPair(
       markFirestoreQuotaExhausted();
       return nextLocalPairs;
     }
+    if (serverSaved) return nextLocalPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -1083,22 +1206,54 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
   const path = 'system_config/custom_tokens';
+  const cleanToken = stripUndefinedDeep(token);
 
   let current: Token[] = [];
   try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+    const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY) || localStorage.getItem('baserocky_custom_tokens');
     if (raw) current = JSON.parse(raw);
   } catch {}
-  const filtered = current.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
-  const nextLocal = [...filtered, token];
+  const targetNet = (cleanToken.networkId || 'base-mainnet').toLowerCase();
+  const targetKey = (cleanToken.address || cleanToken.symbol || '').toLowerCase();
+  const filtered = current.filter(
+    t => !(((t.address || t.symbol || '').toLowerCase() === targetKey) && ((t.networkId || 'base-mainnet').toLowerCase() === targetNet))
+  );
+  let nextLocal = [...filtered, cleanToken];
 
   try {
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(nextLocal));
+    const json = JSON.stringify(nextLocal);
+    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+    localStorage.setItem('baserocky_custom_tokens', json);
+    void persistAuxDataToDurableStore('customTokens', nextLocal);
     window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: nextLocal }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ customTokens: nextLocal }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  let serverSaved = false;
+  let firestoreSynced = false;
+  try {
+    const res = await fetch('/api/custom-tokens', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cleanToken),
+      keepalive: true
+    });
+    if (res.ok) {
+      serverSaved = true;
+      const resJson = await res.json().catch(() => null);
+      firestoreSynced = resJson?.firestoreSynced !== false;
+      if (Array.isArray(resJson?.allTokens)) {
+        nextLocal = stripUndefinedDeep(resJson.allTokens);
+        syncMergedConfigArraysToLocal(resJson, nowTs);
+      }
+      markServerSyncAcknowledged(nowTs);
+    }
+  } catch {}
+
+  if (serverSaved && firestoreSynced) {
+    return nextLocal;
+  }
+
+  if (!db || isFirestoreWritePaused()) {
     return nextLocal;
   }
 
@@ -1113,17 +1268,22 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
         const d = snap.data();
         if (Array.isArray(d.tokens)) cloudCurrent = d.tokens;
       }
-      const cloudFiltered = cloudCurrent.filter(t => !(t.address.toLowerCase() === token.address.toLowerCase() && t.networkId === token.networkId));
-      const next = stripUndefinedDeep([...cloudFiltered, token]);
+      const cloudFiltered = cloudCurrent.filter(
+        t => !(((t.address || t.symbol || '').toLowerCase() === targetKey) && ((t.networkId || 'base-mainnet').toLowerCase() === targetNet))
+      );
+      const next = stripUndefinedDeep([...cloudFiltered, cleanToken]);
 
       tx.set(tokensRef, { tokens: next, updatedAt: nowTs }, { merge: true });
-      tx.set(devDocRef, { customTokens: next, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customTokens: next, sectionTimestamps: { customTokens: nowTs }, updatedAt: nowTs }, { merge: true });
 
       return next;
     });
 
     try {
-      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(resultTokens));
+      const json = JSON.stringify(resultTokens);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+      localStorage.setItem('baserocky_custom_tokens', json);
+      void persistAuxDataToDurableStore('customTokens', resultTokens);
       window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: resultTokens }));
     } catch {}
     return resultTokens;
@@ -1132,6 +1292,7 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
       markFirestoreQuotaExhausted();
       return nextLocal;
     }
+    if (serverSaved) return nextLocal;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -1143,21 +1304,55 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
   const db = getAdminFirestoreDb();
   const nowTs = Date.now();
   const path = 'system_config/custom_tokens';
+  const targetAddr = (address || '').toLowerCase();
+  const targetNet = (networkId || 'base-mainnet').toLowerCase();
 
   let current: Token[] = [];
   try {
-    const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+    const raw = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY) || localStorage.getItem('baserocky_custom_tokens');
     if (raw) current = JSON.parse(raw);
   } catch {}
-  const nextLocal = current.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId));
+  let nextLocal = current.filter(
+    t => !((t.address || '').toLowerCase() === targetAddr && (targetNet === 'all' || (t.networkId || 'base-mainnet').toLowerCase() === targetNet))
+  );
 
   try {
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(nextLocal));
+    const json = JSON.stringify(nextLocal);
+    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+    localStorage.setItem('baserocky_custom_tokens', json);
+    void persistAuxDataToDurableStore('customTokens', nextLocal);
     window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: nextLocal }));
   } catch {}
 
-  const serverSaved = await syncServerAndLocal({ customTokens: nextLocal }, nowTs);
-  if (serverSaved || !db || isFirestoreWritePaused()) {
+  let serverSaved = false;
+  let firestoreSynced = false;
+  try {
+    const res = await fetch(
+      `/api/custom-tokens/${encodeURIComponent(address)}?networkId=${encodeURIComponent(networkId || 'all')}`,
+      { method: 'DELETE', keepalive: true }
+    );
+    if (res.ok) {
+      serverSaved = true;
+      const resJson = await res.json().catch(() => null);
+      firestoreSynced = resJson?.firestoreSynced !== false;
+      if (Array.isArray(resJson?.tokens)) {
+        nextLocal = stripUndefinedDeep(resJson.tokens);
+        syncMergedConfigArraysToLocal({ customTokens: nextLocal }, nowTs);
+      }
+      markServerSyncAcknowledged(nowTs);
+    }
+  } catch {}
+
+  if (!serverSaved) {
+    const fallback = await syncServerAndLocalDetailed(
+      { customTokens: nextLocal, customTokensReplaceAll: true },
+      nowTs
+    );
+    serverSaved = fallback.ok;
+    firestoreSynced = fallback.firestoreSynced;
+  }
+
+  if ((serverSaved && firestoreSynced) || !db || isFirestoreWritePaused()) {
     return nextLocal;
   }
 
@@ -1173,17 +1368,22 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
         if (Array.isArray(d.tokens)) cloudCurrent = d.tokens;
       }
       const next = stripUndefinedDeep(
-        cloudCurrent.filter(t => !(t.address.toLowerCase() === address.toLowerCase() && t.networkId === networkId))
+        cloudCurrent.filter(
+          t => !((t.address || '').toLowerCase() === targetAddr && (targetNet === 'all' || (t.networkId || 'base-mainnet').toLowerCase() === targetNet))
+        )
       );
 
       tx.set(tokensRef, { tokens: next, updatedAt: nowTs }, { merge: true });
-      tx.set(devDocRef, { customTokens: next, updatedAt: nowTs }, { merge: true });
+      tx.set(devDocRef, { customTokens: next, sectionTimestamps: { customTokens: nowTs }, updatedAt: nowTs }, { merge: true });
 
       return next;
     });
 
     try {
-      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(resultTokens));
+      const json = JSON.stringify(resultTokens);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+      localStorage.setItem('baserocky_custom_tokens', json);
+      void persistAuxDataToDurableStore('customTokens', resultTokens);
       window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: resultTokens }));
     } catch {}
     return resultTokens;
@@ -1192,6 +1392,7 @@ export async function atomicDeleteCustomToken(address: string, networkId: string
       markFirestoreQuotaExhausted();
       return nextLocal;
     }
+    if (serverSaved) return nextLocal;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }

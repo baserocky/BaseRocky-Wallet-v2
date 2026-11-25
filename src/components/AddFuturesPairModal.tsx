@@ -130,7 +130,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cleanBase) {
       showToast({ type: 'error', title: 'Simbol Wajib Diisi', message: 'Masukkan simbol koin (misal: BONK, FLOKI).' });
@@ -166,12 +166,14 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         ...(cleanContract ? { contractAddress: cleanContract } : {}),
         ...(cleanLogo ? { logoUrl: cleanLogo } : {}),
         ...(cleanCreatorWallet ? { creatorWalletAddress: cleanCreatorWallet } : {})
-      }, { skipFirestoreBroadcast: true });
+      }, { skipFirestoreBroadcast: true, skipServerPost: true });
 
-      atomicAddCustomFuturesPair(added).catch((err) => {
+      try {
+        await atomicAddCustomFuturesPair(added);
+      } catch (err) {
         console.warn('[AddFuturesPairModal] Atomic add fallback:', err);
-        broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-      });
+        await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+      }
 
       showToast({
         type: 'success',

@@ -198,6 +198,16 @@ import {
   formatLoanAmount
 } from '../services/loanService';
 import confetti from 'canvas-confetti';
+import {
+  persistVaultSnapshot,
+  restoreDurableVaultState,
+  persistUnlockSession,
+  restoreUnlockSessionPin,
+  clearUnlockSession,
+  persistAuxDataToDurableStore,
+  eraseAllDurableVaultState,
+  requestDurableOriginStorage
+} from '../services/vaultPersistence';
 
 const STORAGE_VAULT_KEY = 'baserocky_vault_v2';
 const STORAGE_TX_KEY = 'baserocky_txs_v2';
@@ -645,10 +655,11 @@ interface WalletContextType {
     name?: string,
     networkId?: NetworkId,
     logoUrl?: string,
-    metadata?: TokenMetadata
+    metadata?: TokenMetadata,
+    options?: { skipServerSync?: boolean }
   ) => Promise<Token>;
-  deleteCustomToken: (address: string, networkId?: NetworkId) => void;
-  updateCustomToken: (token: Token) => void;
+  deleteCustomToken: (address: string, networkId?: NetworkId, options?: { skipServerSync?: boolean }) => void;
+  updateCustomToken: (token: Token, options?: { skipServerSync?: boolean }) => void;
   addContact: (name: string, address: string) => void;
   removeContact: (id: string) => void;
   signPersonalMessage: (message: string) => Promise<string>;
@@ -1025,6 +1036,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Tracks the latest developer control & QRIS timestamp from Firestore to prevent stale server polling overwrites
   const lastDeveloperControlTimestampRef = useRef<number>(0);
   const lastLocalUserModificationTimestampRef = useRef<number>(0);
+  const lastSessionExtendRef = useRef<number>(0);
 
   const removeToast = useCallback((id: string) => {
     if (toastTimersRef.current.has(id)) {
@@ -1868,17 +1880,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, []);
 
-  // 2. Initialize storage
+  // 2. Initialize storage (multi-layer: localStorage -> IndexedDB -> server recovery cookie)
   useEffect(() => {
     let unsubDevControl: (() => void) | null = null;
+    let isCancelled = false;
+    const getCustomTokenKey = (t: Partial<Token>): string =>
+      `${(t.networkId || 'base-mainnet').toLowerCase()}_${(t.address || t.symbol || '').toLowerCase()}`;
+
+    let localFoundVault: EncryptedVault | null = null;
     try {
       try {
         const savedVaultStr = localStorage.getItem(STORAGE_VAULT_KEY);
         if (savedVaultStr) {
           const parsedVault: EncryptedVault = JSON.parse(savedVaultStr);
-          if (parsedVault && typeof parsedVault === 'object') {
+          if (parsedVault && typeof parsedVault === 'object' && Array.isArray(parsedVault.accounts) && parsedVault.accounts.length > 0) {
+            localFoundVault = parsedVault;
             setEncryptedVault(parsedVault);
-            if (Array.isArray(parsedVault.accounts) && parsedVault.accounts.length > 0 && parsedVault.accounts[0]?.id) {
+            if (parsedVault.accounts[0]?.id) {
               setActiveAccountId(parsedVault.accounts[0].id);
             }
           }
@@ -1946,7 +1964,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
 
       try {
-        const savedCustomTokensStr = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY);
+        const savedCustomTokensStr = localStorage.getItem(STORAGE_CUSTOM_TOKENS_KEY) || localStorage.getItem('baserocky_custom_tokens');
         if (savedCustomTokensStr) {
           const parsedTokens = JSON.parse(savedCustomTokensStr);
           if (Array.isArray(parsedTokens)) {
@@ -2093,7 +2111,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // Sync server custom tokens in background (for multi-wallet & global visibility)
-      fetch('/api/custom-tokens')
+      fetch('/api/custom-tokens', { cache: 'no-store' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
@@ -2101,35 +2119,38 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const map = new Map<string, Token>();
               (prev || []).forEach(t => {
                 if (!t || typeof t.address !== 'string') return;
-                map.set(`${t.address.toLowerCase()}_${t.networkId || 'base-mainnet'}`, t);
+                map.set(getCustomTokenKey(t), t);
               });
               let changed = false;
               data.tokens.forEach((st: any) => {
                 if (!st || typeof st.address !== 'string' || typeof st.symbol !== 'string') return;
-                const key = `${st.address.toLowerCase()}_${st.networkId || 'base-mainnet'}`;
+                const key = getCustomTokenKey(st);
                 const existing = map.get(key);
-                if (!existing) {
+                const normalizedToken: Token = {
+                  address: st.address,
+                  symbol: st.symbol,
+                  name: st.name || st.symbol,
+                  decimals: Number(st.decimals) || 18,
+                  networkId: st.networkId || 'base-mainnet',
+                  balance: existing?.balance || '0.00',
+                  priceUsd: st.priceUsd ?? existing?.priceUsd ?? 1.0,
+                  change24h: st.change24h ?? existing?.change24h ?? 0.0,
+                  logoUrl: st.logoUrl || existing?.logoUrl,
+                  metadata: st.metadata || existing?.metadata
+                };
+                if (!existing || JSON.stringify(existing) !== JSON.stringify(normalizedToken)) {
                   changed = true;
-                  map.set(key, {
-                    address: st.address,
-                    symbol: st.symbol,
-                    name: st.name || st.symbol,
-                    decimals: Number(st.decimals) || 18,
-                    networkId: st.networkId || 'base-mainnet',
-                    balance: '0.00',
-                    priceUsd: st.priceUsd ?? 1.0,
-                    change24h: st.change24h ?? 0.0,
-                    logoUrl: st.logoUrl,
-                    metadata: st.metadata
-                  });
-                } else if (st.priceUsd !== undefined && existing.priceUsd !== st.priceUsd) {
-                  changed = true;
-                  map.set(key, { ...existing, priceUsd: st.priceUsd, change24h: st.change24h ?? existing.change24h });
+                  map.set(key, normalizedToken);
                 }
               });
               if (changed) {
                 const merged = Array.from(map.values());
-                localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
+                try {
+                  const json = JSON.stringify(merged);
+                  localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+                  localStorage.setItem('baserocky_custom_tokens', json);
+                } catch {}
+                void persistAuxDataToDurableStore('customTokens', merged);
                 return merged;
               }
               return prev;
@@ -2139,7 +2160,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Immediate Server Hydration on Startup (Ensures Phone A, Phone B, and newly installed APKs get fresh global state)
-      fetch('/api/config')
+      fetch('/api/config', { cache: 'no-store' })
         .then(res => res.json())
         .then(data => {
           if (data && data.success) {
@@ -2181,14 +2202,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
                 setCustomTokens(prev => {
                   const tokenMap = new Map<string, Token>();
-                  prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
-                  data.customTokens.forEach((t: Token) => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                  prev.forEach(t => tokenMap.set(getCustomTokenKey(t), t));
+                  data.customTokens.forEach((t: Token) => tokenMap.set(getCustomTokenKey(t), t));
                   const nextArr = Array.from(tokenMap.values());
                   try {
                     const nextStr = JSON.stringify(nextArr);
                     localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
                     localStorage.setItem('baserocky_custom_tokens', nextStr);
                   } catch {}
+                  void persistAuxDataToDurableStore('customTokens', nextArr);
                   return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
                 });
               }
@@ -2403,8 +2425,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (latest.customTokens && Array.isArray(latest.customTokens) && latest.customTokens.length > 0) {
           setCustomTokens(prev => {
             const tokenMap = new Map<string, Token>();
-            prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
-            latest.customTokens!.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+            prev.forEach(t => tokenMap.set(getCustomTokenKey(t), t));
+            latest.customTokens!.forEach(t => tokenMap.set(getCustomTokenKey(t), t));
             const nextArr = Array.from(tokenMap.values());
             if (JSON.stringify(prev) === JSON.stringify(nextArr)) return prev;
             try {
@@ -2412,6 +2434,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
               localStorage.setItem('baserocky_custom_tokens', nextStr);
             } catch {}
+            void persistAuxDataToDurableStore('customTokens', nextArr);
             return nextArr;
           });
         }
@@ -2608,14 +2631,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
                     setCustomTokens(prev => {
                       const tokenMap = new Map<string, Token>();
-                      prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
-                      data.customTokens.forEach((t: Token) => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                      prev.forEach(t => tokenMap.set(getCustomTokenKey(t), t));
+                      data.customTokens.forEach((t: Token) => tokenMap.set(getCustomTokenKey(t), t));
                       const nextArr = Array.from(tokenMap.values());
                       try {
                         const nextStr = JSON.stringify(nextArr);
                         localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
                         localStorage.setItem('baserocky_custom_tokens', nextStr);
                       } catch {}
+                      void persistAuxDataToDurableStore('customTokens', nextArr);
                       return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
                     });
                   }
@@ -2636,6 +2660,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
                     } catch {}
                   }
+                }
+                if (!isRecentLocal && Array.isArray(data.customTokens) && data.customTokens.length > 0) {
+                  setCustomTokens(prev => {
+                    const tokenMap = new Map<string, Token>();
+                    prev.forEach(t => tokenMap.set(getCustomTokenKey(t), t));
+                    data.customTokens.forEach((t: Token) => tokenMap.set(getCustomTokenKey(t), t));
+                    const nextArr = Array.from(tokenMap.values());
+                    try {
+                      const nextStr = JSON.stringify(nextArr);
+                      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
+                      localStorage.setItem('baserocky_custom_tokens', nextStr);
+                    } catch {}
+                    void persistAuxDataToDurableStore('customTokens', nextArr);
+                    return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
+                  });
                 }
                 const presaleList = Array.isArray(data.presaleCampaigns) && data.presaleCampaigns.length > 0 ? data.presaleCampaigns : null;
                 const genericList = Array.isArray(data.campaigns) && data.campaigns.length > 0 ? data.campaigns : null;
@@ -2925,11 +2964,100 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } catch (e) {
       console.error('Error loading wallet storage:', e);
-    } finally {
-      setIsInitialized(true);
     }
 
+    const initDurableVaultAndSession = async () => {
+      try {
+        void requestDurableOriginStorage();
+        const restored = await Promise.race([
+          restoreDurableVaultState(),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), 1800))
+        ]);
+
+        if (isCancelled) return;
+
+        let effectiveVault = localFoundVault;
+        if (restored) {
+          if (!effectiveVault && restored.encryptedVault) {
+            effectiveVault = restored.encryptedVault;
+            setEncryptedVault(restored.encryptedVault);
+          }
+          if (restored.activeAccountId) {
+            setActiveAccountId(restored.activeAccountId);
+          } else if (!localFoundVault && effectiveVault?.accounts?.[0]?.id) {
+            setActiveAccountId(effectiveVault.accounts[0].id);
+          }
+          if (Array.isArray(restored.transactions) && restored.transactions.length > 0) {
+            setTransactions(prev => (prev.length > 0 ? prev : restored.transactions!));
+          }
+          if (Array.isArray(restored.futuresPositions) && restored.futuresPositions.length > 0) {
+            setFuturesPositions(prev =>
+              prev.length > 0
+                ? prev
+                : restored.futuresPositions!.map((p: FuturesPosition) => sanitizeFuturesPosition(p, DEFAULT_FUTURES_CONFIG.maintenanceMarginPercent))
+            );
+          }
+          if (restored.settings && !localStorage.getItem(STORAGE_SETTINGS_KEY)) {
+            setSettings(prev => ({ ...prev, ...restored.settings }));
+            if (restored.settings.activeNetworkId) {
+              setActiveNetworkId(restored.settings.activeNetworkId);
+            }
+          }
+          if (Array.isArray(restored.contacts) && restored.contacts.length > 0 && !localStorage.getItem(STORAGE_CONTACTS_KEY)) {
+            setContacts(restored.contacts);
+          }
+          if (Array.isArray(restored.customTokens) && restored.customTokens.length > 0) {
+            setCustomTokens(prev => {
+              const map = new Map<string, Token>();
+              (prev || []).forEach(t => map.set(getCustomTokenKey(t), t));
+              restored.customTokens!.forEach((t: Token) => map.set(getCustomTokenKey(t), t));
+              const merged = Array.from(map.values());
+              return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged;
+            });
+          }
+        }
+
+        if (effectiveVault && Array.isArray(effectiveVault.accounts) && effectiveVault.accounts.length > 0) {
+          const isEphemeralWeb3 = !effectiveVault.ciphertext && effectiveVault.accounts.some(a => a.type === 'web3_connect');
+          if (isEphemeralWeb3) {
+            if (localStorage.getItem('baserocky_explicit_lock_v1') !== '1') {
+              setIsLocked(false);
+            }
+          } else {
+            const restoredPin = await Promise.race([
+              restoreUnlockSessionPin(effectiveVault),
+              new Promise<null>(resolve => setTimeout(() => resolve(null), 900))
+            ]);
+            if (!isCancelled && restoredPin) {
+              try {
+                const decrypted = await decryptVault(effectiveVault, restoredPin);
+                if (!isCancelled) {
+                  memoryVaultRef.current = decrypted;
+                  currentPinRef.current = restoredPin;
+                  setIsLocked(false);
+                  decrypted.accounts.forEach(acc => {
+                    if (acc.address && acc.privateKey) {
+                      registerSolanaAddressForAccount(acc.address, acc.privateKey);
+                    }
+                  });
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[WalletContext] Durable vault restore warning:', err);
+      } finally {
+        if (!isCancelled) {
+          setIsInitialized(true);
+        }
+      }
+    };
+
+    void initDurableVaultAndSession();
+
     return () => {
+      isCancelled = true;
       if (typeof unsubDevControl === 'function') unsubDevControl();
     };
   }, []);
@@ -2937,6 +3065,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Continuous background sync for multi-user & new wallet real-time data sync
   useEffect(() => {
     let isSyncing = false;
+    const getCustomTokenKey = (t: Partial<Token>): string =>
+      `${(t.networkId || 'base-mainnet').toLowerCase()}_${(t.address || t.symbol || '').toLowerCase()}`;
     const syncGlobalData = async () => {
       if (isSyncing) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -2945,44 +3075,48 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         // 1. Sync custom tokens (with 2.5s timeout)
         const tokensRes = await fetch('/api/custom-tokens', {
+          cache: 'no-store',
           signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? (AbortSignal as any).timeout(2500) : undefined
         }).catch(() => null);
         if (tokensRes && tokensRes.ok) {
           tokensData = await tokensRes.json().catch(() => null);
-          if (tokensData && tokensData.success && Array.isArray(tokensData.tokens)) {
+          if (tokensData && tokensData.success && Array.isArray(tokensData.tokens) && tokensData.tokens.length > 0) {
             setCustomTokens(prev => {
               const map = new Map<string, Token>();
               (prev || []).forEach(t => {
                 if (!t || typeof t.address !== 'string') return;
-                map.set(`${t.address.toLowerCase()}_${t.networkId || 'base-mainnet'}`, t);
+                map.set(getCustomTokenKey(t), t);
               });
               let changed = false;
               tokensData.tokens.forEach((st: any) => {
                 if (!st || typeof st.address !== 'string' || typeof st.symbol !== 'string') return;
-                const key = `${st.address.toLowerCase()}_${st.networkId || 'base-mainnet'}`;
+                const key = getCustomTokenKey(st);
                 const existing = map.get(key);
-                if (!existing) {
+                const normalizedToken: Token = {
+                  address: st.address,
+                  symbol: st.symbol,
+                  name: st.name || st.symbol,
+                  decimals: Number(st.decimals) || 18,
+                  networkId: st.networkId || 'base-mainnet',
+                  balance: existing?.balance || '0.00',
+                  priceUsd: st.priceUsd ?? existing?.priceUsd ?? 1.0,
+                  change24h: st.change24h ?? existing?.change24h ?? 0.0,
+                  logoUrl: st.logoUrl || existing?.logoUrl,
+                  metadata: st.metadata || existing?.metadata
+                };
+                if (!existing || JSON.stringify(existing) !== JSON.stringify(normalizedToken)) {
                   changed = true;
-                  map.set(key, {
-                    address: st.address,
-                    symbol: st.symbol,
-                    name: st.name || st.symbol,
-                    decimals: Number(st.decimals) || 18,
-                    networkId: st.networkId || 'base-mainnet',
-                    balance: '0.00',
-                    priceUsd: st.priceUsd ?? 1.0,
-                    change24h: st.change24h ?? 0.0,
-                    logoUrl: st.logoUrl,
-                    metadata: st.metadata
-                  });
-                } else if (st.priceUsd !== undefined && existing.priceUsd !== st.priceUsd) {
-                  changed = true;
-                  map.set(key, { ...existing, priceUsd: st.priceUsd, change24h: st.change24h ?? existing.change24h });
+                  map.set(key, normalizedToken);
                 }
               });
               if (changed) {
                 const merged = Array.from(map.values());
-                localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(merged));
+                try {
+                  const json = JSON.stringify(merged);
+                  localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+                  localStorage.setItem('baserocky_custom_tokens', json);
+                } catch {}
+                void persistAuxDataToDurableStore('customTokens', merged);
                 return merged;
               }
               return prev;
@@ -3183,14 +3317,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     if (Array.isArray(cfgData.customTokens) && cfgData.customTokens.length > 0) {
                       setCustomTokens(prev => {
                         const tokenMap = new Map<string, Token>();
-                        prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
-                        cfgData.customTokens.forEach((t: Token) => tokenMap.set(`${t.networkId}_${t.address || t.symbol}`, t));
+                        prev.forEach(t => tokenMap.set(getCustomTokenKey(t), t));
+                        cfgData.customTokens.forEach((t: Token) => tokenMap.set(getCustomTokenKey(t), t));
                         const nextArr = Array.from(tokenMap.values());
                         try {
                           const nextStr = JSON.stringify(nextArr);
                           localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, nextStr);
                           localStorage.setItem('baserocky_custom_tokens', nextStr);
                         } catch {}
+                        void persistAuxDataToDurableStore('customTokens', nextArr);
                         return JSON.stringify(prev) === JSON.stringify(nextArr) ? prev : nextArr;
                       });
                     }
@@ -4145,9 +4280,32 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [settings.autoLockMinutes, isLocked]);
 
+  // Durable snapshot backup whenever wallet vault or active trading state updates
+  useEffect(() => {
+    if (!isInitialized || !encryptedVault || !Array.isArray(encryptedVault.accounts) || encryptedVault.accounts.length === 0) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void persistVaultSnapshot({
+        encryptedVault,
+        activeAccountId,
+        transactions,
+        futuresPositions,
+        settings,
+        contacts
+      });
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [isInitialized, encryptedVault, activeAccountId, transactions, futuresPositions, settings, contacts]);
+
   useEffect(() => {
     const handleUserActivity = () => {
       resetAutoLockTimer();
+      const now = Date.now();
+      if (!isLocked && currentPinRef.current && encryptedVault && now - lastSessionExtendRef.current > 45000) {
+        lastSessionExtendRef.current = now;
+        void persistUnlockSession(currentPinRef.current, encryptedVault, settings.autoLockMinutes);
+      }
     };
 
     window.addEventListener('mousemove', handleUserActivity);
@@ -4160,12 +4318,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       window.removeEventListener('touchstart', handleUserActivity);
       if (autoLockTimerRef.current) clearTimeout(autoLockTimerRef.current);
     };
-  }, [resetAutoLockTimer]);
+  }, [resetAutoLockTimer, isLocked, encryptedVault, settings.autoLockMinutes]);
 
   const lock = useCallback(() => {
     memoryVaultRef.current = null;
     currentPinRef.current = null;
     setIsLocked(true);
+    void clearUnlockSession(true);
   }, []);
 
   const unlock = async (pin: string): Promise<boolean> => {
@@ -4176,6 +4335,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentPinRef.current = pin;
       setIsLocked(false);
       resetAutoLockTimer();
+      void persistUnlockSession(pin, encryptedVault, settings.autoLockMinutes);
+      void persistVaultSnapshot({
+        encryptedVault,
+        activeAccountId: activeAccountId || encryptedVault.accounts[0]?.id,
+        transactions,
+        futuresPositions,
+        settings,
+        contacts
+      });
       // Register authentic Solana keypair addresses for all accounts in the vault
       decrypted.accounts.forEach(acc => {
         if (acc.address && acc.privateKey) {
@@ -4213,6 +4381,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       memoryVaultRef.current = vaultContent;
       currentPinRef.current = pin;
       setIsLocked(false);
+      void persistUnlockSession(pin, encrypted, settings.autoLockMinutes);
+      void persistVaultSnapshot({
+        encryptedVault: encrypted,
+        activeAccountId: account.id,
+        transactions: [],
+        futuresPositions: [],
+        settings,
+        contacts
+      });
 
       try {
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
@@ -4251,6 +4428,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       memoryVaultRef.current = vaultContent;
       currentPinRef.current = pin;
       setIsLocked(false);
+      void persistUnlockSession(pin, encrypted, settings.autoLockMinutes);
+      void persistVaultSnapshot({
+        encryptedVault: encrypted,
+        activeAccountId: account.id,
+        transactions: [],
+        futuresPositions: [],
+        settings,
+        contacts
+      });
 
       try {
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
@@ -4284,6 +4470,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       memoryVaultRef.current = vaultContent;
       currentPinRef.current = pin;
       setIsLocked(false);
+      void persistUnlockSession(pin, encrypted, settings.autoLockMinutes);
+      void persistVaultSnapshot({
+        encryptedVault: encrypted,
+        activeAccountId: account.id,
+        transactions,
+        futuresPositions,
+        settings,
+        contacts
+      });
 
       try {
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
@@ -4316,6 +4511,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       memoryVaultRef.current = vaultContent;
       currentPinRef.current = pin;
       setIsLocked(false);
+      void persistUnlockSession(pin, encrypted, settings.autoLockMinutes);
+      void persistVaultSnapshot({
+        encryptedVault: encrypted,
+        activeAccountId: account.id,
+        transactions,
+        futuresPositions,
+        settings,
+        contacts
+      });
 
       try {
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
@@ -4350,6 +4554,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setEncryptedVault(encrypted);
     memoryVaultRef.current = updatedVaultContent;
     setActiveAccountId(newAccount.id);
+    void persistUnlockSession(currentPinRef.current, encrypted, settings.autoLockMinutes);
+    void persistVaultSnapshot({
+      encryptedVault: encrypted,
+      activeAccountId: newAccount.id,
+      transactions,
+      futuresPositions,
+      settings,
+      contacts
+    });
     refreshBalances(true, newAccount.address);
   };
 
@@ -4369,6 +4582,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setEncryptedVault(encrypted);
     memoryVaultRef.current = updatedVaultContent;
     setActiveAccountId(newAccount.id);
+    void persistUnlockSession(currentPinRef.current, encrypted, settings.autoLockMinutes);
+    void persistVaultSnapshot({
+      encryptedVault: encrypted,
+      activeAccountId: newAccount.id,
+      transactions,
+      futuresPositions,
+      settings,
+      contacts
+    });
     refreshBalances(true, newAccount.address);
   };
 
@@ -4389,6 +4611,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setEncryptedVault(encrypted);
     memoryVaultRef.current = updatedVaultContent;
     setActiveAccountId(newAccount.id);
+    void persistUnlockSession(currentPinRef.current, encrypted, settings.autoLockMinutes);
+    void persistVaultSnapshot({
+      encryptedVault: encrypted,
+      activeAccountId: newAccount.id,
+      transactions,
+      futuresPositions,
+      settings,
+      contacts
+    });
     refreshBalances(true, newAccount.address);
   };
 
@@ -4427,11 +4658,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setEncryptedVault(encrypted);
 
     // If active account was deleted, switch to the first remaining account
+    let nextActiveId = activeAccountId;
     if (activeAccountId === accountId) {
       const nextAcc = remainingAccounts[0];
+      nextActiveId = nextAcc.id;
       setActiveAccountId(nextAcc.id);
       switchAccount(nextAcc.id);
     }
+    if (currentPinRef.current) {
+      void persistUnlockSession(currentPinRef.current, encrypted, settings.autoLockMinutes);
+    }
+    void persistVaultSnapshot({
+      encryptedVault: encrypted,
+      activeAccountId: nextActiveId,
+      transactions,
+      futuresPositions,
+      settings,
+      contacts
+    });
 
     // Clean up stored balances for this deleted account
     try {
@@ -4466,6 +4710,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     switchGracePeriodRef.current = Date.now() + 6000;
     initialSyncDoneRef.current = false;
     setActiveAccountId(id);
+    void persistAuxDataToDurableStore('activeAccountId', id);
     const targetAcc = encryptedVault?.accounts.find(a => a.id === id);
     if (targetAcc) {
       // Instantly load target account's saved balances into tokens state for instantaneous UI response
@@ -5430,7 +5675,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     name?: string,
     networkId?: NetworkId,
     logoUrl?: string,
-    metadata?: TokenMetadata
+    metadata?: TokenMetadata,
+    options?: { skipServerSync?: boolean }
   ): Promise<Token> => {
     const trimmed = address.trim();
     let effectiveAddr = trimmed;
@@ -5467,33 +5713,49 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     const filtered = (customTokens || []).filter(ct => 
-      !(ct.address.toLowerCase() === effectiveAddr.toLowerCase() && ct.networkId === targetNet)
+      !(ct.address.toLowerCase() === effectiveAddr.toLowerCase() && (ct.networkId || 'base-mainnet').toLowerCase() === targetNet.toLowerCase())
     );
     const updated = [...filtered, newToken];
     setCustomTokens(updated);
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(updated));
-
-    // Broadcast globally to Firestore & server for all users & APKs
-    broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});
-
-    // Broadcast & persist to server so all multi-wallets & user devices see this token
     try {
-      fetch('/api/custom-tokens', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          address: newToken.address,
-          symbol: newToken.symbol,
-          name: newToken.name,
-          decimals: newToken.decimals,
-          networkId: newToken.networkId,
-          logoUrl: newToken.logoUrl,
-          priceUsd: newToken.priceUsd,
-          change24h: newToken.change24h,
-          metadata: newToken.metadata
-        })
-      }).catch(() => {});
+      const json = JSON.stringify(updated);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+      localStorage.setItem('baserocky_custom_tokens', json);
     } catch {}
+    void persistAuxDataToDurableStore('customTokens', updated);
+
+    if (!options?.skipServerSync) {
+      try {
+        const res = await fetch('/api/custom-tokens', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            address: newToken.address,
+            symbol: newToken.symbol,
+            name: newToken.name,
+            decimals: newToken.decimals,
+            networkId: newToken.networkId,
+            logoUrl: newToken.logoUrl,
+            priceUsd: newToken.priceUsd,
+            change24h: newToken.change24h,
+            metadata: newToken.metadata
+          }),
+          keepalive: true
+        });
+        if (res.ok) {
+          const srv = await res.json().catch(() => null);
+          if (Array.isArray(srv?.allTokens)) {
+            setCustomTokens(srv.allTokens);
+            try {
+              const srvJson = JSON.stringify(srv.allTokens);
+              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, srvJson);
+              localStorage.setItem('baserocky_custom_tokens', srvJson);
+            } catch {}
+            void persistAuxDataToDurableStore('customTokens', srv.allTokens);
+          }
+        }
+      } catch {}
+    }
 
     confetti({ particleCount: 40, spread: 50, origin: { y: 0.6 } });
     showToast({
@@ -5504,24 +5766,43 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return newToken;
   };
 
-  const deleteCustomToken = (address: string, networkId?: NetworkId) => {
+  const deleteCustomToken = (
+    address: string,
+    networkId?: NetworkId,
+    options?: { skipServerSync?: boolean }
+  ) => {
     const updated = (customTokens || []).filter(ct => {
       const matchAddr = ct.address.toLowerCase() === address.toLowerCase();
-      const matchNet = !networkId || networkId === 'all' || ct.networkId === networkId;
+      const matchNet = !networkId || networkId === 'all' || (ct.networkId || '').toLowerCase() === networkId.toLowerCase();
       return !(matchAddr && matchNet);
     });
     setCustomTokens(updated);
-    localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(updated));
-
-    // Broadcast globally to Firestore & server for all users & APKs
-    broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});
-
-    // Delete from server backend
     try {
-      fetch(`/api/custom-tokens/${encodeURIComponent(address)}?networkId=${networkId || 'all'}`, {
-        method: 'DELETE'
-      }).catch(() => {});
+      const json = JSON.stringify(updated);
+      localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, json);
+      localStorage.setItem('baserocky_custom_tokens', json);
     } catch {}
+    void persistAuxDataToDurableStore('customTokens', updated);
+
+    if (!options?.skipServerSync) {
+      fetch(`/api/custom-tokens/${encodeURIComponent(address)}?networkId=${encodeURIComponent(networkId || 'all')}`, {
+        method: 'DELETE',
+        keepalive: true
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then(srv => {
+          if (Array.isArray(srv?.tokens)) {
+            setCustomTokens(srv.tokens);
+            try {
+              const srvJson = JSON.stringify(srv.tokens);
+              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, srvJson);
+              localStorage.setItem('baserocky_custom_tokens', srvJson);
+            } catch {}
+            void persistAuxDataToDurableStore('customTokens', srv.tokens);
+          }
+        })
+        .catch(() => {});
+    }
 
     showToast({
       type: 'info',
@@ -5530,9 +5811,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   };
 
-  const updateCustomToken = (token: Token) => {
+  const updateCustomToken = (token: Token, options?: { skipServerSync?: boolean }) => {
     const updated = (customTokens || []).map(ct => {
-      if (ct.address.toLowerCase() === token.address.toLowerCase() && ct.networkId === token.networkId) {
+      if (ct.address.toLowerCase() === token.address.toLowerCase() && (ct.networkId || '').toLowerCase() === (token.networkId || '').toLowerCase()) {
         return token;
       }
       return ct;
@@ -5543,17 +5824,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, str);
       localStorage.setItem('baserocky_custom_tokens', str);
     } catch {}
+    void persistAuxDataToDurableStore('customTokens', updated);
 
-    // Broadcast globally to Firestore & server for all users & APKs
-    broadcastDeveloperControlGlobally({ customTokens: updated }).catch(() => {});
-
-    try {
+    if (!options?.skipServerSync) {
       fetch('/api/custom-tokens', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(token)
+        body: JSON.stringify(token),
+        keepalive: true
       }).catch(() => {});
-    } catch {}
+    }
   };
 
   const addContact = (name: string, address: string) => {
@@ -10926,14 +11206,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const resetWallet = () => {
     localStorage.removeItem(STORAGE_VAULT_KEY);
     localStorage.removeItem(STORAGE_TX_KEY);
-    localStorage.removeItem(STORAGE_CUSTOM_TOKENS_KEY);
     localStorage.removeItem(STORAGE_CONTACTS_KEY);
+    void clearUnlockSession(false);
+    void eraseAllDurableVaultState();
     setEncryptedVault(null);
     memoryVaultRef.current = null;
     currentPinRef.current = null;
     setActiveAccountId('');
     setTransactions([]);
-    setCustomTokens([]);
     setIsLocked(true);
   };
 
@@ -11013,6 +11293,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(encrypted));
       setEncryptedVault(encrypted);
       memoryVaultRef.current = updatedVaultContent;
+      void persistVaultSnapshot({
+        encryptedVault: encrypted,
+        activeAccountId: accId,
+        transactions,
+        futuresPositions,
+        settings,
+        contacts
+      });
     } else if (!encryptedVault) {
       // Ephemeral vault for connected Web3 session
       const ephemeralVault: EncryptedVault = {
@@ -11023,8 +11311,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         hasMnemonic: false,
         accounts: updatedAccounts
       };
+      localStorage.setItem(STORAGE_VAULT_KEY, JSON.stringify(ephemeralVault));
       setEncryptedVault(ephemeralVault);
       setIsLocked(false);
+      void persistVaultSnapshot({
+        encryptedVault: ephemeralVault,
+        activeAccountId: accId,
+        transactions,
+        futuresPositions,
+        settings,
+        contacts
+      });
     }
 
     setActiveAccountId(accId);

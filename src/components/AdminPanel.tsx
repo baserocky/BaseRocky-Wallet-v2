@@ -1015,28 +1015,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       if (data?.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
         setPanelCustomTokens(prev => {
           const tokenMap = new Map<string, Token>();
-          (customTokens || []).forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
-          prev.forEach(t => tokenMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t));
+          const normKey = (t: { networkId?: string; address?: string; symbol?: string }) =>
+            `${(t.networkId || 'base-mainnet').toLowerCase()}_${(t.address || t.symbol || '').toLowerCase()}`;
+          (customTokens || []).forEach(t => tokenMap.set(normKey(t), t));
+          prev.forEach(t => tokenMap.set(normKey(t), t));
           data.tokens.forEach((t: any) => {
-            const key = `${t.networkId || 'base-mainnet'}_${(t.address || '').toLowerCase()}`;
-            if (!tokenMap.has(key)) {
-              tokenMap.set(key, {
-                address: t.address,
-                symbol: t.symbol,
-                name: t.name || t.symbol,
-                decimals: Number(t.decimals) || 18,
-                balance: '0.00',
-                priceUsd: Number(t.priceUsd) || 0,
-                change24h: Number(t.change24h) || 0,
-                networkId: t.networkId || 'base-mainnet',
-                isNative: false,
-                logoUrl: t.logoUrl,
-                metadata: t.metadata
-              });
-            }
+            const key = normKey(t);
+            const existing = tokenMap.get(key);
+            tokenMap.set(key, {
+              ...(existing || {}),
+              address: t.address || existing?.address || '',
+              symbol: t.symbol || existing?.symbol || '',
+              name: t.name || existing?.name || t.symbol,
+              decimals: Number(t.decimals ?? existing?.decimals ?? 18),
+              balance: existing?.balance || '0.00',
+              priceUsd: Number(t.priceUsd ?? existing?.priceUsd ?? 0),
+              change24h: Number(t.change24h ?? existing?.change24h ?? 0),
+              networkId: t.networkId || existing?.networkId || 'base-mainnet',
+              isNative: false,
+              logoUrl: t.logoUrl || existing?.logoUrl,
+              metadata: t.metadata || existing?.metadata
+            });
           });
           const merged = Array.from(tokenMap.values());
-          localStorage.setItem('baserocky_custom_tokens_v2', JSON.stringify(merged));
+          try {
+            const serialized = JSON.stringify(merged);
+            localStorage.setItem('baserocky_custom_tokens_v2', serialized);
+            localStorage.setItem('baserocky_custom_tokens', serialized);
+          } catch {}
           return merged;
         });
       }
@@ -1310,7 +1316,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       delete pairPayload.creatorWalletAddress;
     }
 
-    const added = addCustomFuturesPair(pairPayload, { skipFirestoreBroadcast: true });
+    const added = addCustomFuturesPair(pairPayload, { skipFirestoreBroadcast: true, skipServerPost: true });
 
     // Persist Live Global vs Manual override alongside custom pair in ONE unified save
     const initialMode: 'live' | 'locked' = pairPayload.isPriceLocked ? 'locked' : 'live';
@@ -1528,33 +1534,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     }
   };
 
-  const handleSavePairCreator = (symbol: string, newWallet: string, newPercent: number) => {
+  const handleSavePairCreator = async (symbol: string, newWallet: string, newPercent: number) => {
     NativeBridge.hapticFeedback('success');
-    const updated = updateCustomFuturesPairCreator(symbol, newWallet, newPercent, { skipFirestoreBroadcast: true });
+    const updated = updateCustomFuturesPairCreator(symbol, newWallet, newPercent, {
+      skipFirestoreBroadcast: true,
+      skipServerPost: true
+    });
     if (updated) {
-      const atomicPromise = atomicController
-        ? atomicController.addFuturesPairAtomic(updated)
-        : atomicAddCustomFuturesPair(updated);
-      atomicPromise.catch((err) => {
+      try {
+        await (atomicController
+          ? atomicController.addFuturesPairAtomic(updated)
+          : atomicAddCustomFuturesPair(updated));
+      } catch (err) {
         console.warn('[AdminPanel] Atomic update pair creator fallback:', err);
-        broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-      });
+        await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+      }
       setListedPairs(getAllFuturesPairs(true));
       setEditingPairCreator(null);
       showToast?.(`Wallet pemilik & bagi hasil fee untuk ${symbol} berhasil disimpan!`, 'success');
     }
   };
 
-  const handleDeletePair = (pairSymbol: string) => {
+  const handleDeletePair = async (pairSymbol: string) => {
     NativeBridge.hapticFeedback('warning');
-    removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true });
-    const atomicPromise = atomicController
-      ? atomicController.deleteFuturesPairAtomic(pairSymbol)
-      : atomicDeleteCustomFuturesPair(pairSymbol);
-    atomicPromise.catch((err) => {
+    removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true, skipServerPost: true });
+    try {
+      await (atomicController
+        ? atomicController.deleteFuturesPairAtomic(pairSymbol)
+        : atomicDeleteCustomFuturesPair(pairSymbol));
+    } catch (err) {
       console.warn('[AdminPanel] Atomic delete futures pair fallback:', err);
-      broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-    });
+      await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    }
     const updated = getAllFuturesPairs(true);
     setListedPairs(updated);
     showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing market future.`, 'success');
@@ -2777,20 +2788,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         tokenFormDecimals,
         tokenFormName.trim() || sym,
         tokenFormNetwork,
-        tokenFormLogoUrl.trim() || undefined
+        tokenFormLogoUrl.trim() || undefined,
+        undefined,
+        { skipServerSync: true }
       );
 
       let nextCustomTokensList: Token[] | undefined;
       if (savedTok) {
         const mergedMap = new Map<string, Token>();
+        const normKey = (t: Token) => `${(t.networkId || 'base-mainnet').toLowerCase()}_${(t.address || t.symbol || '').toLowerCase()}`;
         [...(panelCustomTokens || []), ...(customTokens || [])].forEach(t => {
-          mergedMap.set(`${t.networkId}_${t.address.toLowerCase()}`, t);
+          mergedMap.set(normKey(t), t);
         });
-        mergedMap.set(`${savedTok.networkId}_${savedTok.address.toLowerCase()}`, savedTok);
+        mergedMap.set(normKey(savedTok), savedTok);
         nextCustomTokensList = Array.from(mergedMap.values());
         setPanelCustomTokens(nextCustomTokensList);
         try {
-          localStorage.setItem('baserocky_custom_tokens_v2', JSON.stringify(nextCustomTokensList));
+          const serialized = JSON.stringify(nextCustomTokensList);
+          localStorage.setItem('baserocky_custom_tokens_v2', serialized);
+          localStorage.setItem('baserocky_custom_tokens', serialized);
         } catch {}
       }
 
@@ -2824,7 +2840,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             ? { contractAddress: tokenFormAddress.trim() }
             : {}),
           ...(tokenFormLogoUrl.trim() ? { logoUrl: tokenFormLogoUrl.trim() } : {})
-        }, { skipFirestoreBroadcast: true });
+        }, { skipFirestoreBroadcast: true, skipServerPost: true });
 
         const nextFutCfg = buildUpdatedFuturesPairModeConfig(
           sym,
@@ -2838,7 +2854,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         atomicPayload.priceOverrides = getCustomPriceOverrides();
       }
 
-      await atomicSaveMarketPriceControl(atomicPayload);
+      const savedOk = await atomicSaveMarketPriceControl(atomicPayload);
+      if (!savedOk) {
+        showToast?.(`Token ${sym} tersimpan lokal, namun sinkronisasi server belum terkonfirmasi.`, 'warning');
+      }
 
       // Reset form
       setTokenFormAddress('');
@@ -11230,15 +11249,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                               {/* Delete Token */}
                               <button
-                                onClick={() => {
+                                onClick={async () => {
                                   if (confirm(`Hapus token ${ct.symbol} (${ct.name}) dari wallet?`)) {
-                                    if (atomicController) {
-                                      atomicController.deleteCustomTokenAtomic(ct.address, ct.networkId).catch(() => {});
-                                    } else {
-                                      atomicDeleteCustomToken(ct.address, ct.networkId).catch(() => {});
+                                    deleteCustomToken(ct.address, ct.networkId, { skipServerSync: true });
+                                    setPanelCustomTokens(prev => {
+                                      const filtered = prev.filter(t => !(t.address.toLowerCase() === ct.address.toLowerCase() && t.networkId === ct.networkId));
+                                      try {
+                                        const serialized = JSON.stringify(filtered);
+                                        localStorage.setItem('baserocky_custom_tokens_v2', serialized);
+                                        localStorage.setItem('baserocky_custom_tokens', serialized);
+                                      } catch {}
+                                      return filtered;
+                                    });
+                                    try {
+                                      if (atomicController) {
+                                        await atomicController.deleteCustomTokenAtomic(ct.address, ct.networkId);
+                                      } else {
+                                        await atomicDeleteCustomToken(ct.address, ct.networkId);
+                                      }
+                                    } catch (err) {
+                                      console.warn('[AdminPanel] Delete custom token server sync fallback:', err);
                                     }
-                                    deleteCustomToken(ct.address, ct.networkId);
-                                    setPanelCustomTokens(prev => prev.filter(t => !(t.address.toLowerCase() === ct.address.toLowerCase() && t.networkId === ct.networkId)));
                                   }
                                 }}
                                 className="p-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-lg transition-colors"

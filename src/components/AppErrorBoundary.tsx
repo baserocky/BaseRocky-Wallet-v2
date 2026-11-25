@@ -15,12 +15,9 @@ interface AppErrorBoundaryState {
 
 const NON_VAULT_CACHE_KEYS = [
   'baserocky_settings_v2',
-  'baserocky_custom_tokens_v2',
-  'baserocky_custom_tokens',
   'baserocky_system_features_v1',
   'baserocky_presale_campaigns_v2',
   'baserocky_custom_dapps',
-  'baserocky_custom_futures_pairs_v1',
   'baserocky_last_route'
 ];
 

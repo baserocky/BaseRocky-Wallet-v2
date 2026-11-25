@@ -1,10 +1,11 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import { randomBytes, createHash } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc, onSnapshot, type Firestore } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, onSnapshot, type Firestore } from 'firebase/firestore';
 
 // Prevent uncaught errors or rejections from terminating the dev server process
 process.on('uncaughtException', (err) => {
@@ -1061,7 +1062,105 @@ const DEFAULT_DAPPS: ServerDApp[] = [
 
 let serverDapps: ServerDApp[] = [...DEFAULT_DAPPS];
 let serverCustomFuturesPairs: any[] = [];
+let serverDeletedFuturesPairSymbols: string[] = [];
 let serverAccountBalances: Record<string, any> = {};
+let serverWalletVaults: Record<string, any> = {};
+
+function getCustomTokenMergeKey(t: any): string {
+  const addr = String(t?.address || t?.symbol || '').trim().toLowerCase();
+  const net = String(t?.networkId || 'base-mainnet').trim().toLowerCase();
+  return `${net}_${addr}`;
+}
+
+function mergeCustomTokensLists(existing: any[], incoming: any[]): ServerCustomToken[] {
+  const map = new Map<string, any>();
+  (Array.isArray(existing) ? existing : []).forEach((t) => {
+    if (!t || typeof t !== 'object') return;
+    const k = getCustomTokenMergeKey(t);
+    if (k) map.set(k, stripUndefinedDeep(t));
+  });
+  (Array.isArray(incoming) ? incoming : []).forEach((t) => {
+    if (!t || typeof t !== 'object') return;
+    const k = getCustomTokenMergeKey(t);
+    if (!k) return;
+    const prev = map.get(k);
+    map.set(k, stripUndefinedDeep(prev ? { ...prev, ...t } : t));
+  });
+  return Array.from(map.values());
+}
+
+function getFuturesPairBaseKey(p: any): string {
+  return String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim();
+}
+
+function getFuturesPairFullKey(p: any): string {
+  const base = getFuturesPairBaseKey(p);
+  const rawSym = String(p?.symbol || '').toUpperCase().trim();
+  return rawSym ? (rawSym.includes('/') ? rawSym : `${base}/USDT`) : (base ? `${base}/USDT` : '');
+}
+
+function addSymbolToDeletedFuturesPairs(rawSymbol: string) {
+  const cleanSym = String(rawSymbol || '').toUpperCase().trim();
+  if (!cleanSym) return;
+  const withoutUsdt = cleanSym.replace('/USDT', '');
+  const withUsdt = `${withoutUsdt}/USDT`;
+  const set = new Set(serverDeletedFuturesPairSymbols.map((s) => String(s || '').toUpperCase().trim()).filter(Boolean));
+  set.add(cleanSym);
+  set.add(withoutUsdt);
+  set.add(withUsdt);
+  serverDeletedFuturesPairSymbols = Array.from(set);
+}
+
+function removeSymbolFromDeletedFuturesPairs(rawSymbol: string) {
+  const cleanSym = String(rawSymbol || '').toUpperCase().trim();
+  if (!cleanSym) return;
+  const base = cleanSym.replace('/USDT', '');
+  const withUsdt = `${base}/USDT`;
+  const drop = new Set([cleanSym, base, withUsdt]);
+  serverDeletedFuturesPairSymbols = serverDeletedFuturesPairSymbols.filter(
+    (s) => !drop.has(String(s || '').toUpperCase().trim())
+  );
+}
+
+function mergeCustomFuturesPairsLists(existing: any[], incoming: any[], reactivateIncoming = true): any[] {
+  const map = new Map<string, any>();
+  (Array.isArray(existing) ? existing : []).forEach((p) => {
+    if (!p || typeof p !== 'object') return;
+    const k = getFuturesPairFullKey(p);
+    const base = getFuturesPairBaseKey(p);
+    if (k && base) map.set(k, stripUndefinedDeep({ ...p, symbol: k, baseSymbol: base }));
+  });
+  (Array.isArray(incoming) ? incoming : []).forEach((p) => {
+    if (!p || typeof p !== 'object') return;
+    const k = getFuturesPairFullKey(p);
+    const base = getFuturesPairBaseKey(p);
+    if (!k || !base) return;
+    if (reactivateIncoming) {
+      removeSymbolFromDeletedFuturesPairs(k);
+    }
+    const prev = map.get(k);
+    const prevCreated = Number(prev?.createdAt || 0);
+    const nextCreated = Number(p?.createdAt || 0);
+    map.set(
+      k,
+      stripUndefinedDeep({
+        ...(prev || {}),
+        ...p,
+        symbol: k,
+        baseSymbol: base,
+        createdAt: Math.max(prevCreated, nextCreated) || Date.now()
+      })
+    );
+  });
+  const deletedSet = new Set(serverDeletedFuturesPairSymbols.map((s) => String(s || '').toUpperCase().trim()));
+  return Array.from(map.values())
+    .filter((p) => {
+      const k = getFuturesPairFullKey(p);
+      const b = getFuturesPairBaseKey(p);
+      return !deletedSet.has(k) && !deletedSet.has(b);
+    })
+    .sort((a, b) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
+}
 
 let serverPlayerActivities: Record<string, any> = {};
 const serverProcessedGameRoundIds = new Set<string>();
@@ -2022,6 +2121,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
         result.customFuturesPairs = devData.customFuturesPairs;
         secTs.customFuturesPairs = getDevSecTs('customFuturesPairs');
       }
+      if (Array.isArray(devData.deletedFuturesPairSymbols)) {
+        result.deletedFuturesPairSymbols = devData.deletedFuturesPairSymbols;
+      }
       if (devData.accountBalances && typeof devData.accountBalances === 'object') {
         result.accountBalances = devData.accountBalances;
         secTs.accountBalances = getDevSecTs('accountBalances');
@@ -2172,6 +2274,9 @@ async function loadStateFromFirestore(): Promise<any | null> {
       const subTs = sanitizeCloudSectionTs(fpData?.updatedAt || fpData?.savedAt || 0);
       if (Array.isArray(fpData.pairs) && (!result.customFuturesPairs || subTs >= (secTs.customFuturesPairs || 0))) {
         result.customFuturesPairs = fpData.pairs;
+        if (Array.isArray(fpData.deletedSymbols)) {
+          result.deletedFuturesPairSymbols = fpData.deletedSymbols;
+        }
         secTs.customFuturesPairs = Math.max(secTs.customFuturesPairs || 0, subTs);
       }
     }
@@ -2484,10 +2589,31 @@ function stableSectionHash(value: any): string {
   }
 }
 
-async function saveStateToFirestore(data: any): Promise<void> {
-  if (isServerFirestoreWritePaused()) return;
+function stripOversizedDataUrls(input: any, maxLen = 2048): any {
+  if (typeof input === 'string') {
+    if (input.startsWith('data:image/') && input.length > maxLen) {
+      return undefined;
+    }
+    return input;
+  }
+  if (Array.isArray(input)) {
+    return input.map((item) => stripOversizedDataUrls(item, maxLen));
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, any> = {};
+    Object.entries(input).forEach(([k, v]) => {
+      const cleaned = stripOversizedDataUrls(v, maxLen);
+      if (cleaned !== undefined) out[k] = cleaned;
+    });
+    return out;
+  }
+  return input;
+}
+
+async function saveStateToFirestore(data: any): Promise<boolean> {
+  if (isServerFirestoreWritePaused()) return false;
   const db = getDb();
-  if (!db) return;
+  if (!db) return false;
   try {
     const tasks: Array<{ key: string; hash: string; execute: () => Promise<any> }> = [];
     const timestamp = Number(data.config?.updatedAt || data.savedAt || Date.now());
@@ -2545,12 +2671,16 @@ async function saveStateToFirestore(data: any): Promise<void> {
     }
 
     if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
+      const delSyms = Array.isArray(data.deletedFuturesPairSymbols) ? data.deletedFuturesPairSymbols : serverDeletedFuturesPairSymbols;
       queueSubDoc(
         'customFuturesPairs',
-        data.customFuturesPairs,
+        { pairs: data.customFuturesPairs, deletedSymbols: delSyms },
         'futures_pairs',
-        () => ({ pairs: data.customFuturesPairs, updatedAt: Math.max(secTs.customFuturesPairs || 0, timestamp) }),
-        () => { mainPayload.customFuturesPairs = data.customFuturesPairs; }
+        () => ({ pairs: data.customFuturesPairs, deletedSymbols: delSyms, updatedAt: Math.max(secTs.customFuturesPairs || 0, timestamp) }),
+        () => {
+          mainPayload.customFuturesPairs = data.customFuturesPairs;
+          mainPayload.deletedFuturesPairSymbols = delSyms;
+        }
       );
     }
 
@@ -2786,14 +2916,22 @@ async function saveStateToFirestore(data: any): Promise<void> {
     }
 
     if (changedKeys.length === 0) {
-      return;
+      return true;
     }
+
+    // Keep developer_control well below Firestore's 1 MiB doc limit while full logos live in dedicated sub-docs
+    let safeMainPayload = stripUndefinedDeep(mainPayload);
+    try {
+      if (Buffer.byteLength(JSON.stringify(safeMainPayload), 'utf8') > 720_000) {
+        safeMainPayload = stripUndefinedDeep(stripOversizedDataUrls(safeMainPayload, 1024));
+      }
+    } catch {}
 
     const mainRef = doc(db, 'system_config', 'developer_control');
     tasks.push({
       key: '__main__',
-      hash: stableSectionHash(mainPayload),
-      execute: () => setDoc(mainRef, stripUndefinedDeep(mainPayload), { merge: true })
+      hash: stableSectionHash(safeMainPayload),
+      execute: () => setDoc(mainRef, safeMainPayload, { merge: true })
     });
 
     let firstOtherErr: any = null;
@@ -2818,17 +2956,20 @@ async function saveStateToFirestore(data: any): Promise<void> {
 
     if (firstOtherErr && !isServerFirestoreWritePaused()) {
       console.warn('[Server Firestore] Partial save warning:', firstOtherErr?.message || firstOtherErr);
+      return false;
     }
+    return !isServerFirestoreWritePaused();
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markServerFirestoreQuotaExhausted();
     } else {
       console.warn('[Server Firestore] Save state error:', err);
     }
+    return false;
   }
 }
 
-function setupFirestoreServerListener(onUpdate: (field: string, payload: { value: any; updatedAt: number }) => void): (() => void) {
+function setupFirestoreServerListener(onUpdate: (field: string, payload: { value: any; updatedAt: number; deletedSymbols?: string[] }) => void): (() => void) {
   const db = getDb();
   if (!db) return () => {};
   const unsubs: (() => void)[] = [];
@@ -2960,7 +3101,11 @@ function setupFirestoreServerListener(onUpdate: (field: string, payload: { value
         if (snap.exists()) {
           const d = snap.data();
           if (Array.isArray(d.pairs)) {
-            onUpdate('customFuturesPairs', { value: d.pairs, updatedAt: docTs(d) });
+            onUpdate('customFuturesPairs', {
+              value: d.pairs,
+              deletedSymbols: Array.isArray(d.deletedSymbols) ? d.deletedSymbols : undefined,
+              updatedAt: docTs(d)
+            });
           }
         }
       }, () => {})
@@ -3191,8 +3336,16 @@ async function syncFromCloudFirestore() {
         adoptedFromCloud = true;
       }
 
+      if (Array.isArray(cloudState.deletedFuturesPairSymbols) && cloudState.deletedFuturesPairSymbols.length > 0 && (!serverDbInitialized || shouldTakeSection('customFuturesPairs'))) {
+        const mergedDel = new Set([
+          ...serverDeletedFuturesPairSymbols.map((s) => String(s).toUpperCase().trim()),
+          ...cloudState.deletedFuturesPairSymbols.map((s: any) => String(s).toUpperCase().trim())
+        ].filter(Boolean));
+        serverDeletedFuturesPairSymbols = Array.from(mergedDel);
+      }
+
       if (Array.isArray(cloudState.customFuturesPairs) && shouldTakeSection('customFuturesPairs')) {
-        serverCustomFuturesPairs = cloudState.customFuturesPairs;
+        serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, cloudState.customFuturesPairs, false);
         serverSectionTimestamps.customFuturesPairs = safeAdoptedTs(cloudSecTs.customFuturesPairs);
         adoptedFromCloud = true;
       }
@@ -3477,12 +3630,15 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (Array.isArray(val.customTokens) && allowDevSection('customTokens')) {
-          serverCustomTokens = val.customTokens;
+          serverCustomTokens = mergeCustomTokensLists(serverCustomTokens, val.customTokens);
           serverSectionTimestamps.customTokens = safeSnapTs(incomingSecTs.customTokens);
           changed = true;
         }
+        if (Array.isArray(val.deletedFuturesPairSymbols) && allowDevSection('customFuturesPairs')) {
+          val.deletedFuturesPairSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+        }
         if (Array.isArray(val.customFuturesPairs) && allowDevSection('customFuturesPairs')) {
-          serverCustomFuturesPairs = stripUndefinedDeep(val.customFuturesPairs);
+          serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, val.customFuturesPairs, false);
           serverSectionTimestamps.customFuturesPairs = safeSnapTs(incomingSecTs.customFuturesPairs);
           changed = true;
         }
@@ -3627,6 +3783,9 @@ async function syncFromCloudFirestore() {
           serverAccountBalances = sanitizeAccountBalances({ ...serverAccountBalances, ...val });
           changed = true;
         } else if (field === 'customFuturesPairs' && Array.isArray(val)) {
+          if (Array.isArray((payload as any)?.deletedSymbols)) {
+            (payload as any).deletedSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+          }
           serverCustomFuturesPairs = stripUndefinedDeep(val);
           changed = true;
         } else if (field === 'priceOverrides' && typeof val === 'object') {
@@ -3748,6 +3907,12 @@ function loadDatabase() {
         }
         if (parsed.accountBalances && typeof parsed.accountBalances === 'object') {
           serverAccountBalances = sanitizeAccountBalances(parsed.accountBalances);
+        }
+        if (Array.isArray(parsed.deletedFuturesPairSymbols)) {
+          serverDeletedFuturesPairSymbols = Array.from(new Set(parsed.deletedFuturesPairSymbols.map((s: any) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+        }
+        if (parsed.walletVaults && typeof parsed.walletVaults === 'object') {
+          serverWalletVaults = parsed.walletVaults;
         }
         if (Array.isArray(parsed.customFuturesPairs)) {
           serverCustomFuturesPairs = parsed.customFuturesPairs;
@@ -3916,6 +4081,46 @@ function loadDatabase() {
 
 let saveCloudDebounceTimeout: NodeJS.Timeout | null = null;
 let pendingCloudSaveData: any = null;
+let firestoreSaveInFlight: Promise<boolean> | null = null;
+let queuedCloudSaveData: any = null;
+
+function enqueueCloudSave(data: any): Promise<boolean> {
+  if (isServerFirestoreWritePaused()) return Promise.resolve(false);
+  queuedCloudSaveData = data;
+  if (firestoreSaveInFlight) return firestoreSaveInFlight;
+  firestoreSaveInFlight = (async () => {
+    let lastOk = true;
+    try {
+      while (queuedCloudSaveData && !isServerFirestoreWritePaused()) {
+        const nextData = queuedCloudSaveData;
+        queuedCloudSaveData = null;
+        lastOk = await saveStateToFirestore(nextData);
+      }
+    } finally {
+      firestoreSaveInFlight = null;
+    }
+    return lastOk;
+  })();
+  return firestoreSaveInFlight;
+}
+
+async function flushCloudSaveNow(timeoutMs = 5000): Promise<boolean> {
+  if (isServerFirestoreWritePaused()) return false;
+  if (saveCloudDebounceTimeout) {
+    clearTimeout(saveCloudDebounceTimeout);
+    saveCloudDebounceTimeout = null;
+  }
+  if (pendingCloudSaveData) {
+    const snap = pendingCloudSaveData;
+    pendingCloudSaveData = null;
+    enqueueCloudSave(snap);
+  }
+  if (!firestoreSaveInFlight) return true;
+  return await Promise.race([
+    firestoreSaveInFlight,
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))
+  ]);
+}
 
 function saveDatabase(syncToCloud = true, immediateCloud = false) {
   try {
@@ -3957,7 +4162,9 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       botConfig: serverBotConfig,
       botVault: serverBotVault,
       customFuturesPairs: serverCustomFuturesPairs,
+      deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       accountBalances: serverAccountBalances,
+      walletVaults: serverWalletVaults,
       playerActivities: serverPlayerActivities,
       processedGameRoundIds: Array.from(serverProcessedGameRoundIds).slice(-500),
       p2pOffers: serverP2POffers,
@@ -3994,6 +4201,7 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
         activeCampaignId: serverActiveCampaignId,
         customTokens: serverCustomTokens,
         customFuturesPairs: serverCustomFuturesPairs,
+        deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
         priceOverrides: serverPriceOverrides,
         dapps: serverDapps,
         botConfig: serverBotConfig,
@@ -4009,23 +4217,37 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       atomicWriteFileSync(publicConfigPath, JSON.stringify(publicData, null, 2));
     } catch {}
 
-    // Persist to Cloud Firestore (coalesced to prevent redundant quota-exhausting bursts)
+    // Persist to Cloud Firestore (immediate for admin catalog changes, debounced for frequent ticks)
     if (syncToCloud && !isServerFirestoreWritePaused()) {
-      pendingCloudSaveData = data;
-      if (saveCloudDebounceTimeout) clearTimeout(saveCloudDebounceTimeout);
-      const delayMs = immediateCloud ? 2500 : 5000;
-      saveCloudDebounceTimeout = setTimeout(() => {
-        const snapshotData = pendingCloudSaveData;
+      if (immediateCloud) {
+        if (saveCloudDebounceTimeout) {
+          clearTimeout(saveCloudDebounceTimeout);
+          saveCloudDebounceTimeout = null;
+        }
         pendingCloudSaveData = null;
-        if (!snapshotData || isServerFirestoreWritePaused()) return;
-        saveStateToFirestore(snapshotData).catch(err => {
+        enqueueCloudSave(data).catch((err) => {
           if (isFirestoreQuotaError(err)) {
             markServerFirestoreQuotaExhausted();
           } else {
-            console.warn('[Database] Background save to Firestore failed:', err);
+            console.warn('[Database] Immediate save to Firestore failed:', err);
           }
         });
-      }, delayMs);
+      } else {
+        pendingCloudSaveData = data;
+        if (saveCloudDebounceTimeout) clearTimeout(saveCloudDebounceTimeout);
+        saveCloudDebounceTimeout = setTimeout(() => {
+          const snapshotData = pendingCloudSaveData;
+          pendingCloudSaveData = null;
+          if (!snapshotData || isServerFirestoreWritePaused()) return;
+          enqueueCloudSave(snapshotData).catch(err => {
+            if (isFirestoreQuotaError(err)) {
+              markServerFirestoreQuotaExhausted();
+            } else {
+              console.warn('[Database] Background save to Firestore failed:', err);
+            }
+          });
+        }, 3000);
+      }
     }
   } catch (err) {
     console.error('[Database] Failed to save database to disk:', err);
@@ -4037,6 +4259,7 @@ loadDatabase();
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
 
   // Dist path check
   const distPath = path.join(process.cwd(), 'dist');
@@ -4077,6 +4300,213 @@ async function startServer() {
   });
   app.get('/healthz', (_req, res) => {
     res.status(200).json({ status: 'ok' });
+  });
+
+  // Encrypted Wallet Session Vault Recovery (survives browser cache & localStorage sweeps without ever touching plaintext keys or PINs)
+  const VAULT_COOKIE_NAME = 'baserocky_vault_sid';
+  const parseCookieValue = (cookieHeader: string | undefined, name: string): string | null => {
+    if (!cookieHeader) return null;
+    const parts = cookieHeader.split(';');
+    for (const part of parts) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const k = part.slice(0, idx).trim();
+      if (k === name) {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+    return null;
+  };
+  const hashSessionToken = (token: string): string => createHash('sha256').update(token).digest('hex');
+  const isRequestHttps = (req: express.Request): boolean => {
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    return Boolean(req.secure || proto === 'https');
+  };
+  const buildVaultSessionCookie = (req: express.Request, token: string, maxAgeSec: number): string => {
+    const secure = isRequestHttps(req);
+    if (secure) {
+      return `${VAULT_COOKIE_NAME}=${token}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`;
+    }
+    return `${VAULT_COOKIE_NAME}=${token}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax`;
+  };
+  const isSameOriginSessionRequest = (req: express.Request): boolean => {
+    if (String(req.headers['x-requested-with'] || '') !== 'BaseRocky') {
+      return false;
+    }
+    const originHeader = String(req.headers.origin || '').trim();
+    if (!originHeader) return true;
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+      if (!rawHostHeader) return true;
+      return originHost === rawHostHeader || originHost.split(':')[0] === rawHostHeader.split(':')[0];
+    } catch {
+      return false;
+    }
+  };
+  const containsSensitiveKeyMaterial = (obj: any, depth = 0): boolean => {
+    if (!obj || typeof obj !== 'object' || depth > 5) return false;
+    if (Array.isArray(obj)) {
+      return obj.some((item) => containsSensitiveKeyMaterial(item, depth + 1));
+    }
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'mnemonic' || k === 'privateKey') {
+        if (typeof v === 'string' && v.trim().length > 0) return true;
+      }
+      if (v && typeof v === 'object' && containsSensitiveKeyMaterial(v, depth + 1)) return true;
+    }
+    return false;
+  };
+  const pruneOldWalletVaults = () => {
+    const entries = Object.entries(serverWalletVaults);
+    if (entries.length <= 200) return;
+    entries.sort((a, b) => Number(b[1]?.lastSeenAt || b[1]?.updatedAt || 0) - Number(a[1]?.lastSeenAt || a[1]?.updatedAt || 0));
+    serverWalletVaults = Object.fromEntries(entries.slice(0, 200));
+  };
+
+  app.get('/api/wallet/session-vault', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    const rawToken = parseCookieValue(req.headers.cookie, VAULT_COOKIE_NAME);
+    if (!rawToken || !/^[a-f0-9]{64}$/i.test(rawToken)) {
+      return res.json({ success: false, found: false });
+    }
+    const tokenHash = hashSessionToken(rawToken);
+    let record = serverWalletVaults[tokenHash];
+    if (!record) {
+      const db = getDb();
+      if (db) {
+        try {
+          const snap = await getDoc(doc(db, 'wallet_vaults', tokenHash));
+          if (snap.exists()) {
+            const d = snap.data();
+            if (d && d.encryptedVault && Array.isArray(d.encryptedVault.accounts)) {
+              record = d;
+              serverWalletVaults[tokenHash] = record;
+            }
+          }
+        } catch {}
+      }
+    }
+    if (!record || !record.encryptedVault || !Array.isArray(record.encryptedVault.accounts) || record.encryptedVault.accounts.length === 0) {
+      return res.json({ success: false, found: false });
+    }
+    record.lastSeenAt = Date.now();
+    // Refresh cookie sliding window cleanly
+    res.setHeader('Set-Cookie', buildVaultSessionCookie(req, rawToken, 2592000));
+    return res.json({
+      success: true,
+      found: true,
+      encryptedVault: record.encryptedVault,
+      activeAccountId: record.activeAccountId || record.encryptedVault.accounts[0]?.id || '',
+      transactions: Array.isArray(record.transactions) ? record.transactions : undefined,
+      futuresPositions: Array.isArray(record.futuresPositions) ? record.futuresPositions : undefined,
+      settings: record.settings,
+      contacts: Array.isArray(record.contacts) ? record.contacts : undefined,
+      updatedAt: record.updatedAt || Date.now()
+    });
+  });
+
+  app.post('/api/wallet/session-vault', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    if (!isSameOriginSessionRequest(req)) {
+      return res.status(403).json({ success: false, error: 'Forbidden origin' });
+    }
+    const body = req.body;
+    if (!body || typeof body !== 'object') {
+      return res.status(400).json({ success: false, error: 'Invalid payload' });
+    }
+    if (containsSensitiveKeyMaterial(body)) {
+      return res.status(400).json({ success: false, error: 'Sensitive unencrypted key material rejected' });
+    }
+    try {
+      if (Buffer.byteLength(JSON.stringify(body), 'utf8') > 900_000) {
+        return res.status(413).json({ success: false, error: 'Payload too large' });
+      }
+    } catch {
+      return res.status(400).json({ success: false, error: 'Unserializable payload' });
+    }
+
+    const vault = body.encryptedVault;
+    if (
+      !vault ||
+      typeof vault !== 'object' ||
+      !Array.isArray(vault.accounts) ||
+      vault.accounts.length === 0 ||
+      typeof vault.ciphertext !== 'string' ||
+      typeof vault.salt !== 'string' ||
+      typeof vault.iv !== 'string'
+    ) {
+      return res.status(400).json({ success: false, error: 'Invalid encryptedVault shape' });
+    }
+
+    let rawToken = parseCookieValue(req.headers.cookie, VAULT_COOKIE_NAME);
+    if (!rawToken || !/^[a-f0-9]{64}$/i.test(rawToken)) {
+      rawToken = randomBytes(32).toString('hex');
+    }
+    const tokenHash = hashSessionToken(rawToken);
+    const nowTs = Date.now();
+    const sanitizedAccounts = vault.accounts.slice(0, 25).map((acc: any) => ({
+      id: String(acc?.id || ''),
+      name: String(acc?.name || ''),
+      address: String(acc?.address || ''),
+      index: Number(acc?.index || 0),
+      ...(acc?.type ? { type: String(acc.type) } : {}),
+      ...(acc?.connectorName ? { connectorName: String(acc.connectorName) } : {}),
+      ...(acc?.connectorIcon ? { connectorIcon: String(acc.connectorIcon) } : {}),
+      ...(typeof acc?.connectedChainId === 'number' ? { connectedChainId: acc.connectedChainId } : {})
+    }));
+
+    const existingRec = serverWalletVaults[tokenHash] || {};
+    const record = stripUndefinedDeep({
+      encryptedVault: {
+        version: Number(vault.version || 2),
+        salt: vault.salt,
+        iv: vault.iv,
+        ciphertext: vault.ciphertext,
+        hasMnemonic: Boolean(vault.hasMnemonic),
+        accounts: sanitizedAccounts
+      },
+      activeAccountId: typeof body.activeAccountId === 'string' && body.activeAccountId
+        ? body.activeAccountId
+        : (existingRec.activeAccountId || sanitizedAccounts[0]?.id || ''),
+      transactions: Array.isArray(body.transactions) ? body.transactions.slice(0, 100) : existingRec.transactions,
+      futuresPositions: Array.isArray(body.futuresPositions) ? body.futuresPositions.slice(0, 100) : existingRec.futuresPositions,
+      settings: body.settings && typeof body.settings === 'object' ? body.settings : existingRec.settings,
+      contacts: Array.isArray(body.contacts) ? body.contacts.slice(0, 100) : existingRec.contacts,
+      updatedAt: nowTs,
+      lastSeenAt: nowTs
+    });
+
+    serverWalletVaults[tokenHash] = record;
+    pruneOldWalletVaults();
+    saveDatabase(false, false);
+
+    const db = getDb();
+    if (db && !isServerFirestoreWritePaused()) {
+      setDoc(doc(db, 'wallet_vaults', tokenHash), record, { merge: true }).catch(() => {});
+    }
+
+    res.setHeader('Set-Cookie', buildVaultSessionCookie(req, rawToken, 2592000));
+    return res.json({ success: true, updatedAt: nowTs });
+  });
+
+  app.delete('/api/wallet/session-vault', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    if (!isSameOriginSessionRequest(req)) {
+      return res.status(403).json({ success: false, error: 'Forbidden origin' });
+    }
+    const rawToken = parseCookieValue(req.headers.cookie, VAULT_COOKIE_NAME);
+    if (rawToken && /^[a-f0-9]{64}$/i.test(rawToken)) {
+      const tokenHash = hashSessionToken(rawToken);
+      delete serverWalletVaults[tokenHash];
+      saveDatabase(false, false);
+      const db = getDb();
+      if (db && !isServerFirestoreWritePaused()) {
+        deleteDoc(doc(db, 'wallet_vaults', tokenHash)).catch(() => {});
+      }
+    }
+    res.setHeader('Set-Cookie', buildVaultSessionCookie(req, '', 0));
+    return res.json({ success: true });
   });
 
   // Web Push Notification Endpoints (Memungkinkan notifikasi muncul saat aplikasi DITUTUP / KELUAR)
@@ -5329,6 +5759,7 @@ async function startServer() {
       activeCampaignId: serverActiveCampaignId,
       customTokens: serverCustomTokens,
       customFuturesPairs: serverCustomFuturesPairs,
+      deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       priceOverrides: serverPriceOverrides,
       dapps: serverDapps,
       botConfig: serverBotConfig,
@@ -5403,7 +5834,7 @@ async function startServer() {
     res.json({ success: true, qrisConfig: serverConfig.qrisConfig, updatedAt: serverConfig.updatedAt });
   });
 
-  const handlePostConfig = (req: express.Request, res: express.Response) => {
+  const handlePostConfig = async (req: express.Request, res: express.Response) => {
     const {
       systemFeatures,
       protocolFee,
@@ -5725,11 +6156,20 @@ async function startServer() {
       markSectionUpdated('accountBalances', nowTs);
     }
     if (Array.isArray(customTokens)) {
-      serverCustomTokens = customTokens;
+      serverCustomTokens = req.body?.customTokensReplaceAll === true || req.body?.replaceAll === true
+        ? stripUndefinedDeep(customTokens)
+        : mergeCustomTokensLists(serverCustomTokens, customTokens);
       markSectionUpdated('customTokens', nowTs);
     }
+    if (Array.isArray(req.body?.deletedFuturesPairSymbols)) {
+      req.body.deletedFuturesPairSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+    }
     if (Array.isArray(customFuturesPairs)) {
-      serverCustomFuturesPairs = stripUndefinedDeep(customFuturesPairs);
+      if (req.body?.customFuturesPairsReplaceAll === true || req.body?.replaceAll === true) {
+        serverCustomFuturesPairs = stripUndefinedDeep(customFuturesPairs);
+      } else {
+        serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, customFuturesPairs, true);
+      }
       markSectionUpdated('customFuturesPairs', nowTs);
     }
     if (Array.isArray(depositOrders) && depositOrders.length > 0) {
@@ -5744,6 +6184,23 @@ async function startServer() {
     reconcileMarketOverridesState();
     serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
     saveDatabase(true, true);
+
+    const hasCriticalCatalogChange = Boolean(
+      Array.isArray(customTokens) ||
+      Array.isArray(customFuturesPairs) ||
+      priceOverrides ||
+      futuresMarketConfig ||
+      stockMarketConfig ||
+      systemFeatures ||
+      qrisConfig ||
+      incomingCampaigns ||
+      earnConfig ||
+      loanConfig ||
+      pulseIndexConfig ||
+      userRtpOverrides
+    );
+    const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
+
     res.json({
       success: true,
       config: serverConfig,
@@ -5759,11 +6216,14 @@ async function startServer() {
       activeCampaignId: serverActiveCampaignId,
       verifiedMerchants: serverVerifiedMerchants,
       customFuturesPairs: serverCustomFuturesPairs,
+      deletedFuturesPairSymbols: serverDeletedFuturesPairSymbols,
       customTokens: serverCustomTokens,
       priceOverrides: serverPriceOverrides,
       dapps: serverDapps,
       botConfig: serverBotConfig,
       accountBalances: serverAccountBalances,
+      sectionTimestamps: serverSectionTimestamps,
+      firestoreSynced,
       firestoreWritePaused: isServerFirestoreWritePaused(),
       firestoreQuotaUntil: firestoreQuotaExhaustedUntil,
       updatedAt: serverConfig.updatedAt
@@ -6420,31 +6880,33 @@ async function startServer() {
 
   // Global Custom Tokens API (Synced for ALL users & imported wallets)
   app.get('/api/custom-tokens', (_req, res) => {
-    res.json({ success: true, tokens: serverCustomTokens });
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.json({ success: true, tokens: serverCustomTokens, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
   });
 
-  app.post('/api/custom-tokens', (req, res) => {
+  app.post('/api/custom-tokens', async (req, res) => {
     const token: ServerCustomToken = req.body;
     if (!token.address || !token.symbol) {
       return res.status(400).json({ success: false, message: 'Address and symbol required' });
     }
     const cleanAddr = token.address.trim().toLowerCase();
     const netId = token.networkId || 'base-mainnet';
+    const nowTs = Date.now();
 
     const idx = serverCustomTokens.findIndex(
       t => t.address.toLowerCase() === cleanAddr && (t.networkId === netId || !t.networkId)
     );
 
-    const tokenObj: ServerCustomToken = {
+    const tokenObj: ServerCustomToken = stripUndefinedDeep({
       ...token,
       address: token.address.trim(),
       symbol: token.symbol.trim().toUpperCase(),
       name: token.name?.trim() || token.symbol.trim().toUpperCase(),
       decimals: Number(token.decimals) || 18,
       networkId: netId,
-      addedAt: token.addedAt || Date.now(),
+      addedAt: token.addedAt || nowTs,
       verified: token.verified ?? true
-    };
+    });
 
     if (idx >= 0) {
       serverCustomTokens[idx] = { ...serverCustomTokens[idx], ...tokenObj };
@@ -6459,20 +6921,23 @@ async function startServer() {
         change24h: Number(token.change24h) || 0,
         isLocked: true,
         isPriceLocked: true,
-        updatedAt: Date.now()
+        updatedAt: nowTs
       };
-      markSectionUpdated('priceOverrides');
+      markSectionUpdated('priceOverrides', nowTs);
     }
 
-    markSectionUpdated('customTokens');
+    markSectionUpdated('customTokens', nowTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
     saveDatabase(true, true);
-    res.json({ success: true, token: tokenObj, allTokens: serverCustomTokens });
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    res.json({ success: true, token: tokenObj, allTokens: serverCustomTokens, firestoreSynced, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
   });
 
-  app.delete('/api/custom-tokens/:address', (req, res) => {
+  app.delete('/api/custom-tokens/:address', async (req, res) => {
     const { address } = req.params;
     const { networkId } = req.query;
     const clean = address.trim().toLowerCase();
+    const nowTs = Date.now();
 
     serverCustomTokens = serverCustomTokens.filter(t => {
       const matchAddr = t.address.toLowerCase() === clean;
@@ -6480,9 +6945,11 @@ async function startServer() {
       return !(matchAddr && matchNet);
     });
 
-    markSectionUpdated('customTokens');
+    markSectionUpdated('customTokens', nowTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
     saveDatabase(true, true);
-    res.json({ success: true, allTokens: serverCustomTokens });
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    res.json({ success: true, allTokens: serverCustomTokens, firestoreSynced, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
   });
 
   // Price Overrides API
@@ -7080,14 +7547,20 @@ async function startServer() {
   });
 
   // Bulk Custom Tokens synchronization
-  app.post('/api/admin/custom-tokens/bulk', (req, res) => {
-    const { tokens } = req.body;
+  app.post('/api/admin/custom-tokens/bulk', async (req, res) => {
+    const { tokens, replaceAll } = req.body || {};
     if (Array.isArray(tokens)) {
-      serverCustomTokens = tokens;
-      markSectionUpdated('customTokens');
+      const nowTs = Date.now();
+      serverCustomTokens = replaceAll === true
+        ? stripUndefinedDeep(tokens)
+        : mergeCustomTokensLists(serverCustomTokens, tokens);
+      markSectionUpdated('customTokens', nowTs);
+      serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
       saveDatabase(true, true);
+      const firestoreSynced = await flushCloudSaveNow(5000);
+      return res.json({ success: true, allTokens: serverCustomTokens, firestoreSynced, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
     }
-    res.json({ success: true, allTokens: serverCustomTokens });
+    res.json({ success: true, allTokens: serverCustomTokens, updatedAt: serverSectionTimestamps.customTokens || serverConfig.updatedAt });
   });
 
   // Bot Dev Fee & Config synchronization
@@ -7111,13 +7584,68 @@ async function startServer() {
   // Custom Futures Pairs synchronization
   app.get('/api/futures-pairs', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    res.json({ success: true, pairs: serverCustomFuturesPairs, updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt });
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
-  app.post('/api/admin/futures-pairs/bulk', (req, res) => {
-    const { pairs } = req.body;
+  app.post('/api/admin/futures-pairs/upsert', async (req, res) => {
+    const rawPair = req.body?.pair || req.body;
+    const base = getFuturesPairBaseKey(rawPair);
+    const fullSym = getFuturesPairFullKey(rawPair);
+    if (!base || !fullSym) {
+      return res.status(400).json({ success: false, message: 'Pair symbol required' });
+    }
+    const nowTs = Date.now();
+    removeSymbolFromDeletedFuturesPairs(fullSym);
+    const cleanPair = stripUndefinedDeep({
+      ...rawPair,
+      symbol: fullSym,
+      baseSymbol: base,
+      createdAt: Number(rawPair?.createdAt) || nowTs
+    });
+    serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, [cleanPair], true);
+
+    const initP = Number(cleanPair?.initialPriceUsd);
+    const isLocked = cleanPair?.isPriceLocked !== false;
+    if (Number.isFinite(initP) && initP > 0 && isLocked) {
+      serverPriceOverrides[base] = {
+        priceUsd: initP,
+        change24h: Number(serverPriceOverrides[base]?.change24h || 0),
+        isLocked: true,
+        isPriceLocked: true,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('priceOverrides', nowTs);
+    }
+    markSectionUpdated('customFuturesPairs', nowTs);
+    reconcileMarketOverridesState();
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
+    saveDatabase(true, true);
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    res.json({
+      success: true,
+      pair: cleanPair,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
+  });
+
+  app.post('/api/admin/futures-pairs/bulk', async (req, res) => {
+    const { pairs, replaceAll, deletedSymbols } = req.body || {};
+    if (Array.isArray(deletedSymbols)) {
+      deletedSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+    }
     if (Array.isArray(pairs)) {
-      serverCustomFuturesPairs = stripUndefinedDeep(pairs);
+      const nowTs = Date.now();
+      serverCustomFuturesPairs = replaceAll === true
+        ? stripUndefinedDeep(pairs)
+        : mergeCustomFuturesPairsLists(serverCustomFuturesPairs, pairs, true);
       // Preserve initialPriceUsd in serverPriceOverrides if not yet recorded
       serverCustomFuturesPairs.forEach((p: any) => {
         const base = String(p?.baseSymbol || '').toUpperCase().trim();
@@ -7128,22 +7656,40 @@ async function startServer() {
             change24h: 0,
             isLocked: p?.isPriceLocked !== false,
             isPriceLocked: p?.isPriceLocked !== false,
-            updatedAt: Date.now()
+            updatedAt: nowTs
           };
-          markSectionUpdated('priceOverrides');
+          markSectionUpdated('priceOverrides', nowTs);
         }
       });
-      markSectionUpdated('customFuturesPairs');
+      markSectionUpdated('customFuturesPairs', nowTs);
+      reconcileMarketOverridesState();
+      serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
       saveDatabase(true, true);
+      const firestoreSynced = await flushCloudSaveNow(5000);
+      return res.json({
+        success: true,
+        pairs: serverCustomFuturesPairs,
+        deletedSymbols: serverDeletedFuturesPairSymbols,
+        firestoreSynced,
+        updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+      });
     }
-    res.json({ success: true, pairs: serverCustomFuturesPairs, updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt });
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
-  const deleteFuturesPairHelper = (rawSymbol: string) => {
-    if (!rawSymbol) return;
+  const deleteFuturesPairHelper = async (rawSymbol: string): Promise<boolean> => {
+    if (!rawSymbol) return false;
     const cleanSym = String(rawSymbol).toUpperCase().trim();
     const withoutUsdt = cleanSym.replace('/USDT', '');
     const withUsdt = `${withoutUsdt}/USDT`;
+    const nowTs = Date.now();
+
+    addSymbolToDeletedFuturesPairs(cleanSym);
 
     serverCustomFuturesPairs = serverCustomFuturesPairs.filter(p => {
       const pSym = (p.symbol || '').toUpperCase().trim();
@@ -7151,42 +7697,68 @@ async function startServer() {
       return pSym !== cleanSym && pSym !== withoutUsdt && pSym !== withUsdt &&
              pBase !== cleanSym && pBase !== withoutUsdt;
     });
-    markSectionUpdated('customFuturesPairs');
+    markSectionUpdated('customFuturesPairs', nowTs);
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
     saveDatabase(true, true);
+    return await flushCloudSaveNow(5000);
   };
 
-  app.post('/api/futures/delete-pair', (req, res) => {
+  app.post('/api/futures/delete-pair', async (req, res) => {
     const sym = req.body?.symbol || req.query?.symbol;
-    if (sym) {
-      deleteFuturesPairHelper(String(sym));
-    }
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+    const firestoreSynced = sym ? await deleteFuturesPairHelper(String(sym)) : false;
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
-  app.delete('/api/futures/pairs/*', (req, res) => {
+  app.delete('/api/futures/pairs/*', async (req, res) => {
     const rawSym = req.params[0] || req.body?.symbol || req.query?.symbol;
-    if (rawSym) {
-      deleteFuturesPairHelper(decodeURIComponent(String(rawSym)));
-    }
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+    const firestoreSynced = rawSym ? await deleteFuturesPairHelper(decodeURIComponent(String(rawSym))) : false;
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
-  app.delete('/api/futures-pairs/*', (req, res) => {
+  app.delete('/api/futures-pairs/*', async (req, res) => {
     const rawSym = req.params[0] || req.body?.symbol || req.query?.symbol;
-    if (rawSym) {
-      deleteFuturesPairHelper(decodeURIComponent(String(rawSym)));
-    }
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+    const firestoreSynced = rawSym ? await deleteFuturesPairHelper(decodeURIComponent(String(rawSym))) : false;
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
-  app.delete('/api/futures/pairs/:symbol', (req, res) => {
-    deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  app.delete('/api/futures/pairs/:symbol', async (req, res) => {
+    const firestoreSynced = await deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
-  app.delete('/api/futures-pairs/:symbol', (req, res) => {
-    deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
-    res.json({ success: true, pairs: serverCustomFuturesPairs });
+  app.delete('/api/futures-pairs/:symbol', async (req, res) => {
+    const firestoreSynced = await deleteFuturesPairHelper(decodeURIComponent(req.params.symbol));
+    res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
   });
 
   // Bulk Deposit Orders synchronization

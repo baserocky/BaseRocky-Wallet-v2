@@ -38,6 +38,7 @@ import {
   USER_RTP_OVERRIDES_UPDATED_EVENT,
   normalizeUserRtpOverridesMap
 } from './pulseIndexService';
+import { persistAuxDataToDurableStore } from './vaultPersistence';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const firestoreDbId = (firebaseConfig as any).firestoreDatabaseId || (firebaseConfig as any).databaseId;
@@ -511,6 +512,7 @@ export const subscribeToDeveloperControl = (
     if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
       localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
+      void persistAuxDataToDurableStore('customFuturesPairs', merged);
       if (incomingPairsTs > localPairsTs) {
         localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(incomingPairsTs));
       }
@@ -561,7 +563,11 @@ export const subscribeToDeveloperControl = (
               if (data.customDApps && Array.isArray(data.customDApps) && setJsonIfChanged(STORAGE_CUSTOM_DAPPS_KEY, data.customDApps)) {
                 window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
               }
-              if (data.customTokens && Array.isArray(data.customTokens) && setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, data.customTokens)) {
+              if (data.customTokens && Array.isArray(data.customTokens) && data.customTokens.length > 0 && setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, data.customTokens)) {
+                try {
+                  localStorage.setItem('baserocky_custom_tokens', JSON.stringify(data.customTokens));
+                } catch {}
+                void persistAuxDataToDurableStore('customTokens', data.customTokens);
                 window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
               }
               if (data.botDevFeeConfig && setJsonIfChanged(STORAGE_BOT_DEV_FEE_KEY, data.botDevFeeConfig)) {
@@ -694,11 +700,15 @@ export const subscribeToDeveloperControl = (
         (snapshot) => {
           if (snapshot.exists()) {
             const tData = snapshot.data();
-            if (tData && Array.isArray(tData.tokens)) {
+            if (tData && Array.isArray(tData.tokens) && tData.tokens.length > 0) {
               if (shouldDiscardIncomingUpdate(tData.updatedAt) || !hasSectionChanged('snap_tokens', tData.tokens)) {
                 return;
               }
               if (setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, tData.tokens)) {
+                try {
+                  localStorage.setItem('baserocky_custom_tokens', JSON.stringify(tData.tokens));
+                } catch {}
+                void persistAuxDataToDurableStore('customTokens', tData.tokens);
                 window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: tData.tokens }));
               }
               onUpdate({ customTokens: tData.tokens, updatedAt: tData.updatedAt });
@@ -1211,7 +1221,20 @@ export const subscribeToDeveloperControl = (
               window.dispatchEvent(new CustomEvent('custom-dapps-updated', { detail: data.customDApps }));
             }
             if (Array.isArray(data.customTokens) && data.customTokens.length > 0 && setJsonIfChanged(STORAGE_CUSTOM_TOKENS_KEY, data.customTokens)) {
+              try {
+                localStorage.setItem('baserocky_custom_tokens', JSON.stringify(data.customTokens));
+              } catch {}
+              void persistAuxDataToDurableStore('customTokens', data.customTokens);
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
+            }
+            if (Array.isArray((data as any).deletedFuturesPairSymbols) && (data as any).deletedFuturesPairSymbols.length > 0) {
+              try {
+                const rawDel = localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS_KEY);
+                const curDel = rawDel ? JSON.parse(rawDel) : [];
+                const mergedDel = Array.from(new Set([...(Array.isArray(curDel) ? curDel : []), ...(data as any).deletedFuturesPairSymbols].map((s: any) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+                localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_KEY, JSON.stringify(mergedDel));
+                void persistAuxDataToDurableStore('deletedFuturesPairs', mergedDel);
+              } catch {}
             }
             let acceptedPairs: FuturesMarketPair[] | undefined;
             if (Array.isArray(data.customFuturesPairs)) {
@@ -1437,8 +1460,11 @@ export const subscribeToDeveloperControl = (
         }
         if (tokensSnap.exists()) {
           const tData = tokensSnap.data();
-          if (tData && Array.isArray(tData.tokens) && !shouldDiscardIncomingUpdate(tData.updatedAt)) {
-            localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, JSON.stringify(tData.tokens));
+          if (tData && Array.isArray(tData.tokens) && tData.tokens.length > 0 && !shouldDiscardIncomingUpdate(tData.updatedAt)) {
+            const tokStr = JSON.stringify(tData.tokens);
+            localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tokStr);
+            localStorage.setItem('baserocky_custom_tokens', tokStr);
+            void persistAuxDataToDurableStore('customTokens', tData.tokens);
             window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: tData.tokens }));
             onUpdate({ customTokens: tData.tokens, updatedAt: tData.updatedAt });
           }
@@ -1773,6 +1799,7 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tokensStr);
       localStorage.setItem('baserocky_custom_tokens', tokensStr);
       localStorage.setItem('baserocky_custom_tokens_v2', tokensStr);
+      void persistAuxDataToDurableStore('customTokens', payload.customTokens);
       window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: payload.customTokens }));
     }
     if (payload.botDevFeeConfig) {
@@ -1786,6 +1813,7 @@ export const broadcastDeveloperControlGlobally = async (
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pairsJson);
       localStorage.setItem('baserocky_custom_futures_pairs', pairsJson);
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+      void persistAuxDataToDurableStore('customFuturesPairs', cleanLocalPairs);
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: cleanLocalPairs }));
     }
     if (payload.depositOrders && Array.isArray(payload.depositOrders)) {
@@ -1868,8 +1896,9 @@ export const broadcastDeveloperControlGlobally = async (
     }).catch(() => null);
   };
 
-  // 2. Lightweight Save to Server REST API (which also handles server-side coalesced Firestore sync)
+  // 2. Lightweight Save to Server REST API (which also handles immediate server-side Firestore sync)
   let restSucceeded = false;
+  let serverFirestoreSynced = false;
   const restPromise = (async () => {
     try {
       const postRequests: Promise<any>[] = [];
@@ -1885,9 +1914,24 @@ export const broadcastDeveloperControlGlobally = async (
           restSucceeded = true;
           try {
             const ackJson = await res.clone().json().catch(() => null);
+            serverFirestoreSynced = ackJson?.firestoreSynced !== false;
             localStorage.removeItem('baserocky_dev_control_local_timestamp_v1');
             localStorage.setItem('baserocky_dev_control_acked_ts_v1', String(ackJson?.updatedAt || nowTs));
-          } catch {}
+            if (Array.isArray(ackJson?.customFuturesPairs)) {
+              const pJson = JSON.stringify(ackJson.customFuturesPairs);
+              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pJson);
+              localStorage.setItem('baserocky_custom_futures_pairs', pJson);
+              void persistAuxDataToDurableStore('customFuturesPairs', ackJson.customFuturesPairs);
+            }
+            if (Array.isArray(ackJson?.customTokens)) {
+              const tJson = JSON.stringify(ackJson.customTokens);
+              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tJson);
+              localStorage.setItem('baserocky_custom_tokens', tJson);
+              void persistAuxDataToDurableStore('customTokens', ackJson.customTokens);
+            }
+          } catch {
+            serverFirestoreSynced = true;
+          }
         }
         return res;
       });
@@ -1908,17 +1952,6 @@ export const broadcastDeveloperControlGlobally = async (
         );
       }
 
-      if (fullPayload.customFuturesPairs && Array.isArray(fullPayload.customFuturesPairs)) {
-        postRequests.push(
-          fastFetch('/api/admin/futures-pairs/bulk', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pairs: fullPayload.customFuturesPairs }),
-            keepalive: true
-          })
-        );
-      }
-
       await Promise.allSettled(postRequests);
     } catch (e) {
       console.warn('[Global Dev Sync] Server REST save failed:', e);
@@ -1926,11 +1959,11 @@ export const broadcastDeveloperControlGlobally = async (
   })();
   syncTasks.push(restPromise);
 
-  // 3. Fallback Cloud Push to Firestore ONLY when backend REST is unreachable/offline and quota is not paused
+  // 3. Fallback Cloud Push to Firestore when backend REST is unreachable/offline OR Firestore write failed on backend
   if (db) {
     const firestoreFallbackPromise = (async () => {
       await restPromise.catch(() => {});
-      if (restSucceeded || isFirestoreWritePaused()) {
+      if ((restSucceeded && serverFirestoreSynced) || isFirestoreWritePaused()) {
         return;
       }
       try {

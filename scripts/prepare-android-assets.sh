@@ -40,20 +40,53 @@ if [ -f "public/splash.png" ]; then
   done
 fi
 
-# 4. Ganti Background Color di Android Values menjadi Dark #081426 & Brand #0052fe
+# 4. Ganti Background, Status Bar, & Navigation Bar Color di Android Values menjadi Hitam #0d1117 agar menyatu dengan UI aplikasi
 VALUES_DIR="$RES_DIR/values"
 if [ -d "$VALUES_DIR" ]; then
   mkdir -p "$VALUES_DIR"
   cat << 'EOF' > "$VALUES_DIR/colors.xml"
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#0052fe</color>
-    <color name="colorPrimaryDark">#081426</color>
-    <color name="colorAccent">#0066ff</color>
-    <color name="splash_background">#081426</color>
-    <color name="windowBackground">#081426</color>
+    <color name="colorPrimary">#0d1117</color>
+    <color name="colorPrimaryDark">#0d1117</color>
+    <color name="colorAccent">#00f0ff</color>
+    <color name="splash_background">#0d1117</color>
+    <color name="windowBackground">#0d1117</color>
+</resources>
+EOF
+
+  cat << 'EOF' > "$VALUES_DIR/styles.xml"
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="colorPrimary">@color/colorPrimary</item>
+        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
+        <item name="colorAccent">@color/colorAccent</item>
+        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:background">@null</item>
+        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
+
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="android:background">@drawable/splash</item>
+        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+    </style>
 </resources>
 EOF
 fi
 
-echo "✅ [BaseRocky] Android assets successfully injected with official BaseRocky mountain logo & splash!"
+echo "✅ [BaseRocky] Android assets, status bar, & navigation bar successfully set to dark #0d1117!"

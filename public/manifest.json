@@ -11,8 +11,8 @@
     "fullscreen",
     "window-controls-overlay"
   ],
-  "background_color": "#040814",
-  "theme_color": "#0052fe",
+  "background_color": "#0d1117",
+  "theme_color": "#0d1117",
   "orientation": "portrait",
   "lang": "id",
   "dir": "ltr",

@@ -2,7 +2,7 @@
   "appId": "com.baserocky.wallet",
   "appName": "BaseRocky Wallet",
   "webDir": "dist",
-  "backgroundColor": "#0a0d14",
+  "backgroundColor": "#0d1117",
   "server": {
     "cleartext": false,
     "androidScheme": "https"
@@ -11,7 +11,7 @@
     "SplashScreen": {
       "launchShowDuration": 1800,
       "launchAutoHide": true,
-      "backgroundColor": "#0a0d14",
+      "backgroundColor": "#0d1117",
       "androidSplashResourceName": "splash",
       "androidScaleType": "CENTER_CROP",
       "showSpinner": false

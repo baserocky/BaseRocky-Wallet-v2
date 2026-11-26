@@ -209,6 +209,8 @@ import {
   requestDurableOriginStorage
 } from '../services/vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
+import { atomicAddCustomToken, atomicDeleteCustomToken } from '../services/adminFirestoreAtomicService';
+import { firebaseAuth, isVerifiedAdminFirebaseUser } from '../services/firebaseClient';
 
 function getActiveWalletAddressHint(): string {
   if (typeof window === 'undefined') return '';
@@ -5851,35 +5853,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     void persistAuxDataToDurableStore('customTokens', updated);
 
-    if (!options?.skipServerSync && isAdminSessionActiveSync()) {
+    if (!options?.skipServerSync && (isAdminSessionActiveSync() || isVerifiedAdminFirebaseUser(firebaseAuth.currentUser))) {
       try {
-        const res = await adminFetch('/api/custom-tokens', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            address: newToken.address,
-            symbol: newToken.symbol,
-            name: newToken.name,
-            decimals: newToken.decimals,
-            networkId: newToken.networkId,
-            logoUrl: newToken.logoUrl,
-            priceUsd: newToken.priceUsd,
-            change24h: newToken.change24h,
-            metadata: newToken.metadata
-          }),
-          keepalive: true
-        });
-        if (res.ok) {
-          const srv = await res.json().catch(() => null);
-          if (Array.isArray(srv?.allTokens)) {
-            setCustomTokens(srv.allTokens);
-            try {
-              const srvJson = JSON.stringify(srv.allTokens);
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, srvJson);
-              localStorage.setItem('baserocky_custom_tokens', srvJson);
-            } catch {}
-            void persistAuxDataToDurableStore('customTokens', srv.allTokens);
-          }
+        const syncedList = await atomicAddCustomToken(newToken);
+        if (Array.isArray(syncedList) && syncedList.length > 0) {
+          setCustomTokens(syncedList);
         }
       } catch {}
     }
@@ -5911,21 +5889,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
     void persistAuxDataToDurableStore('customTokens', updated);
 
-    if (!options?.skipServerSync && isAdminSessionActiveSync()) {
-      adminFetch(`/api/custom-tokens/${encodeURIComponent(address)}?networkId=${encodeURIComponent(networkId || 'all')}`, {
-        method: 'DELETE',
-        keepalive: true
-      })
-        .then(r => (r.ok ? r.json() : null))
-        .then(srv => {
-          if (Array.isArray(srv?.tokens)) {
-            setCustomTokens(srv.tokens);
-            try {
-              const srvJson = JSON.stringify(srv.tokens);
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, srvJson);
-              localStorage.setItem('baserocky_custom_tokens', srvJson);
-            } catch {}
-            void persistAuxDataToDurableStore('customTokens', srv.tokens);
+    if (!options?.skipServerSync && (isAdminSessionActiveSync() || isVerifiedAdminFirebaseUser(firebaseAuth.currentUser))) {
+      void atomicDeleteCustomToken(address, networkId || 'all')
+        .then((syncedList) => {
+          if (Array.isArray(syncedList)) {
+            setCustomTokens(syncedList);
           }
         })
         .catch(() => {});

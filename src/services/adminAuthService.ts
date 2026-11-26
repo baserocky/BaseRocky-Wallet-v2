@@ -412,6 +412,26 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
   return res;
 }
 
+export async function parseValidApiJson(res: Response | null | undefined): Promise<any | null> {
+  if (!res || !res.ok) return null;
+  const ct = String(res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html')) return null;
+  let text = '';
+  try {
+    text = await res.clone().text();
+  } catch {
+    return null;
+  }
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.startsWith('<')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function trySameOriginRecoveryIfCustomFailed(): Promise<AdminAuthStatus | null> {
   if (!getConfiguredBackendUrl()) return null;
   const currentOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';

@@ -5,7 +5,7 @@ import {
   isFirestoreWritePaused,
   markFirestoreQuotaExhausted
 } from './globalDeveloperSyncService';
-import { adminFetch, resolveApiUrl } from './adminAuthService';
+import { adminFetch, parseValidApiJson, resolveApiUrl } from './adminAuthService';
 import {
   firebaseAuth,
   firestoreDb as db,
@@ -140,7 +140,7 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
     });
     if (res && (res.status === 401 || res.status === 403)) {
       authDenied = true;
-    } else if (res && res.ok) {
+    } else if (await parseValidApiJson(res)) {
       serverSaved = true;
     }
   } catch (err) {
@@ -151,7 +151,7 @@ export const saveQRISConfigGlobally = async (config: QRISMerchantConfig): Promis
   if (!serverSaved && !authDenied && db && !isFirestoreWritePaused() && isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
     try {
       const qrisDocRef = doc(db, 'system_config', 'qris');
-      await setDoc(qrisDocRef, config, { merge: true });
+      await setDoc(qrisDocRef, { ...config, updatedAt: Date.now() });
     } catch (e) {
       if (isFirestoreQuotaError(e)) {
         markFirestoreQuotaExhausted();

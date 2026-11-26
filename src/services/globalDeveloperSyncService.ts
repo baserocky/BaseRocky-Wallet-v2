@@ -1,4 +1,4 @@
-import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, getDoc, type Firestore } from 'firebase/firestore';
 import {
   QRISMerchantConfig,
   ProtocolFeeConfig,
@@ -37,7 +37,7 @@ import {
   normalizeUserRtpOverridesMap
 } from './pulseIndexService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
-import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
+import { adminFetch, isAdminSessionActiveSync, parseValidApiJson } from './adminAuthService';
 import {
   firebaseAuth,
   firestoreDb as db,
@@ -64,26 +64,174 @@ const FORBIDDEN_PUBLIC_DEV_CONTROL_KEYS = new Set([
   'userRtpOverrides'
 ]);
 
-export function sanitizePublicDeveloperControlPayload<T extends Record<string, any>>(input: T): Partial<T> {
+const PUBLIC_DEV_CONTROL_PRIORITY_KEYS = [
+  'updatedAt',
+  'sectionTimestamps',
+  'hideDeveloperMode',
+  'activeCampaignId',
+  'systemFeatures',
+  'qrisConfig',
+  'protocolFee',
+  'futuresConfig',
+  'futuresMarketConfig',
+  'stockMarketConfig',
+  'pulseIndexConfig',
+  'priceOverrides',
+  'customFuturesPairs',
+  'customTokens',
+  'presaleCampaigns',
+  'customDApps',
+  'botDevFeeConfig',
+  'tokenCreationFees',
+  'earnConfig',
+  'loanConfig',
+  'supportConfig',
+  'deletedFuturesPairSymbols',
+  'lastUpdatedBy'
+];
+
+function stripPublicUnsafeValues<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map((item) => stripPublicUnsafeValues(item)) as unknown as T;
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, any> = {};
+    Object.entries(input as Record<string, any>).forEach(([k, v]) => {
+      if (k.length >= 4 && k.startsWith('__') && k.endsWith('__')) return;
+      if (v !== undefined && !(typeof v === 'number' && !Number.isFinite(v))) {
+        out[k] = stripPublicUnsafeValues(v);
+      }
+    });
+    return out as T;
+  }
+  return input;
+}
+
+export function sanitizePublicDeveloperControlPayload<T extends Record<string, any>>(
+  input: T,
+  fallbackNowTs?: number
+): Partial<T> {
   const out: Record<string, any> = {};
-  Object.entries(input || {}).forEach(([key, val]) => {
+  const rawObj = input && typeof input === 'object' ? input : {};
+  Object.entries(rawObj).forEach(([key, val]) => {
     if (FORBIDDEN_PUBLIC_DEV_CONTROL_KEYS.has(key)) return;
+    if (key.length >= 4 && key.startsWith('__') && key.endsWith('__')) return;
+    if (val === undefined || (typeof val === 'number' && !Number.isFinite(val))) return;
     if (key === 'protocolFee' && val && typeof val === 'object') {
       const { ownerMasterPin: _omitPin, ...safeFee } = val as Record<string, any>;
-      out[key] = safeFee;
+      out[key] = stripPublicUnsafeValues(safeFee);
       return;
     }
-    out[key] = val;
+    out[key] = stripPublicUnsafeValues(val);
   });
+
+  const resolvedTs =
+    typeof out.updatedAt === 'number' && Number.isFinite(out.updatedAt) && out.updatedAt > 0
+      ? out.updatedAt
+      : (fallbackNowTs || Date.now());
+  out.updatedAt = resolvedTs;
+
   const keys = Object.keys(out);
   if (keys.length > 40) {
     const trimmed: Record<string, any> = {};
-    keys.slice(0, 40).forEach((k) => {
-      trimmed[k] = out[k];
+    PUBLIC_DEV_CONTROL_PRIORITY_KEYS.forEach((pk) => {
+      if (pk in out && Object.keys(trimmed).length < 40) {
+        trimmed[pk] = out[pk];
+      }
+    });
+    keys.forEach((k) => {
+      if (!(k in trimmed) && Object.keys(trimmed).length < 40) {
+        trimmed[k] = out[k];
+      }
     });
     return trimmed as Partial<T>;
   }
   return out as Partial<T>;
+}
+
+function fitDeveloperControlDocWithinLimit(docData: Record<string, any>): Record<string, any> {
+  const estimateSize = (obj: Record<string, any>) => {
+    try {
+      return JSON.stringify(obj).length;
+    } catch {
+      return 0;
+    }
+  };
+
+  if (estimateSize(docData) <= 800_000) return docData;
+
+  const slimDoc: Record<string, any> = { ...docData };
+  const stripInlineImages = (arr: any[]) =>
+    arr.map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const copy = { ...item };
+      if (typeof copy.logoUrl === 'string' && copy.logoUrl.startsWith('data:image')) copy.logoUrl = '';
+      if (typeof copy.bannerImageUrl === 'string' && copy.bannerImageUrl.startsWith('data:image')) copy.bannerImageUrl = '';
+      if (typeof copy.icon === 'string' && copy.icon.startsWith('data:image')) copy.icon = '';
+      return copy;
+    });
+
+  (['customTokens', 'customFuturesPairs', 'presaleCampaigns', 'campaigns', 'customDApps'] as const).forEach((k) => {
+    if (Array.isArray(slimDoc[k])) {
+      slimDoc[k] = stripInlineImages(slimDoc[k]);
+    }
+  });
+
+  if (estimateSize(slimDoc) <= 800_000) return slimDoc;
+
+  // Bulky arrays already reside in their dedicated collection docs (custom_tokens, futures_pairs, presale_campaigns, dapps)
+  (['customTokens', 'customFuturesPairs', 'presaleCampaigns', 'campaigns', 'customDApps'] as const).forEach((k) => {
+    if (estimateSize(slimDoc) > 800_000 && k in slimDoc) {
+      delete slimDoc[k];
+    }
+  });
+  return slimDoc;
+}
+
+/**
+ * Cleanly writes `system_config/developer_control` WITHOUT `{ merge: true }`
+ * after merging existing allowed public fields and scrubbing any legacy forbidden keys.
+ * Prevents Firestore `7 PERMISSION_DENIED` on `{ merge: true }` when legacy documents
+ * contain old private/secret fields or exceed 40 keys.
+ */
+export async function safeSyncCleanDeveloperControlDoc(
+  firestore: Firestore,
+  patch: Record<string, any>,
+  nowTs: number = Date.now()
+): Promise<void> {
+  const devDocRef = doc(firestore, 'system_config', 'developer_control');
+  let existingData: Record<string, any> = {};
+  try {
+    const snap = await getDoc(devDocRef);
+    if (snap.exists()) {
+      existingData = (snap.data() || {}) as Record<string, any>;
+    }
+  } catch {
+    // Proceed with incoming clean patch if read fails transiently
+  }
+
+  const sanitizedExisting = sanitizePublicDeveloperControlPayload(existingData, nowTs);
+  const sanitizedPatch = sanitizePublicDeveloperControlPayload(patch, nowTs);
+  const mergedSectionTs = {
+    ...((sanitizedExisting.sectionTimestamps && typeof sanitizedExisting.sectionTimestamps === 'object')
+      ? sanitizedExisting.sectionTimestamps
+      : {}),
+    ...((sanitizedPatch.sectionTimestamps && typeof sanitizedPatch.sectionTimestamps === 'object')
+      ? sanitizedPatch.sectionTimestamps
+      : {})
+  };
+
+  const mergedDoc = sanitizePublicDeveloperControlPayload(
+    {
+      ...sanitizedExisting,
+      ...sanitizedPatch,
+      ...(Object.keys(mergedSectionTs).length > 0 ? { sectionTimestamps: mergedSectionTs } : {}),
+      updatedAt: nowTs
+    },
+    nowTs
+  );
+  const finalDoc = fitDeveloperControlDocWithinLimit(mergedDoc);
+  await setDoc(devDocRef, finalDoc);
 }
 
 function isGenericAccountBalanceKey(key?: string): boolean {
@@ -2092,10 +2240,10 @@ export const broadcastDeveloperControlGlobally = async (
           }).then(async (res) => {
             if (res && (res.status === 401 || res.status === 403)) {
               authDenied = true;
-            } else if (res && res.ok) {
-              restSucceeded = true;
-              try {
-                const ackJson = await res.clone().json().catch(() => null);
+            } else {
+              const ackJson = await parseValidApiJson(res);
+              if (ackJson) {
+                restSucceeded = true;
                 serverFirestoreSynced = ackJson?.firestoreSynced !== false;
                 localStorage.removeItem('baserocky_dev_control_local_timestamp_v1');
                 localStorage.setItem('baserocky_dev_control_acked_ts_v1', String(ackJson?.updatedAt || nowTs));
@@ -2111,8 +2259,6 @@ export const broadcastDeveloperControlGlobally = async (
                   localStorage.setItem('baserocky_custom_tokens', tJson);
                   void persistAuxDataToDurableStore('customTokens', ackJson.customTokens);
                 }
-              } catch {
-                serverFirestoreSynced = true;
               }
             }
             return res;
@@ -2316,14 +2462,13 @@ export const broadcastDeveloperControlGlobally = async (
           });
         }
 
-        const publicMainPayload = sanitizePublicDeveloperControlPayload(fullPayload);
+        const publicMainPayload = sanitizePublicDeveloperControlPayload(fullPayload, nowTs);
         if (writeTasks.length > 0 || typeof publicMainPayload.hideDeveloperMode === 'boolean' || publicMainPayload.activeCampaignId) {
-          const docRef = doc(db, 'system_config', 'developer_control');
-          writeTasks.unshift({
+          writeTasks.push({
             key: '__main__',
             docId: 'developer_control',
             hash: '',
-            execute: () => setDoc(docRef, stripUndefinedDeep(publicMainPayload), { merge: true })
+            execute: () => safeSyncCleanDeveloperControlDoc(db, publicMainPayload, nowTs)
           });
         }
 

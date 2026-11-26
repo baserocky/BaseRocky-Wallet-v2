@@ -258,13 +258,18 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   // Load candles cleanly per isolated chartScopeKey with AbortController & sequence guard so Futures/Stocks never collide
   useEffect(() => {
     let isMounted = true;
+    const isSubMinuteTf = intervalMs < 60_000;
 
     const loadCandles = (isBackgroundRefresh = false) => {
       if (!isBackgroundRefresh) {
         abortControllerRef.current?.abort();
         loadedScopeRef.current = '';
+        lastCandleTimeRef.current = 0;
         setHoverIndex(null);
         setIsChartLoading(true);
+      } else if (isSubMinuteTf) {
+        // Sub-minute charts roll over cleanly from real-time ticks; do not wipe accumulated live bars
+        return;
       }
 
       const ac = new AbortController();
@@ -290,8 +295,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         .then(async (data) => {
           if (!isBackgroundRefresh) {
             const elapsed = Date.now() - startTs;
-            if (elapsed < 220) {
-              await new Promise((r) => setTimeout(r, 220 - elapsed));
+            if (elapsed < 180) {
+              await new Promise((r) => setTimeout(r, 180 - elapsed));
             }
           }
           if (!isMounted || fetchSeqRef.current !== mySeq || ac.signal.aborted) return;
@@ -308,16 +313,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
             const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-            if (!effectiveAdminControlled && diffRatio > 0.015) {
-              const scale = targetPrice / lastCandle.close;
-              synced = synced.map(c => ({
-                ...c,
-                open: c.open * scale,
-                high: c.high * scale,
-                low: c.low * scale,
-                close: c.close * scale
-              }));
-            } else {
+            // Snap only the active forming candle within normal live spread; never distort real historical OHLC candles
+            if (diffRatio <= 0.05) {
               synced[lastIdx] = {
                 ...lastCandle,
                 close: targetPrice,
@@ -333,12 +330,16 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           const curPeriod = Math.floor(now / dur) * dur;
           const tail = synced[synced.length - 1];
           if (tail && curPeriod > tail.time) {
+            const closeForNewBar =
+              targetPrice > 0 && Math.abs(tail.close - targetPrice) / Math.max(tail.close, targetPrice) <= 0.05
+                ? targetPrice
+                : tail.close;
             synced.push({
               time: curPeriod,
               open: tail.close,
-              high: Math.max(tail.close, targetPrice),
-              low: Math.min(tail.close, targetPrice),
-              close: targetPrice,
+              high: Math.max(tail.close, closeForNewBar),
+              low: Math.min(tail.close, closeForNewBar),
+              close: closeForNewBar,
               volume: Math.max(10, Math.round((tail.volume || 100) * 0.35))
             });
             synced = synced.slice(-56);
@@ -368,7 +369,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const shouldPollLiveCandles =
       resolvedMarketType !== 'stock' &&
       !effectiveAdminControlled &&
-      !isTokenPriceLocked(symbol);
+      !isTokenPriceLocked(symbol) &&
+      !isSubMinuteTf;
     const refreshTimer = shouldPollLiveCandles
       ? setInterval(() => loadCandles(true), pairAddress ? 4500 : 5500)
       : null;
@@ -378,9 +380,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       abortControllerRef.current?.abort();
       if (refreshTimer) clearInterval(refreshTimer);
     };
-  }, [chartScopeKey]);
+  }, [chartScopeKey, intervalMs]);
 
-  // Update active live candle strictly when loaded scope matches (never rescale historical candles for Admin-controlled tokens!)
+  // Update active live candle strictly when loaded scope matches (never rescale historical candles!)
   useEffect(() => {
     if (!currentTokenPrice || currentTokenPrice <= 0) return;
     if (isChartLoading || loadedScopeRef.current !== chartScopeKey) return;
@@ -388,20 +390,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - currentTokenPrice) < 1e-12) return prev;
-
-      const relDiff = last.close > 0 ? Math.abs(last.close - currentTokenPrice) / Math.max(last.close, currentTokenPrice) : 0;
-      const isLockedSym = effectiveAdminControlled || isTokenPriceLocked(symbol);
-      if (!isLockedSym && relDiff > 0.025) {
-        const scale = currentTokenPrice / last.close;
-        const rescaled = prev.map(c => ({
-          ...c,
-          open: c.open * scale,
-          high: c.high * scale,
-          low: c.low * scale,
-          close: c.close * scale
-        }));
-        return enrichWithIndicators(rescaled);
-      }
 
       const relMove = last.close > 0 ? Math.abs(currentTokenPrice - last.close) / last.close : 0;
       const volIncrement = Math.max(1, Math.round(relMove * Math.max(120, last.volume * 0.35)));
@@ -415,7 +403,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
-  }, [currentTokenPrice, chartScopeKey, isChartLoading, effectiveAdminControlled]);
+  }, [currentTokenPrice, chartScopeKey, isChartLoading]);
 
   // Real-time candle rollover following the selected timeframe
   useEffect(() => {

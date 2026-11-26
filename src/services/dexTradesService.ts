@@ -192,7 +192,10 @@ export async function findDexPair(target: {
     const targetNetSlug = target.networkId ? mapToGeckoTerminalNetwork(target.networkId) : null;
     const targetContract = validContract.toLowerCase();
 
-    const supportedDexChains = new Set(['solana', 'base', 'ethereum', 'bsc', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ton']);
+    const supportedDexChains = new Set([
+      'solana', 'base', 'eth', 'bsc', 'arbitrum', 'optimism',
+      'polygon_pos', 'avax', 'ton', 'robinhood', 'sui', 'linea', 'scroll', 'fantom'
+    ]);
     const filteredPairs = pairs.filter(p => {
       if (!p || !p.pairAddress || !(parseFloat(p.priceUsd || '0') > 0)) return false;
       const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();

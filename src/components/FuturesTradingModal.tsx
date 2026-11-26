@@ -400,23 +400,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
 
-  // Sync pair when initialPair changes
-  useEffect(() => {
-    if (initialPair) setSelectedPairSymbol(initialPair);
-  }, [initialPair]);
-
-  // Synchronize limitPriceInput when pair changes
-  useEffect(() => {
-    if (currentPrice > 0) {
-      const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4);
-      setLimitPriceInput(currentPrice.toFixed(precision));
-    }
-  }, [selectedPairSymbol]);
-
   // Current pair details from catalog
   const currentPairMeta = useMemo(() => {
     return futuresPairsList.find(p => p.symbol === selectedPairSymbol) || futuresPairsList[0] || FUTURES_PAIRS_CATALOG[0];
   }, [selectedPairSymbol, futuresPairsList]);
+
+  // Sync pair when initialPair changes
+  useEffect(() => {
+    if (initialPair) setSelectedPairSymbol(initialPair);
+  }, [initialPair]);
 
   const [resolvedDexMeta, setResolvedDexMeta] = useState<{
     symbol: string;
@@ -428,6 +420,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     volume24hUsd?: number;
     embedUrl?: string;
   } | null>(null);
+  const resolvedDexMetaRef = useRef(resolvedDexMeta);
+  resolvedDexMetaRef.current = resolvedDexMeta;
 
   const isAdminControlled = useMemo(() => {
     if (!currentPairMeta?.baseSymbol) return false;
@@ -470,6 +464,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         return;
       }
 
+      if (isStockPerp) {
+        const { syncStocksFromMarketApi } = await import('../services/stockMarketService');
+        await syncStocksFromMarketApi(true).catch(() => {});
+        return;
+      }
+
       await fetchLiveCryptoPrices(true, [{
         baseSymbol: baseSym,
         globalSource: currentPairMeta.globalSource,
@@ -484,10 +484,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       }
 
       if (isDexMemecoin) {
-        const pinnedMeta = resolvedDexMeta?.symbol === baseSym && resolvedDexMeta.pairAddress && resolvedDexMeta.chainId
-          ? { chainId: resolvedDexMeta.chainId, pairAddress: resolvedDexMeta.pairAddress }
-          : (livePrices[baseSym]?.pairAddress && livePrices[baseSym]?.chainId
-              ? { chainId: livePrices[baseSym].chainId!, pairAddress: livePrices[baseSym].pairAddress! }
+        const curResolved = resolvedDexMetaRef.current;
+        const liveMeta = livePrices[baseSym];
+        const pinnedMeta = curResolved?.symbol === baseSym && curResolved.pairAddress && curResolved.chainId
+          ? { chainId: curResolved.chainId, pairAddress: curResolved.pairAddress }
+          : (liveMeta?.source === 'dexscreener' && liveMeta?.pairAddress && liveMeta?.chainId
+              ? { chainId: liveMeta.chainId, pairAddress: liveMeta.pairAddress }
               : null);
 
         let dexPair = pinnedMeta
@@ -532,9 +534,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           contractAddress: dexPair.baseToken?.address || validContract || undefined,
           source: 'dexscreener'
         });
-      } else if (!isStockPerp && BINANCE_MAJORS.has(baseSym) && currentPairMeta.globalSource !== 'dexscreener' && baseSym !== 'XMR') {
-        // Real-time sub-2s ticker refresh directly via Binance Vision when available
-        const tickerSym = baseSym === 'TRON' ? 'TRXUSDT' : `${baseSym}USDT`;
+      } else if (
+        BINANCE_MAJORS.has(baseSym) &&
+        currentPairMeta.globalSource !== 'dexscreener' &&
+        currentPairMeta.globalSource !== 'coingecko' &&
+        currentPairMeta.globalSource !== 'yahoo' &&
+        !validContract &&
+        baseSym !== 'XMR' &&
+        baseSym !== 'HYPE'
+      ) {
+        // Real-time sub-2s ticker refresh directly via Binance Vision for spot-listed majors only
+        const rawGSym = String(currentPairMeta.globalSymbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const tickerSym = rawGSym
+          ? (rawGSym.endsWith('USDT') ? rawGSym : `${rawGSym}USDT`)
+          : (baseSym === 'TRON' ? 'TRXUSDT' : `${baseSym}USDT`);
         const bRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(tickerSym)}`, {
           signal: AbortSignal.timeout(2500)
         }).catch(() => null);
@@ -559,7 +572,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     void pullQuotes();
     const intervalId = setInterval(() => {
       void pullQuotes();
-    }, isDexMemecoin ? 3000 : 1800);
+    }, isStockPerp ? 6000 : isDexMemecoin ? 3000 : 1800);
 
     return () => {
       cancelled = true;
@@ -569,15 +582,16 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   // Current live market price of base asset
   const basePriceData: LivePriceData = useMemo(() => {
-    const sym = currentPairMeta.baseSymbol;
+    const sym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    const stockMatch = getStockBySymbol(sym);
     const fallbackInitial =
       typeof currentPairMeta.initialPriceUsd === 'number' && currentPairMeta.initialPriceUsd > 0
         ? currentPairMeta.initialPriceUsd
-        : (DEFAULT_PRICES[sym]?.priceUsd || 1.0);
+        : (stockMatch?.priceUsd || DEFAULT_PRICES[sym]?.priceUsd || 0);
     return livePrices[sym] || {
       symbol: sym,
-      priceUsd: sym === 'BTC' ? 78036 : sym === 'ETH' ? 2680.5 : fallbackInitial,
-      change24h: 0,
+      priceUsd: fallbackInitial,
+      change24h: stockMatch?.change24h ?? DEFAULT_PRICES[sym]?.change24h ?? 0,
       lastUpdated: Date.now(),
       direction: 'neutral'
     };
@@ -585,6 +599,22 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
   const currentPrice = basePriceData.priceUsd;
   const isPositive = basePriceData.change24h >= 0;
+
+  // Synchronize limitPriceInput when switching pair or when first live price resolves
+  const syncedLimitPairRef = useRef<{ symbol: string; hasAuthenticPrice: boolean }>({ symbol: '', hasAuthenticPrice: false });
+  useEffect(() => {
+    const sym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    const isAuthentic = Boolean(livePrices[sym]?.priceUsd && livePrices[sym].priceUsd > 0);
+    if (
+      currentPrice > 0 &&
+      (syncedLimitPairRef.current.symbol !== selectedPairSymbol ||
+        (!syncedLimitPairRef.current.hasAuthenticPrice && isAuthentic))
+    ) {
+      const precision = currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : currentPrice >= 0.01 ? 4 : 6);
+      setLimitPriceInput(currentPrice.toFixed(precision));
+      syncedLimitPairRef.current = { symbol: selectedPairSymbol, hasAuthenticPrice: isAuthentic };
+    }
+  }, [selectedPairSymbol, currentPrice, currentPairMeta.baseSymbol, currentPairMeta.pricePrecision, livePrices]);
 
   const formatCryptoPrice = (price: number) => {
     if (!price || price <= 0) return '0.00';
@@ -1261,8 +1291,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                       <div className="max-h-60 overflow-y-auto space-y-1 custom-scrollbar">
                         {filteredPairs.map(p => {
-                          const pPrice = livePrices[p.baseSymbol]?.priceUsd || 1.0;
-                          const pChange = livePrices[p.baseSymbol]?.change24h || 0;
+                          const symUp = p.baseSymbol.toUpperCase().trim();
+                          const pPrice = livePrices[symUp]?.priceUsd || p.initialPriceUsd || DEFAULT_PRICES[symUp]?.priceUsd || 0;
+                          const pChange = livePrices[symUp]?.change24h ?? DEFAULT_PRICES[symUp]?.change24h ?? 0;
                           return (
                             <button
                               key={p.symbol}
@@ -2287,8 +2318,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                       <div className="max-h-60 overflow-y-auto space-y-1 custom-scrollbar">
                         {filteredPairs.map(p => {
-                          const pPrice = livePrices[p.baseSymbol]?.priceUsd || 1.0;
-                          const pChange = livePrices[p.baseSymbol]?.change24h || 0;
+                          const symUp = p.baseSymbol.toUpperCase().trim();
+                          const pPrice = livePrices[symUp]?.priceUsd || p.initialPriceUsd || DEFAULT_PRICES[symUp]?.priceUsd || 0;
+                          const pChange = livePrices[symUp]?.change24h ?? DEFAULT_PRICES[symUp]?.change24h ?? 0;
                           return (
                             <button
                               key={p.symbol}
@@ -2516,8 +2548,15 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       marketCapUsd={liveMarketCapUsd}
                       volume24hUsd={liveVolumeUsd}
                       isAdminControlled={isAdminControlled}
-                      pairAddress={isAdminControlled ? undefined : (matchingDexMeta?.pairAddress || basePriceData.pairAddress)}
-                      networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || basePriceData.chainId}
+                      pairAddress={
+                        !isAdminControlled &&
+                        currentPairMeta.globalSource !== 'binance' &&
+                        currentPairMeta.globalSource !== 'yahoo' &&
+                        currentPairMeta.globalSource !== 'coingecko'
+                          ? (matchingDexMeta?.pairAddress || (basePriceData.source === 'dexscreener' ? basePriceData.pairAddress : undefined))
+                          : undefined
+                      }
+                      networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || (basePriceData.source === 'dexscreener' ? basePriceData.chainId : undefined)}
                       contractAddress={currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress}
                       dexEmbedUrl={isAdminControlled ? undefined : matchingDexMeta?.embedUrl}
                       isPumpToken={Boolean((currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress || '').toLowerCase().endsWith('pump'))}

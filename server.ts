@@ -10127,8 +10127,23 @@ async function startServer() {
     }
 
     const now = Date.now();
-    const missingFromCache = Array.from(descriptorsMap.keys()).some(sym => !futuresQuotesCache?.quotes?.[sym]);
-    if (!missingFromCache && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 2_500 && Object.keys(futuresQuotesCache.quotes).length > 0) {
+    const cacheStaleOrMismatched = Array.from(descriptorsMap.entries()).some(([sym, desc]) => {
+      const cq = futuresQuotesCache?.quotes?.[sym];
+      if (!cq) return true;
+      if (desc.globalSource && desc.globalSource !== 'auto' && cq.source && cq.source !== desc.globalSource) {
+        return true;
+      }
+      if (
+        isValidServerContract(desc.contractAddress) &&
+        desc.globalSource === 'dexscreener' &&
+        cq.contractAddress &&
+        cq.contractAddress.toLowerCase() !== desc.contractAddress.toLowerCase()
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (!cacheStaleOrMismatched && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 2_500 && Object.keys(futuresQuotesCache.quotes).length > 0) {
       const filteredCached: Record<string, any> = {};
       Object.entries(futuresQuotesCache.quotes).forEach(([sym, val]) => {
         if (!lockedCustomBases.has(sym.toUpperCase().trim())) {
@@ -10576,6 +10591,7 @@ async function startServer() {
   // Live Binance Spot (data-api.binance.vision) + Binance USD-M Futures (fapi) Klines Proxy
   app.get('/api/futures/klines/:symbol', async (req, res) => {
     const rawSym = decodeURIComponent(req.params.symbol || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9]/g, '').trim();
+    const rawGlobalSym = String(req.query.globalSymbol || req.query.ticker || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9]/g, '').trim();
     const interval = String(req.query.interval || '15m').trim();
     const limit = Math.max(10, Math.min(200, Number(req.query.limit) || 55));
     if (!rawSym) {
@@ -10583,8 +10599,9 @@ async function startServer() {
     }
 
     const mappedAlias = BINANCE_TICKER_ALIASES[rawSym];
-    const ticker = mappedAlias || (rawSym.endsWith('USDT') ? rawSym : `${rawSym}USDT`);
-    const allowedIntervals = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w']);
+    const resolvedBaseOrTicker = rawGlobalSym || mappedAlias || rawSym;
+    const ticker = resolvedBaseOrTicker.endsWith('USDT') ? resolvedBaseOrTicker : `${resolvedBaseOrTicker}USDT`;
+    const allowedIntervals = new Set(['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w']);
     const safeIntv = allowedIntervals.has(interval) ? interval : '15m';
 
     const klineEndpoints = [
@@ -11050,7 +11067,7 @@ async function startServer() {
     let yahooInterval = '15m';
     let aggregate4H = false;
 
-    if (tfKey === '1s' || tfKey === '1d' || tfKey === '5s' || tfKey === '5d' || tfKey === '15s' || tfKey === '15d' || tfKey === '1m') {
+    if (timeframe === '1s' || timeframe === '1d' || timeframe === '5s' || timeframe === '5d' || timeframe === '15s' || timeframe === '15d' || tfKey === '1m') {
       yahooRange = '1d';
       yahooInterval = '1m';
     } else if (tfKey === '5m') {
@@ -11069,7 +11086,7 @@ async function startServer() {
       yahooRange = '3mo';
       yahooInterval = '1h';
       aggregate4H = true;
-    } else if (timeframe === '1D' || tfKey === '3d' || tfKey === '3h') {
+    } else if (timeframe === '1D' || timeframe === '3D' || tfKey === '3d' || tfKey === '3h') {
       yahooRange = '3mo';
       yahooInterval = '1d';
     } else if (tfKey === '1w' || timeframe === '1M' || timeframe === '1Y' || tfKey === 'all') {

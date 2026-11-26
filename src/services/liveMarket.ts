@@ -1027,26 +1027,101 @@ export function getLivePricesSnapshot(): Record<string, LivePriceData> {
   return { ...currentLivePrices };
 }
 
+function isValidMarketContract(addr?: string): boolean {
+  const clean = (addr || '').trim();
+  if (!clean || clean.length < 20) return false;
+  if (/^0x0+$/i.test(clean)) return false;
+  return /^0x[a-fA-F0-9]{40}$/.test(clean) || /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(clean);
+}
+
+function readEffectiveFuturesPairSourceMap(): Map<string, { globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string; mode?: string }> {
+  const map = new Map<string, { globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string; mode?: string }>();
+  FUTURES_PAIRS_CATALOG.forEach(p => {
+    const clean = String(p.baseSymbol || '').toUpperCase().trim();
+    if (!clean) return;
+    map.set(clean, {
+      globalSource: p.globalSource,
+      globalSymbol: p.globalSymbol,
+      contractAddress: p.contractAddress,
+      networkId: p.networkId
+    });
+  });
+
+  if (typeof window !== 'undefined') {
+    try {
+      const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
+      if (rawPairs) {
+        const parsed = JSON.parse(rawPairs);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((p: any) => {
+            const clean = String(p?.baseSymbol || p?.symbol?.split('/')?.[0] || '').toUpperCase().trim();
+            if (!clean) return;
+            const prev = map.get(clean) || {};
+            map.set(clean, {
+              ...prev,
+              ...(p?.globalSource ? { globalSource: p.globalSource } : {}),
+              ...(p?.globalSymbol ? { globalSymbol: p.globalSymbol } : {}),
+              ...(p?.contractAddress ? { contractAddress: p.contractAddress } : {}),
+              ...(p?.networkId ? { networkId: p.networkId } : {}),
+              ...(p?.isPriceLocked === true || p?.priceMovementMode === 'locked' ? { mode: 'locked' } : {})
+            });
+          });
+        }
+      }
+      const rawFutCfg = localStorage.getItem(STORAGE_FUTURES_MARKET_CFG_KEY);
+      if (rawFutCfg) {
+        const futCfg = JSON.parse(rawFutCfg);
+        const ovMap = (futCfg && futCfg.overrides) || {};
+        Object.entries(ovMap).forEach(([k, ov]: [string, any]) => {
+          const clean = String(k || '').toUpperCase().trim();
+          if (!clean || !ov || typeof ov !== 'object') return;
+          const prev = map.get(clean) || {};
+          map.set(clean, {
+            ...prev,
+            ...(ov.globalSource ? { globalSource: ov.globalSource } : {}),
+            ...(ov.globalSymbol ? { globalSymbol: ov.globalSymbol } : {}),
+            ...(ov.mode ? { mode: ov.mode } : {})
+          });
+        });
+      }
+    } catch {}
+  }
+
+  return map;
+}
+
 export async function fetchLiveCryptoPrices(
   force: boolean = false,
   extraDescriptors?: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }>
 ): Promise<Record<string, LivePriceData>> {
-  if (activeCryptoFetchPromise && !force) {
+  const isTargetedFetch = Array.isArray(extraDescriptors) && extraDescriptors.length > 0;
+  if (!isTargetedFetch && activeCryptoFetchPromise && !force) {
     return activeCryptoFetchPromise;
   }
 
   const runFetch = async (): Promise<Record<string, LivePriceData>> => {
     const autoSync = syncAutoSyncFlagFromStorage();
     const lockedCustomSet = readLockedCustomPairsSet();
+    const effectiveConfigMap = readEffectiveFuturesPairSourceMap();
 
     // Gather custom futures pairs + overrides descriptors from localStorage if not explicitly passed
     let descriptors: Array<{ baseSymbol: string; globalSource?: string; globalSymbol?: string; contractAddress?: string; networkId?: string }> = (extraDescriptors || []).filter(
       d => {
         const clean = String(d?.baseSymbol || '').toUpperCase().trim();
+        if (clean) {
+          const prev = effectiveConfigMap.get(clean) || {};
+          effectiveConfigMap.set(clean, {
+            ...prev,
+            ...(d.globalSource ? { globalSource: d.globalSource } : {}),
+            ...(d.globalSymbol ? { globalSymbol: d.globalSymbol } : {}),
+            ...(d.contractAddress ? { contractAddress: d.contractAddress } : {}),
+            ...(d.networkId ? { networkId: d.networkId } : {})
+          });
+        }
         return clean && !lockedCustomSet.has(clean) && !isTokenPriceLocked(clean);
       }
     );
-    if (!extraDescriptors && typeof window !== 'undefined') {
+    if (!isTargetedFetch && typeof window !== 'undefined') {
       try {
         const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem('baserocky_custom_futures_pairs');
         const rawFutCfg = localStorage.getItem(STORAGE_FUTURES_MARKET_CFG_KEY);
@@ -1097,6 +1172,14 @@ export async function fetchLiveCryptoPrices(
       } catch {}
     }
 
+    const knownBinanceBases = new Set([
+      'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'TRX', 'TRON', 'ZEC', 'DOT', 'DOGE', 'PEPE', 'ARB', 'BONK',
+      'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC',
+      'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ', 'APT', 'TIA', 'SEI', 'FET', 'RENDER', 'WLD', 'JUP',
+      'PYTH', 'ENA', 'PENDLE', 'ONDO', 'TAO', 'STX', 'IMX', 'GRT', 'LDO', 'CRV', 'SNX', 'COMP', 'SUSHI',
+      'CAKE', 'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN'
+    ]);
+
     const applyGlobalQuoteEntry = (
       sym: string,
       q: {
@@ -1118,6 +1201,22 @@ export async function fetchLiveCryptoPrices(
 
       const isLockedNow = lockedPrices[upper] || pairLockedPrices[upper] || isTokenPriceLocked(upper) || lockedCustomSet.has(upper);
       if (isLockedNow) {
+        return;
+      }
+
+      // Enforce source isolation so Binance/DexScreener/CoinGecko/Yahoo never overwrite explicitly pinned pairs
+      const cfg = effectiveConfigMap.get(upper);
+      const pinnedSource = cfg?.globalSource;
+      if (pinnedSource && pinnedSource !== 'auto' && q.source) {
+        if (pinnedSource === 'dexscreener' && q.source !== 'dexscreener') return;
+        if (pinnedSource === 'coingecko' && q.source === 'binance') return;
+        if (pinnedSource === 'yahoo' && q.source !== 'yahoo') return;
+      } else if (
+        cfg?.contractAddress &&
+        isValidMarketContract(cfg.contractAddress) &&
+        !knownBinanceBases.has(upper) &&
+        q.source === 'binance'
+      ) {
         return;
       }
 
@@ -1145,6 +1244,7 @@ export async function fetchLiveCryptoPrices(
           ? prev.change24h
           : (Number.isFinite(q.change24h) ? Number(q.change24h.toFixed(2)) : 0);
 
+      const isDexSource = q.source === 'dexscreener';
       const quoteObj: LivePriceData = {
         symbol: upper,
         priceUsd: effectivePrice,
@@ -1153,10 +1253,10 @@ export async function fetchLiveCryptoPrices(
         low24h: q.low24h && q.low24h > 0 ? Math.min(q.low24h, effectivePrice) : effectivePrice * 0.98,
         volume24h: q.volume24h && q.volume24h > 0 ? q.volume24h : (prev?.volume24h || 10000000),
         ...(q.marketCapUsd && q.marketCapUsd > 0 ? { marketCapUsd: q.marketCapUsd } : prev?.marketCapUsd ? { marketCapUsd: prev.marketCapUsd } : {}),
-        ...(q.liquidityUsd && q.liquidityUsd > 0 ? { liquidityUsd: q.liquidityUsd } : prev?.liquidityUsd ? { liquidityUsd: prev.liquidityUsd } : {}),
-        ...(q.pairAddress ? { pairAddress: q.pairAddress } : prev?.pairAddress ? { pairAddress: prev.pairAddress } : {}),
-        ...(q.chainId ? { chainId: q.chainId } : prev?.chainId ? { chainId: prev.chainId } : {}),
-        ...(q.contractAddress ? { contractAddress: q.contractAddress } : prev?.contractAddress ? { contractAddress: prev.contractAddress } : {}),
+        ...(isDexSource && q.liquidityUsd && q.liquidityUsd > 0 ? { liquidityUsd: q.liquidityUsd } : (isDexSource && prev?.liquidityUsd ? { liquidityUsd: prev.liquidityUsd } : {})),
+        ...(isDexSource && q.pairAddress ? { pairAddress: q.pairAddress } : (isDexSource && prev?.pairAddress ? { pairAddress: prev.pairAddress } : {})),
+        ...(isDexSource && q.chainId ? { chainId: q.chainId } : (isDexSource && prev?.chainId ? { chainId: prev.chainId } : {})),
+        ...(q.contractAddress ? { contractAddress: q.contractAddress } : (isDexSource && prev?.contractAddress ? { contractAddress: prev.contractAddress } : {})),
         ...(q.source ? { source: q.source } : {}),
         lastUpdated: now
       };
@@ -1192,7 +1292,7 @@ export async function fetchLiveCryptoPrices(
         if (ovRes && ovRes.ok) {
           const ovData = await ovRes.json().catch(() => null);
           if (ovData && ovData.overrides) {
-            applyServerPriceOverrides(ovData.overrides, true);
+            applyServerPriceOverrides(ovData.overrides, !isTargetedFetch);
           }
         }
       } catch {}
@@ -1210,10 +1310,19 @@ export async function fetchLiveCryptoPrices(
 
     initFromStorage(false);
 
+    const targetedSymbolsSet = isTargetedFetch
+      ? new Set(descriptors.map(d => d.baseSymbol.toUpperCase().trim()))
+      : null;
+
     if (quotesPayload) {
       Object.entries(quotesPayload).forEach(([sym, q]: [string, any]) => {
+        const upper = sym.toUpperCase().trim();
         if (!q || typeof q !== 'object') return;
-        applyGlobalQuoteEntry(sym, {
+        // For targeted single-pair refresh, do not overwrite unrelated symbols already updated elsewhere
+        if (targetedSymbolsSet && !targetedSymbolsSet.has(upper) && currentLivePrices[upper]) {
+          return;
+        }
+        applyGlobalQuoteEntry(upper, {
           priceUsd: Number(q.priceUsd),
           change24h: Number(q.change24h || 0),
           high24h: Number(q.high24h || 0),
@@ -1229,29 +1338,43 @@ export async function fetchLiveCryptoPrices(
       });
     }
 
-    // 2. Fallback / Supplement: Direct Binance Vision / Global public ticker API if server didn't return or missed a live symbol
-    const knownBinanceBases = new Set([
-      'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'TRX', 'TRON', 'ZEC', 'DOT', 'DOGE', 'PEPE', 'ARB', 'BONK',
-      'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC',
-      'UNI', 'HYPE', 'AAVE', 'MKR', 'INJ'
-    ]);
-    const missingKnownBinance = !serverOk || descriptors.some(d =>
-      knownBinanceBases.has(d.baseSymbol) &&
-      d.globalSource !== 'coingecko' &&
-      d.globalSource !== 'dexscreener' &&
-      d.globalSource !== 'yahoo' &&
-      !isTokenPriceLocked(d.baseSymbol) &&
-      (!lastGlobalLivePrices[d.baseSymbol] || Date.now() - (lastGlobalLivePrices[d.baseSymbol].lastUpdated || 0) > 15000)
-    );
+    // 2. Fallback / Supplement: Direct Binance Vision ticker API ONLY for allowed Binance symbols missing from server quotesPayload
+    const binanceTickerMap: Array<[string, string]> = [
+      ['BTC', 'BTCUSDT'], ['ETH', 'ETHUSDT'], ['SOL', 'SOLUSDT'], ['BNB', 'BNBUSDT'],
+      ['LTC', 'LTCUSDT'], ['TRX', 'TRXUSDT'], ['TRON', 'TRXUSDT'], ['ZEC', 'ZECUSDT'],
+      ['DOT', 'DOTUSDT'], ['DOGE', 'DOGEUSDT'], ['PEPE', 'PEPEUSDT'], ['ARB', 'ARBUSDT'],
+      ['BONK', 'BONKUSDT'], ['XRP', 'XRPUSDT'], ['ADA', 'ADAUSDT'], ['AVAX', 'AVAXUSDT'],
+      ['SUI', 'SUIUSDT'], ['OP', 'OPUSDT'], ['LINK', 'LINKUSDT'], ['WIF', 'WIFUSDT'],
+      ['FLOKI', 'FLOKIUSDT'], ['SHIB', 'SHIBUSDT'], ['TON', 'TONUSDT'], ['NEAR', 'NEARUSDT'],
+      ['POL', 'POLUSDT'], ['MATIC', 'MATICUSDT'], ['UNI', 'UNIUSDT'], ['AAVE', 'AAVEUSDT'],
+      ['MKR', 'MKRUSDT'], ['INJ', 'INJUSDT']
+    ];
 
-    if (missingKnownBinance) {
+    const allowedBinanceFallbackSyms = new Set<string>();
+    binanceTickerMap.forEach(([sym]) => {
+      if (targetedSymbolsSet && !targetedSymbolsSet.has(sym)) return;
+      if (lockedCustomSet.has(sym) || isTokenPriceLocked(sym)) return;
+      const cfg = effectiveConfigMap.get(sym);
+      if (cfg?.mode === 'locked') return;
+      if (cfg?.globalSource === 'coingecko' || cfg?.globalSource === 'dexscreener' || cfg?.globalSource === 'yahoo') return;
+      if (cfg?.globalSymbol && cfg.globalSymbol.toUpperCase() !== `${sym}USDT` && cfg.globalSymbol.toUpperCase() !== sym) return;
+      const freshServerQuote = serverOk && quotesPayload && quotesPayload[sym] && Number(quotesPayload[sym]?.priceUsd) > 0;
+      if (freshServerQuote) return;
+      const lastGlobal = lastGlobalLivePrices[sym];
+      if (!serverOk || !lastGlobal || Date.now() - (lastGlobal.lastUpdated || 0) > 15000) {
+        allowedBinanceFallbackSyms.add(sym);
+      }
+    });
+
+    if (allowedBinanceFallbackSyms.size > 0) {
       try {
-        const binanceSymbols = [
-          'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'LTCUSDT', 'TRXUSDT', 'ZECUSDT', 'DOTUSDT',
-          'DOGEUSDT', 'PEPEUSDT', 'ARBUSDT', 'BONKUSDT', 'XRPUSDT', 'ADAUSDT', 'AVAXUSDT', 'SUIUSDT',
-          'OPUSDT', 'LINKUSDT', 'WIFUSDT', 'FLOKIUSDT', 'SHIBUSDT', 'TONUSDT', 'NEARUSDT', 'POLUSDT',
-          'MATICUSDT', 'UNIUSDT', 'HYPEUSDT', 'AAVEUSDT', 'MKRUSDT', 'INJUSDT'
-        ];
+        const binanceSymbols = Array.from(
+          new Set(
+            binanceTickerMap
+              .filter(([sym]) => allowedBinanceFallbackSyms.has(sym))
+              .map(([, pairTicker]) => pairTicker)
+          )
+        );
         const binanceUrls = [
           `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`,
           `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceSymbols))}`
@@ -1269,7 +1392,7 @@ export async function fetchLiveCryptoPrices(
         }
         if (Array.isArray(bData)) {
           bData.forEach((item: any) => {
-            const sym = item.symbol.replace('USDT', '');
+            const sym = String(item?.symbol || '').replace('USDT', '').toUpperCase().trim();
             const price = parseFloat(item.lastPrice);
             const change = parseFloat(item.priceChangePercent);
             const high = parseFloat(item.highPrice);
@@ -1284,11 +1407,13 @@ export async function fetchLiveCryptoPrices(
                 volume24h: !isNaN(vol) ? vol : 10000000,
                 source: 'binance'
               };
-              applyGlobalQuoteEntry(sym, entryPayload);
-              if (sym === 'TRX') {
-                const tronDesc = descriptors.find(d => d.baseSymbol === 'TRON');
-                const tronContractValid = Boolean(tronDesc?.contractAddress && tronDesc.contractAddress.trim().length >= 20);
-                if (!tronContractValid && tronDesc?.globalSource !== 'dexscreener') {
+              if (allowedBinanceFallbackSyms.has(sym)) {
+                applyGlobalQuoteEntry(sym, entryPayload);
+              }
+              if (sym === 'TRX' && allowedBinanceFallbackSyms.has('TRON')) {
+                const tronCfg = effectiveConfigMap.get('TRON');
+                const tronContractValid = isValidMarketContract(tronCfg?.contractAddress);
+                if (!tronContractValid && tronCfg?.globalSource !== 'dexscreener') {
                   applyGlobalQuoteEntry('TRON', entryPayload);
                 }
               }
@@ -1301,6 +1426,10 @@ export async function fetchLiveCryptoPrices(
     notifySubscribers();
     return { ...currentLivePrices };
   };
+
+  if (isTargetedFetch) {
+    return runFetch();
+  }
 
   activeCryptoFetchPromise = runFetch().finally(() => {
     activeCryptoFetchPromise = null;
@@ -1374,7 +1503,7 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
     // generate realistic bounded market micro-ticks so candlesticks & prices remain alive like active futures markets.
     const moveMode = customPairModes.get(sym);
     const isIlliquidDex = (item.source === 'dexscreener' || globalRef?.source === 'dexscreener') && ((globalRef?.volume24h || item.volume24h || 0) < 50000);
-    const shouldOrganicTick = Boolean(moveMode && moveMode !== 'locked') || (!globalRef && sym !== 'BROCK') || isIlliquidDex;
+    const shouldOrganicTick = Boolean(moveMode && moveMode !== 'locked') || (!globalRef && sym !== 'BROCK' && !DEFAULT_PRICES[sym]) || isIlliquidDex;
     if (!shouldOrganicTick || !autoSync) return;
 
     const anchor = baseAnchorPrices[sym] && baseAnchorPrices[sym] > 0 ? baseAnchorPrices[sym] : (globalRef?.priceUsd || item.priceUsd);
@@ -1463,6 +1592,15 @@ export function upsertRealTimeDexQuote(
   const upper = (symbol || '').toUpperCase().replace('/USDT', '').trim();
   if (!upper || !quote || !Number.isFinite(quote.priceUsd) || quote.priceUsd <= 0) return;
 
+  const effSource = quote.source || 'dexscreener';
+  const effectiveCfg = readEffectiveFuturesPairSourceMap().get(upper);
+  if (effectiveCfg?.globalSource && effectiveCfg.globalSource !== 'auto') {
+    if (effectiveCfg.globalSource === 'dexscreener' && effSource !== 'dexscreener') return;
+    if (effectiveCfg.globalSource === 'coingecko' && effSource === 'binance') return;
+    if (effectiveCfg.globalSource === 'yahoo' && effSource !== 'yahoo') return;
+  }
+
+  const isDexSrc = effSource === 'dexscreener';
   const prev = currentLivePrices[upper];
   const prevPrice = prev?.priceUsd || quote.priceUsd;
   const quoteObj: LivePriceData = {
@@ -1473,11 +1611,11 @@ export function upsertRealTimeDexQuote(
     low24h: quote.low24h && quote.low24h > 0 ? quote.low24h : (prev?.low24h && prev.low24h > 0 ? Math.min(prev.low24h, quote.priceUsd) : quote.priceUsd * 0.98),
     volume24h: quote.volume24h && quote.volume24h > 0 ? quote.volume24h : (prev?.volume24h || 1000000),
     ...(quote.marketCapUsd && quote.marketCapUsd > 0 ? { marketCapUsd: quote.marketCapUsd } : prev?.marketCapUsd ? { marketCapUsd: prev.marketCapUsd } : {}),
-    ...(quote.liquidityUsd && quote.liquidityUsd > 0 ? { liquidityUsd: quote.liquidityUsd } : prev?.liquidityUsd ? { liquidityUsd: prev.liquidityUsd } : {}),
-    ...(quote.pairAddress ? { pairAddress: quote.pairAddress } : prev?.pairAddress ? { pairAddress: prev.pairAddress } : {}),
-    ...(quote.chainId ? { chainId: quote.chainId } : prev?.chainId ? { chainId: prev.chainId } : {}),
-    ...(quote.contractAddress ? { contractAddress: quote.contractAddress } : prev?.contractAddress ? { contractAddress: prev.contractAddress } : {}),
-    source: quote.source || 'dexscreener',
+    ...(isDexSrc && quote.liquidityUsd && quote.liquidityUsd > 0 ? { liquidityUsd: quote.liquidityUsd } : (isDexSrc && prev?.liquidityUsd ? { liquidityUsd: prev.liquidityUsd } : {})),
+    ...(isDexSrc && quote.pairAddress ? { pairAddress: quote.pairAddress } : (isDexSrc && prev?.pairAddress ? { pairAddress: prev.pairAddress } : {})),
+    ...(isDexSrc && quote.chainId ? { chainId: quote.chainId } : (isDexSrc && prev?.chainId ? { chainId: prev.chainId } : {})),
+    ...(quote.contractAddress ? { contractAddress: quote.contractAddress } : (isDexSrc && prev?.contractAddress ? { contractAddress: prev.contractAddress } : {})),
+    source: effSource,
     direction: quote.priceUsd > prevPrice ? 'up' : quote.priceUsd < prevPrice ? 'down' : (prev?.direction || 'neutral'),
     lastUpdated: Date.now()
   };
@@ -1495,7 +1633,6 @@ export function upsertRealTimeDexQuote(
   }
 
   const now = Date.now();
-  const effSource = quote.source || 'dexscreener';
   const prevExt = lastExternalQuoteMeta[upper];
   const extMoved = !prevExt || (Math.abs(quote.priceUsd - prevExt.priceUsd) / Math.max(prevExt.priceUsd, 1e-12)) >= 0.0004;
   if (extMoved) {
@@ -1549,6 +1686,7 @@ export function syncExternalStockPricesToLiveMarket(
       high24h: q.high24h || currentLivePrices[upper]?.high24h || q.priceUsd * 1.02,
       low24h: q.low24h || currentLivePrices[upper]?.low24h || q.priceUsd * 0.98,
       volume24h: q.volumeRawUsd || currentLivePrices[upper]?.volume24h || 100000000,
+      source: 'yahoo',
       lastUpdated: Date.now()
     };
     lastGlobalLivePrices[upper] = quoteObj;

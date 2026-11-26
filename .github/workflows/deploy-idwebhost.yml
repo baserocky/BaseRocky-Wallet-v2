@@ -27,6 +27,8 @@ jobs:
       run: npm install --legacy-peer-deps
 
     - name: Build Production Web3 App
+      env:
+        VITE_API_BASE_URL: ${{ secrets.BACKEND_API_URL || vars.BACKEND_API_URL || '' }}
       run: npm run build
 
     - name: Ensure Android APK & .htaccess are bundled in dist

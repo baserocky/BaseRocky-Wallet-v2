@@ -6,6 +6,7 @@ import {
   TransactionRecord,
   WalletSettings
 } from '../types';
+import { resolveApiUrl } from './adminAuthService';
 
 const IDB_NAME = 'baserocky_durable_vault_db';
 const IDB_VERSION = 1;
@@ -427,7 +428,7 @@ export async function persistVaultSnapshot(params: {
 
   // Also sync strictly-encrypted EncryptedVault + metadata to server recovery cookie session
   try {
-    await fetch('/api/wallet/session-vault', {
+    await fetch(resolveApiUrl('/api/wallet/session-vault'), {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -551,7 +552,7 @@ export async function restoreDurableVaultState(): Promise<RestoredDurableWalletS
   try {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const tid = controller ? setTimeout(() => controller.abort(), 2000) : null;
-    const res = await fetch('/api/wallet/session-vault', {
+    const res = await fetch(resolveApiUrl('/api/wallet/session-vault'), {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
@@ -617,7 +618,7 @@ export async function eraseAllDurableVaultState(): Promise<void> {
   try { localStorage.removeItem(LS_EXPLICIT_LOCK); } catch {}
   try { sessionStorage.removeItem(SS_UNLOCK_SESSION); } catch {}
   try {
-    await fetch('/api/wallet/session-vault', {
+    await fetch(resolveApiUrl('/api/wallet/session-vault'), {
       method: 'DELETE',
       credentials: 'include',
       headers: {

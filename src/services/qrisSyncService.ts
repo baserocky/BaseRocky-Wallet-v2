@@ -5,7 +5,7 @@ import {
   isFirestoreWritePaused,
   markFirestoreQuotaExhausted
 } from './globalDeveloperSyncService';
-import { adminFetch } from './adminAuthService';
+import { adminFetch, resolveApiUrl } from './adminAuthService';
 import {
   firebaseAuth,
   firestoreDb as db,
@@ -78,7 +78,7 @@ export const subscribeToQRISConfig = (onUpdate: (config: QRISMerchantConfig) => 
     isPolling = true;
     let loadedFromServer = false;
     try {
-      const res = await fetch('/api/config');
+      const res = await fetch(resolveApiUrl('/api/config'), { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && data.qrisConfig) {

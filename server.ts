@@ -3926,6 +3926,87 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+  const STATIC_ALLOWED_CORS_ORIGINS = new Set([
+    'https://baserocky.com',
+    'https://www.baserocky.com',
+    'capacitor://localhost',
+    'ionic://localhost',
+    'https://localhost',
+    'http://localhost',
+    'http://127.0.0.1'
+  ]);
+  const ENV_ALLOWED_ORIGINS = new Set(
+    [
+      process.env.APP_URL || '',
+      ...String(process.env.ALLOWED_ORIGINS || '').split(',')
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        try {
+          return new URL(s).origin.toLowerCase();
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean)
+  );
+
+  const isSameHostAsServer = (originHeader: string, req: express.Request): boolean => {
+    try {
+      const parsedOrigin = new URL(originHeader);
+      const originHost = parsedOrigin.host.toLowerCase();
+      const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+      if (!rawHostHeader) return true;
+      return originHost === rawHostHeader || originHost.split(':')[0] === rawHostHeader.split(':')[0];
+    } catch {
+      return false;
+    }
+  };
+
+  const resolveAllowedCorsOrigin = (req: express.Request): string | null => {
+    const originHeader = String(req.headers.origin || '').trim();
+    if (!originHeader) return null;
+    if (isSameHostAsServer(originHeader, req)) {
+      return originHeader;
+    }
+    try {
+      const parsed = new URL(originHeader);
+      const normalizedOrigin = parsed.origin.toLowerCase();
+      if (STATIC_ALLOWED_CORS_ORIGINS.has(normalizedOrigin) || ENV_ALLOWED_ORIGINS.has(normalizedOrigin)) {
+        return originHeader;
+      }
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        (parsed.hostname.toLowerCase() === 'localhost' || parsed.hostname === '127.0.0.1')
+      ) {
+        return originHeader;
+      }
+      if ((parsed.protocol === 'capacitor:' || parsed.protocol === 'ionic:') && parsed.hostname.toLowerCase() === 'localhost') {
+        return originHeader;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  app.use('/api', (req, res, next) => {
+    const allowedOrigin = resolveAllowedCorsOrigin(req);
+    if (allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Rpc-Urls');
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    return next();
+  });
+
   // Health check endpoints for Cloud Run, container orchestrators, and monitoring
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ status: 'ok', timestamp: new Date().toISOString(), developerControlReady: true });
@@ -3970,14 +4051,7 @@ async function startServer() {
     }
     const originHeader = String(req.headers.origin || '').trim();
     if (!originHeader) return true;
-    try {
-      const originHost = new URL(originHeader).host.toLowerCase();
-      const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
-      if (!rawHostHeader) return true;
-      return originHost === rawHostHeader || originHost.split(':')[0] === rawHostHeader.split(':')[0];
-    } catch {
-      return false;
-    }
+    return Boolean(resolveAllowedCorsOrigin(req));
   };
   const containsSensitiveKeyMaterial = (obj: any, depth = 0): boolean => {
     if (!obj || typeof obj !== 'object' || depth > 5) return false;
@@ -4218,19 +4292,27 @@ async function startServer() {
   const isSameOriginHost = (req: express.Request): boolean => {
     const originHeader = String(req.headers.origin || '').trim();
     if (!originHeader) return true;
-    try {
-      const originHost = new URL(originHeader).host.toLowerCase();
-      const rawHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
-      if (!rawHostHeader) return true;
-      return originHost === rawHostHeader || originHost.split(':')[0] === rawHostHeader.split(':')[0];
-    } catch {
-      return false;
+    return Boolean(resolveAllowedCorsOrigin(req));
+  };
+
+  const extractAdminSessionRawToken = (req: express.Request): string | null => {
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (authHeader.toLowerCase().startsWith('bearer ')) {
+      const bearer = authHeader.slice(7).trim();
+      if (/^[a-f0-9]{64}$/i.test(bearer)) {
+        return bearer;
+      }
     }
+    const cookieToken = parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
+    if (cookieToken && /^[a-f0-9]{64}$/i.test(cookieToken)) {
+      return cookieToken;
+    }
+    return null;
   };
 
   const isAdminAuthenticated = (req: express.Request): boolean => {
-    const rawToken = parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
-    if (!rawToken || !/^[a-f0-9]{64}$/i.test(rawToken)) return false;
+    const rawToken = extractAdminSessionRawToken(req);
+    if (!rawToken) return false;
     const tokenHash = hashSessionToken(rawToken);
     const session = serverAdminSessions.get(tokenHash);
     if (!session) return false;
@@ -4247,7 +4329,8 @@ async function startServer() {
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const hasCustomHeader = String(req.headers['x-requested-with'] || '') === 'BaseRocky';
-      if (!hasCustomHeader && req.headers.origin) {
+      const hasBearer = String(req.headers.authorization || '').toLowerCase().startsWith('bearer ');
+      if (!hasCustomHeader && !hasBearer && req.headers.origin) {
         return res.status(403).json({ success: false, message: 'Akses ditolak: Header keamanan tidak valid.' });
       }
     }
@@ -4257,14 +4340,15 @@ async function startServer() {
     return next();
   };
 
-  const issueAdminSessionCookie = (req: express.Request, res: express.Response) => {
+  const issueAdminSessionCookie = (req: express.Request, res: express.Response): { token: string; expiresAt: number } => {
     const rawToken = randomBytes(32).toString('hex');
     const tokenHash = hashSessionToken(rawToken);
     const now = Date.now();
+    const expiresAt = now + ADMIN_SESSION_TTL_MS;
     serverAdminSessions.set(tokenHash, {
       role: 'master_developer',
       createdAt: now,
-      expiresAt: now + ADMIN_SESSION_TTL_MS
+      expiresAt
     });
     if (serverAdminSessions.size > 100) {
       for (const [k, s] of serverAdminSessions.entries()) {
@@ -4272,6 +4356,7 @@ async function startServer() {
       }
     }
     res.setHeader('Set-Cookie', buildAdminSessionCookie(req, rawToken, Math.floor(ADMIN_SESSION_TTL_MS / 1000)));
+    return { token: rawToken, expiresAt };
   };
 
   app.post('/api/push/send-test', requireAdminAuth, async (req, res) => {
@@ -4443,15 +4528,17 @@ async function startServer() {
     }
     serverAdminPasscodeHash = hashPasscodeScrypt(cleanPin);
     saveDatabase(false, false);
-    issueAdminSessionCookie(req, res);
+    const issued = issueAdminSessionCookie(req, res);
     return res.json({
       success: true,
       message: 'Kunci sandi admin berhasil ditetapkan dan sesi aktif.',
-      role: 'master_developer'
+      role: 'master_developer',
+      token: issued.token,
+      expiresAt: issued.expiresAt
     });
   });
 
-  // 1. Developer Auth Endpoint (Rate-limited + scrypt verification + HttpOnly cookie session)
+  // 1. Developer Auth Endpoint (Rate-limited + scrypt verification + HttpOnly cookie & Bearer token session)
   app.post('/api/admin/auth', (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     if (!isSameOriginHost(req)) {
@@ -4480,11 +4567,13 @@ async function startServer() {
     const pin = String(req.body?.pin || '').trim();
     if (verifyAdminCredentials(pin)) {
       adminAuthRateLimits.delete(ipKey);
-      issueAdminSessionCookie(req, res);
+      const issued = issueAdminSessionCookie(req, res);
       return res.json({
         success: true,
         message: 'Developer authenticated successfully',
-        role: 'master_developer'
+        role: 'master_developer',
+        token: issued.token,
+        expiresAt: issued.expiresAt
       });
     }
 
@@ -4510,7 +4599,7 @@ async function startServer() {
   });
 
   app.post('/api/admin/auth/logout', (req, res) => {
-    const rawToken = parseCookieValue(req.headers.cookie, ADMIN_COOKIE_NAME);
+    const rawToken = extractAdminSessionRawToken(req);
     if (rawToken) {
       serverAdminSessions.delete(hashSessionToken(rawToken));
     }

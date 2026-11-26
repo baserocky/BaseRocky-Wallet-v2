@@ -208,7 +208,7 @@ import {
   eraseAllDurableVaultState,
   requestDurableOriginStorage
 } from '../services/vaultPersistence';
-import { adminFetch, isAdminSessionActiveSync } from '../services/adminAuthService';
+import { adminFetch, isAdminSessionActiveSync, resolveApiUrl } from '../services/adminAuthService';
 
 function getActiveWalletAddressHint(): string {
   if (typeof window === 'undefined') return '';
@@ -2172,7 +2172,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // Sync server custom tokens in background (for multi-wallet & global visibility)
-      fetch('/api/custom-tokens', { cache: 'no-store' })
+      fetch(resolveApiUrl('/api/custom-tokens'), { cache: 'no-store' })
         .then(res => res.json())
         .then(data => {
           if (data.success && Array.isArray(data.tokens) && data.tokens.length > 0) {
@@ -2221,7 +2221,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
 
       // Immediate Server Hydration on Startup (Ensures Phone A, Phone B, and newly installed APKs get fresh global state)
-      fetch('/api/config', { cache: 'no-store', credentials: 'include' })
+      fetch(resolveApiUrl('/api/config'), { cache: 'no-store', credentials: 'include' })
         .then(res => res.json())
         .then(data => {
           if (data && data.success) {

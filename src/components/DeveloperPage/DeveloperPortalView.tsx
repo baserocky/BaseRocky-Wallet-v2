@@ -23,6 +23,7 @@ import {
 import { doc, onSnapshot, getDoc } from 'firebase/firestore';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { AdminPanel } from '../AdminPanel';
+import { BackendServerConnector } from '../BackendServerConnector';
 import { DeveloperWalletWhitelistModal } from './DeveloperWalletWhitelistModal';
 import { useWallet } from '../../context/WalletContext';
 import { useAppRouter } from '../../context/RouterContext';
@@ -39,6 +40,7 @@ import {
   getCachedAdminAuthStatus,
   loginAdminWithPasscode,
   logoutAdminSession,
+  resolveApiUrl,
   setupAdminPasscode
 } from '../../services/adminAuthService';
 import {
@@ -178,7 +180,7 @@ export const DeveloperPortalView: React.FC = () => {
   useEffect(() => {
     const syncQuota = () => setQuotaPausedUntil(getFirestoreQuotaPausedUntil());
     window.addEventListener('baserocky-firestore-quota-status', syncQuota);
-    fetch('/api/config', { credentials: 'include' })
+    fetch(resolveApiUrl('/api/config'), { credentials: 'include' })
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (data?.firestoreQuotaUntil) {
@@ -635,21 +637,14 @@ export const DeveloperPortalView: React.FC = () => {
               </div>
             </div>
 
-            {adminAuthStatus.serverReachable === false && (
-              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-                <div className="space-y-1 min-w-0">
-                  <span className="block">
-                    Endpoint autentikasi server (/api/admin/auth) tidak terjangkau. Pastikan Anda membuka portal ini dari URL web server Node.js aktif (bukan mode offline/APK statis) atau muat ulang jika server baru restart.
-                  </span>
-                  {adminAuthStatus.diagnosticHint && (
-                    <span className="block font-mono text-[10px] text-amber-200/80 break-all">
-                      {adminAuthStatus.diagnosticHint}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
+            <BackendServerConnector
+              authStatus={adminAuthStatus}
+              isId={true}
+              onStatusUpdated={(next) => {
+                setAdminAuthStatus(next);
+                setErrorMsg('');
+              }}
+            />
 
             {/* Lockout Warning Banner */}
             {countdown > 0 && (

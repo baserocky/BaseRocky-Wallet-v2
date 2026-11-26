@@ -4,6 +4,8 @@
  * Allows users to receive new updates immediately without reinstalling the APK.
  */
 
+import { resolveApiUrl } from './adminAuthService';
+
 export interface UpdateInfo {
   hasUpdate: boolean;
   currentBuildId: string;
@@ -111,7 +113,7 @@ class AppUpdateService {
 
       // Strategy 1: Fast API Version Check
       try {
-        const apiRes = await fetch(`/api/app-version?_t=${Date.now()}&_r=${Math.random().toString(36).substring(2, 8)}`, {
+        const apiRes = await fetch(resolveApiUrl(`/api/app-version?_t=${Date.now()}&_r=${Math.random().toString(36).substring(2, 8)}`), {
           method: 'GET',
           cache: 'no-store',
           headers: {

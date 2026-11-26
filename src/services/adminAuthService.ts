@@ -1,6 +1,13 @@
 import { getStoredAppLanguage } from './i18n';
 
 export const ADMIN_AUTH_CHANGED_EVENT = 'baserocky_admin_auth_changed';
+export const BACKEND_URL_CHANGED_EVENT = 'baserocky_backend_url_changed';
+const BACKEND_URL_STORAGE_KEY = 'baserocky_backend_api_url_v1';
+
+// Server-issued Bearer session token kept strictly in JS memory (never localStorage/sessionStorage)
+let inMemoryAdminToken: string | null = null;
+
+export type NonJsonKind = 'spa_index' | 'warmup' | 'google_auth' | 'empty' | 'other';
 
 export interface AdminAuthStatus {
   configured: boolean;
@@ -9,6 +16,112 @@ export interface AdminAuthStatus {
   viaEnv?: boolean;
   serverReachable?: boolean;
   diagnosticHint?: string;
+  nonJsonKind?: NonJsonKind;
+  activeBackendOrigin?: string;
+  isCustomBackend?: boolean;
+}
+
+export function normalizeBackendBaseUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  let candidate = trimmed;
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(candidate)) {
+    const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(candidate);
+    candidate = `${isLocal ? 'http' : 'https'}://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.username || parsed.password) return '';
+    const host = parsed.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      return '';
+    }
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function getBuildDefaultBackendUrl(): string {
+  try {
+    const raw = String((import.meta as any).env?.VITE_API_BASE_URL || '').trim();
+    return raw ? normalizeBackendBaseUrl(raw) : '';
+  } catch {
+    return '';
+  }
+}
+
+function syncBackendUrlFromQueryOnce(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const paramUrl = params.get('apiUrl') || params.get('backendUrl');
+    if (paramUrl) {
+      const normalized = normalizeBackendBaseUrl(paramUrl);
+      if (normalized) {
+        localStorage.setItem(BACKEND_URL_STORAGE_KEY, normalized);
+      }
+    }
+  } catch {}
+}
+
+if (typeof window !== 'undefined') {
+  syncBackendUrlFromQueryOnce();
+}
+
+export function getConfiguredBackendUrl(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = normalizeBackendBaseUrl(localStorage.getItem(BACKEND_URL_STORAGE_KEY) || '');
+      if (saved) {
+        // Avoid redundant cross-origin prefix when already visiting that same origin
+        if (window.location?.origin && saved.toLowerCase() === window.location.origin.toLowerCase()) {
+          return '';
+        }
+        return saved;
+      }
+    } catch {}
+  }
+  const buildDefault = getBuildDefaultBackendUrl();
+  if (buildDefault && typeof window !== 'undefined' && window.location?.origin) {
+    if (buildDefault.toLowerCase() === window.location.origin.toLowerCase()) {
+      return '';
+    }
+  }
+  return buildDefault;
+}
+
+export function getActiveBackendOriginLabel(): string {
+  const configured = getConfiguredBackendUrl();
+  if (configured) return configured;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  return '';
+}
+
+export function resolveApiUrl(pathOrUrl: string): string {
+  const s = String(pathOrUrl || '').trim();
+  if (!s) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  const base = getConfiguredBackendUrl();
+  if (!base) return s;
+  if (s.startsWith('/')) return `${base}${s}`;
+  return `${base}/${s}`;
+}
+
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const resolvedInput = typeof input === 'string' ? resolveApiUrl(input) : input;
+  const headers = new Headers(init.headers);
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'BaseRocky');
+  }
+  return fetch(resolvedInput, {
+    ...init,
+    credentials: init.credentials || 'include',
+    headers
+  });
 }
 
 let cachedStatus: AdminAuthStatus = {
@@ -17,10 +130,57 @@ let cachedStatus: AdminAuthStatus = {
 };
 
 function notifyAuthChange(next: AdminAuthStatus) {
-  cachedStatus = { ...next };
+  cachedStatus = {
+    ...next,
+    activeBackendOrigin: getActiveBackendOriginLabel(),
+    isCustomBackend: Boolean(getConfiguredBackendUrl())
+  };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(ADMIN_AUTH_CHANGED_EVENT, { detail: cachedStatus }));
   }
+}
+
+export function setConfiguredBackendUrl(rawUrl: string): { ok: boolean; normalized: string } {
+  const normalized = normalizeBackendBaseUrl(rawUrl);
+  if (!normalized) {
+    return { ok: false, normalized: '' };
+  }
+  inMemoryAdminToken = null;
+  if (typeof window !== 'undefined') {
+    try {
+      if (window.location?.origin && normalized.toLowerCase() === window.location.origin.toLowerCase()) {
+        localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
+      } else {
+        localStorage.setItem(BACKEND_URL_STORAGE_KEY, normalized);
+      }
+      window.dispatchEvent(new CustomEvent(BACKEND_URL_CHANGED_EVENT, { detail: { url: normalized } }));
+    } catch {}
+  }
+  notifyAuthChange({
+    configured: true,
+    authenticated: false,
+    serverReachable: undefined,
+    diagnosticHint: undefined,
+    nonJsonKind: undefined
+  });
+  return { ok: true, normalized };
+}
+
+export function clearConfiguredBackendUrl(): void {
+  inMemoryAdminToken = null;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
+      window.dispatchEvent(new CustomEvent(BACKEND_URL_CHANGED_EVENT, { detail: { url: '' } }));
+    } catch {}
+  }
+  notifyAuthChange({
+    configured: true,
+    authenticated: false,
+    serverReachable: undefined,
+    diagnosticHint: undefined,
+    nonJsonKind: undefined
+  });
 }
 
 export function isNativeLocalhostOrigin(): boolean {
@@ -38,8 +198,6 @@ export function isNativeLocalhostOrigin(): boolean {
   return false;
 }
 
-type NonJsonKind = 'spa_index' | 'warmup' | 'google_auth' | 'empty' | 'other';
-
 interface ParsedApiResult {
   okJson: boolean;
   data: any;
@@ -48,9 +206,8 @@ interface ParsedApiResult {
   diagnostic: string;
 }
 
-function classifyNonJsonBody(res: Response, text: string): { kind: NonJsonKind; diagnostic: string } {
+function classifyNonJsonBody(res: Response, text: string, targetOrigin: string): { kind: NonJsonKind; diagnostic: string } {
   const ct = String(res.headers.get('content-type') || 'unknown').split(';')[0].trim();
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const low = text.toLowerCase();
 
   let kind: NonJsonKind = 'other';
@@ -79,11 +236,11 @@ function classifyNonJsonBody(res: Response, text: string): { kind: NonJsonKind; 
 
   const titleMatch = text.match(/<title[^>]*>([^<]{1,60})<\/title>/i);
   const titleHint = titleMatch?.[1]?.trim() ? ` (${titleMatch[1].trim()})` : '';
-  const diagnostic = `HTTP ${res.status} • ${ct} • ${kind}${titleHint} @ ${origin}`;
+  const diagnostic = `HTTP ${res.status} • ${ct} • ${kind}${titleHint} @ ${targetOrigin}`;
   return { kind, diagnostic };
 }
 
-async function parseApiJsonWithText(res: Response): Promise<ParsedApiResult> {
+async function parseApiJsonWithText(res: Response, targetOrigin: string): Promise<ParsedApiResult> {
   const ct = String(res.headers.get('content-type') || 'unknown').split(';')[0].trim();
   let text = '';
   try {
@@ -94,7 +251,7 @@ async function parseApiJsonWithText(res: Response): Promise<ParsedApiResult> {
       data: null,
       kind: 'empty',
       contentType: ct,
-      diagnostic: `HTTP ${res.status} • unreadable body`
+      diagnostic: `HTTP ${res.status} • unreadable body @ ${targetOrigin}`
     };
   }
   if (!text) {
@@ -103,7 +260,7 @@ async function parseApiJsonWithText(res: Response): Promise<ParsedApiResult> {
       data: null,
       kind: 'empty',
       contentType: ct,
-      diagnostic: `HTTP ${res.status} • ${ct} • empty`
+      diagnostic: `HTTP ${res.status} • ${ct} • empty @ ${targetOrigin}`
     };
   }
   try {
@@ -114,35 +271,34 @@ async function parseApiJsonWithText(res: Response): Promise<ParsedApiResult> {
   } catch {
     // Non-JSON response, inspect HTML/text below
   }
-  const cls = classifyNonJsonBody(res, text);
+  const cls = classifyNonJsonBody(res, text, targetOrigin);
   return { okJson: false, data: null, kind: cls.kind, contentType: ct, diagnostic: cls.diagnostic };
 }
 
-function buildNonJsonErrorMessage(parsed: ParsedApiResult, status: number): string {
+function buildNonJsonErrorMessage(parsed: ParsedApiResult, status: number, targetOrigin: string): string {
   const isId = getStoredAppLanguage() === 'id';
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
-  if (isNativeLocalhostOrigin() || parsed.kind === 'spa_index') {
+  if (parsed.kind === 'spa_index' || (!getConfiguredBackendUrl() && isNativeLocalhostOrigin())) {
     return isId
-      ? `Halaman ini berjalan di shell statis / APK lokal (${origin}) tanpa backend Node.js (/api/admin/auth mengembalikan index.html). Buka langsung dari URL web server aplikasi (Node.js) untuk login admin. [${parsed.diagnostic}]`
-      : `This page is running in a static host / local APK shell (${origin}) without the Node.js backend (/api/admin/auth returned index.html). Open the active Node.js web server URL to sign in. [${parsed.diagnostic}]`;
+      ? `Host ini (${targetOrigin}) hanya menyajikan file statis/SPA tanpa backend Node.js (/api/admin/auth mengembalikan index.html). Hubungkan URL server backend Node.js di bawah atau buka langsung URL server aktif. [${parsed.diagnostic}]`
+      : `This host (${targetOrigin}) only serves static SPA files without the Node.js backend (/api/admin/auth returned index.html). Connect your active Node.js backend server URL below or open the server URL directly. [${parsed.diagnostic}]`;
   }
 
   if (parsed.kind === 'warmup') {
     return isId
-      ? `Server backend sedang memulai ulang (warmup). Tunggu 3–5 detik lalu muat ulang halaman dan coba lagi. [${parsed.diagnostic}]`
-      : `Backend server is warming up / restarting. Wait 3–5 seconds, reload the page, and try again. [${parsed.diagnostic}]`;
+      ? `Server backend (${targetOrigin}) sedang memulai ulang (warmup). Tunggu 3–5 detik lalu coba lagi. [${parsed.diagnostic}]`
+      : `Backend server (${targetOrigin}) is warming up / restarting. Wait 3–5 seconds and try again. [${parsed.diagnostic}]`;
   }
 
   if (parsed.kind === 'google_auth') {
     return isId
-      ? `Sesi akses preview kedaluwarsa atau terblokir proxy. Muat ulang halaman utama preview terlebih dahulu. [${parsed.diagnostic}]`
-      : `Preview access session expired or blocked by proxy. Please reload the main preview page first. [${parsed.diagnostic}]`;
+      ? `Server target (${targetOrigin}) dilindungi login/proxy Google Workspace. Buka URL server tersebut langsung di tab browser untuk masuk Admin, atau gunakan server Node.js publik. [${parsed.diagnostic}]`
+      : `Target server (${targetOrigin}) is gated behind Google Workspace proxy auth. Open that server URL directly in your browser tab to sign in, or point to a public Node.js backend. [${parsed.diagnostic}]`;
   }
 
   return isId
-    ? `Endpoint autentikasi server tidak mengembalikan JSON (HTTP ${status}). Pastikan Anda mengakses URL server Node.js aktif, bukan file statis. [${parsed.diagnostic}]`
-    : `Server auth endpoint did not return JSON (HTTP ${status}). Make sure you are on the active Node.js server URL rather than a static build. [${parsed.diagnostic}]`;
+    ? `Endpoint autentikasi server tidak mengembalikan JSON (HTTP ${status}). Pastikan URL server Node.js benar dan aktif. [${parsed.diagnostic}]`
+    : `Server auth endpoint did not return JSON (HTTP ${status}). Verify your Node.js server URL is correct and running. [${parsed.diagnostic}]`;
 }
 
 const delayMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -152,38 +308,48 @@ export function isAdminSessionActiveSync(): boolean {
 }
 
 export function getCachedAdminAuthStatus(): AdminAuthStatus {
-  return { ...cachedStatus };
+  return {
+    ...cachedStatus,
+    activeBackendOrigin: getActiveBackendOriginLabel(),
+    isCustomBackend: Boolean(getConfiguredBackendUrl())
+  };
 }
 
 export function getAdminRequestHeaders(extraHeaders?: HeadersInit): Headers {
   const headers = new Headers(extraHeaders);
   headers.set('X-Requested-With', 'BaseRocky');
+  if (inMemoryAdminToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${inMemoryAdminToken}`);
+  }
   return headers;
 }
 
 export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const resolvedInput = typeof input === 'string' ? resolveApiUrl(input) : input;
   const headers = getAdminRequestHeaders(init.headers);
-  const res = await fetch(input, {
+  const res = await fetch(resolvedInput, {
     ...init,
     credentials: 'include',
     headers
   });
-  if (res.status === 401 && cachedStatus.authenticated) {
+  if (res.status === 401 && (cachedStatus.authenticated || inMemoryAdminToken)) {
+    inMemoryAdminToken = null;
     notifyAuthChange({ ...cachedStatus, authenticated: false });
   }
   return res;
 }
 
 export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
+  const targetOrigin = getActiveBackendOriginLabel();
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(`/api/admin/auth/status?_t=${Date.now()}`, {
+      const res = await fetch(resolveApiUrl(`/api/admin/auth/status?_t=${Date.now()}`), {
         method: 'GET',
         credentials: 'include',
         cache: 'no-store',
         headers: getAdminRequestHeaders()
       });
-      const parsed = await parseApiJsonWithText(res);
+      const parsed = await parseApiJsonWithText(res, targetOrigin);
       if (parsed.okJson && res.ok && typeof parsed.data?.configured === 'boolean') {
         const next: AdminAuthStatus = {
           configured: Boolean(parsed.data.configured),
@@ -191,7 +357,8 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
           role: typeof parsed.data.role === 'string' ? parsed.data.role : undefined,
           viaEnv: Boolean(parsed.data.viaEnv),
           serverReachable: true,
-          diagnosticHint: undefined
+          diagnosticHint: undefined,
+          nonJsonKind: undefined
         };
         notifyAuthChange(next);
         return next;
@@ -206,26 +373,31 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
         ...cachedStatus,
         authenticated: false,
         serverReachable: false,
-        diagnosticHint: parsed.diagnostic || `HTTP ${res.status}`
+        diagnosticHint: parsed.diagnostic || `HTTP ${res.status} @ ${targetOrigin}`,
+        nonJsonKind: parsed.kind
       };
       notifyAuthChange(unreachable);
       return unreachable;
     } catch {
       if (attempt === 0) {
-        await delayMs(1200);
+        await delayMs(1000);
         continue;
       }
+      const isCustom = Boolean(getConfiguredBackendUrl());
       const unreachable: AdminAuthStatus = {
         ...cachedStatus,
         authenticated: false,
         serverReachable: false,
-        diagnosticHint: `Network error @ ${typeof window !== 'undefined' ? window.location.origin : ''}`
+        nonJsonKind: 'other',
+        diagnosticHint: isCustom
+          ? `CORS / Network unreachable @ ${targetOrigin}`
+          : `Network error @ ${targetOrigin}`
       };
       notifyAuthChange(unreachable);
       return unreachable;
     }
   }
-  return cachedStatus;
+  return getCachedAdminAuthStatus();
 }
 
 export interface AdminLoginResult {
@@ -238,15 +410,16 @@ export interface AdminLoginResult {
 
 export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginResult> {
   const isId = getStoredAppLanguage() === 'id';
+  const targetOrigin = getActiveBackendOriginLabel();
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch('/api/admin/auth', {
+      const res = await fetch(resolveApiUrl('/api/admin/auth'), {
         method: 'POST',
         credentials: 'include',
         headers: getAdminRequestHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ pin })
       });
-      const parsed = await parseApiJsonWithText(res);
+      const parsed = await parseApiJsonWithText(res, targetOrigin);
       if (!parsed.okJson) {
         if (attempt === 0 && (parsed.kind === 'warmup' || res.status === 502 || res.status === 503 || res.status === 504)) {
           await delayMs(1600);
@@ -256,24 +429,29 @@ export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginRes
           ...cachedStatus,
           authenticated: false,
           serverReachable: false,
-          diagnosticHint: parsed.diagnostic
+          diagnosticHint: parsed.diagnostic,
+          nonJsonKind: parsed.kind
         });
         return {
           success: false,
-          message: buildNonJsonErrorMessage(parsed, res.status),
+          message: buildNonJsonErrorMessage(parsed, res.status, targetOrigin),
           statusCode: res.status
         };
       }
 
       const data = parsed.data;
       if (res.ok && data?.success) {
+        if (typeof data.token === 'string' && data.token.length >= 32) {
+          inMemoryAdminToken = data.token;
+        }
         notifyAuthChange({
           configured: true,
           authenticated: true,
           role: data.role || 'master_developer',
           viaEnv: cachedStatus.viaEnv,
           serverReachable: true,
-          diagnosticHint: undefined
+          diagnosticHint: undefined,
+          nonJsonKind: undefined
         });
         return { success: true, message: data.message };
       }
@@ -284,7 +462,8 @@ export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginRes
           authenticated: false,
           viaEnv: false,
           serverReachable: true,
-          diagnosticHint: undefined
+          diagnosticHint: undefined,
+          nonJsonKind: undefined
         });
       }
 
@@ -297,17 +476,24 @@ export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginRes
       };
     } catch {
       if (attempt === 0) {
-        await delayMs(1200);
+        await delayMs(1000);
         continue;
       }
-      notifyAuthChange({ ...cachedStatus, authenticated: false, serverReachable: false });
+      notifyAuthChange({
+        ...cachedStatus,
+        authenticated: false,
+        serverReachable: false,
+        diagnosticHint: `CORS / Network unreachable @ ${targetOrigin}`
+      });
       return {
         success: false,
-        message: isNativeLocalhostOrigin()
+        message: !getConfiguredBackendUrl() && isNativeLocalhostOrigin()
           ? (isId
-              ? `Koneksi backend tidak tersedia di mode offline/APK lokal (${window.location.origin}). Buka dari URL web server aplikasi (Node.js).`
-              : `Backend unavailable in offline/local APK mode (${window.location.origin}). Open from the Node.js web app URL.`)
-          : (isId ? 'Gagal terhubung ke server autentikasi admin.' : 'Failed to connect to admin authentication server.')
+              ? `Koneksi backend tidak tersedia di mode offline/APK lokal (${window.location.origin}). Hubungkan URL server Node.js di atas atau buka dari URL server web.`
+              : `Backend unavailable in offline/local APK mode (${window.location.origin}). Connect your Node.js server URL above or open from the web app URL.`)
+          : (isId
+              ? `Gagal terhubung ke server autentikasi (${targetOrigin}). Jika menggunakan URL preview AI Studio, buka langsung URL tersebut di tab browser.`
+              : `Failed to reach auth server (${targetOrigin}). If using an AI Studio preview URL, open that URL directly in a browser tab.`)
       };
     }
   }
@@ -316,36 +502,42 @@ export async function loginAdminWithPasscode(pin: string): Promise<AdminLoginRes
 
 export async function setupAdminPasscode(pin: string): Promise<AdminLoginResult> {
   const isId = getStoredAppLanguage() === 'id';
+  const targetOrigin = getActiveBackendOriginLabel();
   try {
-    const res = await fetch('/api/admin/auth/setup', {
+    const res = await fetch(resolveApiUrl('/api/admin/auth/setup'), {
       method: 'POST',
       credentials: 'include',
       headers: getAdminRequestHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ pin })
     });
-    const parsed = await parseApiJsonWithText(res);
+    const parsed = await parseApiJsonWithText(res, targetOrigin);
     if (!parsed.okJson) {
       notifyAuthChange({
         ...cachedStatus,
         authenticated: false,
         serverReachable: false,
-        diagnosticHint: parsed.diagnostic
+        diagnosticHint: parsed.diagnostic,
+        nonJsonKind: parsed.kind
       });
       return {
         success: false,
-        message: buildNonJsonErrorMessage(parsed, res.status),
+        message: buildNonJsonErrorMessage(parsed, res.status, targetOrigin),
         statusCode: res.status
       };
     }
     const data = parsed.data;
     if (res.ok && data?.success) {
+      if (typeof data.token === 'string' && data.token.length >= 32) {
+        inMemoryAdminToken = data.token;
+      }
       notifyAuthChange({
         configured: true,
         authenticated: true,
         role: data.role || 'master_developer',
         viaEnv: cachedStatus.viaEnv,
         serverReachable: true,
-        diagnosticHint: undefined
+        diagnosticHint: undefined,
+        nonJsonKind: undefined
       });
       return { success: true, message: data.message };
     }
@@ -355,27 +547,33 @@ export async function setupAdminPasscode(pin: string): Promise<AdminLoginResult>
       statusCode: res.status
     };
   } catch {
-    notifyAuthChange({ ...cachedStatus, authenticated: false, serverReachable: false });
+    notifyAuthChange({
+      ...cachedStatus,
+      authenticated: false,
+      serverReachable: false,
+      diagnosticHint: `CORS / Network unreachable @ ${targetOrigin}`
+    });
     return {
       success: false,
-      message: isId ? 'Gagal terhubung ke server.' : 'Failed to connect to server.'
+      message: isId ? `Gagal terhubung ke server (${targetOrigin}).` : `Failed to connect to server (${targetOrigin}).`
     };
   }
 }
 
 export async function changeAdminPasscode(currentPin: string, newPin: string): Promise<AdminLoginResult> {
   const isId = getStoredAppLanguage() === 'id';
+  const targetOrigin = getActiveBackendOriginLabel();
   try {
     const res = await adminFetch('/api/admin/auth/change-pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ currentPin, newPin })
     });
-    const parsed = await parseApiJsonWithText(res);
+    const parsed = await parseApiJsonWithText(res, targetOrigin);
     if (!parsed.okJson) {
       return {
         success: false,
-        message: buildNonJsonErrorMessage(parsed, res.status),
+        message: buildNonJsonErrorMessage(parsed, res.status, targetOrigin),
         statusCode: res.status
       };
     }
@@ -393,5 +591,6 @@ export async function logoutAdminSession(): Promise<void> {
   try {
     await adminFetch('/api/admin/auth/logout', { method: 'POST' });
   } catch {}
+  inMemoryAdminToken = null;
   notifyAuthChange({ ...cachedStatus, authenticated: false });
 }

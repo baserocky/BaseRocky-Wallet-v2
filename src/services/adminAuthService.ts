@@ -21,6 +21,19 @@ export interface AdminAuthStatus {
   isCustomBackend?: boolean;
 }
 
+const DISALLOWED_NON_BACKEND_HOSTS = new Set([
+  'google.com',
+  'www.google.com',
+  'accounts.google.com',
+  'youtube.com',
+  'www.youtube.com',
+  'bing.com',
+  'www.bing.com',
+  'yahoo.com',
+  'facebook.com',
+  'www.facebook.com'
+]);
+
 export function normalizeBackendBaseUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
@@ -33,6 +46,7 @@ export function normalizeBackendBaseUrl(raw: string): string {
     const parsed = new URL(candidate);
     if (parsed.username || parsed.password) return '';
     const host = parsed.hostname.toLowerCase();
+    if (DISALLOWED_NON_BACKEND_HOSTS.has(host)) return '';
     const isLocal = host === 'localhost' || host === '127.0.0.1';
     if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
       return '';
@@ -73,13 +87,19 @@ if (typeof window !== 'undefined') {
 export function getConfiguredBackendUrl(): string {
   if (typeof window !== 'undefined') {
     try {
-      const saved = normalizeBackendBaseUrl(localStorage.getItem(BACKEND_URL_STORAGE_KEY) || '');
-      if (saved) {
-        // Avoid redundant cross-origin prefix when already visiting that same origin
-        if (window.location?.origin && saved.toLowerCase() === window.location.origin.toLowerCase()) {
-          return '';
+      const rawSaved = localStorage.getItem(BACKEND_URL_STORAGE_KEY) || '';
+      if (rawSaved) {
+        const saved = normalizeBackendBaseUrl(rawSaved);
+        if (!saved) {
+          // Purge any invalid/disallowed URL previously saved
+          localStorage.removeItem(BACKEND_URL_STORAGE_KEY);
+        } else {
+          // Avoid redundant cross-origin prefix when already visiting that same origin
+          if (window.location?.origin && saved.toLowerCase() === window.location.origin.toLowerCase()) {
+            return '';
+          }
+          return saved;
         }
-        return saved;
       }
     } catch {}
   }
@@ -181,6 +201,59 @@ export function clearConfiguredBackendUrl(): void {
     diagnosticHint: undefined,
     nonJsonKind: undefined
   });
+}
+
+export async function connectBackendServerUrl(rawUrl: string): Promise<{
+  ok: boolean;
+  normalized: string;
+  status?: AdminAuthStatus;
+  errorKind?: NonJsonKind | 'invalid_url' | 'network';
+  diagnosticHint?: string;
+}> {
+  const normalized = normalizeBackendBaseUrl(rawUrl);
+  if (!normalized) {
+    return {
+      ok: false,
+      normalized: '',
+      errorKind: 'invalid_url'
+    };
+  }
+  try {
+    const res = await fetch(`${normalized}/api/admin/auth/status?_t=${Date.now()}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'X-Requested-With': 'BaseRocky' }
+    });
+    const parsed = await parseApiJsonWithText(res, normalized);
+    if (parsed.okJson && res.ok && typeof parsed.data?.configured === 'boolean') {
+      setConfiguredBackendUrl(normalized);
+      const next: AdminAuthStatus = {
+        configured: Boolean(parsed.data.configured),
+        authenticated: Boolean(parsed.data.authenticated),
+        role: typeof parsed.data.role === 'string' ? parsed.data.role : undefined,
+        viaEnv: Boolean(parsed.data.viaEnv),
+        serverReachable: true,
+        diagnosticHint: undefined,
+        nonJsonKind: undefined
+      };
+      notifyAuthChange(next);
+      return { ok: true, normalized, status: next };
+    }
+    return {
+      ok: false,
+      normalized,
+      errorKind: parsed.kind || 'other',
+      diagnosticHint: parsed.diagnostic || `HTTP ${res.status} @ ${normalized}`
+    };
+  } catch {
+    return {
+      ok: false,
+      normalized,
+      errorKind: 'network',
+      diagnosticHint: `CORS / Network unreachable @ ${normalized}`
+    };
+  }
 }
 
 export function isNativeLocalhostOrigin(): boolean {
@@ -339,6 +412,35 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
   return res;
 }
 
+async function trySameOriginRecoveryIfCustomFailed(): Promise<AdminAuthStatus | null> {
+  if (!getConfiguredBackendUrl()) return null;
+  const currentOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  try {
+    const res = await fetch(`/api/admin/auth/status?_t=${Date.now()}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'X-Requested-With': 'BaseRocky' }
+    });
+    const parsed = await parseApiJsonWithText(res, currentOrigin);
+    if (parsed.okJson && res.ok && typeof parsed.data?.configured === 'boolean') {
+      clearConfiguredBackendUrl();
+      const recovered: AdminAuthStatus = {
+        configured: Boolean(parsed.data.configured),
+        authenticated: Boolean(parsed.data.authenticated),
+        role: typeof parsed.data.role === 'string' ? parsed.data.role : undefined,
+        viaEnv: Boolean(parsed.data.viaEnv),
+        serverReachable: true,
+        diagnosticHint: undefined,
+        nonJsonKind: undefined
+      };
+      notifyAuthChange(recovered);
+      return recovered;
+    }
+  } catch {}
+  return null;
+}
+
 export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
   const targetOrigin = getActiveBackendOriginLabel();
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -369,6 +471,9 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
         continue;
       }
 
+      const recovered = await trySameOriginRecoveryIfCustomFailed();
+      if (recovered) return recovered;
+
       const unreachable: AdminAuthStatus = {
         ...cachedStatus,
         authenticated: false,
@@ -383,6 +488,9 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus> {
         await delayMs(1000);
         continue;
       }
+      const recovered = await trySameOriginRecoveryIfCustomFailed();
+      if (recovered) return recovered;
+
       const isCustom = Boolean(getConfiguredBackendUrl());
       const unreachable: AdminAuthStatus = {
         ...cachedStatus,

@@ -166,6 +166,14 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
                 setAuthStatus(next);
                 setErrorMsg('');
               }}
+              onGoogleAdminSuccess={
+                isWalletWhitelisted
+                  ? () => {
+                      NativeBridge.hapticFeedback('success');
+                      onSuccess();
+                    }
+                  : undefined
+              }
             />
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">

@@ -105,7 +105,6 @@ export const DeveloperPortalView: React.FC = () => {
 
   const feeRecipient = settings.protocolFee?.feeRecipientAddress;
   const isWalletAuthorized = isAuthorizedDeveloperWallet(activeAccount?.address, feeRecipient);
-  const isAuthenticated = Boolean(adminAuthStatus.authenticated && isWalletAuthorized);
 
   // Atomic Firestore Persistence States
   const [firestoreStatus, setFirestoreStatus] = useState<'connected' | 'syncing' | 'offline' | 'checking'>('checking');
@@ -118,6 +117,10 @@ export const DeveloperPortalView: React.FC = () => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => firebaseAuth.currentUser);
   const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
   const isCloudAdminSignedIn = isVerifiedAdminFirebaseUser(firebaseUser);
+  const isAuthenticated = Boolean(
+    isWalletAuthorized &&
+      (adminAuthStatus.authenticated || (adminAuthStatus.serverReachable === false && isCloudAdminSignedIn))
+  );
 
   useEffect(() => {
     const unsub = subscribeFirebaseAuth((user) => {
@@ -643,6 +646,10 @@ export const DeveloperPortalView: React.FC = () => {
               onStatusUpdated={(next) => {
                 setAdminAuthStatus(next);
                 setErrorMsg('');
+              }}
+              onGoogleAdminSuccess={() => {
+                setFirebaseUser(firebaseAuth.currentUser);
+                grantAccess();
               }}
             />
 

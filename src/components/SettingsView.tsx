@@ -1485,6 +1485,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 setAdminAuthStatus(next);
                 setDevPinError('');
               }}
+              onGoogleAdminSuccess={() => {
+                if (!isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress)) {
+                  setDevPinError(isId ? 'Akses Ditolak: Dompet tidak terdaftar di whitelist pengembang.' : 'Access Denied: Wallet not whitelisted.');
+                  return;
+                }
+                setShowDevPinModal(false);
+                setDevPinInput('');
+                setConfirmDevPin('');
+                setDevPinError('');
+                setShowAdminModal(true);
+                NativeBridge.hapticFeedback('success');
+              }}
             />
 
             <form onSubmit={handleDevPinSubmit} className="space-y-3">

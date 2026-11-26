@@ -677,7 +677,7 @@ export const DeveloperPortalView: React.FC = () => {
                 <RefreshCw className="w-4 h-4 animate-spin text-[#00f0ff]" />
                 <span>Memeriksa status sesi server...</span>
               </div>
-            ) : (
+            ) : adminAuthStatus.serverReachable !== false ? (
               <form onSubmit={handleUnlockWithPin} className="space-y-4 relative z-10">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -741,7 +741,7 @@ export const DeveloperPortalView: React.FC = () => {
                   </span>
                 </button>
               </form>
-            )}
+            ) : null}
 
             {/* Security Guard Advisory */}
             <div className="pt-4 border-t border-[#1a2332] space-y-1.5 text-[11px] text-slate-400 relative z-10">

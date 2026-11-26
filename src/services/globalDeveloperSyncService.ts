@@ -2054,7 +2054,9 @@ export const broadcastDeveloperControlGlobally = async (
     window.dispatchEvent(new CustomEvent('developer-control-synced', { detail: fullPayload }));
   } catch {}
 
-  if (!isAdminSessionActiveSync()) {
+  const hasServerAdmin = isAdminSessionActiveSync();
+  const hasGoogleAdmin = isVerifiedAdminFirebaseUser(firebaseAuth.currentUser);
+  if (!hasServerAdmin && !hasGoogleAdmin) {
     return;
   }
 
@@ -2076,66 +2078,68 @@ export const broadcastDeveloperControlGlobally = async (
   let restSucceeded = false;
   let serverFirestoreSynced = false;
   let authDenied = false;
-  const restPromise = (async () => {
-    try {
-      const postRequests: Promise<any>[] = [];
-      const jsonPayload = JSON.stringify(fullPayload);
+  const restPromise = hasServerAdmin
+    ? (async () => {
+        try {
+          const postRequests: Promise<any>[] = [];
+          const jsonPayload = JSON.stringify(fullPayload);
 
-      const primarySavePromise = fastFetch('/api/admin/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: jsonPayload,
-        keepalive: true
-      }).then(async (res) => {
-        if (res && (res.status === 401 || res.status === 403)) {
-          authDenied = true;
-        } else if (res && res.ok) {
-          restSucceeded = true;
-          try {
-            const ackJson = await res.clone().json().catch(() => null);
-            serverFirestoreSynced = ackJson?.firestoreSynced !== false;
-            localStorage.removeItem('baserocky_dev_control_local_timestamp_v1');
-            localStorage.setItem('baserocky_dev_control_acked_ts_v1', String(ackJson?.updatedAt || nowTs));
-            if (Array.isArray(ackJson?.customFuturesPairs)) {
-              const pJson = JSON.stringify(ackJson.customFuturesPairs);
-              localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pJson);
-              localStorage.setItem('baserocky_custom_futures_pairs', pJson);
-              void persistAuxDataToDurableStore('customFuturesPairs', ackJson.customFuturesPairs);
-            }
-            if (Array.isArray(ackJson?.customTokens)) {
-              const tJson = JSON.stringify(ackJson.customTokens);
-              localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tJson);
-              localStorage.setItem('baserocky_custom_tokens', tJson);
-              void persistAuxDataToDurableStore('customTokens', ackJson.customTokens);
-            }
-          } catch {
-            serverFirestoreSynced = true;
-          }
-        }
-        return res;
-      });
-      postRequests.push(primarySavePromise);
-
-      // Dedicated presale sync endpoint
-      if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
-        postRequests.push(
-          fastFetch('/api/presale/campaigns', {
+          const primarySavePromise = fastFetch('/api/admin/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              campaigns: fullPayload.presaleCampaigns,
-              activeCampaignId: payload.activeCampaignId
-            }),
+            body: jsonPayload,
             keepalive: true
-          })
-        );
-      }
+          }).then(async (res) => {
+            if (res && (res.status === 401 || res.status === 403)) {
+              authDenied = true;
+            } else if (res && res.ok) {
+              restSucceeded = true;
+              try {
+                const ackJson = await res.clone().json().catch(() => null);
+                serverFirestoreSynced = ackJson?.firestoreSynced !== false;
+                localStorage.removeItem('baserocky_dev_control_local_timestamp_v1');
+                localStorage.setItem('baserocky_dev_control_acked_ts_v1', String(ackJson?.updatedAt || nowTs));
+                if (Array.isArray(ackJson?.customFuturesPairs)) {
+                  const pJson = JSON.stringify(ackJson.customFuturesPairs);
+                  localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, pJson);
+                  localStorage.setItem('baserocky_custom_futures_pairs', pJson);
+                  void persistAuxDataToDurableStore('customFuturesPairs', ackJson.customFuturesPairs);
+                }
+                if (Array.isArray(ackJson?.customTokens)) {
+                  const tJson = JSON.stringify(ackJson.customTokens);
+                  localStorage.setItem(STORAGE_CUSTOM_TOKENS_KEY, tJson);
+                  localStorage.setItem('baserocky_custom_tokens', tJson);
+                  void persistAuxDataToDurableStore('customTokens', ackJson.customTokens);
+                }
+              } catch {
+                serverFirestoreSynced = true;
+              }
+            }
+            return res;
+          });
+          postRequests.push(primarySavePromise);
 
-      await Promise.allSettled(postRequests);
-    } catch (e) {
-      console.warn('[Global Dev Sync] Server REST save failed:', e);
-    }
-  })();
+          // Dedicated presale sync endpoint
+          if (payload.presaleCampaigns && Array.isArray(payload.presaleCampaigns)) {
+            postRequests.push(
+              fastFetch('/api/presale/campaigns', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  campaigns: fullPayload.presaleCampaigns,
+                  activeCampaignId: payload.activeCampaignId
+                }),
+                keepalive: true
+              })
+            );
+          }
+
+          await Promise.allSettled(postRequests);
+        } catch (e) {
+          console.warn('[Global Dev Sync] Server REST save failed:', e);
+        }
+      })()
+    : Promise.resolve();
   syncTasks.push(restPromise);
 
   // 3. Direct Cloud Push to Firestore ONLY when verified Google Admin (defibonk@gmail.com) is authenticated

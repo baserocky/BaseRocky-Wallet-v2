@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   Link2,
   RefreshCw,
   RotateCcw,
@@ -44,21 +43,18 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
   const [serverInput, setServerInput] = useState<string>(() => getConfiguredBackendUrl());
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState<boolean>(false);
-  const [showManualUrl, setShowManualUrl] = useState<boolean>(() => Boolean(getConfiguredBackendUrl()));
+  const [showAdvancedUrl, setShowAdvancedUrl] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     const current = getConfiguredBackendUrl();
     if (current) {
       setServerInput(current);
-      setShowManualUrl(true);
     }
   }, [authStatus.activeBackendOrigin, authStatus.isCustomBackend]);
 
   const shouldRender = authStatus.serverReachable === false || Boolean(authStatus.isCustomBackend);
   if (!shouldRender) return null;
-
-  const safePreviewHref = normalizeBackendBaseUrl(serverInput || authStatus.activeBackendOrigin || '');
 
   const handleConnect = async () => {
     setFeedback(null);
@@ -69,8 +65,8 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
       setFeedback({
         type: 'err',
         text: isId
-          ? 'URL tidak valid. Jangan masukkan google.com — masukkan URL server aplikasi Node.js Anda (misalnya https://aplikasi-anda.run.app).'
-          : 'Invalid URL. Do not enter google.com — enter your BaseRocky Node.js server URL (e.g. https://your-app.run.app).'
+          ? 'URL tidak valid. Masukkan hanya URL server Node.js BaseRocky (bukan baserocky.com atau google.com).'
+          : 'Invalid URL. Enter only your BaseRocky Node.js server URL (not baserocky.com or google.com).'
       });
       return;
     }
@@ -93,15 +89,15 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
           text:
             res.errorKind === 'google_auth'
               ? isId
-                ? 'URL tersebut dilindungi login Google. Buka langsung Shared App URL AI Studio di tab browser baru untuk login Admin.'
-                : 'That URL is protected by Google login. Open the AI Studio Shared App URL directly in a browser tab to sign in.'
+                ? 'URL tersebut dilindungi login Google. Buka langsung URL Shared App / Deploy di tab browser baru.'
+                : 'That URL is behind Google login. Open the Shared App / Deploy URL directly in a browser tab.'
               : res.errorKind === 'spa_index'
                 ? isId
-                  ? 'URL tersebut hanya hosting statis (mengembalikan index.html), bukan server Node.js.'
-                  : 'That URL only serves static files (returned index.html), not the Node.js backend.'
+                  ? 'URL tersebut hanya hosting statis (tanpa server Node.js).'
+                  : 'That URL only serves static files (no Node.js server).'
                 : isId
-                  ? `Server tidak merespons API JSON (${res.diagnosticHint || 'tidak terjangkau'}). URL tidak disimpan.`
-                  : `Server did not return JSON API (${res.diagnosticHint || 'unreachable'}). URL was not saved.`
+                  ? `Server di URL tersebut tidak terjangkau (${res.diagnosticHint || 'error'}).`
+                  : `Server at that URL is unreachable (${res.diagnosticHint || 'error'}).`
         });
       }
     } finally {
@@ -109,11 +105,11 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
     }
   };
 
-  const handleReset = async () => {
+  const handleRetrySameOrigin = async () => {
     clearConfiguredBackendUrl();
     setServerInput('');
     setFeedback(null);
-    setShowManualUrl(false);
+    setShowAdvancedUrl(false);
     setIsTesting(true);
     try {
       const nextStatus = await fetchAdminAuthStatus();
@@ -132,8 +128,8 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
         setFeedback({
           type: 'ok',
           text: isId
-            ? `Terverifikasi sebagai Google Admin (${user.email}). Membuka panel...`
-            : `Verified as Google Admin (${user.email}). Opening panel...`
+            ? `Terverifikasi sebagai ${user.email}. Membuka panel...`
+            : `Verified as ${user.email}. Opening panel...`
         });
         if (onGoogleAdminSuccess) onGoogleAdminSuccess();
       } else {
@@ -141,8 +137,8 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
         setFeedback({
           type: 'err',
           text: isId
-            ? `Hanya email pengembang terverifikasi (${ADMIN_PRIMARY_EMAIL}) yang diizinkan.`
-            : `Only verified developer email (${ADMIN_PRIMARY_EMAIL}) is permitted.`
+            ? `Hanya email admin resmi (${ADMIN_PRIMARY_EMAIL}) yang diizinkan.`
+            : `Only authorized admin email (${ADMIN_PRIMARY_EMAIL}) is permitted.`
         });
       }
     } catch (err: any) {
@@ -152,8 +148,8 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
         setFeedback({
           type: 'err',
           text: isId
-            ? `Domain ini belum didaftarkan di Firebase Authentication -> Authorized domains. Tambahkan domain ini di Firebase Console atau buka lewat Shared App URL AI Studio.`
-            : `This domain is not in Firebase Authentication -> Authorized domains. Add it in Firebase Console or open via AI Studio Shared App URL.`
+            ? 'Domain ini belum diizinkan di Firebase Console (Authentication -> Settings -> Authorized domains). Tambahkan domain ini di Firebase Console atau buka aplikasi dari URL AI Studio.'
+            : 'This domain is not authorized in Firebase Console (Authentication -> Settings -> Authorized domains). Add this domain in Firebase Console or open the app via AI Studio.'
         });
       } else {
         setFeedback({
@@ -170,18 +166,18 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
 
   if (authStatus.serverReachable !== false && authStatus.isCustomBackend) {
     return (
-      <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 text-left space-y-1.5">
+      <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 text-left">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
             <span className="font-semibold truncate">
-              {isId ? 'Server Backend Terhubung:' : 'Backend Connected:'}{' '}
+              {isId ? 'Server Terhubung:' : 'Server Connected:'}{' '}
               <span className="font-mono text-emerald-200">{authStatus.activeBackendOrigin}</span>
             </span>
           </div>
           <button
             type="button"
-            onClick={() => void handleReset()}
+            onClick={() => void handleRetrySameOrigin()}
             className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-semibold shrink-0 flex items-center gap-1 cursor-pointer"
           >
             <RotateCcw className="w-2.5 h-2.5" />
@@ -195,138 +191,107 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
   return (
     <div
       className={`${
-        compact ? 'p-2.5 space-y-2' : 'p-3.5 space-y-2.5'
-      } rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 text-left`}
+        compact ? 'p-3 space-y-2.5' : 'p-4 space-y-3'
+      } rounded-2xl bg-[#0d1420] border border-amber-500/30 text-xs text-slate-200 text-left`}
     >
-      <div className="flex items-start gap-2">
-        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
         <div className="space-y-1 min-w-0">
-          <span className="block font-semibold text-amber-300">
-            {authStatus.nonJsonKind === 'spa_index'
-              ? isId
-                ? 'Hosting Statis / APK Tanpa Server Node.js'
-                : 'Static Host / APK Without Node.js Server'
-              : authStatus.nonJsonKind === 'google_auth'
-                ? isId
-                  ? 'Server Terproteksi Login Google'
-                  : 'Server Protected by Google Login'
-                : isId
-                  ? 'Server Autentikasi Tidak Terjangkau'
-                  : 'Auth Backend Unreachable'}
+          <span className="block font-bold text-amber-300 text-xs">
+            {isId
+              ? 'Sandi ADMIN_PASSCODE hanya aktif di Server AI Studio'
+              : 'ADMIN_PASSCODE only runs on the AI Studio Server'}
           </span>
-          <span className="block text-amber-200/85 leading-relaxed">
-            {authStatus.nonJsonKind === 'spa_index'
-              ? isId
-                ? 'Halaman ini tidak memiliki backend Node.js untuk memeriksa ADMIN_PASSCODE dari Secrets AI Studio. Gunakan tombol Google Admin di bawah atau buka aplikasi langsung lewat Shared App URL / Deploy URL AI Studio.'
-                : 'This static page has no Node.js backend to verify your AI Studio ADMIN_PASSCODE secret. Sign in with Google Admin below or open the app directly from your AI Studio Shared App / Deploy URL.'
-              : isId
-                ? 'Koneksi ke server backend gagal atau URL kustom tidak valid.'
-                : 'Connection to the backend server failed or custom URL is invalid.'}
-          </span>
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {isId
+              ? 'Halaman statis / APK ini tidak menyimpan Secret ADMIN_PASSCODE. Untuk masuk dari sini, gunakan tombol Google Admin di bawah — atau buka aplikasi langsung lewat AI Studio / link Deploy.'
+              : 'This static page / APK does not hold your AI Studio ADMIN_PASSCODE secret. Sign in with Google Admin below, or open the app directly from AI Studio / your Deploy URL.'}
+          </p>
         </div>
       </div>
-
-      {authStatus.isCustomBackend && (
-        <button
-          type="button"
-          onClick={() => void handleReset()}
-          className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-        >
-          <RotateCcw className="w-3 h-3" />
-          <span>{isId ? 'Reset URL Server (Kembali ke Origin Utama)' : 'Reset Server URL (Restore Default)'}</span>
-        </button>
-      )}
 
       {onGoogleAdminSuccess && (
         <button
           type="button"
           disabled={isGoogleSigningIn}
           onClick={() => void handleGoogleSignIn()}
-          className="w-full py-2 px-3 rounded-lg bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/40 text-[#00f0ff] font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+          className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#00f0ff] to-[#00b4ff] hover:opacity-95 text-black font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md disabled:opacity-50"
         >
           {isGoogleSigningIn ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw className="w-4 h-4 animate-spin" />
           ) : (
-            <ShieldCheck className="w-3.5 h-3.5" />
+            <ShieldCheck className="w-4 h-4" />
           )}
           <span>
             {isId
-              ? `Masuk via Google Admin (${ADMIN_PRIMARY_EMAIL})`
-              : `Sign in via Google Admin (${ADMIN_PRIMARY_EMAIL})`}
+              ? `Masuk dengan Google (${ADMIN_PRIMARY_EMAIL})`
+              : `Sign in with Google (${ADMIN_PRIMARY_EMAIL})`}
           </span>
         </button>
       )}
 
-      <div className="pt-1 border-t border-amber-500/20">
+      <div className="flex items-center justify-between gap-2 pt-1">
         <button
           type="button"
-          onClick={() => setShowManualUrl((prev) => !prev)}
-          className="w-full flex items-center justify-between text-[10px] font-semibold text-amber-300/90 hover:text-white py-0.5 cursor-pointer"
+          disabled={isTesting}
+          onClick={() => void handleRetrySameOrigin()}
+          className="text-[11px] font-semibold text-amber-300 hover:text-white flex items-center gap-1 cursor-pointer"
         >
-          <span className="flex items-center gap-1">
-            <Server className="w-3 h-3" />
-            <span>{isId ? 'Punya Server Cloud Run / Node.js Sendiri? (Opsional)' : 'Have Your Own Node.js Server URL? (Optional)'}</span>
-          </span>
-          {showManualUrl ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          <RefreshCw className={`w-3 h-3 ${isTesting ? 'animate-spin' : ''}`} />
+          <span>{isId ? 'Coba Cek Server Ulang' : 'Retry Server Check'}</span>
         </button>
 
-        {showManualUrl && (
-          <div className="pt-2 space-y-1.5">
-            <p className="text-[10px] text-amber-200/75 leading-snug">
-              {isId
-                ? 'Tempel hanya URL Deploy / Cloud Run aplikasi BaseRocky Anda (bukan google.com).'
-                : 'Paste only your deployed BaseRocky Node.js server URL (not google.com).'}
-            </p>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="url"
-                value={serverInput}
-                onChange={(e) => {
-                  setServerInput(e.target.value);
-                  setFeedback(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleConnect();
-                  }
-                }}
-                placeholder="https://nama-service-anda.run.app"
-                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#090d14] border border-amber-500/30 focus:border-[#00f0ff] text-[11px] font-mono text-white placeholder:text-slate-500 outline-none"
-              />
-              <button
-                type="button"
-                disabled={isTesting || !serverInput.trim()}
-                onClick={() => void handleConnect()}
-                className="px-2.5 py-1.5 rounded-lg bg-[#00f0ff] hover:bg-[#00d8e6] disabled:opacity-40 text-black font-bold text-[11px] shrink-0 flex items-center gap-1 cursor-pointer transition-colors"
-              >
-                {isTesting ? (
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                ) : (
-                  <Link2 className="w-3 h-3" />
-                )}
-                <span>{isId ? 'Hubungkan' : 'Connect'}</span>
-              </button>
-            </div>
-
-            {safePreviewHref && safePreviewHref !== (typeof window !== 'undefined' ? window.location.origin : '') && (
-              <a
-                href={safePreviewHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#00f0ff] hover:underline"
-              >
-                <ExternalLink className="w-3 h-3" />
-                <span>{isId ? 'Buka URL Server di Tab Baru' : 'Open Server URL in New Tab'}</span>
-              </a>
-            )}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={() => setShowAdvancedUrl((prev) => !prev)}
+          className="text-[10px] text-slate-400 hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+        >
+          <Server className="w-3 h-3" />
+          <span>{isId ? 'Pengaturan Lanjutan' : 'Advanced'}</span>
+          {showAdvancedUrl ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+        </button>
       </div>
+
+      {showAdvancedUrl && (
+        <div className="pt-2 border-t border-slate-700/60 space-y-1.5">
+          <p className="text-[10px] text-slate-400 leading-snug">
+            {isId
+              ? 'Khusus jika Anda men-deploy backend Node.js server.ts sendiri (misalnya di Cloud Run publik):'
+              : 'Only if you self-hosted the Node.js server.ts backend (e.g. public Cloud Run):'}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="url"
+              value={serverInput}
+              onChange={(e) => {
+                setServerInput(e.target.value);
+                setFeedback(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleConnect();
+                }
+              }}
+              placeholder="https://backend-cloudrun-anda.run.app"
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#070b12] border border-slate-700 focus:border-[#00f0ff] text-[11px] font-mono text-white placeholder:text-slate-600 outline-none"
+            />
+            <button
+              type="button"
+              disabled={isTesting || !serverInput.trim()}
+              onClick={() => void handleConnect()}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white font-bold text-[11px] shrink-0 flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Link2 className="w-3 h-3" />
+              <span>{isId ? 'Simpan' : 'Connect'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <p
-          className={`text-[10px] leading-snug ${
+          className={`text-[11px] leading-snug ${
             feedback.type === 'ok' ? 'text-emerald-300' : 'text-[#ff6b8b]'
           }`}
         >

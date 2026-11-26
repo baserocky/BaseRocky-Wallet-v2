@@ -175,68 +175,82 @@ export const OwnerAuthModal: React.FC<OwnerAuthModalProps> = ({ onSuccess, onClo
                   : undefined
               }
             />
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-[11px] text-slate-300 font-medium block">
-                  {!authStatus.configured
-                    ? (isId ? 'Buat Sandi Admin Baru (min 6 karakter):' : 'Create Admin Passcode (min 6 chars):')
-                    : (isId ? 'Masukkan Sandi Admin Pengembang:' : 'Enter Developer Admin Passcode:')}
-                </label>
-                {authStatus.viaEnv && authStatus.configured && (
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#00f0ff]/10 border border-[#00f0ff]/25 text-[#00f0ff] font-semibold shrink-0">
-                    ADMIN_PASSCODE
-                  </span>
-                )}
-              </div>
-              <input
-                type="password"
-                maxLength={64}
-                value={pinInput}
-                onChange={e => {
-                  setPinInput(e.target.value);
-                  setErrorMsg('');
-                }}
-                placeholder="••••••"
-                className="w-full text-center tracking-[0.3em] text-base font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
-              />
-              {!authStatus.configured && (
-                <input
-                  type="password"
-                  maxLength={64}
-                  value={confirmPinInput}
-                  onChange={e => {
-                    setConfirmPinInput(e.target.value);
-                    setErrorMsg('');
-                  }}
-                  placeholder={isId ? 'Konfirmasi sandi admin' : 'Confirm admin passcode'}
-                  className="w-full text-center tracking-[0.2em] text-sm font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
-                />
-              )}
-              {errorMsg && (
-                <div className="text-[11px] text-[#ff3b69] font-medium mt-1 flex items-center gap-1">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{errorMsg}</span>
+            {authStatus.serverReachable !== false ? (
+              <>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] text-slate-300 font-medium block">
+                      {!authStatus.configured
+                        ? (isId ? 'Buat Sandi Admin Baru (min 6 karakter):' : 'Create Admin Passcode (min 6 chars):')
+                        : (isId ? 'Masukkan Sandi Admin Pengembang:' : 'Enter Developer Admin Passcode:')}
+                    </label>
+                    {authStatus.viaEnv && authStatus.configured && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#00f0ff]/10 border border-[#00f0ff]/25 text-[#00f0ff] font-semibold shrink-0">
+                        ADMIN_PASSCODE
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    maxLength={64}
+                    value={pinInput}
+                    onChange={e => {
+                      setPinInput(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    placeholder="••••••"
+                    className="w-full text-center tracking-[0.3em] text-base font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
+                  />
+                  {!authStatus.configured && (
+                    <input
+                      type="password"
+                      maxLength={64}
+                      value={confirmPinInput}
+                      onChange={e => {
+                        setConfirmPinInput(e.target.value);
+                        setErrorMsg('');
+                      }}
+                      placeholder={isId ? 'Konfirmasi sandi admin' : 'Confirm admin passcode'}
+                      className="w-full text-center tracking-[0.2em] text-sm font-mono py-2 bg-[#0a0f18] border border-[#212c3f] focus:border-[#00f0ff] rounded-xl text-white focus:outline-none transition-colors"
+                    />
+                  )}
+                  {errorMsg && (
+                    <div className="text-[11px] text-[#ff3b69] font-medium mt-1 flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-1/2 py-2.5 bg-[#172030] hover:bg-[#202b40] text-slate-300 font-bold text-xs rounded-xl transition-all"
-              >
-                {isId ? 'Batal' : 'Cancel'}
-              </button>
-              <button
-                type="submit"
-                disabled={isVerifying || pinInput.trim().length < 6}
-                className="w-1/2 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:opacity-95 disabled:opacity-40 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <span>{!authStatus.configured ? (isId ? 'Simpan' : 'Setup') : (isId ? 'Verifikasi' : 'Verify')}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-1/2 py-2.5 bg-[#172030] hover:bg-[#202b40] text-slate-300 font-bold text-xs rounded-xl transition-all"
+                  >
+                    {isId ? 'Batal' : 'Cancel'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isVerifying || pinInput.trim().length < 6}
+                    className="w-1/2 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:opacity-95 disabled:opacity-40 text-black font-extrabold text-xs rounded-xl shadow-md transition-all flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <span>{!authStatus.configured ? (isId ? 'Simpan' : 'Setup') : (isId ? 'Verifikasi' : 'Verify')}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full py-2.5 bg-[#172030] hover:bg-[#202b40] text-slate-300 font-bold text-xs rounded-xl transition-all"
+                >
+                  {isId ? 'Tutup' : 'Close'}
+                </button>
+              </div>
+            )}
           </form>
         )}
       </div>

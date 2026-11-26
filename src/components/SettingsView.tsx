@@ -1499,41 +1499,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
               }}
             />
 
-            <form onSubmit={handleDevPinSubmit} className="space-y-3">
-              <input
-                type="password"
-                maxLength={64}
-                value={devPinInput}
-                disabled={isVerifyingDevPin}
-                onChange={e => {
-                  setDevPinInput(e.target.value);
-                  setDevPinError('');
-                }}
-                placeholder="••••••"
-                autoFocus
-                className="w-full py-3 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-lg font-mono tracking-widest text-white outline-none disabled:opacity-50"
-              />
-
-              {!adminAuthStatus.configured && (
+            {adminAuthStatus.serverReachable !== false ? (
+              <form onSubmit={handleDevPinSubmit} className="space-y-3">
                 <input
                   type="password"
                   maxLength={64}
-                  value={confirmDevPin}
+                  value={devPinInput}
                   disabled={isVerifyingDevPin}
                   onChange={e => {
-                    setConfirmDevPin(e.target.value);
+                    setDevPinInput(e.target.value);
                     setDevPinError('');
                   }}
-                  placeholder={isId ? 'Konfirmasi sandi' : 'Confirm passcode'}
-                  className="w-full py-2.5 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-sm font-mono tracking-wider text-white outline-none disabled:opacity-50"
+                  placeholder="••••••"
+                  autoFocus
+                  className="w-full py-3 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-lg font-mono tracking-widest text-white outline-none disabled:opacity-50"
                 />
-              )}
 
-              {devPinError && (
-                <p className="text-xs text-[#ff3b69] font-semibold">{devPinError}</p>
-              )}
+                {!adminAuthStatus.configured && (
+                  <input
+                    type="password"
+                    maxLength={64}
+                    value={confirmDevPin}
+                    disabled={isVerifyingDevPin}
+                    onChange={e => {
+                      setConfirmDevPin(e.target.value);
+                      setDevPinError('');
+                    }}
+                    placeholder={isId ? 'Konfirmasi sandi' : 'Confirm passcode'}
+                    className="w-full py-2.5 px-4 bg-[#0d121a] border border-[#2b3749] focus:border-[#00f0ff] rounded-xl text-center text-sm font-mono tracking-wider text-white outline-none disabled:opacity-50"
+                  />
+                )}
 
-              <div className="flex gap-2 pt-1">
+                {devPinError && (
+                  <p className="text-xs text-[#ff3b69] font-semibold">{devPinError}</p>
+                )}
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDevPinModal(false);
+                      setDevPinInput('');
+                      setConfirmDevPin('');
+                      setDevPinError('');
+                    }}
+                    className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-xl transition-colors"
+                  >
+                    {t('cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isVerifyingDevPin}
+                    className="w-1/2 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 hover:opacity-95 transition-opacity disabled:opacity-50"
+                  >
+                    {isVerifyingDevPin
+                      ? (isId ? 'Memeriksa...' : 'Checking...')
+                      : !adminAuthStatus.configured
+                      ? (isId ? 'Simpan & Buka' : 'Save & Unlock')
+                      : (isId ? 'Buka Panel' : 'Unlock Panel')}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -1542,23 +1570,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                     setConfirmDevPin('');
                     setDevPinError('');
                   }}
-                  className="w-1/2 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-xl transition-colors"
+                  className="w-full py-2.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 font-bold text-xs rounded-xl transition-colors"
                 >
-                  {t('cancel')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isVerifyingDevPin}
-                  className="w-1/2 py-2.5 bg-gradient-to-r from-[#00f0ff] to-[#7000ff] text-black font-extrabold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 hover:opacity-95 transition-opacity disabled:opacity-50"
-                >
-                  {isVerifyingDevPin
-                    ? (isId ? 'Memeriksa...' : 'Checking...')
-                    : !adminAuthStatus.configured
-                    ? (isId ? 'Simpan & Buka' : 'Save & Unlock')
-                    : (isId ? 'Buka Panel' : 'Unlock Panel')}
+                  {isId ? 'Tutup' : 'Close'}
                 </button>
               </div>
-            </form>
+            )}
           </div>
         </div>
       )}

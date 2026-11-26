@@ -54,7 +54,7 @@ jobs:
         chmod +x ./scripts/prepare-android-assets.sh 2>/dev/null || true
         bash ./scripts/prepare-android-assets.sh || true
 
-    - name: Accept Android SDK Licenses & Build APK
+    - name: Accept Android SDK Licenses & Build APK (Signed Release or Debug)
       run: |
         echo "Using Java JDK:"
         java -version
@@ -62,25 +62,46 @@ jobs:
         yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
         cd android
         chmod +x gradlew
-        ./gradlew assembleDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+        if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+          echo "🔐 Decoding persistent Android Release Keystore..."
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
+          ./gradlew assembleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME" \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+            -Pandroid.injected.signing.store.password="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" \
+            -Pandroid.injected.signing.key.alias="${{ secrets.ANDROID_KEY_ALIAS }}" \
+            -Pandroid.injected.signing.key.password="${{ secrets.ANDROID_KEY_PASSWORD }}"
+          cp app/build/outputs/apk/release/app-release.apk ../built-baserocky.apk
+        else
+          echo "ℹ️ ANDROID_KEYSTORE_BASE64 not set; building signed Debug APK..."
+          ./gradlew assembleDebug --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
+          cp app/build/outputs/apk/debug/app-debug.apk ../built-baserocky.apk
+        fi
+        cd ..
+        APK_SIZE=$(wc -c < built-baserocky.apk)
+        echo "📦 Compiled APK size: $APK_SIZE bytes"
+        if [ "$APK_SIZE" -lt 1000000 ]; then
+          echo "❌ Compiled APK is unexpectedly small (< 1MB)!"
+          exit 1
+        fi
 
     - name: Prepare APK Distribution Files
       run: |
         mkdir -p dist/api public/api
-        cp android/app/build/outputs/apk/debug/app-debug.apk dist/baserocky-wallet.apk
-        cp android/app/build/outputs/apk/debug/app-debug.apk dist/BaseRocky-Wallet-v6.4.0.apk
-        cp android/app/build/outputs/apk/debug/app-debug.apk public/baserocky-wallet.apk
-        echo '{"version":"6.4.0","fileName":"BaseRocky-Wallet-v6.4.0.apk","downloadUrl":"/baserocky-wallet.apk","releaseUrl":"https://github.com/${{ github.repository }}/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk"}' > dist/api/apk-release.json
-        echo "✅ APK copied to dist/ and public/:"
-        ls -lh dist/*.apk
+        cp built-baserocky.apk dist/baserocky-wallet.apk
+        cp built-baserocky.apk dist/BaseRocky-Wallet-v6.4.0.apk
+        cp built-baserocky.apk public/baserocky-wallet.apk
+        printf '{"version":"6.4.0","fileName":"BaseRocky-Wallet-v6.4.0.apk","downloadUrl":"/baserocky-wallet.apk","releaseUrl":"https://github.com/%s/releases/latest/download/BaseRocky-Wallet-v6.4.0.apk"}\n' "${{ github.repository }}" > dist/api/apk-release.json
+        cp dist/api/apk-release.json public/api/apk-release.json
+        echo "✅ APK & metadata prepared in dist/ and public/:"
+        ls -lh dist/*.apk dist/api/apk-release.json
 
     - name: Upload BaseRocky Wallet APK Artifact
       uses: actions/upload-artifact@v4
       continue-on-error: true
       with:
         name: BaseRocky-Wallet-Android-APK
-        path: android/app/build/outputs/apk/debug/app-debug.apk
-        retention-days: 1
+        path: dist/BaseRocky-Wallet-v6.4.0.apk
+        retention-days: 7
 
     - name: Publish Direct Public GitHub Release for APK Download
       uses: softprops/action-gh-release@v2
@@ -114,14 +135,17 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    # Upload APK to IDwebhost via cURL with keep-alive (Optional: non-blocking, deployment web sudah ditangani deploy-idwebhost.yml)
-
-    # Dedicated Large File Transfer: Upload APK using native cURL with TCP Keep-Alive & Auto-Retry
-    # This completely prevents Pure-FTPd ECONNRESET (control socket) idle timeouts on IDwebhost!
-    - name: Upload Android APK to IDwebhost via cURL (Robust Keepalive & Resume)
+    # Upload APK & release metadata to IDwebhost via cURL with keep-alive
+    - name: Upload Android APK & Release JSON to IDwebhost via cURL (Robust Keepalive & Resume)
       if: env.FTP_SERVER != '' && env.FTP_USERNAME != ''
       continue-on-error: true
       run: |
+        echo "🚀 Uploading apk-release.json to IDwebhost..."
+        curl -sS --ftp-pasv --ftp-create-dirs --connect-timeout 30 \
+          -T dist/api/apk-release.json \
+          --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}" \
+          "ftp://${{ secrets.FTP_SERVER }}/public_html/api/apk-release.json" || true
+
         echo "🚀 Uploading baserocky-wallet.apk to IDwebhost..."
         curl -v \
           --ftp-pasv \

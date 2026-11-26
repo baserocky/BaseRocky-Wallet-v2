@@ -23,8 +23,15 @@ export const APK_INFO: ApkDownloadInfo = {
 // Check if dynamic release metadata was published by GitHub Actions
 if (typeof window !== 'undefined') {
   fetch('/api/apk-release.json', { cache: 'no-store' })
-    .then(res => res.ok ? res.json() : null)
-    .then(data => {
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html')) return null;
+      const text = await res.text();
+      if (!text || text.trim().startsWith('<')) return null;
+      return JSON.parse(text);
+    })
+    .then((data) => {
       if (data && data.releaseUrl) {
         APK_INFO.mirrorUrl = data.releaseUrl;
       }
@@ -39,6 +46,26 @@ if (typeof window !== 'undefined') {
 
 export const getApkDownloadUrl = (): string => {
   return `${APK_INFO.primaryUrl}?v=${APK_INFO.version}`;
+};
+
+/**
+ * Checks whether the current host serves a real compiled APK (> 1MB) or redirect,
+ * preventing broken 102-byte stub or SPA HTML downloads.
+ */
+export const checkApkBinaryAvailable = async (): Promise<boolean> => {
+  try {
+    const res = await fetch(getApkDownloadUrl(), { method: 'HEAD', cache: 'no-store' });
+    if (!res.ok) return false;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return false;
+    const lenHeader = res.headers.get('content-length');
+    if (lenHeader && Number(lenHeader) > 0 && Number(lenHeader) < 1000000) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /**

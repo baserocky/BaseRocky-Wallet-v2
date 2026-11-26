@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
+import { PWAInstallButton } from '../PWAInstallButton';
 
 interface LandingNavbarProps {
   onOpenDownloadModal: () => void;
@@ -139,6 +140,8 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                 {activeTheme === 'metamask' ? 'VIP' : 'PRO'}
               </button>
             )}
+
+            <PWAInstallButton variant="compact" onOpenApkModal={onOpenDownloadModal} />
 
             <button
               onClick={() => {

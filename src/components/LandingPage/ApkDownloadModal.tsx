@@ -24,6 +24,7 @@ import { BaseRockyLogo } from '../BaseRockyLogo';
 import { NativeBridge } from '../../services/nativeBridge';
 import { useLandingLanguage } from '../../context/LandingLanguageContext';
 import { triggerApkDownload, APK_INFO } from '../../services/apkDownloader';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
 
 interface ApkDownloadModalProps {
   isOpen: boolean;
@@ -41,10 +42,12 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
   walletRedirectNotice = false
 }) => {
   const { t } = useLandingLanguage();
+  const { isInstallable, install } = usePWAInstall();
   const [platform, setPlatform] = useState<'android' | 'ios'>('android');
   const [copied, setCopied] = useState(false);
   const [hasTriggeredDownload, setHasTriggeredDownload] = useState(false);
   const [showPlayProtectGuide, setShowPlayProtectGuide] = useState(true);
+  const [showChromeManualHint, setShowChromeManualHint] = useState(false);
 
   // Automatically detect platform (iOS vs Android)
   useEffect(() => {
@@ -213,9 +216,13 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                     type="button"
                     onClick={async () => {
                       NativeBridge.hapticFeedback('success');
-                      const accepted = await NativeBridge.promptInstallPWA();
+                      const accepted = isInstallable
+                        ? await install()
+                        : await NativeBridge.promptInstallPWA();
                       if (!accepted) {
-                        alert('Untuk memasang di Chrome:\n1. Ketuk ikon titik tiga (⋮) di pojok kanan atas Chrome.\n2. Pilih "Instal aplikasi" atau "Tambahkan ke Layar Utama".');
+                        setShowChromeManualHint(true);
+                      } else {
+                        setShowChromeManualHint(false);
                       }
                     }}
                     className="py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/30 transition-transform active:scale-95 cursor-pointer"
@@ -240,6 +247,13 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
                     <span>Buka Web Wallet</span>
                   </button>
                 </div>
+                {showChromeManualHint && (
+                  <div className="p-2.5 rounded-xl bg-[#071612] border border-emerald-500/40 text-[11px] text-emerald-200 leading-relaxed space-y-1">
+                    <p className="font-bold text-emerald-300">Langkah Pasang Manual di Chrome / Edge:</p>
+                    <p>1. Ketuk ikon <b>titik tiga (⋮)</b> di pojok kanan atas browser Chrome.</p>
+                    <p>2. Pilih <b>&quot;Instal aplikasi&quot;</b> atau <b>&quot;Tambahkan ke Layar Utama&quot;</b>.</p>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">

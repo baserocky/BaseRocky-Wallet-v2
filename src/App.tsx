@@ -3,6 +3,7 @@ import { WalletProvider, useWallet } from './context/WalletContext';
 import { RouterProvider, useAppRouter } from './context/RouterContext';
 import { LandingPageView } from './components/LandingPage/LandingPageView';
 import { DeveloperPortalView } from './components/DeveloperPage/DeveloperPortalView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Header } from './components/Header';
 import { Onboarding } from './components/Onboarding';
 import { UnlockScreen } from './components/UnlockScreen';
@@ -726,6 +727,7 @@ export default function App() {
       <RouterProvider>
         <WalletProvider>
           <GlobalToastManager />
+          <OfflineIndicator />
           <MainAppRouter />
         </WalletProvider>
       </RouterProvider>

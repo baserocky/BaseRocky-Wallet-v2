@@ -31,15 +31,21 @@ jobs:
         VITE_API_BASE_URL: ${{ secrets.BACKEND_API_URL || vars.BACKEND_API_URL || '' }}
       run: npm run build
 
-    - name: Ensure Android APK & .htaccess are bundled in dist
+    - name: Ensure valid Android APK (> 1MB) & .htaccess are bundled in dist
       run: |
         if [ -f "public/.htaccess" ] && [ ! -f "dist/.htaccess" ]; then
           cp public/.htaccess dist/.htaccess
         fi
-        if [ -f "public/baserocky-wallet.apk" ]; then
+        # Remove any tiny placeholder APK stub (< 1MB) so Apache routes .apk to api/download-apk.php
+        if [ -f "dist/baserocky-wallet.apk" ] && [ $(wc -c < "dist/baserocky-wallet.apk") -lt 1000000 ]; then
+          rm -f dist/baserocky-wallet.apk
+        fi
+        if [ -f "public/baserocky-wallet.apk" ] && [ $(wc -c < "public/baserocky-wallet.apk") -gt 1000000 ]; then
           cp public/baserocky-wallet.apk dist/baserocky-wallet.apk
           cp public/baserocky-wallet.apk dist/BaseRocky-Wallet-v6.4.0.apk 2>/dev/null || true
-          echo "✅ APK bundled into dist for cPanel deployment"
+          echo "✅ Valid APK bundled into dist for cPanel deployment"
+        else
+          echo "ℹ️ No local >1MB APK in public/; .apk downloads will route via api/download-apk.php to GitHub Releases."
         fi
 
     # 1. Selalu buat cpanel-deploy.zip agar user selalu punya cadangan 1-klik di cPanel File Manager

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
 import { ExitAppModal } from './ExitAppModal';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface ProfileDrawerProps {
   onClose: () => void;
@@ -62,6 +63,8 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
   const [showApkModal, setShowApkModal] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
   const [installSuccess, setInstallSuccess] = useState(false);
+  const [showInstallHint, setShowInstallHint] = useState(false);
+  const { isInstallable, isIOS, install } = usePWAInstall();
 
   const currentNetwork = (activeNetworkId !== 'all' ? SUPPORTED_NETWORKS[activeNetworkId] : undefined) || SUPPORTED_NETWORKS['ethereum'];
 
@@ -246,7 +249,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
         <div className="p-4 bg-gradient-to-r from-[#0d1f2d] via-[#102a3a] to-[#0d1829] border border-cyan-500/40 rounded-3xl flex items-center justify-between gap-3 shadow-lg">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/baserocky-192.png"
+              src="/baserocky-192.png?v=15"
               alt="BaseRocky Logo"
               className="w-12 h-12 rounded-2xl border border-cyan-500/50 object-cover shrink-0 shadow-md bg-[#0a101d]"
             />
@@ -523,13 +526,15 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 type="button"
                 onClick={async () => {
                   NativeBridge.hapticFeedback('medium');
-                  const installed = await NativeBridge.promptInstallPWA();
+                  const installed = isInstallable
+                    ? await install()
+                    : await NativeBridge.promptInstallPWA();
                   if (installed) {
                     setInstallSuccess(true);
+                    setShowInstallHint(false);
                     setTimeout(() => setShowApkModal(false), 2000);
                   } else {
-                    // Fallback to direct instructions
-                    alert("Untuk memasang di Android:\n1. Ketuk titik tiga di pojok kanan atas browser\n2. Pilih 'Tambahkan ke Layar Utama' / 'Install App'\nLogo resmi BaseRocky akan otomatis terpasang!");
+                    setShowInstallHint(true);
                   }
                 }}
                 className="w-full py-3 bg-gradient-to-r from-emerald-400 via-cyan-400 to-teal-400 text-black font-black text-xs rounded-2xl shadow-lg hover:opacity-90 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
@@ -537,6 +542,24 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 <Smartphone className="w-4 h-4" />
                 <span>{installSuccess ? 'Berhasil Terpasang!' : 'Pasang Sekarang ke Layar Utama'}</span>
               </button>
+
+              {showInstallHint && (
+                <div className="p-3 rounded-2xl bg-emerald-950/50 border border-emerald-500/40 text-[11px] text-emerald-200 leading-relaxed space-y-1">
+                  {isIOS ? (
+                    <>
+                      <div className="font-bold text-emerald-300">Panduan iPhone / iPad (Safari):</div>
+                      <div>1. Ketuk tombol <b>Bagikan (Share)</b> di bilah bawah Safari.</div>
+                      <div>2. Pilih <b>&quot;Tambahkan ke Layar Utama&quot;</b> lalu tekan Tambah.</div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-bold text-emerald-300">Panduan Browser Android (Chrome/Edge):</div>
+                      <div>1. Ketuk ikon <b>titik tiga (⋮)</b> di pojok kanan atas browser.</div>
+                      <div>2. Pilih <b>&quot;Instal aplikasi&quot;</b> atau <b>&quot;Tambahkan ke Layar Utama&quot;</b>.</div>
+                    </>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"

@@ -406,47 +406,7 @@ export function generateDeterministicPriceSeries(
     targetCount = 55;
   }
 
-  const tfMinutesMap: Record<string, number> = {
-    '1s': 0.01666,
-    '1d': 0.01666,
-    '5s': 0.08333,
-    '5d': 0.08333,
-    '15s': 0.25,
-    '15d': 0.25,
-    '1m': 1,
-    '5m': 5,
-    '15m': 15,
-    '30m': 30,
-    '1h': 60,
-    '1j': 60,
-    '1H': 60,
-    '2h': 120,
-    '2j': 120,
-    '2H': 120,
-    '4h': 240,
-    '4j': 240,
-    '4H': 240,
-    '6h': 360,
-    '6j': 360,
-    '6H': 360,
-    '8h': 480,
-    '8j': 480,
-    '8H': 480,
-    '12h': 720,
-    '12j': 720,
-    '12H': 720,
-    '1D': 1440,
-    '3d': 4320,
-    '3D': 4320,
-    '3H': 4320,
-    '1w': 10080,
-    '1W': 10080,
-    '1M': 10080,
-    '1Y': 525600,
-    'ALL': 10080
-  };
-
-  const stepMs = (tfMinutesMap[timeframe] || 15) * 60 * 1000;
+  const stepMs = getTimeframeDurationMs(timeframe);
   const now = Date.now();
   const currentPeriod = Math.floor(now / stepMs) * stepMs;
   const startTime = currentPeriod - (targetCount - 1) * stepMs;
@@ -461,7 +421,7 @@ export function generateDeterministicPriceSeries(
   };
 
   // Determine starting price from net 24h change and timeframe scale
-  const tfMins = tfMinutesMap[timeframe] || 15;
+  const tfMins = Math.max(0.016, stepMs / 60_000);
   const totalChartMins = targetCount * tfMins;
   const timeScale = Math.min(2.5, Math.max(0.4, Math.sqrt(totalChartMins / 1440)));
   const scaledChange = Math.max(-95, Math.min(800, change24h * timeScale));
@@ -567,6 +527,52 @@ export function generateDeterministicPriceSeries(
   return enrichWithIndicators(result);
 }
 
+export interface KlineFetchResult {
+  candles: ChartCandle[];
+  isRealMarketSeries: boolean;
+  source: 'binance' | 'yahoo' | 'geckoterminal' | 'admin' | 'deterministic';
+}
+
+export function normalizeAndSortCandles(rawCandles: ChartCandle[]): ChartCandle[] {
+  const byTime = new Map<number, ChartCandle>();
+  rawCandles.forEach((c) => {
+    const t = Number(c?.time);
+    const o = Number(c?.open);
+    const h = Number(c?.high);
+    const l = Number(c?.low);
+    const cl = Number(c?.close);
+    const v = Number(c?.volume || 0);
+    if (
+      !Number.isFinite(t) || t <= 0 ||
+      !Number.isFinite(o) || o <= 0 ||
+      !Number.isFinite(h) || h <= 0 ||
+      !Number.isFinite(l) || l <= 0 ||
+      !Number.isFinite(cl) || cl <= 0
+    ) {
+      return;
+    }
+    const cleanHigh = Math.max(o, h, cl);
+    const cleanLow = Math.min(o, l, cl);
+    const prev = byTime.get(t);
+    if (prev) {
+      prev.high = Math.max(prev.high, cleanHigh);
+      prev.low = Math.min(prev.low, cleanLow);
+      prev.close = cl;
+      prev.volume = Math.max(0, prev.volume + (Number.isFinite(v) && v > 0 ? v : 0));
+    } else {
+      byTime.set(t, {
+        time: t,
+        open: o,
+        high: cleanHigh,
+        low: cleanLow,
+        close: cl,
+        volume: Number.isFinite(v) && v > 0 ? v : 0
+      });
+    }
+  });
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+}
+
 export async function fetchTokenKlineData(
   symbol: string,
   priceOrTimeframe?: number | ChartTimeframe,
@@ -577,6 +583,29 @@ export async function fetchTokenKlineData(
   contractAddress?: string,
   options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal; isAdminControlled?: boolean }
 ): Promise<ChartCandle[]> {
+  const res = await fetchTokenKlineDataWithMeta(
+    symbol,
+    priceOrTimeframe,
+    changeOrCount,
+    timeframeParam,
+    pairAddress,
+    networkId,
+    contractAddress,
+    options
+  );
+  return res.candles;
+}
+
+export async function fetchTokenKlineDataWithMeta(
+  symbol: string,
+  priceOrTimeframe?: number | ChartTimeframe,
+  changeOrCount?: number,
+  timeframeParam?: ChartTimeframe,
+  pairAddress?: string,
+  networkId?: string,
+  contractAddress?: string,
+  options?: { marketType?: 'futures' | 'stock' | 'spot'; signal?: AbortSignal; isAdminControlled?: boolean }
+): Promise<KlineFetchResult> {
   const sym = (symbol || 'BTC').toUpperCase().replace('/USDT', '').trim();
   const marketType = options?.marketType || 'spot';
   const abortSignal = options?.signal;
@@ -605,10 +634,14 @@ export async function fetchTokenKlineData(
   const isLockedCustom =
     Boolean(options?.isAdminControlled) ||
     isTokenPriceLocked(sym) ||
-    (marketType !== 'stock' && readIsPairAdminControlled(sym));
+    (marketType === 'futures' && readIsPairAdminControlled(sym));
 
   if (isLockedCustom && marketType !== 'stock') {
-    return buildAdminControlledSeries(sym, estPrice, change24h, timeframe, targetCount);
+    return {
+      candles: buildAdminControlledSeries(sym, estPrice, change24h, timeframe, targetCount),
+      isRealMarketSeries: false,
+      source: 'admin'
+    };
   }
 
   // Known Binance symbols for crypto/futures klines
@@ -727,7 +760,9 @@ export async function fetchTokenKlineData(
     contractAddress.trim().length >= 20 &&
     !/^0x0+$/i.test(contractAddress.trim())
   );
-  const pairGlobalMeta = readPairGlobalSourceMeta(sym);
+  // Spot tokens with explicit non-major contracts must not be hijacked by an unrelated Futures pair config
+  const shouldReadFuturesMeta = marketType === 'futures' || (marketType === 'spot' && !hasValidContract);
+  const pairGlobalMeta = shouldReadFuturesMeta ? readPairGlobalSourceMeta(sym) : {};
   const isStockSymbol = STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym));
   const customBinanceTicker =
     pairGlobalMeta.globalSymbol && /^[A-Z0-9]{2,15}$/i.test(pairGlobalMeta.globalSymbol.trim())
@@ -783,14 +818,16 @@ export async function fetchTokenKlineData(
           if (srvRes.ok) {
             const srvJson = await srvRes.json().catch(() => null);
             if (srvJson?.success && Array.isArray(srvJson.candles) && srvJson.candles.length > 0) {
-              candles = srvJson.candles.map((k: any) => ({
-                time: Number(k.time),
-                open: Number(k.open),
-                high: Number(k.high),
-                low: Number(k.low),
-                close: Number(k.close),
-                volume: Number(k.volume || 0)
-              }));
+              candles = normalizeAndSortCandles(
+                srvJson.candles.map((k: any) => ({
+                  time: Number(k.time),
+                  open: Number(k.open),
+                  high: Number(k.high),
+                  low: Number(k.low),
+                  close: Number(k.close),
+                  volume: Number(k.volume || 0)
+                }))
+              );
             }
           }
         } catch {}
@@ -808,14 +845,16 @@ export async function fetchTokenKlineData(
             if (res.ok) {
               const raw = await res.json();
               if (Array.isArray(raw) && raw.length > 0) {
-                candles = raw.map((k: any) => ({
-                  time: Number(k[0]),
-                  open: parseFloat(k[1]),
-                  high: parseFloat(k[2]),
-                  low: parseFloat(k[3]),
-                  close: parseFloat(k[4]),
-                  volume: parseFloat(k[5])
-                }));
+                candles = normalizeAndSortCandles(
+                  raw.map((k: any) => ({
+                    time: Number(k[0]),
+                    open: parseFloat(k[1]),
+                    high: parseFloat(k[2]),
+                    low: parseFloat(k[3]),
+                    close: parseFloat(k[4]),
+                    volume: parseFloat(k[5])
+                  }))
+                );
                 break;
               }
             }
@@ -830,11 +869,19 @@ export async function fetchTokenKlineData(
             estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
               ? estPrice
               : candles[candles.length - 1].close;
-          return generateDeterministicPriceSeries(`${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount);
+          return {
+            candles: generateDeterministicPriceSeries(`${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount),
+            isRealMarketSeries: false,
+            source: 'deterministic'
+          };
         }
 
         candles = snapLastCandleToEstimate(candles, estPrice);
-        return enrichWithIndicators(candles);
+        return {
+          candles: enrichWithIndicators(candles),
+          isRealMarketSeries: true,
+          source: 'binance'
+        };
       }
     } catch {
       if (abortSignal?.aborted) {
@@ -852,25 +899,37 @@ export async function fetchTokenKlineData(
       if (res.ok && ct.includes('application/json')) {
         const data = await res.json();
         if (data?.success && Array.isArray(data.candles) && data.candles.length > 0) {
-          let candles: ChartCandle[] = data.candles.map((k: any) => ({
-            time: Number(k.time),
-            open: Number(k.open),
-            high: Number(k.high),
-            low: Number(k.low),
-            close: Number(k.close),
-            volume: Number(k.volume || 0)
-          }));
+          let candles = normalizeAndSortCandles(
+            data.candles.map((k: any) => ({
+              time: Number(k.time),
+              open: Number(k.open),
+              high: Number(k.high),
+              low: Number(k.low),
+              close: Number(k.close),
+              volume: Number(k.volume || 0)
+            }))
+          );
 
-          if (isSubMinuteTf) {
-            const anchorPrice =
-              estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
-                ? estPrice
-                : candles[candles.length - 1].close;
-            return generateDeterministicPriceSeries(`STOCK:${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount);
+          if (candles.length > 0) {
+            if (isSubMinuteTf) {
+              const anchorPrice =
+                estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
+                  ? estPrice
+                  : candles[candles.length - 1].close;
+              return {
+                candles: generateDeterministicPriceSeries(`STOCK:${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount),
+                isRealMarketSeries: false,
+                source: 'deterministic'
+              };
+            }
+
+            candles = snapLastCandleToEstimate(candles, estPrice);
+            return {
+              candles: enrichWithIndicators(candles),
+              isRealMarketSeries: true,
+              source: 'yahoo'
+            };
           }
-
-          candles = snapLastCandleToEstimate(candles, estPrice);
-          return enrichWithIndicators(candles);
         }
       }
     } catch {
@@ -920,16 +979,13 @@ export async function fetchTokenKlineData(
         if (abortSignal?.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        if (gtCandles && gtCandles.length >= 4) {
-          let fullSeries = gtCandles.map(c => ({ ...c }));
+        if (gtCandles && gtCandles.length >= 12) {
+          let fullSeries = normalizeAndSortCandles(gtCandles.map(c => ({ ...c })));
 
-          // Left-pad sparse low-volume DEX pools (e.g. 10-15 bars) to full 55-candle chart width ending cleanly at gtCandles[0].open
-          if (fullSeries.length < targetCount) {
+          // Left-pad cleanly on uniform tfDurationMs steps if fewer than targetCount bars
+          if (fullSeries.length > 0 && fullSeries.length < targetCount) {
             const missingCount = targetCount - fullSeries.length;
-            const stepMs =
-              fullSeries.length >= 2 && fullSeries[1].time > fullSeries[0].time
-                ? fullSeries[1].time - fullSeries[0].time
-                : tfDurationMs;
+            const stepMs = Math.max(60_000, tfDurationMs);
             const firstCandle = fullSeries[0];
             const anchorOpen = firstCandle.open > 0 ? firstCandle.open : firstCandle.close;
             const leadInRaw = generateDeterministicPriceSeries(`${sym}:PAD`, anchorOpen, 0, timeframe, Math.max(30, missingCount));
@@ -944,19 +1000,29 @@ export async function fetchTokenKlineData(
               close: idx === leadInTail.length - 1 ? anchorOpen : c.close * alignScale,
               volume: Math.max(1, Math.round((firstCandle.volume || 50) * (0.4 + (idx % 4) * 0.15)))
             }));
-            fullSeries = [...paddedLead, ...fullSeries].slice(-targetCount);
+            fullSeries = normalizeAndSortCandles([...paddedLead, ...fullSeries]).slice(-targetCount);
           }
 
-          if (isSubMinuteTf) {
-            const anchorPrice =
-              estPrice && estPrice > 0 && Math.abs(fullSeries[fullSeries.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
-                ? estPrice
-                : fullSeries[fullSeries.length - 1].close;
-            return generateDeterministicPriceSeries(`${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount);
-          }
+          if (fullSeries.length > 0) {
+            if (isSubMinuteTf) {
+              const anchorPrice =
+                estPrice && estPrice > 0 && Math.abs(fullSeries[fullSeries.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
+                  ? estPrice
+                  : fullSeries[fullSeries.length - 1].close;
+              return {
+                candles: generateDeterministicPriceSeries(`${sym}:SUB`, anchorPrice, change24h, timeframe, targetCount),
+                isRealMarketSeries: false,
+                source: 'deterministic'
+              };
+            }
 
-          fullSeries = snapLastCandleToEstimate(fullSeries, estPrice);
-          return enrichWithIndicators(fullSeries);
+            fullSeries = snapLastCandleToEstimate(fullSeries, estPrice);
+            return {
+              candles: enrichWithIndicators(fullSeries),
+              isRealMarketSeries: true,
+              source: 'geckoterminal'
+            };
+          }
         }
       }
     } catch {
@@ -969,5 +1035,9 @@ export async function fetchTokenKlineData(
 
   // Fallback to high-fidelity deterministic series keyed strictly by marketType & symbol
   const seedKey = marketType === 'stock' ? `STOCK:${sym}` : sym;
-  return generateDeterministicPriceSeries(seedKey, estPrice, change24h, timeframe, targetCount);
+  return {
+    candles: generateDeterministicPriceSeries(seedKey, estPrice, change24h, timeframe, targetCount),
+    isRealMarketSeries: false,
+    source: 'deterministic'
+  };
 }

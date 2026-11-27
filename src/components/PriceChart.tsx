@@ -11,9 +11,10 @@ import {
 import {
   ChartCandle,
   ChartTimeframe,
-  fetchTokenKlineData,
+  fetchTokenKlineDataWithMeta,
   generateDeterministicPriceSeries,
   enrichWithIndicators,
+  normalizeAndSortCandles,
   getTimeframeDurationMs,
   ALL_CHART_TIMEFRAMES
 } from '../services/chartData';
@@ -204,7 +205,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   }, [showDexEmbed]);
 
   // Standard token price fallback
-  const currentTokenPrice = currentPrice && currentPrice > 0 ? currentPrice : 0.00001;
+  const hasValidCurrentPrice = Boolean(currentPrice && Number.isFinite(currentPrice) && currentPrice > 0);
+  const currentTokenPrice = hasValidCurrentPrice ? currentPrice : 0.00001;
   const computedMarketCap =
     externalMarketCap && externalMarketCap > 0
       ? externalMarketCap
@@ -225,8 +227,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   });
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState<boolean>(false);
 
-  const latestPriceRef = useRef<number>(currentTokenPrice);
-  latestPriceRef.current = currentTokenPrice;
+  const latestPriceRef = useRef<number>(hasValidCurrentPrice ? currentTokenPrice : 0);
+  latestPriceRef.current = hasValidCurrentPrice ? currentTokenPrice : 0;
 
   const resolvedMarketType: 'futures' | 'stock' | 'spot' =
     marketType === 'futures' ? 'futures' : marketType === 'stock' ? 'stock' : 'spot';
@@ -236,13 +238,14 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const [isChartLoading, setIsChartLoading] = useState<boolean>(true);
   const fetchSeqRef = useRef<number>(0);
   const loadedScopeRef = useRef<string>('');
+  const loadedSeriesIsRealRef = useRef<boolean>(false);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // Initialize with deterministic seed placeholders while async loading overlay guards visual transitions
   const [candles, setCandles] = useState<ChartCandle[]>(() =>
     generateDeterministicPriceSeries(
       resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN'),
-      currentTokenPrice,
+      hasValidCurrentPrice ? currentTokenPrice : 1,
       change24h || 0,
       activeTimeframe
     )
@@ -260,13 +263,32 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     let isMounted = true;
     const isSubMinuteTf = intervalMs < 60_000;
 
+    if (isExternalLoading) {
+      abortControllerRef.current?.abort();
+      fetchSeqRef.current++;
+      loadedScopeRef.current = '';
+      loadedSeriesIsRealRef.current = false;
+      lastCandleTimeRef.current = 0;
+      setHoverIndex(null);
+      setIsChartLoading(true);
+      return () => {
+        isMounted = false;
+      };
+    }
+
     const loadCandles = (isBackgroundRefresh = false) => {
+      const seedSym = resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN');
+      const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : (hasValidCurrentPrice ? currentTokenPrice : 1);
+
       if (!isBackgroundRefresh) {
         abortControllerRef.current?.abort();
         loadedScopeRef.current = '';
+        loadedSeriesIsRealRef.current = false;
         lastCandleTimeRef.current = 0;
         setHoverIndex(null);
         setIsChartLoading(true);
+        // Clear previous symbol's bars immediately so old coin chart never bleeds behind spinner
+        setCandles(generateDeterministicPriceSeries(seedSym, initPrice, change24h || 0, activeTimeframe));
       } else if (isSubMinuteTf) {
         // Sub-minute charts roll over cleanly from real-time ticks; do not wipe accumulated live bars
         return;
@@ -279,10 +301,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const mySeq = ++fetchSeqRef.current;
       const startTs = Date.now();
 
-      const initPrice = latestPriceRef.current > 0 ? latestPriceRef.current : currentTokenPrice;
-      const seedSym = resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN');
-
-      fetchTokenKlineData(
+      fetchTokenKlineDataWithMeta(
         symbol,
         initPrice,
         change24h,
@@ -292,29 +311,35 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         contractAddress,
         { marketType: resolvedMarketType, signal: ac.signal, isAdminControlled: effectiveAdminControlled }
       )
-        .then(async (data) => {
+        .then(async (res) => {
           if (!isBackgroundRefresh) {
             const elapsed = Date.now() - startTs;
-            if (elapsed < 180) {
-              await new Promise((r) => setTimeout(r, 180 - elapsed));
+            if (elapsed < 150) {
+              await new Promise((r) => setTimeout(r, 150 - elapsed));
             }
           }
           if (!isMounted || fetchSeqRef.current !== mySeq || ac.signal.aborted) return;
 
-          const baseSeries =
+          const data = res?.candles;
+          const isRealSeries = Boolean(res?.isRealMarketSeries && data && data.length > 0);
+          const rawBase =
             data && data.length > 0
               ? data
               : generateDeterministicPriceSeries(seedSym, initPrice, change24h || 0, activeTimeframe);
 
-          const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : initPrice;
-          let synced = baseSeries.map(c => ({ ...c }));
-          const lastIdx = synced.length - 1;
-          const lastCandle = synced[lastIdx];
+          let synced = normalizeAndSortCandles(rawBase.map(c => ({ ...c })));
+          const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : 0;
 
-          if (targetPrice > 0 && lastCandle && lastCandle.close > 0) {
-            const diffRatio = Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice);
-            // Snap only the active forming candle within normal live spread; never distort real historical OHLC candles
-            if (diffRatio <= 0.05) {
+          if (targetPrice > 0 && synced.length > 0) {
+            const lastIdx = synced.length - 1;
+            const lastCandle = synced[lastIdx];
+            const diffRatio = lastCandle.close > 0 ? Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice) : 0;
+            if (!isRealSeries && !effectiveAdminControlled && diffRatio > 0.08) {
+              synced = normalizeAndSortCandles(
+                generateDeterministicPriceSeries(seedSym, targetPrice, change24h || 0, activeTimeframe)
+              );
+            } else if (diffRatio <= 0.08) {
+              // Snap only the active forming candle within normal live spread (<= 8%); never distort real historical OHLC candles
               synced[lastIdx] = {
                 ...lastCandle,
                 close: targetPrice,
@@ -331,7 +356,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           const tail = synced[synced.length - 1];
           if (tail && curPeriod > tail.time) {
             const closeForNewBar =
-              targetPrice > 0 && Math.abs(tail.close - targetPrice) / Math.max(tail.close, targetPrice) <= 0.05
+              targetPrice > 0 && Math.abs(tail.close - targetPrice) / Math.max(tail.close, targetPrice) <= 0.08
                 ? targetPrice
                 : tail.close;
             synced.push({
@@ -346,7 +371,35 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           }
 
           loadedScopeRef.current = chartScopeKey;
-          setCandles(enrichWithIndicators(synced));
+          loadedSeriesIsRealRef.current = isRealSeries;
+
+          if (isBackgroundRefresh) {
+            // Merge with accumulated intra-bar wicks & live rollover candles instead of clobbering
+            setCandles(prev => {
+              if (!prev || prev.length === 0) return enrichWithIndicators(synced);
+              const prevByTime = new Map<number, ChartCandle>();
+              prev.forEach(p => prevByTime.set(p.time, p));
+              const merged = synced.map(bar => {
+                const old = prevByTime.get(bar.time);
+                if (!old) return bar;
+                return {
+                  ...bar,
+                  high: Math.max(bar.high, old.high),
+                  low: Math.min(bar.low, old.low),
+                  volume: Math.max(bar.volume, old.volume)
+                };
+              });
+              const lastSyncedTime = merged[merged.length - 1]?.time || 0;
+              prev.forEach(p => {
+                if (p.time > lastSyncedTime) {
+                  merged.push(p);
+                }
+              });
+              return enrichWithIndicators(normalizeAndSortCandles(merged).slice(-56));
+            });
+          } else {
+            setCandles(enrichWithIndicators(synced));
+          }
           setIsChartLoading(false);
         })
         .catch(() => {
@@ -359,6 +412,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
               activeTimeframe
             );
             loadedScopeRef.current = chartScopeKey;
+            loadedSeriesIsRealRef.current = false;
             setCandles(fallback);
             setIsChartLoading(false);
           }
@@ -372,7 +426,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       !isTokenPriceLocked(symbol) &&
       !isSubMinuteTf;
     const refreshTimer = shouldPollLiveCandles
-      ? setInterval(() => loadCandles(true), pairAddress ? 4500 : 5500)
+      ? setInterval(() => loadCandles(true), pairAddress ? 5000 : 6000)
       : null;
 
     return () => {
@@ -380,20 +434,31 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       abortControllerRef.current?.abort();
       if (refreshTimer) clearInterval(refreshTimer);
     };
-  }, [chartScopeKey, intervalMs]);
+  }, [chartScopeKey, intervalMs, isExternalLoading]);
 
-  // Update active live candle strictly when loaded scope matches (never rescale historical candles!)
+  // Update active live candle strictly when loaded scope matches (never draw fake vertical cliffs onto real OHLC!)
   useEffect(() => {
-    if (!currentTokenPrice || currentTokenPrice <= 0) return;
-    if (isChartLoading || loadedScopeRef.current !== chartScopeKey) return;
+    if (!hasValidCurrentPrice || currentTokenPrice <= 0) return;
+    if (isExternalLoading || isChartLoading || loadedScopeRef.current !== chartScopeKey) return;
     setCandles(prev => {
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
       if (Math.abs(last.close - currentTokenPrice) < 1e-12) return prev;
 
       const relMove = last.close > 0 ? Math.abs(currentTokenPrice - last.close) / last.close : 0;
-      const volIncrement = Math.max(1, Math.round(relMove * Math.max(120, last.volume * 0.35)));
 
+      // Protect real exchange/DEX candles from transient stale quote mismatch cliffs (> 12%)
+      if (loadedSeriesIsRealRef.current && relMove > 0.12) {
+        return prev;
+      }
+
+      // If synthetic fallback initialized at a distant anchor (> 15%) before quote settled, rebase cleanly instead of cliffing
+      if (!loadedSeriesIsRealRef.current && !effectiveAdminControlled && relMove > 0.15) {
+        const seedSym = resolvedMarketType === 'stock' ? `STOCK:${symbol || 'TOKEN'}` : (symbol || 'TOKEN');
+        return generateDeterministicPriceSeries(seedSym, currentTokenPrice, change24h || 0, activeTimeframe);
+      }
+
+      const volIncrement = Math.max(1, Math.round(relMove * Math.max(120, last.volume * 0.35)));
       const updatedLast: ChartCandle = {
         ...last,
         close: currentTokenPrice,
@@ -403,7 +468,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
-  }, [currentTokenPrice, chartScopeKey, isChartLoading]);
+  }, [currentTokenPrice, hasValidCurrentPrice, chartScopeKey, isChartLoading, isExternalLoading, effectiveAdminControlled]);
 
   // Real-time candle rollover following the selected timeframe
   useEffect(() => {
@@ -414,7 +479,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       const nextSec = Math.ceil(remaining / 1000);
       setCountdownSeconds(prev => (prev === nextSec ? prev : nextSec));
 
-      if (loadedScopeRef.current !== chartScopeKey) return;
+      if (isExternalLoading || loadedScopeRef.current !== chartScopeKey) return;
       if (lastCandleTimeRef.current > 0 && currentPeriod <= lastCandleTimeRef.current) {
         return;
       }
@@ -425,6 +490,11 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         const last = prev[prev.length - 1];
         if (currentPeriod <= last.time) return prev;
 
+        const targetClose =
+          latestPrice > 0 && (!loadedSeriesIsRealRef.current || Math.abs(latestPrice - last.close) / Math.max(last.close, 1e-12) <= 0.12)
+            ? latestPrice
+            : last.close;
+
         lastCandleTimeRef.current = currentPeriod;
         const missedSteps = Math.floor((currentPeriod - last.time) / intervalMs);
         const nextList = [...prev];
@@ -434,7 +504,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           for (let b = bridgeCount; b >= 1; b--) {
             const bridgePrev = nextList[nextList.length - 1];
             const stepFrac = 1 / (b + 1);
-            const bridgeClose = bridgePrev.close + (latestPrice - bridgePrev.close) * stepFrac;
+            const bridgeClose = bridgePrev.close + (targetClose - bridgePrev.close) * stepFrac;
             nextList.push({
               time: currentPeriod - b * intervalMs,
               open: bridgePrev.close,
@@ -450,9 +520,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         const newCandle: ChartCandle = {
           time: currentPeriod,
           open: prevTail.close,
-          high: Math.max(prevTail.close, latestPrice),
-          low: Math.min(prevTail.close, latestPrice),
-          close: latestPrice,
+          high: Math.max(prevTail.close, targetClose),
+          low: Math.min(prevTail.close, targetClose),
+          close: targetClose,
           volume: Math.max(5, Math.round((prevTail.volume || 50) * 0.2))
         };
         nextList.push(newCandle);
@@ -463,7 +533,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const timer = setInterval(checkRollover, intervalMs <= 5000 ? 250 : 1000);
     checkRollover();
     return () => clearInterval(timer);
-  }, [intervalMs, activeTimeframe, chartScopeKey]);
+  }, [intervalMs, activeTimeframe, chartScopeKey, isExternalLoading]);
 
   const handleTimeframeSelect = (tf: ChartTimeframe) => {
     NativeBridge.hapticFeedback('light');
@@ -480,10 +550,19 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     return price;
   };
 
+  const effectiveLivePrice = useMemo(() => {
+    const tailClose = candles?.[candles.length - 1]?.close || 0;
+    if (!hasValidCurrentPrice) return tailClose > 0 ? tailClose : currentTokenPrice;
+    if (loadedSeriesIsRealRef.current && tailClose > 0 && Math.abs(currentTokenPrice - tailClose) / tailClose > 0.12) {
+      return tailClose;
+    }
+    return currentTokenPrice;
+  }, [candles, hasValidCurrentPrice, currentTokenPrice]);
+
   // Min, Max and overall statistics
   const { minPrice, maxPrice, highestIndex, lowestIndex, periodChange, maxVolume } = useMemo(() => {
     const safeCandles = candles || [];
-    const currentVal = toDisplayValue(currentTokenPrice);
+    const currentVal = toDisplayValue(effectiveLivePrice);
 
     if (!safeCandles.length) {
       return {
@@ -530,7 +609,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       max = currentVal * 1.02;
     }
 
-    // Guarantee that current live price is strictly within [min, max]
+    // Guarantee that current live price (when consistent with series) is within [min, max]
     if (currentVal < min) min = currentVal;
     if (currentVal > max) max = currentVal;
 
@@ -540,8 +619,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       if (strikeVal > max) max = strikeVal * 1.01;
     }
 
-    const startVal = toDisplayValue(safeCandles[0]?.open || currentTokenPrice);
-    const endVal = toDisplayValue(safeCandles[safeCandles.length - 1]?.close || currentTokenPrice);
+    const startVal = toDisplayValue(safeCandles[0]?.open || effectiveLivePrice);
+    const endVal = toDisplayValue(safeCandles[safeCandles.length - 1]?.close || effectiveLivePrice);
     const pChange = startVal > 0 ? ((endVal - startVal) / startVal) * 100 : change24h;
 
     const rawRange = Math.max(0, max - min);
@@ -565,7 +644,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       periodChange: parseFloat(pChange.toFixed(2)),
       maxVolume: maxVol || 100
     };
-  }, [candles, currentTokenPrice, change24h, binaryStrikePrice, priceMode, mcapMultiplier, activeIndicator]);
+  }, [candles, effectiveLivePrice, change24h, binaryStrikePrice, priceMode, mcapMultiplier, activeIndicator]);
 
   const isPositive = (hoverIndex !== null ? periodChange : change24h) >= 0;
   const neonGreen = '#00ffa3';
@@ -750,10 +829,10 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const currentLiveY = useMemo(() => {
     if (!points.length) return null;
     const priceRange = maxPrice - minPrice || 1;
-    const currentVal = toDisplayValue(currentTokenPrice);
+    const currentVal = toDisplayValue(effectiveLivePrice);
     const raw = topPadding + chartHeight - ((currentVal - minPrice) / priceRange) * chartHeight;
     return Math.max(topPadding, Math.min(topPadding + chartHeight, raw));
-  }, [currentTokenPrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
+  }, [effectiveLivePrice, maxPrice, minPrice, topPadding, chartHeight, priceMode, mcapMultiplier, points]);
 
   // Binary Strike Price Y coordinate
   const binaryStrikeY = useMemo(() => {
@@ -1181,7 +1260,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         [4, 3],
         isPositive ? '#00ffa3' : '#ff3b69',
         isPositive ? '#000000' : '#ffffff',
-        formatPrice(toDisplayValue(currentTokenPrice)),
+        formatPrice(toDisplayValue(effectiveLivePrice)),
         18,
         9.5
       );
@@ -1264,6 +1343,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     isPositive,
     strokeColor,
     currentLiveY,
+    effectiveLivePrice,
     currentTokenPrice,
     binaryStrikeY,
     binaryPredictionSide,

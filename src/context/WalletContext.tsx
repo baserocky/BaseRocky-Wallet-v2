@@ -2254,13 +2254,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 setFuturesConfig(prev => ({ ...prev, ...data.futuresConfig }));
               }
               if (data.futuresMarketConfig && typeof data.futuresMarketConfig === 'object') {
-                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+                applyFuturesMarketAdminConfig(data.futuresMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
               }
               if (data.priceOverrides && typeof data.priceOverrides === 'object') {
                 applyServerPriceOverrides(data.priceOverrides, true);
               }
               if (data.stockMarketConfig && typeof data.stockMarketConfig === 'object') {
-                applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+                applyStockMarketAdminConfig(data.stockMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
               }
               if (Array.isArray(data.customTokens) && data.customTokens.length > 0) {
                 setCustomTokens(prev => {
@@ -2464,10 +2464,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
         if ((latest as any).stockMarketConfig) {
-          applyStockMarketAdminConfig((latest as any).stockMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+          applyStockMarketAdminConfig((latest as any).stockMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
         }
         if ((latest as any).futuresMarketConfig) {
-          applyFuturesMarketAdminConfig((latest as any).futuresMarketConfig, { saveLocal: true, resyncLive: true, isRemoteSync: true });
+          applyFuturesMarketAdminConfig((latest as any).futuresMarketConfig, { saveLocal: true, resyncLive: false, isRemoteSync: true });
         }
         if (latest.priceOverrides && typeof latest.priceOverrides === 'object') {
           applyServerPriceOverrides(latest.priceOverrides, true);

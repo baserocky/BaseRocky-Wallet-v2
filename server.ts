@@ -10143,7 +10143,7 @@ async function startServer() {
       }
       return false;
     });
-    if (!cacheStaleOrMismatched && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 2_500 && Object.keys(futuresQuotesCache.quotes).length > 0) {
+    if (!extraRaw && !cacheStaleOrMismatched && futuresQuotesCache && now - futuresQuotesCache.updatedAt < 2_500 && Object.keys(futuresQuotesCache.quotes).length > 0) {
       const filteredCached: Record<string, any> = {};
       Object.entries(futuresQuotesCache.quotes).forEach(([sym, val]) => {
         if (!lockedCustomBases.has(sym.toUpperCase().trim())) {
@@ -10570,7 +10570,7 @@ async function startServer() {
       ]);
 
       const updatedAt = Date.now();
-      if (Object.keys(quotes).length > 0) {
+      if (!extraRaw && Object.keys(quotes).length > 0) {
         futuresQuotesCache = { updatedAt, quotes };
       }
 
@@ -10581,7 +10581,7 @@ async function startServer() {
         quotes
       });
     } catch (err: any) {
-      if (futuresQuotesCache) {
+      if (!extraRaw && futuresQuotesCache) {
         return res.json({ success: true, cached: true, updatedAt: futuresQuotesCache.updatedAt, quotes: futuresQuotesCache.quotes });
       }
       return res.status(502).json({ success: false, error: err?.message || 'Failed to fetch live futures quotes' });

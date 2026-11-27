@@ -349,6 +349,8 @@ export const TokenDetailModal: React.FC<TokenDetailModalProps> = ({
         {activeTab === 'chart' && (
           <div className="space-y-4 animate-fade-in">
             <PriceChart
+              key={`detail-${token.symbol}-${token.address || ''}-${effectiveNetworkId || ''}`}
+              marketType="spot"
               symbol={token.symbol}
               currentPrice={livePriceInfo.priceUsd}
               change24h={livePriceInfo.change24h}

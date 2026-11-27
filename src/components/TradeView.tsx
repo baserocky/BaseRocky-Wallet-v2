@@ -803,6 +803,8 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 };
                 return (
                   <PriceChart
+                    key={`trade-${targetTok.symbol}-${targetTok.address || ''}-${targetTok.networkId || ''}`}
+                    marketType="spot"
                     symbol={targetTok.symbol}
                     currentPrice={pInfo.priceUsd}
                     change24h={pInfo.change24h}

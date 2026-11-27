@@ -752,6 +752,8 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
                 </div>
 
                 <PriceChart
+                  key={`smart-split-${selectedToken.symbol}-${selectedToken.address || ''}-${selectedToken.networkId || ''}`}
+                  marketType="spot"
                   symbol={selectedToken.symbol}
                   currentPrice={currentPrice}
                   change24h={currentPriceInfo.change24h}
@@ -974,6 +976,8 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
 
               <div className="bg-[#121620] p-2.5 sm:p-4 rounded-2xl border border-[#1f2737]">
                 <PriceChart
+                  key={`smart-full-${selectedToken.symbol}-${selectedToken.address || ''}-${selectedToken.networkId || ''}`}
+                  marketType="spot"
                   symbol={selectedToken.symbol}
                   currentPrice={currentPrice}
                   change24h={currentPriceInfo.change24h}

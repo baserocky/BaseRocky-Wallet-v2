@@ -503,8 +503,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
             networkId: currentPairMeta.networkId
           }).catch(() => null);
         }
-        if (cancelled || !dexPair) return;
+        if (cancelled) return;
         if (isTokenPriceLocked(baseSym) || resolveFuturesPairMode(currentPairMeta, getFuturesMarketAdminConfig()) === 'locked') {
+          return;
+        }
+        if (!dexPair) {
+          setResolvedDexMeta(prev => (prev?.symbol === baseSym ? prev : { symbol: baseSym }));
           return;
         }
 
@@ -2533,6 +2537,22 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         ? activePairPosition.liquidationPrice
                         : calculateSafeLiquidationPrice(activePairPosition.entryPrice, activePairPosition.side, activePairPosition.leverage, futuresConfig?.maintenanceMarginPercent))
                     : null;
+                  const chartSymUp = currentPairMeta.baseSymbol.toUpperCase().trim();
+                  const effectivePairAddr =
+                    !isAdminControlled &&
+                    currentPairMeta.globalSource !== 'binance' &&
+                    currentPairMeta.globalSource !== 'yahoo' &&
+                    currentPairMeta.globalSource !== 'coingecko'
+                      ? (matchingDexMeta?.pairAddress || (basePriceData.source === 'dexscreener' ? basePriceData.pairAddress : undefined))
+                      : undefined;
+                  const rawPairContract = typeof currentPairMeta.contractAddress === 'string' ? currentPairMeta.contractAddress.trim() : '';
+                  const hasDexContract = rawPairContract.length >= 20 && !/^0x0+$/i.test(rawPairContract);
+                  const isAwaitingDexPair =
+                    !isAdminControlled &&
+                    (currentPairMeta.globalSource === 'dexscreener' || (hasDexContract && currentPairMeta.globalSource !== 'binance' && currentPairMeta.globalSource !== 'yahoo' && currentPairMeta.globalSource !== 'coingecko')) &&
+                    !effectivePairAddr &&
+                    resolvedDexMeta?.symbol !== chartSymUp;
+
                   return (
                     <PriceChart
                       key={`futures-chart-${currentPairMeta.baseSymbol}`}
@@ -2548,14 +2568,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       marketCapUsd={liveMarketCapUsd}
                       volume24hUsd={liveVolumeUsd}
                       isAdminControlled={isAdminControlled}
-                      pairAddress={
-                        !isAdminControlled &&
-                        currentPairMeta.globalSource !== 'binance' &&
-                        currentPairMeta.globalSource !== 'yahoo' &&
-                        currentPairMeta.globalSource !== 'coingecko'
-                          ? (matchingDexMeta?.pairAddress || (basePriceData.source === 'dexscreener' ? basePriceData.pairAddress : undefined))
-                          : undefined
-                      }
+                      isExternalLoading={currentPrice <= 0 || isAwaitingDexPair}
+                      pairAddress={effectivePairAddr}
                       networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || (basePriceData.source === 'dexscreener' ? basePriceData.chainId : undefined)}
                       contractAddress={currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress}
                       dexEmbedUrl={isAdminControlled ? undefined : matchingDexMeta?.embedUrl}

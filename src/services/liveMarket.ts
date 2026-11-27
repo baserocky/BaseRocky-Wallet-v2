@@ -712,11 +712,17 @@ export function applyServerPriceOverrides(
     };
 
     const existingPrice = currentLivePrices[upperSym];
-    const hasGlobalFeed = Boolean(lastGlobalLivePrices[upperSym] && lastGlobalLivePrices[upperSym].priceUsd > 0);
+    const existingIsRealFeed = Boolean(
+      existingPrice?.source &&
+      ['binance', 'dexscreener', 'coingecko', 'yahoo'].includes(existingPrice.source)
+    );
+    const hasGlobalFeed =
+      existingIsRealFeed ||
+      Boolean(lastGlobalLivePrices[upperSym] && lastGlobalLivePrices[upperSym].priceUsd > 0);
     // Locked admin overrides ALWAYS apply; unlocked overrides never overwrite active real-time global feeds
     const needsPriceUpdate = isItemLocked
       ? true
-      : (!hasGlobalFeed && (effectiveReplaceAll || !existingPrice || serverChanged));
+      : (!hasGlobalFeed && (!existingPrice || serverChanged));
 
     if (needsPriceUpdate) {
       if (!existingPrice || existingPrice.priceUsd !== priceNum || existingPrice.change24h !== validChange || serverChanged) {
@@ -1499,10 +1505,18 @@ export function applyLivePriceMicroTick(): Record<string, LivePriceData> {
       return;
     }
 
-    // For unlocked custom futures pairs or illiquid DEX pairs whose external quote is missing or static/stagnant,
-    // generate realistic bounded market micro-ticks so candlesticks & prices remain alive like active futures markets.
+    // Only apply organic micro-ticks when there is no active liquid global exchange feed (e.g. purely local custom tokens or genuinely illiquid < $50k DEX pools)
     const moveMode = customPairModes.get(sym);
-    const isIlliquidDex = (item.source === 'dexscreener' || globalRef?.source === 'dexscreener') && ((globalRef?.volume24h || item.volume24h || 0) < 50000);
+    const effectiveSource = globalRef?.source || item.source || '';
+    const isLiquidExternalFeed =
+      Boolean(globalRef && globalRef.priceUsd > 0) &&
+      (effectiveSource === 'binance' ||
+        effectiveSource === 'yahoo' ||
+        effectiveSource === 'coingecko' ||
+        (effectiveSource === 'dexscreener' && (globalRef?.volume24h || item.volume24h || 0) >= 50000));
+    if (isLiquidExternalFeed) return;
+
+    const isIlliquidDex = effectiveSource === 'dexscreener' && ((globalRef?.volume24h || item.volume24h || 0) < 50000);
     const shouldOrganicTick = Boolean(moveMode && moveMode !== 'locked') || (!globalRef && sym !== 'BROCK' && !DEFAULT_PRICES[sym]) || isIlliquidDex;
     if (!shouldOrganicTick || !autoSync) return;
 

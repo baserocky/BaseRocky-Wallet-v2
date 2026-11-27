@@ -734,6 +734,10 @@ export function applyFuturesMarketAdminConfig(
     });
   }
 
+  const prevSerialized = JSON.stringify(stripUndefinedDeep(futuresAdminConfig));
+  const nextSerialized = JSON.stringify(stripUndefinedDeep(normalized));
+  const didConfigChange = prevSerialized !== nextSerialized;
+
   futuresAdminConfig = normalized;
   setFuturesGlobalAutoSyncEnabled(normalized.globalAutoSyncEnabled);
 
@@ -809,16 +813,16 @@ export function applyFuturesMarketAdminConfig(
     }
   });
 
-  if (saveLocal && typeof window !== 'undefined') {
+  if (saveLocal && didConfigChange && typeof window !== 'undefined') {
     try {
-      localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, JSON.stringify(stripUndefinedDeep(normalized)));
+      localStorage.setItem(STORAGE_FUTURES_ADMIN_CONFIG_KEY, nextSerialized);
       if (!isRemoteSync) {
         localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(Date.now()));
       }
     } catch {}
   }
 
-  if (typeof window !== 'undefined') {
+  if ((didConfigChange || anyUnlockedFromOverride || !isRemoteSync) && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('futures-market-config-updated', { detail: normalized }));
     window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: getCustomFuturesPairs() }));
   }

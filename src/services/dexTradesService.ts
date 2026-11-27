@@ -4,7 +4,7 @@
  * Provides 100% genuine on-chain swaps, verified tx hashes, real trader wallets, and pool OHLCV.
  */
 
-import { ChartCandle, ChartTimeframe, enrichWithIndicators } from './chartData';
+import { ChartCandle, ChartTimeframe, enrichWithIndicators, getTimeframeDurationMs } from './chartData';
 
 export interface DexPairInfo {
   chainId: string;
@@ -452,9 +452,11 @@ export async function fetchRealGeckoTerminalKline(
 ): Promise<ChartCandle[] | null> {
   try {
     const networkSlug = mapToGeckoTerminalNetwork(networkId);
+    const targetBucketMs = Math.max(60_000, getTimeframeDurationMs(timeframe));
+
     let tfType: 'minute' | 'hour' | 'day' = 'minute';
     let aggregate = 15;
-    let limit = 48;
+    let limit = 60;
 
     switch (timeframe) {
       case '1s':
@@ -471,81 +473,82 @@ export async function fetchRealGeckoTerminalKline(
       case '5m':
         tfType = 'minute';
         aggregate = 5;
-        limit = 56;
+        limit = 60;
         break;
       case '15m':
         tfType = 'minute';
         aggregate = 15;
-        limit = 56;
+        limit = 60;
         break;
       case '30m':
         tfType = 'minute';
         aggregate = 15;
-        limit = 60;
+        limit = 120;
         break;
       case '1h':
       case '1H':
       case '1j':
         tfType = 'hour';
         aggregate = 1;
-        limit = 56;
+        limit = 60;
         break;
       case '2h':
       case '2H':
       case '2j':
+        tfType = 'hour';
+        aggregate = 1;
+        limit = 120;
+        break;
       case '4h':
       case '4H':
       case '4j':
         tfType = 'hour';
-        aggregate = 1;
+        aggregate = 4;
         limit = 60;
         break;
       case '6h':
       case '6H':
       case '6j':
+        tfType = 'hour';
+        aggregate = 1;
+        limit = 360;
+        break;
       case '8h':
       case '8H':
       case '8j':
+        tfType = 'hour';
+        aggregate = 4;
+        limit = 120;
+        break;
       case '12h':
       case '12H':
       case '12j':
         tfType = 'hour';
-        aggregate = 4;
-        limit = 56;
+        aggregate = 12;
+        limit = 60;
         break;
       case '1D':
+        tfType = 'day';
+        aggregate = 1;
+        limit = 60;
+        break;
       case '3d':
       case '3D':
       case '3H':
-        tfType = 'hour';
-        aggregate = 4;
-        limit = 60;
+        tfType = 'day';
+        aggregate = 1;
+        limit = 180;
         break;
       case '1w':
       case '1W':
-        tfType = 'hour';
-        aggregate = 12;
-        limit = 42;
-        break;
       case '1M':
-        tfType = 'day';
-        aggregate = 1;
-        limit = 30;
-        break;
       case '1Y':
       case 'ALL':
         tfType = 'day';
         aggregate = 1;
-        limit = 60;
+        limit = 365;
         break;
     }
-
-    const bucketMs =
-      tfType === 'minute'
-        ? aggregate * 60_000
-        : tfType === 'hour'
-          ? aggregate * 3_600_000
-          : aggregate * 86_400_000;
 
     const fetchOhlcvBars = async (reqTfType: 'minute' | 'hour' | 'day', reqAgg: number, reqLimit: number) => {
       const reqUrl = `https://api.geckoterminal.com/api/v2/networks/${networkSlug}/pools/${pairAddress}/ohlcv/${reqTfType}?aggregate=${reqAgg}&limit=${reqLimit}`;
@@ -569,8 +572,8 @@ export async function fetchRealGeckoTerminalKline(
           return {
             ts,
             open,
-            high,
-            low,
+            high: Math.max(open, high, close),
+            low: Math.min(open, low, close),
             close,
             volume: Number.isFinite(volume) && volume > 0 ? volume : 0
           };
@@ -590,18 +593,18 @@ export async function fetchRealGeckoTerminalKline(
     const rawSorted = await fetchOhlcvBars(tfType, aggregate, limit);
     if (rawSorted.length === 0) return null;
 
-    // Build uniform time grid only when the pool has active recent liquidity (>= 10 real bars inside window)
-    const targetBuckets = Math.max(36, Math.min(60, limit || 48));
-    const lastRawBucket = Math.floor(rawSorted[rawSorted.length - 1].ts / bucketMs) * bucketMs;
-    const alignedNowBucket = Math.floor(Date.now() / bucketMs) * bucketMs;
+    // Align strictly onto uniform targetBucketMs grid so candlesticks match PriceChart rollover intervals cleanly
+    const targetBuckets = 55;
+    const lastRawBucket = Math.floor(rawSorted[rawSorted.length - 1].ts / targetBucketMs) * targetBucketMs;
+    const alignedNowBucket = Math.floor(Date.now() / targetBucketMs) * targetBucketMs;
     const endBucket = Math.max(lastRawBucket, alignedNowBucket);
-    const startBucket = endBucket - (targetBuckets - 1) * bucketMs;
+    const startBucket = endBucket - (targetBuckets - 1) * targetBucketMs;
 
     const bucketMap = new Map<number, { open: number; high: number; low: number; close: number; volume: number }>();
     let seedCloseBeforeWindow: number | null = null;
 
     rawSorted.forEach((bar) => {
-      const bTs = Math.floor(bar.ts / bucketMs) * bucketMs;
+      const bTs = Math.floor(bar.ts / targetBucketMs) * targetBucketMs;
       if (bTs < startBucket) {
         seedCloseBeforeWindow = bar.close;
         return;
@@ -624,83 +627,64 @@ export async function fetchRealGeckoTerminalKline(
       }
     });
 
-    // For active pools (>= 10 active intervals inside the window), fill short 1-3 bar gaps smoothly
-    if (bucketMap.size >= 10) {
-      let firstInWindowOpen: number | null = null;
-      for (let i = 0; i < targetBuckets; i++) {
-        const b = bucketMap.get(startBucket + i * bucketMs);
-        if (b) {
-          firstInWindowOpen = b.open;
-          break;
-        }
-      }
-
-      let carryClose = seedCloseBeforeWindow ?? firstInWindowOpen ?? rawSorted[0].open;
-      const candles: ChartCandle[] = [];
-
-      for (let i = 0; i < targetBuckets; i++) {
-        const ts = startBucket + i * bucketMs;
-        const real = bucketMap.get(ts);
-        if (real) {
-          candles.push({
-            time: ts,
-            open: real.open,
-            high: real.high,
-            low: real.low,
-            close: real.close,
-            volume: real.volume
-          });
-          carryClose = real.close;
-        } else {
-          candles.push({
-            time: ts,
-            open: carryClose,
-            high: carryClose,
-            low: carryClose,
-            close: carryClose,
-            volume: 0
-          });
-        }
-      }
-
-      return enrichWithIndicators(candles);
-    }
-
-    // For sparse / low-volume DEX pools (like FROGG or WOJ), avoid filling 30+ identical flat dashes + 1 cliff!
-    // First preserve any multi-day real swap bars GeckoTerminal already returned, or step up to hour/day OHLCV.
-    let sparseBars = rawSorted;
-    if (sparseBars.length < 8 && tfType === 'minute') {
-      const hourBars = await fetchOhlcvBars('hour', 1, 48).catch(() => []);
-      if (hourBars.length > sparseBars.length) {
-        sparseBars = hourBars;
-      }
-      if (sparseBars.length < 8) {
-        const dayBars = await fetchOhlcvBars('day', 1, 30).catch(() => []);
-        if (dayBars.length > sparseBars.length) {
-          sparseBars = dayBars;
-        }
-      }
-    }
-
-    // Filter out flat zero-volume dead-zone bars if we have real movement bars; if < 6 real bars total, let caller use continuous anchor curve
-    const activeTradeBars = sparseBars.filter(
-      (b) => b.volume > 0 || b.open !== b.close || b.high !== b.low
-    );
-    const chosen = activeTradeBars.length >= 6 ? activeTradeBars : sparseBars;
-
-    if (chosen.length < 6) {
+    // Reject illiquid / erratic DEX pools with sparse trades (< 16 active buckets out of 55) or stale >6-bar right-edge gap
+    // Returning null allows chartData.ts to render a smooth continuous deterministic curve anchored to live DexScreener price
+    const trailingEmptySlots = Math.round(Math.max(0, endBucket - lastRawBucket) / targetBucketMs);
+    if (bucketMap.size < 16 || trailingEmptySlots > 6) {
       return null;
     }
 
-    const finalBars = chosen.slice(-48).map((b) => ({
-      time: b.ts,
-      open: b.open,
-      high: b.high,
-      low: b.low,
-      close: b.close,
-      volume: b.volume
-    }));
-    return enrichWithIndicators(finalBars);
+    let firstInWindowOpen: number | null = null;
+    for (let i = 0; i < targetBuckets; i++) {
+      const b = bucketMap.get(startBucket + i * targetBucketMs);
+      if (b) {
+        firstInWindowOpen = b.open;
+        break;
+      }
+    }
+
+    let carryClose = seedCloseBeforeWindow ?? firstInWindowOpen ?? rawSorted[0].open;
+    const candles: ChartCandle[] = [];
+
+    for (let i = 0; i < targetBuckets; i++) {
+      const ts = startBucket + i * targetBucketMs;
+      const real = bucketMap.get(ts);
+      if (real) {
+        candles.push({
+          time: ts,
+          open: real.open,
+          high: Math.max(real.open, real.high, real.close),
+          low: Math.min(real.open, real.low, real.close),
+          close: real.close,
+          volume: real.volume
+        });
+        carryClose = real.close;
+      } else {
+        // Connect short interior gaps smoothly toward next real bar instead of flat horizontal dashes
+        let nextReal: { open: number } | undefined;
+        let gapAhead = 1;
+        for (let k = i + 1; k < targetBuckets && k <= i + 5; k++) {
+          const candidate = bucketMap.get(startBucket + k * targetBucketMs);
+          if (candidate) {
+            nextReal = candidate;
+            gapAhead = k - i + 1;
+            break;
+          }
+        }
+        const bridgedClose = nextReal ? carryClose + (nextReal.open - carryClose) / gapAhead : carryClose;
+        candles.push({
+          time: ts,
+          open: carryClose,
+          high: Math.max(carryClose, bridgedClose),
+          low: Math.min(carryClose, bridgedClose),
+          close: bridgedClose,
+          volume: 0
+        });
+        carryClose = bridgedClose;
+      }
+    }
+
+    return enrichWithIndicators(candles);
   } catch (err) {
     console.warn('GeckoTerminal OHLCV fetch error:', err);
     return null;

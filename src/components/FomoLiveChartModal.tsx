@@ -1702,6 +1702,9 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                     </div>
 
                     <PriceChart
+                      key={`fomo-${token.symbol}-${token.contractAddress || ''}-${dexPairInfo?.chainId || token.networkId || ''}`}
+                      marketType="spot"
+                      isExternalLoading={livePrice <= 0}
                       symbol={token.symbol}
                       currentPrice={livePrice}
                       change24h={liveChange24h}

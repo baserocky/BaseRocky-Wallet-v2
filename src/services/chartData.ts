@@ -530,7 +530,7 @@ export function generateDeterministicPriceSeries(
 export interface KlineFetchResult {
   candles: ChartCandle[];
   isRealMarketSeries: boolean;
-  source: 'binance' | 'yahoo' | 'geckoterminal' | 'admin' | 'deterministic';
+  source: 'binance' | 'yahoo' | 'geckoterminal' | 'coingecko' | 'admin' | 'deterministic';
 }
 
 export function normalizeAndSortCandles(rawCandles: ChartCandle[]): ChartCandle[] {
@@ -651,7 +651,6 @@ export async function fetchTokenKlineDataWithMeta(
     SOL: 'SOLUSDT',
     BNB: 'BNBUSDT',
     LTC: 'LTCUSDT',
-    TRON: 'TRXUSDT',
     TRX: 'TRXUSDT',
     ZEC: 'ZECUSDT',
     DOT: 'DOTUSDT',
@@ -703,7 +702,18 @@ export async function fetchTokenKlineDataWithMeta(
     ZK: 'ZKUSDT',
     EIGEN: 'EIGENUSDT',
     HYPE: 'HYPEUSDT',
-    XMR: 'XMRUSDT'
+    XMR: 'XMRUSDT',
+    FTM: 'FTMUSDT',
+    XLM: 'XLMUSDT',
+    ALGO: 'ALGOUSDT',
+    FIL: 'FILUSDT',
+    HBAR: 'HBARUSDT',
+    BCH: 'BCHUSDT',
+    ICP: 'ICPUSDT',
+    ETC: 'ETCUSDT',
+    KAS: 'KASUSDT',
+    MEME: 'MEMEUSDT',
+    ANT: 'ANTUSDT'
   };
 
   const binanceInterval: Record<string, string> = {
@@ -763,32 +773,42 @@ export async function fetchTokenKlineDataWithMeta(
   // Spot tokens with explicit non-major contracts must not be hijacked by an unrelated Futures pair config
   const shouldReadFuturesMeta = marketType === 'futures' || (marketType === 'spot' && !hasValidContract);
   const pairGlobalMeta = shouldReadFuturesMeta ? readPairGlobalSourceMeta(sym) : {};
+  const cachedQuote = getCachedPrice(sym);
   const isStockSymbol = STOCK_CHART_SYMBOLS.has(sym) || Boolean(getStockBySymbol(sym));
   const customBinanceTicker =
     pairGlobalMeta.globalSymbol && /^[A-Z0-9]{2,15}$/i.test(pairGlobalMeta.globalSymbol.trim())
       ? pairGlobalMeta.globalSymbol.toUpperCase().trim()
       : '';
+  const explicitBinanceAlias =
+    sym === 'TRON' && (pairGlobalMeta.globalSource === 'binance' || customBinanceTicker === 'TRXUSDT')
+      ? 'TRXUSDT'
+      : '';
   const effectiveBinancePair =
     customBinanceTicker
       ? (customBinanceTicker.endsWith('USDT') ? customBinanceTicker : `${customBinanceTicker}USDT`)
-      : binanceMap[sym];
+      : (explicitBinanceAlias || binanceMap[sym]);
 
-  // Respect explicit DexScreener / CoinGecko / Yahoo overrides so Binance never hijacks custom pairs
+  const effectiveSource =
+    pairGlobalMeta.globalSource && pairGlobalMeta.globalSource !== 'auto'
+      ? pairGlobalMeta.globalSource
+      : (cachedQuote?.source && cachedQuote.source !== 'baseline' ? cachedQuote.source : 'auto');
+
+  // Respect explicit or active DexScreener / CoinGecko / Yahoo sources so Binance never mismatches live quote source
   const useBinanceCrypto =
     marketType !== 'stock' &&
-    pairGlobalMeta.globalSource !== 'dexscreener' &&
-    pairGlobalMeta.globalSource !== 'coingecko' &&
-    pairGlobalMeta.globalSource !== 'yahoo' &&
+    effectiveSource !== 'dexscreener' &&
+    effectiveSource !== 'coingecko' &&
+    effectiveSource !== 'yahoo' &&
     Boolean(effectiveBinancePair);
-  const useStockBackend = marketType === 'stock' || pairGlobalMeta.globalSource === 'yahoo' || (isStockSymbol && !binanceMap[sym]);
+  const useStockBackend = marketType === 'stock' || effectiveSource === 'yahoo' || (isStockSymbol && !binanceMap[sym]);
 
   const snapLastCandleToEstimate = (series: ChartCandle[], targetEst: number): ChartCandle[] => {
     if (!targetEst || targetEst <= 0 || series.length === 0) return series;
     const lastIdx = series.length - 1;
     const last = series[lastIdx];
     const diffRatio = last.close > 0 ? Math.abs(last.close - targetEst) / Math.max(last.close, targetEst) : 0;
-    // Only snap forming candle close within normal live spread (<= 5%); never distort all 55 historical candles
-    if (diffRatio <= 0.05) {
+    // Only snap forming candle close within tight live spread (<= 2.5%); never distort real OHLC history with vertical cliffs
+    if (diffRatio <= 0.025) {
       const next = [...series];
       next[lastIdx] = {
         ...last,
@@ -807,7 +827,7 @@ export async function fetchTokenKlineDataWithMeta(
       const intv = binanceInterval[timeframe] || '15m';
       let candles: ChartCandle[] = [];
 
-      // 1. Prefer server klines proxy (handles Binance Vision + Binance USD-M Futures fapi for XMR/HYPE/etc.)
+      // 1. Prefer server klines proxy (handles Binance Vision + Binance USD-M Futures fapi for XMR/HYPE/ANT)
       if (isServerRpcProxyAvailable()) {
         try {
           const gSymParam = customBinanceTicker ? `&globalSymbol=${encodeURIComponent(customBinanceTicker)}` : '';
@@ -833,19 +853,21 @@ export async function fetchTokenKlineDataWithMeta(
         } catch {}
       }
 
-      // 2. Client direct fallback (data-api.binance.vision first, then api.binance.com)
+      // 2. Client direct fallback (data-api.binance.vision -> fapi.binance.com -> api.binance.com), rejecting delisted/stale feeds
       if (candles.length === 0) {
         const urls = [
           `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`,
+          `https://fapi.binance.com/fapi/v1/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`,
           `https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`
         ];
+        const maxStaleAgeMs = (intv === '1d' || intv === '3d' || intv === '1w') ? 72 * 3600_000 : 6 * 3600_000;
         for (const u of urls) {
           try {
             const res = await fetch(u, { signal: abortSignal });
             if (res.ok) {
               const raw = await res.json();
               if (Array.isArray(raw) && raw.length > 0) {
-                candles = normalizeAndSortCandles(
+                const parsed = normalizeAndSortCandles(
                   raw.map((k: any) => ({
                     time: Number(k[0]),
                     open: parseFloat(k[1]),
@@ -855,7 +877,16 @@ export async function fetchTokenKlineDataWithMeta(
                     volume: parseFloat(k[5])
                   }))
                 );
-                break;
+                const totalVolUsd = parsed.reduce((acc, c, idx) => {
+                  const qv = parseFloat(raw[idx]?.[7] || '0');
+                  return acc + (Number.isFinite(qv) && qv > 0 ? qv : c.volume * c.close);
+                }, 0);
+                const latestTime = parsed[parsed.length - 1]?.time || 0;
+                const isStale = latestTime <= 0 || (Date.now() - latestTime > maxStaleAgeMs);
+                if (parsed.length > 0 && totalVolUsd >= 500 && !isStale) {
+                  candles = parsed;
+                  break;
+                }
               }
             }
           } catch {}
@@ -1030,6 +1061,61 @@ export async function fetchTokenKlineDataWithMeta(
         throw new DOMException('Aborted', 'AbortError');
       }
       // Fall back cleanly below
+    }
+  }
+
+  // Try CoinGecko OHLC for CoinGecko-sourced tokens or delisted Binance tickers (e.g. BGB, MNT, FTM) when not sub-minute
+  if (marketType !== 'stock' && !useStockBackend && (effectiveSource === 'coingecko' || (useBinanceCrypto && !hasValidContract)) && !isSubMinuteTf) {
+    const cgIdMap: Record<string, string> = {
+      BGB: 'bitget-token', MNT: 'mantle', FTM: 'fantom', DAI: 'dai', CAKE: 'pancakeswap-token',
+      FET: 'fetch-ai', RENDER: 'render-token', WLD: 'worldcoin-wld', PYTH: 'pyth-network',
+      ENA: 'ethena', PENDLE: 'pendle', ONDO: 'ondo-finance', TAO: 'bittensor', STX: 'blockstack',
+      IMX: 'immutable-x', GRT: 'the-graph', LDO: 'lido-dao', CRV: 'curve-dao-token',
+      SNX: 'havven', COMP: 'compound-governance-token', SUSHI: 'sushi', STRK: 'starknet',
+      ZK: 'zksync', EIGEN: 'eigenlayer', DYDX: 'dydx-chain', GMX: 'gmx', KAS: 'kaspa',
+      XLM: 'stellar', ALGO: 'algorand', FIL: 'filecoin', HBAR: 'hedera-hashgraph',
+      BCH: 'bitcoin-cash', ICP: 'internet-computer', ETC: 'ethereum-classic', HYPE: 'hyperliquid',
+      XMR: 'monero', XAUT: 'tether-gold', OKB: 'okb', CRO: 'crypto-com-chain'
+    };
+    const cgId = (pairGlobalMeta.globalSource === 'coingecko' && pairGlobalMeta.globalSymbol)
+      ? pairGlobalMeta.globalSymbol.toLowerCase().trim()
+      : cgIdMap[sym];
+    if (cgId) {
+      try {
+        const cgDays = tfDurationMs >= 86_400_000 ? 30 : tfDurationMs >= 4 * 3600_000 ? 7 : 1;
+        const cgRes = await fetch(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(cgId)}/ohlc?vs_currency=usd&days=${cgDays}`, {
+          signal: abortSignal
+        });
+        if (cgRes.ok) {
+          const rawOhlc = await cgRes.json();
+          if (Array.isArray(rawOhlc) && rawOhlc.length >= 12) {
+            let cgCandles = normalizeAndSortCandles(
+              rawOhlc.map((row: any) => ({
+                time: Number(row[0]),
+                open: Number(row[1]),
+                high: Number(row[2]),
+                low: Number(row[3]),
+                close: Number(row[4]),
+                volume: Math.max(100, Math.round(Math.abs(Number(row[4]) - Number(row[1])) / Math.max(Number(row[1]), 1e-9) * 500000))
+              }))
+            ).slice(-targetCount);
+            const tailClose = cgCandles[cgCandles.length - 1]?.close || 0;
+            const estDiff = estPrice > 0 && tailClose > 0 ? Math.abs(tailClose - estPrice) / Math.max(estPrice, tailClose) : 0;
+            if (cgCandles.length >= 12 && estDiff <= 0.1) {
+              cgCandles = snapLastCandleToEstimate(cgCandles, estPrice);
+              return {
+                candles: enrichWithIndicators(cgCandles),
+                isRealMarketSeries: true,
+                source: 'coingecko'
+              };
+            }
+          }
+        }
+      } catch {
+        if (abortSignal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+      }
     }
   }
 

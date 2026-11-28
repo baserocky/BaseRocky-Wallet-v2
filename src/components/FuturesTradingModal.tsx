@@ -444,9 +444,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     const BINANCE_MAJORS = new Set([
       'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'LTC', 'AVAX', 'SUI', 'LINK', 'DOT',
       'SHIB', 'PEPE', 'ARB', 'OP', 'TON', 'NEAR', 'BONK', 'WIF', 'FLOKI', 'MATIC', 'POL',
-      'TRX', 'TRON', 'ZEC', 'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ', 'APT', 'TIA', 'SEI', 'FET', 'RENDER',
+      'TRX', 'ZEC', 'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ', 'APT', 'TIA', 'SEI', 'FET', 'RENDER',
       'WLD', 'JUP', 'PYTH', 'ENA', 'PENDLE', 'ONDO', 'TAO', 'STX', 'IMX', 'GRT', 'LDO', 'CRV',
-      'SNX', 'COMP', 'SUSHI', 'CAKE', 'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN'
+      'SNX', 'COMP', 'SUSHI', 'CAKE', 'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN', 'FTM', 'XLM', 'ALGO',
+      'FIL', 'HBAR', 'BCH', 'ICP', 'ETC', 'KAS', 'MEME', 'ANT'
     ]);
     const rawContract = typeof currentPairMeta.contractAddress === 'string' ? currentPairMeta.contractAddress.trim() : '';
     const validContract = rawContract.length >= 20 && !/^0x0+$/i.test(rawContract) ? rawContract : '';
@@ -539,35 +540,54 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           source: 'dexscreener'
         });
       } else if (
-        BINANCE_MAJORS.has(baseSym) &&
+        !isStockPerp &&
+        !isDexMemecoin &&
         currentPairMeta.globalSource !== 'dexscreener' &&
         currentPairMeta.globalSource !== 'coingecko' &&
         currentPairMeta.globalSource !== 'yahoo' &&
-        !validContract &&
-        baseSym !== 'XMR' &&
-        baseSym !== 'HYPE'
+        (currentPairMeta.globalSource === 'binance' || BINANCE_MAJORS.has(baseSym) || Boolean(currentPairMeta.globalSymbol))
       ) {
-        // Real-time sub-2s ticker refresh directly via Binance Vision for spot-listed majors only
+        // Real-time sub-2s ticker refresh directly via Binance Vision + USD-M Futures fapi (rejects delisted/stale spot feeds)
         const rawGSym = String(currentPairMeta.globalSymbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
         const tickerSym = rawGSym
           ? (rawGSym.endsWith('USDT') ? rawGSym : `${rawGSym}USDT`)
           : (baseSym === 'TRON' ? 'TRXUSDT' : `${baseSym}USDT`);
-        const bRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(tickerSym)}`, {
-          signal: AbortSignal.timeout(2500)
-        }).catch(() => null);
-        if (!cancelled && bRes && bRes.ok) {
-          const item = await bRes.json().catch(() => null);
+        const applyFreshBinanceItem = (item: any, requireMinVol: boolean): boolean => {
           const p = parseFloat(item?.lastPrice || '0');
           const vol = parseFloat(item?.quoteVolume || '0');
-          if (Number.isFinite(p) && p > 0 && vol >= 1000 && !isTokenPriceLocked(baseSym)) {
+          const closeTime = Number(item?.closeTime || 0);
+          const isStale = closeTime > 0 && (Date.now() - closeTime > 6 * 3600_000);
+          if (!Number.isFinite(p) || p <= 0 || isStale || (requireMinVol && (!Number.isFinite(vol) || vol < 1000))) {
+            return false;
+          }
+          if (!cancelled && !isTokenPriceLocked(baseSym)) {
             upsertRealTimeDexQuote(baseSym, {
               priceUsd: p,
               change24h: parseFloat(item?.priceChangePercent || '0') || 0,
               high24h: parseFloat(item?.highPrice || '0') || p * 1.02,
               low24h: parseFloat(item?.lowPrice || '0') || p * 0.98,
-              volume24h: Math.round(vol),
+              volume24h: Number.isFinite(vol) && vol > 0 ? Math.round(vol) : 1000000,
               source: 'binance'
             });
+          }
+          return true;
+        };
+
+        let updatedFromBinance = false;
+        const bRes = await fetch(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(tickerSym)}`, {
+          signal: AbortSignal.timeout(2500)
+        }).catch(() => null);
+        if (bRes && bRes.ok) {
+          const item = await bRes.json().catch(() => null);
+          updatedFromBinance = applyFreshBinanceItem(item, true);
+        }
+        if (!cancelled && !updatedFromBinance) {
+          const fRes = await fetch(`https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${encodeURIComponent(tickerSym)}`, {
+            signal: AbortSignal.timeout(2500)
+          }).catch(() => null);
+          if (fRes && fRes.ok) {
+            const fItem = await fRes.json().catch(() => null);
+            applyFreshBinanceItem(fItem, false);
           }
         }
       }
@@ -596,6 +616,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       symbol: sym,
       priceUsd: fallbackInitial,
       change24h: stockMatch?.change24h ?? DEFAULT_PRICES[sym]?.change24h ?? 0,
+      source: 'baseline',
       lastUpdated: Date.now(),
       direction: 'neutral'
     };
@@ -2568,6 +2589,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       marketCapUsd={liveMarketCapUsd}
                       volume24hUsd={liveVolumeUsd}
                       isAdminControlled={isAdminControlled}
+                      quoteSource={isAdminControlled ? 'admin' : (basePriceData.source || 'baseline')}
                       isExternalLoading={currentPrice <= 0 || isAwaitingDexPair}
                       pairAddress={effectivePairAddr}
                       networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || (basePriceData.source === 'dexscreener' ? basePriceData.chainId : undefined)}

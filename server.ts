@@ -9890,10 +9890,15 @@ async function startServer() {
   });
 
   let futuresQuotesCache: { updatedAt: number; quotes: Record<string, any> } | null = null;
-  const DEFAULT_BINANCE_FUTURES_BASES = ['BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK', 'XRP', 'ADA', 'AVAX', 'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC', 'TRX', 'ZEC', 'DOT', 'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ'];
-  const BINANCE_TICKER_ALIASES: Record<string, string> = {
-    TRON: 'TRXUSDT'
-  };
+  const DEFAULT_BINANCE_FUTURES_BASES = [
+    'BTC', 'ETH', 'SOL', 'BNB', 'LTC', 'DOGE', 'PEPE', 'ARB', 'BONK', 'XRP', 'ADA', 'AVAX',
+    'SUI', 'OP', 'LINK', 'WIF', 'FLOKI', 'SHIB', 'TON', 'NEAR', 'POL', 'MATIC', 'TRX', 'ZEC',
+    'DOT', 'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ', 'CAKE', 'APT', 'TIA', 'SEI', 'FET',
+    'RENDER', 'WLD', 'JUP', 'PYTH', 'ENA', 'PENDLE', 'ONDO', 'TAO', 'STX', 'IMX', 'GRT',
+    'LDO', 'CRV', 'SNX', 'COMP', 'SUSHI', 'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN', 'FTM',
+    'XLM', 'ALGO', 'FIL', 'HBAR', 'BCH', 'ICP', 'ETC', 'KAS', 'MEME', 'ANT', 'USDC'
+  ];
+  const BINANCE_TICKER_ALIASES: Record<string, string> = {};
   const COINGECKO_ID_MAP: Record<string, string> = {
     BTC: 'bitcoin',
     ETH: 'ethereum',
@@ -9918,7 +9923,6 @@ async function startServer() {
     POL: 'polygon-ecosystem-token',
     MATIC: 'matic-network',
     TRX: 'tron',
-    TRON: 'tron',
     ZEC: 'zcash',
     DOT: 'polkadot',
     HYPE: 'hyperliquid',
@@ -9968,6 +9972,10 @@ async function startServer() {
     ENS: 'ethereum-name-service',
     RUNE: 'thorchain',
     KAS: 'kaspa',
+    DAI: 'dai',
+    USDC: 'usd-coin',
+    BGB: 'bitget-token',
+    MNT: 'mantle',
     PENGU: 'pudgy-penguins',
     TRUMP: 'official-trump',
     VIRTUAL: 'virtual-protocol',
@@ -10026,7 +10034,7 @@ async function startServer() {
   // Unified Live Global Quotes for Market Futures (Binance Spot/Perps + Yahoo Stock Perps + DexScreener On-Chain + CoinGecko)
   app.get('/api/futures/quotes', async (req, res) => {
     const extraRaw = String(req.query.extra || '').trim();
-    const descriptorsMap = new Map<string, { baseSymbol: string; globalSource: string; globalSymbol: string; contractAddress: string; networkId: string }>();
+    const descriptorsMap = new Map<string, { baseSymbol: string; globalSource: string; globalSymbol: string; contractAddress: string; networkId: string; initialPriceUsd?: number }>();
 
     const overridesMap = (serverConfig.futuresMarketConfig?.overrides && typeof serverConfig.futuresMarketConfig.overrides === 'object')
       ? serverConfig.futuresMarketConfig.overrides
@@ -10044,7 +10052,7 @@ async function startServer() {
       });
     }
 
-    const registerDesc = (base: string, src?: string, gSym?: string, addr?: string, netId?: string) => {
+    const registerDesc = (base: string, src?: string, gSym?: string, addr?: string, netId?: string, initP?: number) => {
       const clean = String(base || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '').trim();
       if (!clean) return;
       const ov = overridesMap[clean];
@@ -10055,7 +10063,8 @@ async function startServer() {
         globalSource: String(ov?.globalSource || src || existing?.globalSource || 'auto'),
         globalSymbol: String(ov?.globalSymbol || gSym || existing?.globalSymbol || '').trim(),
         contractAddress: String(validAddr || existing?.contractAddress || customTokenContractMap.get(clean) || '').trim(),
-        networkId: String(netId || existing?.networkId || '').trim()
+        networkId: String(netId || existing?.networkId || '').trim(),
+        initialPriceUsd: typeof initP === 'number' && initP > 0 ? initP : existing?.initialPriceUsd
       });
     };
 
@@ -10065,7 +10074,7 @@ async function startServer() {
     if (Array.isArray(serverCustomFuturesPairs)) {
       serverCustomFuturesPairs.forEach((p: any) => {
         const base = String(p?.baseSymbol || p?.symbol || '').split('/')[0];
-        registerDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress, p?.networkId);
+        registerDesc(base, p?.globalSource, p?.globalSymbol, p?.contractAddress, p?.networkId, Number(p?.initialPriceUsd || 0));
       });
     }
 
@@ -10076,7 +10085,7 @@ async function startServer() {
     });
 
     if (extraRaw) {
-      extraRaw.split(',').slice(0, 50).forEach((item) => {
+      extraRaw.split(',').slice(0, 120).forEach((item) => {
         const parts = item.split(':');
         const base = parts[0] || '';
         const src = parts[1] || 'auto';
@@ -10227,25 +10236,49 @@ async function startServer() {
 
     const knownBinanceBaseSet = new Set(DEFAULT_BINANCE_FUTURES_BASES);
     let knownBinanceExchangeTickers: Set<string> | null = (globalThis as any).__brKnownBinanceTickers || null;
+    let knownBinanceSpotTickers: Set<string> | null = (globalThis as any).__brKnownBinanceSpotTickers || null;
     const ensureBinanceTickersPromise = (async () => {
       const lastAt = Number((globalThis as any).__brKnownBinanceTickersAt || 0);
-      if (knownBinanceExchangeTickers && Date.now() - lastAt < 6 * 3600_000) return knownBinanceExchangeTickers;
+      if (knownBinanceExchangeTickers && knownBinanceSpotTickers && Date.now() - lastAt < 6 * 3600_000) {
+        return knownBinanceExchangeTickers;
+      }
       try {
-        const r = await fetch('https://api.binance.com/api/v3/ticker/price', { signal: AbortSignal.timeout(4000) });
-        if (r.ok) {
-          const list = await r.json();
-          if (Array.isArray(list) && list.length > 50) {
-            const set = new Set<string>(list.map((x: any) => String(x?.symbol || '').toUpperCase()).filter(Boolean));
-            (globalThis as any).__brKnownBinanceTickers = set;
-            (globalThis as any).__brKnownBinanceTickersAt = Date.now();
-            knownBinanceExchangeTickers = set;
-            return set;
+        const [spotRes, fapiRes] = await Promise.allSettled([
+          fetch('https://data-api.binance.vision/api/v3/ticker/price', { signal: AbortSignal.timeout(4000) }),
+          fetch('https://fapi.binance.com/fapi/v1/ticker/price', { signal: AbortSignal.timeout(4000) })
+        ]);
+        const set = new Set<string>();
+        const spotSet = new Set<string>();
+        if (spotRes.status === 'fulfilled' && spotRes.value.ok) {
+          const list = await spotRes.value.json().catch(() => []);
+          if (Array.isArray(list)) {
+            list.forEach((x: any) => {
+              if (x?.symbol) {
+                const s = String(x.symbol).toUpperCase();
+                spotSet.add(s);
+                set.add(s);
+              }
+            });
           }
+        }
+        if (fapiRes.status === 'fulfilled' && fapiRes.value.ok) {
+          const list = await fapiRes.value.json().catch(() => []);
+          if (Array.isArray(list)) list.forEach((x: any) => x?.symbol && set.add(String(x.symbol).toUpperCase()));
+        }
+        if (spotSet.size > 50) {
+          (globalThis as any).__brKnownBinanceSpotTickers = spotSet;
+          knownBinanceSpotTickers = spotSet;
+        }
+        if (set.size > 50) {
+          (globalThis as any).__brKnownBinanceTickers = set;
+          (globalThis as any).__brKnownBinanceTickersAt = Date.now();
+          knownBinanceExchangeTickers = set;
+          return set;
         }
       } catch {}
       return knownBinanceExchangeTickers;
     })();
-    await Promise.race([ensureBinanceTickersPromise, new Promise(resolve => setTimeout(resolve, 1200))]);
+    await Promise.race([ensureBinanceTickersPromise, new Promise(resolve => setTimeout(resolve, 1800))]);
 
     descriptorsMap.forEach((d) => {
       const sym = d.baseSymbol;
@@ -10267,6 +10300,20 @@ async function startServer() {
         return;
       }
 
+      // Guard custom low-cap meme tokens sharing a ticker name with a CEX coin (e.g. Base-network TRON at $0.000003 vs TRX)
+      if (
+        src === 'auto' &&
+        !knownBinanceBaseSet.has(sym) &&
+        !d.globalSymbol &&
+        d.initialPriceUsd &&
+        d.initialPriceUsd > 0 &&
+        d.initialPriceUsd < 0.001 &&
+        !knownBinanceExchangeTickers?.has(`${sym}USDT`)
+      ) {
+        dexTargets.push({ baseSymbol: sym, query: sym, networkId: d.networkId });
+        return;
+      }
+
       if (src === 'coingecko') {
         const cgId = (d.globalSymbol || COINGECKO_ID_MAP[sym] || sym).toLowerCase();
         cgTargets.push({ baseSymbol: sym, cgId });
@@ -10274,7 +10321,8 @@ async function startServer() {
       }
 
       const rawTicker = (d.globalSymbol || BINANCE_TICKER_ALIASES[sym] || sym).toUpperCase().replace(/[^A-Z0-9]/g, '');
-      if (rawTicker && rawTicker !== 'USDT' && rawTicker !== 'USDC' && rawTicker !== 'BROCK') {
+      const allowUsdcExplicit = rawTicker === 'USDC' && src === 'binance';
+      if (rawTicker && rawTicker !== 'USDT' && rawTicker !== 'BROCK' && (rawTicker !== 'USDC' || allowUsdcExplicit)) {
         const pairTicker = rawTicker.endsWith('USDT') ? rawTicker : `${rawTicker}USDT`;
         const isConfirmedBinance =
           src === 'binance' ||
@@ -10300,49 +10348,55 @@ async function startServer() {
     try {
       const tasks: Promise<void>[] = [];
 
-      // 1. Binance Spot + Binance USD-M Futures (fapi) 24hr ticker fetch (skip dead/delisted spot tickers)
+      // 1. Binance Spot (filtered to valid Spot tickers -> zero 400 batch errors) + Bulk USD-M Futures (fapi) 24hr ticker fetch
       const binanceTickers = Array.from(binanceReqMap.keys());
       if (binanceTickers.length > 0) {
         tasks.push((async () => {
+          const spotCandidates = knownBinanceSpotTickers && knownBinanceSpotTickers.size > 50
+            ? binanceTickers.filter(t => knownBinanceSpotTickers!.has(t))
+            : binanceTickers;
+
           let bData: any[] | null = null;
-          const urls = [
-            `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceTickers))}`,
-            `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceTickers))}`,
-            `https://api.binance.us/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(binanceTickers))}`
-          ];
-          for (const url of urls) {
-            try {
-              const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
-              if (r.ok) {
-                const parsed = await r.json();
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                  bData = parsed;
-                  break;
+          if (spotCandidates.length > 0) {
+            const urls = [
+              `https://data-api.binance.vision/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(spotCandidates))}`,
+              `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(spotCandidates))}`
+            ];
+            for (const url of urls) {
+              try {
+                const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+                if (r.ok) {
+                  const parsed = await r.json();
+                  if (Array.isArray(parsed) && parsed.length > 0) {
+                    bData = parsed;
+                    break;
+                  }
                 }
-              }
-            } catch {}
-          }
-          // Retry individually if batch failed due to one unknown ticker
-          if (!bData) {
-            const singleSettled = await Promise.allSettled(
-              binanceTickers.slice(0, 45).map(async (ticker) => {
-                for (const host of ['https://data-api.binance.vision', 'https://api.binance.com']) {
-                  try {
-                    const r = await fetch(`${host}/api/v3/ticker/24hr?symbol=${encodeURIComponent(ticker)}`, {
-                      signal: AbortSignal.timeout(3000)
-                    });
-                    if (r.ok) return await r.json();
-                  } catch {}
-                }
-                throw new Error('400');
-              })
-            );
-            bData = singleSettled
-              .filter((x): x is PromiseFulfilledResult<any> => x.status === 'fulfilled' && Boolean(x.value?.symbol))
-              .map(x => x.value);
+              } catch {}
+            }
+            // Retry individually in bounded chunks only if batch still failed
+            if (!bData) {
+              const singleSettled = await Promise.allSettled(
+                spotCandidates.slice(0, 90).map(async (ticker) => {
+                  for (const host of ['https://data-api.binance.vision', 'https://api.binance.com']) {
+                    try {
+                      const r = await fetch(`${host}/api/v3/ticker/24hr?symbol=${encodeURIComponent(ticker)}`, {
+                        signal: AbortSignal.timeout(3000)
+                      });
+                      if (r.ok) return await r.json();
+                    } catch {}
+                  }
+                  throw new Error('400');
+                })
+              );
+              bData = singleSettled
+                .filter((x): x is PromiseFulfilledResult<any> => x.status === 'fulfilled' && Boolean(x.value?.symbol))
+                .map(x => x.value);
+            }
           }
 
           const resolvedTickers = new Set<string>();
+          const nowQuoteMs = Date.now();
           if (Array.isArray(bData)) {
             bData.forEach((item: any) => {
               const ticker = String(item?.symbol || '').toUpperCase();
@@ -10351,8 +10405,10 @@ async function startServer() {
               const high = parseFloat(item?.highPrice);
               const low = parseFloat(item?.lowPrice);
               const vol = parseFloat(item?.quoteVolume);
-              // Ignore delisted/dead spot tickers with near-zero 24h volume (e.g. XMRUSDT spot $49 vol -> use fapi perp)
-              if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(vol) || vol < 1000) {
+              const closeTime = Number(item?.closeTime || 0);
+              const isStaleDelistedSpot = closeTime > 0 && (nowQuoteMs - closeTime > 6 * 3600_000);
+              // Ignore delisted/frozen spot tickers (near-zero vol or stale closeTime like FTMUSDT/DAIUSDT/ANTUSDT)
+              if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(vol) || vol < 1000 || isStaleDelistedSpot) {
                 return;
               }
               resolvedTickers.add(ticker);
@@ -10373,40 +10429,47 @@ async function startServer() {
             });
           }
 
-          // Query Binance USD-M Futures (fapi.binance.com) for any missing or dead-spot tickers (e.g. XMRUSDT, HYPEUSDT)
+          // Single bulk call to Binance USD-M Futures (fapi) resolves ALL perp-only & spot-delisted coins (XMR, HYPE, KAS, ANT, etc.)
           const missingTickers = binanceTickers.filter(t => !resolvedTickers.has(t));
           if (missingTickers.length > 0) {
-            await Promise.allSettled(
-              missingTickers.slice(0, 12).map(async (ticker) => {
-                try {
-                  const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${encodeURIComponent(ticker)}`, {
-                    signal: AbortSignal.timeout(3200)
+            try {
+              const missingSet = new Set(missingTickers);
+              const fRes = await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr', {
+                signal: AbortSignal.timeout(4000)
+              });
+              if (fRes.ok) {
+                const fList = await fRes.json();
+                if (Array.isArray(fList)) {
+                  const nowFapiMs = Date.now();
+                  fList.forEach((item: any) => {
+                    const ticker = String(item?.symbol || '').toUpperCase();
+                    if (!missingSet.has(ticker)) return;
+                    const price = parseFloat(item?.lastPrice);
+                    const change = parseFloat(item?.priceChangePercent);
+                    const high = parseFloat(item?.highPrice);
+                    const low = parseFloat(item?.lowPrice);
+                    const vol = parseFloat(item?.quoteVolume);
+                    const closeTime = Number(item?.closeTime || 0);
+                    const isStaleFapi = closeTime > 0 && (nowFapiMs - closeTime > 6 * 3600_000);
+                    if (!Number.isFinite(price) || price <= 0 || isStaleFapi) return;
+                    const bases = binanceReqMap.get(ticker) || [ticker.replace('USDT', '')];
+                    bases.forEach((bSym) => {
+                      quotes[bSym] = {
+                        symbol: bSym,
+                        source: 'binance',
+                        ticker,
+                        priceUsd: price,
+                        change24h: Number.isFinite(change) ? Number(change.toFixed(2)) : 0,
+                        high24h: Number.isFinite(high) && high > 0 ? high : price * 1.02,
+                        low24h: Number.isFinite(low) && low > 0 ? low : price * 0.98,
+                        volumeRawUsd: Number.isFinite(vol) ? Math.round(vol) : undefined,
+                        volume24h: Number.isFinite(vol) && vol > 0 ? formatCompactVolumeUsd(vol) : undefined
+                      };
+                    });
                   });
-                  if (!r.ok) return;
-                  const item = await r.json();
-                  const price = parseFloat(item?.lastPrice);
-                  const change = parseFloat(item?.priceChangePercent);
-                  const high = parseFloat(item?.highPrice);
-                  const low = parseFloat(item?.lowPrice);
-                  const vol = parseFloat(item?.quoteVolume);
-                  if (!Number.isFinite(price) || price <= 0) return;
-                  const bases = binanceReqMap.get(ticker) || [ticker.replace('USDT', '')];
-                  bases.forEach((bSym) => {
-                    quotes[bSym] = {
-                      symbol: bSym,
-                      source: 'binance',
-                      ticker,
-                      priceUsd: price,
-                      change24h: Number.isFinite(change) ? Number(change.toFixed(2)) : 0,
-                      high24h: Number.isFinite(high) && high > 0 ? high : price * 1.02,
-                      low24h: Number.isFinite(low) && low > 0 ? low : price * 0.98,
-                      volumeRawUsd: Number.isFinite(vol) ? Math.round(vol) : undefined,
-                      volume24h: Number.isFinite(vol) && vol > 0 ? formatCompactVolumeUsd(vol) : undefined
-                    };
-                  });
-                } catch {}
-              })
-            );
+                }
+              }
+            } catch {}
           }
         })());
       }
@@ -10486,7 +10549,7 @@ async function startServer() {
 
       if (dexTargets.length > 0) {
         tasks.push(
-          Promise.allSettled(dexTargets.slice(0, 15).map(fetchDexTarget)).then(() => {})
+          Promise.allSettled(dexTargets.slice(0, 30).map(fetchDexTarget)).then(() => {})
         );
       }
 
@@ -10566,7 +10629,7 @@ async function startServer() {
             );
           }
         })(),
-        ...unresolvedNonBinanceSymbols.slice(0, 12).map((u) => fetchDexTarget(u))
+        ...unresolvedNonBinanceSymbols.slice(0, 20).map((u) => fetchDexTarget(u))
       ]);
 
       const updatedAt = Date.now();
@@ -10632,9 +10695,10 @@ async function startServer() {
         if (candles.length === 0) continue;
         const totalVolUsd = candles.reduce((sum, c) => sum + (Number.isFinite(c.quoteVolume) && c.quoteVolume > 0 ? c.quoteVolume : c.volume * c.close), 0);
         const latestCandleTime = candles[candles.length - 1]?.time || 0;
-        const isStaleDelistedSpot = Date.now() - latestCandleTime > 24 * 3600_000;
-        // Skip dead/delisted spot feeds (low volume or frozen historical bars) so fapi.binance.com serves the real live perpetual series
-        if (url.includes('data-api.binance.vision') && (totalVolUsd < 500 || isStaleDelistedSpot)) {
+        const maxStaleAgeMs = (safeIntv === '1d' || safeIntv === '3d' || safeIntv === '1w') ? 72 * 3600_000 : 6 * 3600_000;
+        const isStaleDelistedFeed = latestCandleTime <= 0 || (Date.now() - latestCandleTime > maxStaleAgeMs);
+        // Skip dead/delisted/frozen feeds on BOTH spot and fapi so quotes & klines never serve delisted coins (e.g. FTMUSDT)
+        if (totalVolUsd < 500 || isStaleDelistedFeed) {
           continue;
         }
 

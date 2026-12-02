@@ -218,8 +218,15 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
   const [lastRound, setLastRound] = useState<KenoRoundRecord | null>(null);
   const [hoveredHitsTier, setHoveredHitsTier] = useState<number | null>(null);
 
-  // Auto-bet state
-  const [autoTotalBets, setAutoTotalBets] = useState<number>(10); // 0 = infinity
+  // Auto-bet state (Screenshot 2: Banyak kali Taruhan, Lebih Lanjut, Saat Menang/Kalah, Berhenti Profit/Kalah)
+  const [autoTotalBets, setAutoTotalBets] = useState<string>('0'); // '0' = infinity
+  const [advancedAutoEnabled, setAdvancedAutoEnabled] = useState<boolean>(false);
+  const [onWinMode, setOnWinMode] = useState<'reset' | 'increase'>('reset');
+  const [onWinPct, setOnWinPct] = useState<string>('0');
+  const [onLossMode, setOnLossMode] = useState<'reset' | 'increase'>('reset');
+  const [onLossPct, setOnLossPct] = useState<string>('0');
+  const [stopOnProfitInput, setStopOnProfitInput] = useState<string>('0.00');
+  const [stopOnLossInput, setStopOnLossInput] = useState<string>('0.00');
   const [autoRemaining, setAutoRemaining] = useState<number>(0);
   const [isAutoRunning, setIsAutoRunning] = useState<boolean>(false);
   const autoRunningRef = useRef<boolean>(false);
@@ -252,14 +259,22 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       drawTimerIdsRef.current.forEach(id => window.clearTimeout(id));
       drawTimerIdsRef.current = [];
       setIsDrawing(false);
-    } else {
-      void kenoService.ensureHashedSeeds().then(s => {
-        if (mountedRef.current) {
-          setSeeds(s);
-          setCustomClientSeed(s.clientSeed);
-        }
-      });
+      return;
     }
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    void kenoService.ensureHashedSeeds().then(s => {
+      if (mountedRef.current) {
+        setSeeds(s);
+        setCustomClientSeed(s.clientSeed);
+      }
+    });
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
   }, [isOpen]);
 
   // Sync sensible default bet when switching currency if bet is 0 or invalid
@@ -491,7 +506,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
   // Execute Single Round
   const runSingleRound = useCallback(
-    async (isFromAuto: boolean = false): Promise<boolean> => {
+    async (isFromAuto: boolean = false, overrideBetAmount?: number): Promise<KenoRoundRecord | null> => {
       if (userOverrideRef.current?.isBlocked) {
         showToast({
           type: 'error',
@@ -500,7 +515,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             ? 'Akun Anda sedang dibatasi sementara oleh admin.'
             : 'Your account is temporarily restricted.'
         });
-        return false;
+        return null;
       }
 
       if (picks.length < 1 || picks.length > KENO_MAX_PICKS) {
@@ -509,11 +524,12 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
           title: isId ? 'Pilih Angka Dahulu' : 'Select Numbers First',
           message: isId ? 'Pilih 1 - 10 angka untuk bermain Keno.' : 'Pick 1 - 10 numbers to play Keno.'
         });
-        return false;
+        return null;
       }
 
+      const activeBetAmt = overrideBetAmount !== undefined ? overrideBetAmount : parsedBet;
       const minBet = currencyMode === 'USDT' ? 0.01 : 100;
-      if (!Number.isFinite(parsedBet) || parsedBet < minBet) {
+      if (!Number.isFinite(activeBetAmt) || activeBetAmt < minBet) {
         showToast({
           type: 'warning',
           title: isId ? 'Nominal Terlalu Kecil' : 'Bet Too Small',
@@ -521,10 +537,10 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             ? `Minimal taruhan ${currencyMode === 'USDT' ? '0.01 USDT' : 'Rp 100'}.`
             : `Minimum bet is ${currencyMode === 'USDT' ? '0.01 USDT' : 'Rp 100'}.`
         });
-        return false;
+        return null;
       }
 
-      if (parsedBet > activeBalance) {
+      if (activeBetAmt > activeBalance) {
         showToast({
           type: 'error',
           title: isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance',
@@ -532,7 +548,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             ? `Saldo ${currencyMode} Anda tidak mencukupi. Isi saldo atau gunakan mode DEMO.`
             : `Insufficient ${currencyMode} balance. Deposit or switch to DEMO mode.`
         });
-        return false;
+        return null;
       }
 
       setIsDrawing(true);
@@ -542,19 +558,19 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
       await applyBalanceDelta(
         currencyMode,
-        -parsedBet,
+        -activeBetAmt,
         `Keno Bet (${picks.length} picks · ${risk})`
       );
 
       const { round, nextSeeds } = await kenoService.executeRound({
         picks,
         risk,
-        betAmount: parsedBet,
+        betAmount: activeBetAmt,
         currency: currencyMode,
         userOverride: userOverrideRef.current
       });
 
-      if (!mountedRef.current) return false;
+      if (!mountedRef.current) return null;
       setSeeds(nextSeeds);
 
       // Animate ball reveals sequentially (or instant in turbo)
@@ -587,7 +603,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
         });
       });
 
-      if (!mountedRef.current) return false;
+      if (!mountedRef.current) return null;
 
       if (round.payout > 0) {
         await applyBalanceDelta(
@@ -655,7 +671,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       }
 
       setIsDrawing(false);
-      return true;
+      return round;
     },
     [
       activeAccount?.address,
@@ -696,21 +712,71 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
       return;
     }
 
+    const totalCount = Math.max(0, Math.floor(parseFloat(autoTotalBets) || 0));
+    const baseBetSnapshot = parsedBet;
+    let currentAutoBet = baseBetSnapshot;
+    const stopProfit = Math.max(0, parseFloat(stopOnProfitInput.replace(/,/g, '.')) || 0);
+    const stopLoss = Math.max(0, parseFloat(stopOnLossInput.replace(/,/g, '.')) || 0);
+    const winIncPct = Math.max(0, parseFloat(onWinPct.replace(/,/g, '.')) || 0);
+    const lossIncPct = Math.max(0, parseFloat(onLossPct.replace(/,/g, '.')) || 0);
+
     setIsAutoRunning(true);
     autoRunningRef.current = true;
-    const isInfinite = autoTotalBets <= 0;
-    let remaining = isInfinite ? Infinity : autoTotalBets;
+    const isInfinite = totalCount <= 0;
+    let remaining = isInfinite ? Infinity : totalCount;
+    let cumulativePnl = 0;
     setAutoRemaining(isInfinite ? 0 : remaining);
 
     while (autoRunningRef.current && remaining > 0 && mountedRef.current) {
-      const ok = await runSingleRound(true);
-      if (!ok || !autoRunningRef.current || !mountedRef.current) break;
+      const round = await runSingleRound(true, currentAutoBet);
+      if (!round || !autoRunningRef.current || !mountedRef.current) break;
+
+      cumulativePnl += round.pnl;
+
       if (!isInfinite) {
         remaining -= 1;
         setAutoRemaining(remaining);
       }
       if (remaining <= 0) break;
-      await new Promise(r => setTimeout(r, turboMode ? 220 : 420));
+
+      if (advancedAutoEnabled) {
+        if (stopProfit > 0 && cumulativePnl >= stopProfit) {
+          showToast({
+            type: 'success',
+            title: isId ? 'Target Profit Tercapai' : 'Stop on Profit Triggered',
+            message: isId
+              ? `Taruhan otomatis berhenti pada profit +${formatMoneyWithUnit(cumulativePnl, currencyMode)}.`
+              : `Autobet stopped at profit +${formatMoneyWithUnit(cumulativePnl, currencyMode)}.`
+          });
+          break;
+        }
+        if (stopLoss > 0 && -cumulativePnl >= stopLoss) {
+          showToast({
+            type: 'info',
+            title: isId ? 'Batas Kalah Tercapai' : 'Stop on Loss Triggered',
+            message: isId
+              ? `Taruhan otomatis berhenti karena mencapai batas kerugian.`
+              : `Autobet stopped after reaching loss limit.`
+          });
+          break;
+        }
+
+        const isWin = round.pnl > 0;
+        let nextBet = currentAutoBet;
+        if (isWin) {
+          nextBet = onWinMode === 'reset' ? baseBetSnapshot : currentAutoBet * (1 + winIncPct / 100);
+        } else {
+          nextBet = onLossMode === 'reset' ? baseBetSnapshot : currentAutoBet * (1 + lossIncPct / 100);
+        }
+        const formattedNext =
+          currencyMode === 'USDT'
+            ? Math.max(0.01, Math.round(nextBet * 10000) / 10000)
+            : Math.max(100, Math.round(nextBet));
+        currentAutoBet = formattedNext;
+        setBetInput(String(formattedNext));
+      }
+
+      await new Promise(r => setTimeout(r, turboMode ? 200 : 380));
     }
 
     if (mountedRef.current) {
@@ -735,16 +801,16 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0b161f] text-slate-100 flex flex-col overflow-hidden select-none">
+    <div className="fixed inset-0 z-50 bg-[#0b161f] text-slate-100 flex flex-col overflow-hidden select-none overscroll-none touch-manipulation">
       {/* 1. Compact Header Bar */}
       <header className="shrink-0 bg-[#0f212e] border-b border-[#1d3444] px-3 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top,12px))]">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
           {/* Left: Game Brand + Unified Switcher */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#9634ff] to-[#1475e1] flex items-center justify-center shadow-md shrink-0">
               <Sparkles className="w-4 h-4 text-white" />
             </div>
-            <div className="min-w-0">
+            <div className="hidden sm:block min-w-0">
               <span className="text-sm font-black tracking-tight text-white block leading-none">
                 Keno
               </span>
@@ -931,36 +997,62 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
         )}
       </header>
 
-      {/* 2. Main Scrollable Workspace */}
-      <main className="flex-1 overflow-y-auto px-3 py-3">
+      {/* 2. Main Scrollable Workspace (Fixed anchor so board never jumps on draw/win) */}
+      <main className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-3 py-3">
         <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-3 pb-6">
           {/* Board Section (Top on Mobile, Right 7 cols on Desktop) */}
-          <div className="lg:col-span-7 lg:order-2 bg-[#0f212e] border border-[#1c3344] rounded-2xl p-3 sm:p-4 flex flex-col justify-between gap-3 shadow-2xl relative">
-            {/* Win Result Banner */}
-            {lastRound && (
-              <div
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-mono tabular-nums ${
-                  lastRound.payout > 0
+          <div className="lg:col-span-7 lg:order-2 bg-[#0f212e] border border-[#1c3344] rounded-2xl p-3 sm:p-4 flex flex-col justify-between gap-2.5 shadow-2xl relative">
+            {/* Fixed-Height Result / Status Bar (Zero Layout Shift during Draw & Settle) */}
+            <div
+              className={`h-10 flex items-center justify-between px-3.5 rounded-xl border text-xs font-mono tabular-nums shrink-0 ${
+                lastRound
+                  ? lastRound.payout > 0
                     ? 'bg-[#072617] border-[#00e701]/60 text-[#4ade80]'
                     : 'bg-[#182633] border-[#284154] text-slate-300'
-                }`}
-              >
-                <div className="flex items-center gap-2 font-bold">
-                  <span>{formatKenoMultiplier(lastRound.multiplier)}</span>
-                  <span className="text-slate-400">·</span>
-                  <span>
-                    {lastRound.hitCount}/{lastRound.picks.length} {isId ? 'Cocok' : 'Hits'}
+                  : isDrawing
+                  ? 'bg-[#132635] border-[#26465e] text-[#38bdf8]'
+                  : 'bg-[#0b1822] border-[#182c3b] text-slate-400'
+              }`}
+            >
+              {lastRound ? (
+                <>
+                  <div className="flex items-center gap-2 font-bold">
+                    <span>{formatKenoMultiplier(lastRound.multiplier)}</span>
+                    <span className="text-slate-400">·</span>
+                    <span>
+                      {lastRound.hitCount}/{lastRound.picks.length} {isId ? 'Cocok' : 'Hits'}
+                    </span>
+                  </div>
+                  <span className="font-extrabold">
+                    {lastRound.payout > 0
+                      ? `+${formatMoneyWithUnit(lastRound.payout, lastRound.currency)}`
+                      : formatMoneyWithUnit(-lastRound.betAmount, lastRound.currency)}
                   </span>
-                </div>
-                <span className="font-extrabold">
-                  {lastRound.payout > 0
-                    ? `+${formatMoneyWithUnit(lastRound.payout, lastRound.currency)}`
-                    : formatMoneyWithUnit(-lastRound.betAmount, lastRound.currency)}
-                </span>
-              </div>
-            )}
+                </>
+              ) : isDrawing ? (
+                <>
+                  <span className="font-bold">
+                    {isId ? 'Mengundi angka...' : 'Drawing numbers...'}
+                  </span>
+                  <span className="font-extrabold">
+                    {currentRevealedHits}/{picks.length} {isId ? 'Cocok' : 'Hits'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="font-bold text-slate-300">Keno 1–40</span>
+                  <span>
+                    {picks.length > 0
+                      ? `${picks.length}/10 ${isId ? 'Dipilih' : 'Picked'}`
+                      : isId
+                      ? 'Siap Bermain'
+                      : 'Ready'}
+                  </span>
+                </>
+              )}
+            </div>
 
-            {/* 8x5 Number Grid (1 - 40) */}
+            {/* 8x5 Number Grid (1 - 40) - Strict uniform height & borders */}
             <div className="grid grid-cols-8 gap-1.5 sm:gap-2">
               {ALL_NUMBERS.map(num => {
                 const isPicked = pickSet.has(num);
@@ -969,16 +1061,16 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                 const isMiss = !isPicked && isDrawn;
 
                 let tileStyle =
-                  'bg-[#2f4553] hover:bg-[#3a5465] text-slate-100 border-b-[3px] border-[#1f323e]';
+                  'bg-[#2f4553] hover:bg-[#3a5465] text-slate-100 border-2 border-[#213643]';
                 if (isHit) {
                   tileStyle =
-                    'bg-[#00e701]/15 text-[#00e701] border-2 border-[#00e701] shadow-[0_0_16px_rgba(0,231,1,0.35)] scale-[1.03]';
+                    'bg-[#00e701]/15 text-[#00e701] border-2 border-[#00e701] shadow-[0_0_12px_rgba(0,231,1,0.3)]';
                 } else if (isPicked) {
                   tileStyle =
-                    'bg-[#9634ff] hover:bg-[#a24aff] text-white border-b-[3px] border-[#661db8] shadow-[0_2px_10px_rgba(150,52,255,0.35)]';
+                    'bg-[#9634ff] hover:bg-[#a24aff] text-white border-2 border-[#7221cc] shadow-[0_2px_8px_rgba(150,52,255,0.3)]';
                 } else if (isMiss) {
                   tileStyle =
-                    'bg-[#071824] text-[#ef4444] border border-[#2d1a26]';
+                    'bg-[#071824] text-[#ef4444] border-2 border-[#2d1a26]';
                 }
 
                 return (
@@ -987,76 +1079,75 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                     type="button"
                     disabled={isDrawing || isAutoRunning}
                     onClick={() => toggleNumber(num)}
-                    className={`relative min-h-[42px] sm:min-h-[50px] rounded-xl font-extrabold text-xs sm:text-sm font-mono tabular-nums flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer disabled:cursor-default ${tileStyle}`}
+                    className={`relative h-[42px] sm:h-[48px] rounded-xl font-extrabold text-xs sm:text-sm font-mono tabular-nums flex items-center justify-center transition-colors duration-100 cursor-pointer disabled:cursor-default overflow-hidden ${tileStyle}`}
                   >
-                    {isHit ? (
-                      <span className="flex flex-col items-center leading-none">
-                        <span className="text-[10px] sm:text-xs font-black text-white drop-shadow">{num}</span>
-                        <span className="text-[9px] text-[#00e701] mt-0.5">◆</span>
+                    <span>{num}</span>
+                    {isHit && (
+                      <span className="absolute bottom-0.5 right-1 text-[8px] leading-none text-[#00e701]">
+                        ◆
                       </span>
-                    ) : (
-                      <span>{num}</span>
                     )}
                   </button>
                 );
               })}
             </div>
 
-            {/* Dynamic Payout Multiplier Strip / Instruction Prompt */}
-            {picks.length === 0 ? (
-              <div className="bg-[#1a2c38] border border-[#263d4d] rounded-xl py-2.5 px-4 text-center text-xs font-bold text-slate-200">
-                {isId ? 'Pilih 1 - 10 angka untuk bermain' : 'Select 1 - 10 numbers to play'}
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="flex items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                  {activeMultipliers.map((mult, hitIdx) => {
-                    const isAchieved =
-                      lastRound !== null && lastRound.hitCount === hitIdx;
-                    const isLiveMatched =
-                      isDrawing && revealedDrawn.length > 0 && currentRevealedHits === hitIdx;
-
-                    return (
-                      <button
-                        key={hitIdx}
-                        type="button"
-                        onMouseEnter={() => setHoveredHitsTier(hitIdx)}
-                        onMouseLeave={() => setHoveredHitsTier(null)}
-                        onClick={() => setHoveredHitsTier(prev => (prev === hitIdx ? null : hitIdx))}
-                        className={`flex-1 min-w-[46px] rounded-lg px-1.5 py-1.5 text-center border transition-colors cursor-pointer ${
-                          isAchieved
-                            ? 'bg-[#00e701]/20 border-[#00e701] text-[#00e701]'
-                            : isLiveMatched
-                            ? 'bg-[#9634ff]/25 border-[#9634ff] text-white'
-                            : mult > 0
-                            ? 'bg-[#1a2c38] border-[#263d4d] text-slate-200 hover:border-[#3c5c72]'
-                            : 'bg-[#12222d] border-[#1c303f] text-slate-400'
-                        }`}
-                      >
-                        <div className="text-[11px] font-extrabold font-mono tabular-nums">
-                          {formatKenoMultiplier(mult)}
-                        </div>
-                        <div className="text-[9px] font-mono text-slate-400 mt-0.5">
-                          {hitIdx}×
-                        </div>
-                      </button>
-                    );
-                  })}
+            {/* Dynamic Payout Multiplier Strip / Instruction Prompt (Fixed height container) */}
+            <div className="min-h-[62px] flex flex-col justify-center">
+              {picks.length === 0 ? (
+                <div className="bg-[#1a2c38] border border-[#263d4d] rounded-xl py-2.5 px-4 text-center text-xs font-bold text-slate-200">
+                  {isId ? 'Pilih 1 - 10 angka untuk bermain' : 'Select 1 - 10 numbers to play'}
                 </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5">
+                    {activeMultipliers.map((mult, hitIdx) => {
+                      const isAchieved =
+                        lastRound !== null && lastRound.hitCount === hitIdx;
+                      const isLiveMatched =
+                        isDrawing && revealedDrawn.length > 0 && currentRevealedHits === hitIdx;
 
-                {/* Probability Preview Footer when tier tapped/hovered */}
-                <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 px-1">
-                  <span>
-                    {picks.length} {isId ? 'Angka Dipilih' : 'Selected'}
-                  </span>
-                  <span>
-                    {hoveredHitsTier !== null
-                      ? `${hoveredHitsTier}× Hit · ${getKenoHitChancePercent(picks.length, hoveredHitsTier).toFixed(4)}%`
-                      : `${isId ? 'Maks' : 'Max'} ${formatKenoMultiplier(activeMultipliers[activeMultipliers.length - 1] || 0)}`}
-                  </span>
+                      return (
+                        <button
+                          key={hitIdx}
+                          type="button"
+                          onMouseEnter={() => setHoveredHitsTier(hitIdx)}
+                          onMouseLeave={() => setHoveredHitsTier(null)}
+                          onClick={() => setHoveredHitsTier(prev => (prev === hitIdx ? null : hitIdx))}
+                          className={`flex-1 min-w-[54px] rounded-lg px-2 py-1.5 text-center border transition-colors cursor-pointer ${
+                            isAchieved
+                              ? 'bg-[#00e701]/20 border-[#00e701] text-[#00e701]'
+                              : isLiveMatched
+                              ? 'bg-[#9634ff]/25 border-[#9634ff] text-white'
+                              : mult > 0
+                              ? 'bg-[#1a2c38] border-[#263d4d] text-slate-200 hover:border-[#3c5c72]'
+                              : 'bg-[#12222d] border-[#1c303f] text-slate-400'
+                          }`}
+                        >
+                          <div className="text-[10px] sm:text-[11px] font-extrabold font-mono tabular-nums whitespace-nowrap">
+                            {formatKenoMultiplier(mult)}
+                          </div>
+                          <div className="text-[9px] font-mono text-slate-400 mt-0.5">
+                            {hitIdx}×
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 px-1">
+                    <span>
+                      {picks.length} {isId ? 'Angka Dipilih' : 'Selected'}
+                    </span>
+                    <span>
+                      {hoveredHitsTier !== null
+                        ? `${hoveredHitsTier}× Hit · ${getKenoHitChancePercent(picks.length, hoveredHitsTier).toFixed(4)}%`
+                        : `${isId ? 'Maks' : 'Max'} ${formatKenoMultiplier(activeMultipliers[activeMultipliers.length - 1] || 0)}`}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Controls Panel (Bottom on Mobile just like Screenshot, Left 5 cols on Desktop) */}
@@ -1224,32 +1315,245 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
               </div>
             </div>
 
-            {/* Auto-Bet Options when in "Otomatis" tab */}
+            {/* Auto-Bet Options matching Screenshot 2 ("Banyak kali Taruhan", "Lebih Lanjut", "Saat Menang", "Saat Kalah", "Berhenti saat Profit/Kalah") */}
             {betMode === 'auto' && (
-              <div className="space-y-1.5 pt-1">
-                <label className="block text-xs font-bold text-slate-300">
-                  {isId ? 'Jumlah Putaran' : 'Number of Bets'}
-                </label>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {[0, 10, 25, 50, 100].map(cnt => (
-                    <button
-                      key={cnt}
-                      type="button"
+              <div className="space-y-3 pt-1">
+                {/* Banyak kali Taruhan */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-300">
+                    {isId ? 'Banyak kali Taruhan' : 'Number of Bets'}
+                  </label>
+                  <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl px-3 h-11">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
                       disabled={isAutoRunning}
-                      onClick={() => {
-                        playSound('pick');
-                        setAutoTotalBets(cnt);
-                      }}
-                      className={`h-9 rounded-lg text-xs font-extrabold font-mono transition-colors cursor-pointer ${
-                        autoTotalBets === cnt
-                          ? 'bg-[#1475e1] text-white'
-                          : 'bg-[#0f212e] border border-[#253c4d] text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {cnt === 0 ? '∞' : cnt}
-                    </button>
-                  ))}
+                      value={autoTotalBets}
+                      onChange={e => setAutoTotalBets(e.target.value)}
+                      placeholder="0"
+                      className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
+                    />
+                    <span className="text-base font-bold text-slate-400 ml-2 shrink-0 select-none">
+                      ∞
+                    </span>
+                  </div>
                 </div>
+
+                {/* Lebih Lanjut Toggle */}
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="text-xs font-bold text-slate-300">
+                    {isId ? 'Lebih Lanjut' : 'Advanced'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={advancedAutoEnabled}
+                    disabled={isAutoRunning}
+                    onClick={() => {
+                      playSound('pick');
+                      setAdvancedAutoEnabled(v => !v);
+                    }}
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                      advancedAutoEnabled ? 'bg-[#1475e1]' : 'bg-[#2a4252]'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                        advancedAutoEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Advanced Auto-Bet Controls */}
+                {advancedAutoEnabled && (
+                  <div className="space-y-3 pt-0.5">
+                    {/* Saat Menang */}
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-300">
+                        {isId ? 'Saat Menang' : 'On Win'}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl p-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isAutoRunning}
+                            onClick={() => {
+                              playSound('pick');
+                              setOnWinMode('reset');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                              onWinMode === 'reset'
+                                ? 'bg-[#2a4252] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            Reset
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isAutoRunning}
+                            onClick={() => {
+                              playSound('pick');
+                              setOnWinMode('increase');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                              onWinMode === 'increase'
+                                ? 'bg-[#2a4252] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {isId ? 'Naik sebesar:' : 'Increase by:'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center flex-1 min-w-0 bg-[#0f212e] border border-[#2a4254] rounded-xl px-2.5 h-10">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            disabled={isAutoRunning || onWinMode === 'reset'}
+                            value={onWinPct}
+                            onChange={e => setOnWinPct(e.target.value)}
+                            className="w-full bg-transparent text-xs font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0 disabled:opacity-50"
+                          />
+                          <span className="text-xs font-bold text-slate-400 ml-1 shrink-0">%</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Saat Kalah */}
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-300">
+                        {isId ? 'Saat Kalah' : 'On Loss'}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl p-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isAutoRunning}
+                            onClick={() => {
+                              playSound('pick');
+                              setOnLossMode('reset');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                              onLossMode === 'reset'
+                                ? 'bg-[#2a4252] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            Reset
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isAutoRunning}
+                            onClick={() => {
+                              playSound('pick');
+                              setOnLossMode('increase');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                              onLossMode === 'increase'
+                                ? 'bg-[#2a4252] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {isId ? 'Naik sebesar:' : 'Increase by:'}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center flex-1 min-w-0 bg-[#0f212e] border border-[#2a4254] rounded-xl px-2.5 h-10">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            disabled={isAutoRunning || onLossMode === 'reset'}
+                            value={onLossPct}
+                            onChange={e => setOnLossPct(e.target.value)}
+                            className="w-full bg-transparent text-xs font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0 disabled:opacity-50"
+                          />
+                          <span className="text-xs font-bold text-slate-400 ml-1 shrink-0">%</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Berhenti saat Profit */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-300">
+                          {isId ? 'Berhenti saat Profit' : 'Stop on Profit'}
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-400">
+                          {currencyMode === 'USDT'
+                            ? `Rp ${Math.round((parseFloat(stopOnProfitInput) || 0) * idrPerUsd).toLocaleString('id-ID')}`
+                            : `${((parseFloat(stopOnProfitInput) || 0) / idrPerUsd).toFixed(8)} USDT`}
+                        </span>
+                      </div>
+                      <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl px-3 h-11 gap-2">
+                        <span className="text-xs font-extrabold text-slate-400 shrink-0">
+                          {currencyMode === 'USDT' ? 'USDT' : 'IDR'}
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          disabled={isAutoRunning}
+                          value={stopOnProfitInput}
+                          onChange={e => setStopOnProfitInput(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
+                        />
+                        <span
+                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${
+                            currencyMode === 'USDT'
+                              ? 'bg-emerald-500 text-black'
+                              : currencyMode === 'DEMO'
+                              ? 'bg-[#00f0ff] text-black'
+                              : 'bg-rose-600 text-white'
+                          }`}
+                        >
+                          {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'ID'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Berhenti saat Kalah */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-300">
+                          {isId ? 'Berhenti saat Kalah' : 'Stop on Loss'}
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-400">
+                          {currencyMode === 'USDT'
+                            ? `Rp ${Math.round((parseFloat(stopOnLossInput) || 0) * idrPerUsd).toLocaleString('id-ID')}`
+                            : `${((parseFloat(stopOnLossInput) || 0) / idrPerUsd).toFixed(8)} USDT`}
+                        </span>
+                      </div>
+                      <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl px-3 h-11 gap-2">
+                        <span className="text-xs font-extrabold text-slate-400 shrink-0">
+                          {currencyMode === 'USDT' ? 'USDT' : 'IDR'}
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          disabled={isAutoRunning}
+                          value={stopOnLossInput}
+                          onChange={e => setStopOnLossInput(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
+                        />
+                        <span
+                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${
+                            currencyMode === 'USDT'
+                              ? 'bg-emerald-500 text-black'
+                              : currencyMode === 'DEMO'
+                              ? 'bg-[#00f0ff] text-black'
+                              : 'bg-rose-600 text-white'
+                          }`}
+                        >
+                          {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'ID'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

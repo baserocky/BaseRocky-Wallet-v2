@@ -1319,10 +1319,19 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     return { wins, total, winRate: total > 0 ? Math.round((wins / total) * 100) : 0, netPnl, bestRoe };
   }, [roundHistory, idrPerUsd]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#071116] text-slate-100 flex flex-col justify-between overflow-hidden select-none">
+    <div className="fixed inset-0 z-50 bg-[#071116] text-slate-100 flex flex-col justify-between overflow-hidden select-none overscroll-none touch-manipulation">
       {/* 1. Top Game Header Bar with Mobile Safe-Area Support */}
       <header className="shrink-0 bg-[#09151b] border-b border-[#142831] px-3 pb-2.5 pt-[max(0.75rem,env(safe-area-inset-top,12px))]">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
@@ -1532,7 +1541,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       </header>
 
       {/* 2. Scrollable Main Arena Content */}
-      <main className="flex-1 overflow-y-auto px-3 py-2.5">
+      <main className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-3 py-2.5">
         <div className="max-w-lg mx-auto space-y-3 pb-4">
           {bottomTab === 'play' && (
             <div className="bg-[#0d1b21] border border-[#162d36] rounded-2xl p-3 space-y-2.5 shadow-2xl">

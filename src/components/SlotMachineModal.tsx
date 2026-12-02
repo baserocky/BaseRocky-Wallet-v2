@@ -358,12 +358,22 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   useEffect(() => {
     if (isOpen) {
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
       const currentConfig = slotEngineService.getConfig();
       setConfig(currentConfig);
       setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
       refreshUserData();
       if (currentConfig.gameMode === 'free_only') setActiveTab('free');
       else if (currentConfig.gameMode === 'wager_only') setActiveTab('wager');
+      const onOvUpdate = () => {
+        setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
+      };
+      window.addEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+      return () => {
+        document.body.style.overflow = prevOverflow;
+        window.removeEventListener(USER_RTP_OVERRIDES_UPDATED_EVENT, onOvUpdate);
+      };
     }
     const onOvUpdate = () => {
       setUserOverride(pulseIndexService.getUserRtpOverride(activeAccount?.address));
@@ -1466,7 +1476,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
   // 2. Main Realistic Pragmatic Gates of Olympus Interface
   return (
-    <div className="fixed inset-0 z-50 bg-[#06070e]/95 backdrop-blur-md flex items-center justify-center p-1.5 sm:p-4 overflow-y-auto overflow-x-hidden select-none font-sans">
+    <div className="fixed inset-0 z-50 bg-[#06070e]/95 backdrop-blur-md flex items-center justify-center p-1.5 sm:p-4 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] touch-manipulation select-none font-sans">
       {/* Outer Cabinet Container with Ornate Golden Border */}
       <div className="w-full max-w-4xl bg-gradient-to-b from-[#131b2f] via-[#0d1424] to-[#080b14] border-2 border-amber-400/60 rounded-3xl p-2.5 sm:p-4 shadow-[0_0_50px_rgba(234,179,8,0.25)] relative space-y-2 sm:space-y-3 my-auto overflow-hidden box-border">
         {/* Greek Pillars Side Glow Accent */}
@@ -1733,7 +1743,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           </div>
 
           {/* Center: The 6 Columns x 5 Rows Grid with Physical Tumble Drop */}
-          <div className={`md:col-span-8 bg-gradient-to-b from-[#090e1a] via-[#0d1424] to-[#060810] border-2 border-amber-500/50 rounded-2xl p-1.5 sm:p-2.5 shadow-2xl relative overflow-hidden transition-transform duration-100 ${isGridShaking ? 'animate-grid-shake' : ''}`}>
+          <div className="md:col-span-8 bg-gradient-to-b from-[#090e1a] via-[#0d1424] to-[#060810] border-2 border-amber-500/50 rounded-2xl p-1.5 sm:p-2.5 shadow-2xl relative overflow-hidden">
             {/* Background Zeus Cloud & Electric Aura */}
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-yellow-500/10 via-blue-500/5 to-transparent pointer-events-none" />
 

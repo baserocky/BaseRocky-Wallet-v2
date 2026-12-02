@@ -16,7 +16,7 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       networkId: 'base-mainnet'
     },
     {
-      address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+      address: '0x8888BA5E40c54145d7A94EcfAd38eb6EB7371900',
       symbol: 'BROCK',
       name: 'BaseRocky Token',
       decimals: 18,
@@ -369,9 +369,9 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       networkId: 'base-sepolia'
     },
     {
-      address: '0x7169D38820dfd117C3FA1f22a697dBA58d90BA06',
-      symbol: 'USDT',
-      name: 'Tether USD',
+      address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
+      symbol: 'USDC',
+      name: 'USD Coin',
       decimals: 6,
       balance: '0.00',
       priceUsd: 1.00,
@@ -392,9 +392,9 @@ export const DEFAULT_TOKENS: Record<string, Token[]> = {
       networkId: 'robinhood-chain'
     },
     {
-      address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
-      symbol: 'USDT',
-      name: 'Tether USD',
+      address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168',
+      symbol: 'USDG',
+      name: 'Global Dollar',
       decimals: 6,
       balance: '0.00',
       priceUsd: 1.00,

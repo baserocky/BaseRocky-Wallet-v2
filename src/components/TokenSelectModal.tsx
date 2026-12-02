@@ -71,7 +71,7 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'ERC20'
   },
   {
-    address: '0x19de6b897Ed4Faa677Ddd4698437342cf96F0DFa',
+    address: '0x54D2252757e1672EEaD234D27B1270728fF90581',
     symbol: 'BGB',
     name: 'Bitget Token',
     decimals: 18,
@@ -177,7 +177,7 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'BASE'
   },
   {
-    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    address: '0x8888BA5E40c54145d7A94EcfAd38eb6EB7371900',
     symbol: 'BROCK',
     name: 'BaseRocky Token',
     decimals: 18,
@@ -551,9 +551,9 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'RH'
   },
   {
-    address: '0x01bFF41798a0BcF287b996046Ca68b395DbC1071',
-    symbol: 'USDT',
-    name: 'Tether USD (Robinhood)',
+    address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168',
+    symbol: 'USDG',
+    name: 'Global Dollar (Robinhood)',
     decimals: 6,
     balance: '0.00',
     priceUsd: 1.00,
@@ -564,9 +564,9 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'RH'
   },
   {
-    address: '0xcb1f828d496e4d973c457a4fab93cf957fab56bbae518a074a4abba01f9d21b1',
+    address: '0xDc45b71d7203c2e8baafC43A19BcA0Eb993bB54E',
     symbol: 'DARK',
-    name: 'DarkRoute (Robinhood)',
+    name: 'Darkwoods (Robinhood)',
     decimals: 18,
     balance: '0.00',
     priceUsd: 0.00004462,
@@ -577,9 +577,9 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'RH'
   },
   {
-    address: '0x91F5d808F0075c3fEbDb615594C5F74C379c6B19',
+    address: '0x2932B2f5761cadCa5cB3e09D940092cA723D9EE2',
     symbol: 'HOOD',
-    name: 'Robinhood Community Token',
+    name: 'Hoodfellas (Robinhood)',
     decimals: 18,
     balance: '0.00',
     priceUsd: 0.00482,
@@ -590,35 +590,9 @@ export const ALL_SUPPORTED_MULTI_TOKENS: (Token & { chainName: string; chainBadg
     chainBadge: 'RH'
   },
   {
-    address: '0x88f2195f00e93ca9c0db0d0eb274313c5bc4a719',
-    symbol: 'DOGERH',
-    name: 'Robinhood Doge',
-    decimals: 18,
-    balance: '0.00',
-    priceUsd: 0.000215,
-    change24h: 42.1,
-    isNative: false,
-    networkId: 'robinhood-chain',
-    chainName: 'Robinhood Chain',
-    chainBadge: 'RH'
-  },
-  {
-    address: '0x53d2a7ef8d1cf58a5f087c02b9ba2c86b245781a',
-    symbol: 'ROBIN',
-    name: 'Robinhood Green Token',
-    decimals: 18,
-    balance: '0.00',
-    priceUsd: 0.0125,
-    change24h: 12.8,
-    isNative: false,
-    networkId: 'robinhood-chain',
-    chainName: 'Robinhood Chain',
-    chainBadge: 'RH'
-  },
-  {
-    address: '0x91F5B4d07525A947605Ddf56dfA4d10126786c55',
+    address: '0x008Df4b3E857D06c4603Aeb11F267ccD32ce2005',
     symbol: 'ROBINHOOD',
-    name: 'Robinhood Low MC',
+    name: 'Robinhood (Robinhood Chain)',
     decimals: 18,
     balance: '0.00',
     priceUsd: 0.001603,
@@ -709,7 +683,7 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
   // Map user wallet tokens with live prices
   const enrichedUserTokens = useMemo(() => {
     return userTokens.map(tok => {
-      const liveP = livePrices[tok.symbol];
+      const liveP = tok.isCustom && (tok.priceUsd || 0) > 0 ? undefined : livePrices[tok.symbol];
       const normNet = normalizeNetworkId(tok.networkId || activeNetworkId || 'base-mainnet');
       return {
         ...tok,
@@ -890,8 +864,9 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
                         );
                         handlePick({
                           ...added,
-                          priceUsd: dt.priceUsd,
-                          change24h: dt.change24h
+                          priceUsd: dt.priceUsd > 0 ? dt.priceUsd : added.priceUsd,
+                          change24h: dt.change24h,
+                          isCustom: true
                         }, dt.networkId);
                       }}
                       className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-black font-black text-xs flex items-center gap-1 shadow-md shadow-cyan-500/20 active:scale-95 transition-all shrink-0 ml-2"
@@ -913,7 +888,9 @@ export const TokenSelectModal: React.FC<TokenSelectModalProps> = ({
             filteredTokens.map((tok, idx) => {
               const isSelected = selectedTokenSymbol?.toUpperCase() === tok.symbol?.toUpperCase();
               const balNum = parseFloat(tok.balance || '0');
-              const liveP = livePrices[tok.symbol] || { priceUsd: tok.priceUsd || 1.0, change24h: tok.change24h || 0.0 };
+              const liveP = (tok.isCustom && (tok.priceUsd || 0) > 0)
+                ? { priceUsd: tok.priceUsd, change24h: tok.change24h || 0.0 }
+                : (livePrices[tok.symbol] || { priceUsd: tok.priceUsd || 1.0, change24h: tok.change24h || 0.0 });
               const isPos = liveP.change24h >= 0;
               const valUsd = balNum * liveP.priceUsd;
 

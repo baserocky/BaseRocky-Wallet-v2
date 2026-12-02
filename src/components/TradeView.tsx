@@ -138,13 +138,13 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
   });
 
   const [toToken, setToToken] = useState<Token>({
-    address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+    address: '0x8888BA5E40c54145d7A94EcfAd38eb6EB7371900',
     symbol: 'BROCK',
     name: 'BaseRocky',
     decimals: 18,
     balance: '0.00',
-    priceUsd: 0.0000536,
-    change24h: 18.42,
+    priceUsd: 0.00045,
+    change24h: 12.50,
     networkId: 'base-mainnet'
   });
 
@@ -722,9 +722,10 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                             );
                             setToToken({
                               ...added,
-                              priceUsd: dt.priceUsd,
-                              change24h: dt.change24h
-                            });
+                              priceUsd: dt.priceUsd > 0 ? dt.priceUsd : added.priceUsd,
+                              change24h: dt.change24h,
+                              isCustom: true
+                            } as Token);
                             setShowSmartDetector(false);
                             setSmartImportQuery('');
                             setSmartDetectedResults([]);
@@ -797,10 +798,13 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
 
               {(() => {
                 const targetTok = selectedChartTarget === 'from' ? fromToken : toToken;
-                const pInfo = livePrices[targetTok.symbol] || {
-                  priceUsd: targetTok.priceUsd || 1.0,
-                  change24h: targetTok.change24h || 0.0
-                };
+                const isCustomTok = Boolean((targetTok as any)?.isCustom) && (targetTok.priceUsd || 0) > 0;
+                const pInfo = isCustomTok
+                  ? { priceUsd: targetTok.priceUsd, change24h: targetTok.change24h || 0.0 }
+                  : (livePrices[targetTok.symbol] || {
+                      priceUsd: targetTok.priceUsd || 1.0,
+                      change24h: targetTok.change24h || 0.0
+                    });
                 return (
                   <PriceChart
                     key={`trade-${targetTok.symbol}-${targetTok.address || ''}-${targetTok.networkId || ''}`}
@@ -857,10 +861,13 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
 
               {(() => {
                 const targetTok = selectedChartTarget === 'from' ? fromToken : toToken;
-                const pInfo = livePrices[targetTok.symbol] || {
-                  priceUsd: targetTok.priceUsd || 1.0,
-                  change24h: targetTok.change24h || 0.0
-                };
+                const isCustomTok = Boolean(targetTok.isCustom) && (targetTok.priceUsd || 0) > 0;
+                const pInfo = isCustomTok
+                  ? { priceUsd: targetTok.priceUsd, change24h: targetTok.change24h || 0.0 }
+                  : (livePrices[targetTok.symbol] || {
+                      priceUsd: targetTok.priceUsd || 1.0,
+                      change24h: targetTok.change24h || 0.0
+                    });
                 return (
                   <TokenMetadataCard
                     symbol={targetTok.symbol}
@@ -971,7 +978,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 )}
 
                 <div className="flex justify-between items-center text-xs text-slate-500 pt-1">
-                  <span>≈ ${(Number(fromAmount || 0) * (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1)).toFixed(2)}</span>
+                  <span>≈ ${(Number(fromAmount || 0) * ((fromToken.isCustom && (fromToken.priceUsd || 0) > 0) ? fromToken.priceUsd : (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1))).toFixed(2)}</span>
                   <div className="flex gap-1.5">
                     {[0.25, 0.5, 0.75, 1.0].map(fraction => (
                       <button
@@ -1059,7 +1066,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
             </div>
 
             <div className="text-xs text-slate-500 pt-1">
-              ≈ ${(Number(toAmount || 0) * (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1)).toFixed(2)}
+              ≈ ${(Number(toAmount || 0) * ((toToken.isCustom && (toToken.priceUsd || 0) > 0) ? toToken.priceUsd : (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1))).toFixed(2)}
             </div>
           </div>
 
@@ -1069,7 +1076,7 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
               <div className="flex justify-between text-slate-400">
                 <span>{t('exchangeRate')}:</span>
                 <span className="font-mono text-white">
-                  1 {fromToken.symbol} ≈ {(liveQuote?.rate || ((livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) / (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1))).toFixed(6)} {toToken.symbol}
+                  1 {fromToken.symbol} ≈ {(liveQuote?.rate || ((((fromToken.isCustom && (fromToken.priceUsd || 0) > 0) ? fromToken.priceUsd : (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1))) / (((toToken.isCustom && (toToken.priceUsd || 0) > 0) ? toToken.priceUsd : (livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1))))).toFixed(6)} {toToken.symbol}
                 </span>
               </div>
               {liveQuote && (
@@ -1101,9 +1108,9 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
                 </>
               )}
               <div className="flex justify-between text-slate-400">
-                <span>{t('protocolFee')} (0.35%):</span>
+                <span>{t('protocolFee')} ({(liveQuote ? liveQuote.feePercent : (isCrossChain ? 0.35 : 0.30)).toFixed(2)}%):</span>
                 <span className="font-mono text-emerald-400 font-semibold">
-                  ≈ ${(Number(fromAmount) * (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) * 0.0035).toFixed(4)} USD
+                  ≈ ${(liveQuote ? liveQuote.feeUsd : (Number(fromAmount) * (livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1) * (isCrossChain ? 0.0035 : 0.0030))).toFixed(4)} USD
                 </span>
               </div>
               <div className="flex justify-between text-slate-400">

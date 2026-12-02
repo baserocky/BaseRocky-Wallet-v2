@@ -1390,7 +1390,7 @@ const DEX_ROUTERS: Record<string, {
 }> = {
   'base-mainnet': {
     name: 'Aerodrome Finance v2 / Uniswap v3 (Base)',
-    routerAddress: '0xcF77a3Ba9A5CA399B7c97c749566343833341fdC',
+    routerAddress: '0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43',
     wethAddress: '0x4200000000000000000000000000000000000006',
     usdcAddress: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
     explorerBaseUrl: 'https://basescan.org/tx/',
@@ -1407,10 +1407,10 @@ const DEX_ROUTERS: Record<string, {
     standardGasUsd: 0.025
   },
   'robinhood-chain': {
-    name: 'Robinhood Chain L2 DEX Router',
-    routerAddress: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
-    wethAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
-    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    name: 'Uniswap Universal Router (Robinhood)',
+    routerAddress: '0x204FAca1764B154221e35c0d20aBb3c525710498',
+    wethAddress: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73',
+    usdcAddress: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168',
     explorerBaseUrl: 'https://robinhoodchain.blockscout.com/tx/',
     standardGasGwei: 0.05,
     standardGasUsd: 0.005
@@ -1470,8 +1470,8 @@ const DEX_ROUTERS: Record<string, {
     standardGasUsd: 0.03
   },
   'morph': {
-    name: 'BulbaSwap / Morph L2 Router',
-    routerAddress: '0x2626664c2603336E57B271c5C0b26F421741e481',
+    name: 'BulbaSwap V3 Router (Morph L2)',
+    routerAddress: '0xa7304d322219553d4A85c9cE8eB7462Dcaf6453C',
     wethAddress: '0x5300000000000000000000000000000000000011',
     usdcAddress: '0xe34c91815d7fc18A9e2148bcD4241d0a5848b693',
     explorerBaseUrl: 'https://explorer.morphl2.io/tx/',
@@ -1479,8 +1479,8 @@ const DEX_ROUTERS: Record<string, {
     standardGasUsd: 0.005
   },
   'linea': {
-    name: 'Lynex / SyncSwap (Linea)',
-    routerAddress: '0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD',
+    name: 'Lynex / Uniswap Router (Linea)',
+    routerAddress: '0x610D2f07b7EdC67565160F587F37636194C34E74',
     wethAddress: '0xe5D7C2a44FfDDf6b295A15c148167daaAf5Cf34f',
     usdcAddress: '0x176211869cA2b568f2A7D4EE941E073a821EE1ff',
     explorerBaseUrl: 'https://lineascan.build/tx/',
@@ -8777,7 +8777,7 @@ async function startServer() {
     let outSymbol = String(tokenOut).toUpperCase().trim();
     let detectedDex = isCrossChain ? `Bridge & ${routerInfo.name.split('(')[0].trim()} → ${destRouterInfo.name.split('(')[0].trim()}` : routerInfo.name;
 
-    const STABLES = new Set(['USDC', 'USDT', 'DAI', 'BUSD', 'FDUSD', 'USDC.E', 'USDT.E']);
+    const STABLES = new Set(['USDC', 'USDT', 'USDG', 'DAI', 'BUSD', 'FDUSD', 'USDC.E', 'USDT.E']);
     const DEFAULT_SPOT: Record<string, number> = {
       BTC: 68450, WBTC: 68450, ETH: 2684.5, WETH: 2684.5, BNB: 618.35, WBNB: 618.35,
       SOL: 168.8, WSOL: 168.8, AVAX: 34.5, WAVAX: 34.5, POL: 0.425, MATIC: 0.425,

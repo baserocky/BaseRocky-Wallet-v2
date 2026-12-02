@@ -5830,6 +5830,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       priceUsd: liveP ? liveP.priceUsd : 1.00,
       change24h: liveP ? liveP.change24h : 0.00,
       networkId: targetNet,
+      isCustom: true,
       logoUrl: logoUrl?.trim() || undefined,
       metadata: metadata || {
         name: name?.trim() || sym,

@@ -763,10 +763,10 @@ export function getNativeTokenExplorerUrl(netKey: string, baseExplorerUrl?: stri
     return 'https://etherscan.io/token/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
   }
   if (k === 'robinhood-chain' || k === 'robinhood') {
-    return 'https://robinhoodchain.blockscout.com/token/0x4200000000000000000000000000000000000006';
+    return 'https://robinhoodchain.blockscout.com/token/0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73';
   }
   if (k === 'morph') {
-    return 'https://explorer.morphl2.io/token/0x5300000000000000000000000000000000000004';
+    return 'https://explorer.morphl2.io/token/0x5300000000000000000000000000000000000011';
   }
   return baseExplorerUrl || 'https://etherscan.io';
 }

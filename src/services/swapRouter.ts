@@ -107,17 +107,17 @@ export const DEX_ROUTERS: Record<NetworkId, DexRouterInfo> = {
     estimatedGasUsd: 0.03
   },
   'robinhood-chain': {
-    name: 'Robinhood L2 & Camelot DEX',
-    address: '0xc873fEcbd354f5A56E00E710B90EF4201db2448d',
+    name: 'Uniswap Universal Router (Robinhood)',
+    address: '0x204FAca1764B154221e35c0d20aBb3c525710498',
     wrappedNativeSymbol: 'WETH',
-    wrappedNativeAddress: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
-    usdcAddress: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+    wrappedNativeAddress: '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73',
+    usdcAddress: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168',
     explorer: 'https://robinhoodchain.blockscout.com',
     estimatedGasUsd: 0.005
   },
   'morph': {
-    name: 'BulbaSwap & Morph L2 Router',
-    address: '0x2626664c2603336E57B271c5C0b26F421741e481',
+    name: 'BulbaSwap V3 Router (Morph L2)',
+    address: '0xa7304d322219553d4A85c9cE8eB7462Dcaf6453C',
     wrappedNativeSymbol: 'WETH',
     wrappedNativeAddress: '0x5300000000000000000000000000000000000011',
     usdcAddress: '0xe34c91815d7fc18A9e2148bcD4241d0a5848b693',
@@ -125,8 +125,8 @@ export const DEX_ROUTERS: Record<NetworkId, DexRouterInfo> = {
     estimatedGasUsd: 0.005
   },
   'linea': {
-    name: 'Lynex & SyncSwap (Linea)',
-    address: '0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD',
+    name: 'Lynex & Uniswap Router (Linea)',
+    address: '0x610D2f07b7EdC67565160F587F37636194C34E74',
     wrappedNativeSymbol: 'WETH',
     wrappedNativeAddress: '0xe5D7C2a44FfDDf6b295A15c148167daaAf5Cf34f',
     usdcAddress: '0x176211869cA2b568f2A7D4EE941E073a821EE1ff',
@@ -225,8 +225,15 @@ export function calculateSwapQuote(
   const fromSym = (fromToken.symbol || '').toUpperCase().trim();
   const toSym = (toToken.symbol || '').toUpperCase().trim();
 
-  const fromPriceUsd = livePrices[fromSym]?.priceUsd || livePrices[fromToken.symbol]?.priceUsd || fromToken.priceUsd || 1.0;
-  const toPriceUsd = livePrices[toSym]?.priceUsd || livePrices[toToken.symbol]?.priceUsd || toToken.priceUsd || 1.0;
+  const STABLE_SYMS = new Set(['USDC', 'USDT', 'USDG', 'DAI', 'BUSD', 'FDUSD']);
+  const resolveQuotePrice = (tok: Token, sym: string): number => {
+    if (STABLE_SYMS.has(sym)) return 1.0;
+    const isCustomDex = Boolean((tok as any)?.isCustom) && (tok.priceUsd || 0) > 0;
+    if (isCustomDex) return tok.priceUsd;
+    return livePrices[sym]?.priceUsd || livePrices[tok.symbol]?.priceUsd || tok.priceUsd || 1.0;
+  };
+  const fromPriceUsd = resolveQuotePrice(fromToken, fromSym);
+  const toPriceUsd = resolveQuotePrice(toToken, toSym);
 
   if (toPriceUsd <= 0) return null;
 
@@ -272,8 +279,8 @@ export function calculateSwapQuote(
       fromSym === intermediate ||
       toSym === fromNetDef.currencySymbol.toUpperCase() ||
       toSym === intermediate ||
-      fromSym === 'USDC' ||
-      toSym === 'USDC';
+      STABLE_SYMS.has(fromSym) ||
+      STABLE_SYMS.has(toSym);
     route = isDirect ? [fromSym, toSym] : [fromSym, intermediate, toSym];
   }
 

@@ -110,6 +110,7 @@ export interface Token {
   change24h: number;
   logoUrl?: string;
   isNative?: boolean;
+  isCustom?: boolean;
   networkId: NetworkId;
   metadata?: TokenMetadata;
 }

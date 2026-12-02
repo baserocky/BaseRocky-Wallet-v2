@@ -50,6 +50,9 @@ import {
   generateSingleLiveTrade,
   evaluateOpenLimitOrders
 } from '../services/smartOrderService';
+import { getDexRouterForNetwork } from '../services/swapRouter';
+import { DEFAULT_TOKENS } from '../services/tokens';
+import { normalizeNetworkId } from '../services/networks';
 import confetti from 'canvas-confetti';
 
 interface SmartTradingTerminalProps {
@@ -84,38 +87,53 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
     const foundBrock = tokens.find(t => t.symbol === 'BROCK');
     if (foundBrock) return foundBrock;
     return tokens[0] || {
-      address: '0x8888bA5E40c54145D7A94EcFaD38Eb6Eb7371900',
+      address: '0x8888BA5E40c54145d7A94EcfAd38eb6EB7371900',
       symbol: 'BROCK',
       name: 'BaseRocky',
       decimals: 18,
       balance: '0.00',
-      priceUsd: 0.0000536,
-      change24h: 18.42,
+      priceUsd: 0.00045,
+      change24h: 12.50,
       networkId: 'base-mainnet'
     };
   });
 
-  // Quote / Counter Token (defaults to USDT or USDC)
-  const [quoteToken, setQuoteToken] = useState<Token>(() => {
-    const usdt = tokens.find(t => t.symbol === 'USDT' || t.symbol === 'USDC');
-    if (usdt) return usdt;
+  // Resolve Quote / Counter Token strictly on the SAME networkId as selectedToken
+  const resolveQuoteForNetwork = (netId: NetworkId): Token => {
+    const normNet = normalizeNetworkId(netId || 'base-mainnet');
+    const walletMatch = tokens.find(
+      t => normalizeNetworkId(t.networkId) === normNet && ['USDG', 'USDC', 'USDT'].includes(t.symbol.toUpperCase())
+    );
+    if (walletMatch) return walletMatch;
+    const defMatch = (DEFAULT_TOKENS[normNet] || []).find(
+      t => ['USDG', 'USDC', 'USDT'].includes(t.symbol.toUpperCase())
+    );
+    if (defMatch) return defMatch;
+    const router = getDexRouterForNetwork(normNet);
+    const stableSym = normNet === 'robinhood-chain' ? 'USDG' : 'USDC';
     return {
-      address: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
-      symbol: 'USDT',
-      name: 'Tether USD',
-      decimals: 6,
-      balance: '1000.00',
+      address: router.usdcAddress,
+      symbol: stableSym,
+      name: stableSym === 'USDG' ? 'Global Dollar' : 'USD Coin',
+      decimals: normNet === 'bsc' ? 18 : 6,
+      balance: '0.00',
       priceUsd: 1.0,
-      change24h: 0.01,
-      networkId: 'base-mainnet'
+      change24h: 0.0,
+      networkId: normNet
     };
-  });
+  };
+
+  // Quote / Counter Token (always scoped to selectedToken.networkId)
+  const [quoteToken, setQuoteToken] = useState<Token>(() => resolveQuoteForNetwork(selectedToken.networkId));
 
   // Current Live Price calculation
-  const currentPriceInfo = livePrices[selectedToken.symbol] || {
-    priceUsd: selectedToken.priceUsd || 1.0,
-    change24h: selectedToken.change24h || 0.0
-  };
+  const isCustomSelected = Boolean((selectedToken as any)?.isCustom) && (selectedToken.priceUsd || 0) > 0;
+  const currentPriceInfo = isCustomSelected
+    ? { priceUsd: selectedToken.priceUsd, change24h: selectedToken.change24h || 0.0 }
+    : (livePrices[selectedToken.symbol] || {
+        priceUsd: selectedToken.priceUsd || 1.0,
+        change24h: selectedToken.change24h || 0.0
+      });
   const currentPrice = currentPriceInfo.priceUsd > 0 ? currentPriceInfo.priceUsd : 1.0;
 
   // Active terminal views: 'split' (Chart + Orderbook + Trades) | 'chart' | 'orderbook' | 'trades' | 'orders'
@@ -179,12 +197,13 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
     return (currentPrice > 100 ? 1420500 : currentPrice > 1 ? 4850000 : 18920000) * (1 + (currentPriceInfo.change24h > 0 ? 0.35 : 0.1));
   }, [currentPrice, currentPriceInfo.change24h]);
 
-  // Sync limit price when selectedToken changes
+  // Sync limit price & quote token when selectedToken (symbol, network, or contract) changes
   useEffect(() => {
+    setQuoteToken(resolveQuoteForNetwork(selectedToken.networkId));
     setLimitPrice(currentPrice.toString());
     setOrderBook(generateLiveOrderBook(currentPrice));
     setRecentTrades(generateLiveRecentTrades(currentPrice, selectedToken.networkId, 16));
-  }, [selectedToken.symbol]);
+  }, [selectedToken.symbol, selectedToken.networkId, selectedToken.address]);
 
   // Periodic orderbook update to keep market dynamic
   useEffect(() => {
@@ -258,9 +277,9 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
     return () => clearInterval(timer);
   }, [currentPrice, livePrices]);
 
-  // User balances
-  const baseBalance = parseFloat(getTokenBalance(selectedToken.symbol) || '0');
-  const quoteBalance = parseFloat(getTokenBalance(quoteToken.symbol) || '0');
+  // User balances (strictly scoped to each token's networkId)
+  const baseBalance = getTokenBalance(selectedToken.symbol, selectedToken.networkId, activeAccount?.address) || 0;
+  const quoteBalance = getTokenBalance(quoteToken.symbol, quoteToken.networkId, activeAccount?.address) || 0;
 
   // Quick percentage balance helpers
   const handlePercentClick = (percent: number) => {

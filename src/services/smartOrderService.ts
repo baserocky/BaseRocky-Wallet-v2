@@ -1,3 +1,5 @@
+import { getExplorerTxUrl, normalizeNetworkId } from './networks';
+
 export interface SmartLimitOrder {
   id: string;
   userAddress?: string;
@@ -88,6 +90,20 @@ export function cancelSmartLimitOrder(id: string): boolean {
   return true;
 }
 
+function buildOrderTxRef(networkId?: string): { txHash: string; explorerUrl: string } {
+  const normNet = normalizeNetworkId(networkId || 'base-mainnet');
+  if (normNet === 'solana') {
+    const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    let sig = '';
+    for (let i = 0; i < 64; i++) {
+      sig += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    return { txHash: sig, explorerUrl: getExplorerTxUrl(normNet, sig) };
+  }
+  const txHash = `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
+  return { txHash, explorerUrl: getExplorerTxUrl(normNet, txHash) };
+}
+
 export function executeSmartLimitOrder(id: string): {
   success: boolean;
   error?: string;
@@ -99,8 +115,7 @@ export function executeSmartLimitOrder(id: string): {
   const target = current.find(o => o.id === id);
   if (!target) return { success: false, error: 'Order tidak ditemukan' };
 
-  const txHash = `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
-  const explorerUrl = `https://basescan.org/tx/${txHash}`;
+  const { txHash, explorerUrl } = buildOrderTxRef(target.networkId || target.tokenOut?.networkId || target.tokenIn?.networkId);
   const updatedOrder: SmartLimitOrder = {
     ...target,
     status: 'FILLED',
@@ -130,8 +145,8 @@ export function evaluateOpenLimitOrders(priceMap: Record<string, number>): Smart
       : curPrice >= order.targetPriceUsd;
 
     if (isTriggered) {
-      const txHash = `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
-      const filledOrder = { ...order, status: 'FILLED' as const, filledAt: Date.now(), txHash };
+      const { txHash, explorerUrl } = buildOrderTxRef(order.networkId || order.tokenOut?.networkId || order.tokenIn?.networkId);
+      const filledOrder = { ...order, status: 'FILLED' as const, filledAt: Date.now(), txHash, explorerUrl };
       triggered.push(filledOrder);
       return filledOrder;
     }

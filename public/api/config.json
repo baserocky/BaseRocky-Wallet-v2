@@ -4,11 +4,9 @@
     "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
     "enabled": true,
     "feePercent": 5,
-    "presaleListingFeeEth": 0.005,
-    "ownerMasterPin": "240998"
+    "presaleListingFeeEth": 0.005
   },
   "hideDeveloperMode": true,
-  "masterDeveloperPin": "888888",
   "systemFeatures": {
     "depositAccountHolder": "ALINA CELL / BaseRocky Foundation",
     "p2pVerifiedMerchants": [
@@ -323,265 +321,265 @@
     "globalAutoSyncEnabled": true,
     "overrides": {
       "GTA6SOL": {
-        "symbol": "GTA6SOL",
-        "updatedAt": 1794933393164,
         "isPopular": true,
+        "symbol": "GTA6SOL",
+        "mode": "live",
         "globalSource": "auto",
-        "mode": "live"
+        "updatedAt": 1794933393164
       },
       "SOL": {
         "updatedAt": 1795095989325,
-        "verificationBadge": "green",
+        "symbol": "SOL",
         "mode": "live",
-        "isPopular": true,
-        "symbol": "SOL"
+        "verificationBadge": "green",
+        "isPopular": true
       },
       "ETH": {
-        "mode": "live",
+        "updatedAt": 1795077868005,
+        "verificationBadge": "gold",
         "symbol": "ETH",
         "isPopular": true,
-        "updatedAt": 1795077868005,
-        "verificationBadge": "gold"
+        "mode": "live"
       },
       "HYPE": {
-        "updatedAt": 1795170751090,
         "verificationBadge": "none",
+        "updatedAt": 1795170751090,
+        "mode": "live",
         "symbol": "HYPE",
         "globalSource": "auto",
-        "mode": "live",
         "isPopular": false,
         "globalSymbol": "HYPE"
       },
       "BNB": {
-        "mode": "live",
         "updatedAt": 1795077859969,
         "verificationBadge": "gold",
+        "symbol": "BNB",
         "isPopular": true,
-        "symbol": "BNB"
+        "mode": "live"
       },
       "BROCK": {
-        "mode": "live",
         "updatedAt": 1795077862668,
+        "mode": "live",
         "symbol": "BROCK",
         "isPopular": true,
         "verificationBadge": "gold"
       },
       "TSLA": {
-        "updatedAt": 1795450942125,
         "manualPriceUsd": 391.94,
-        "symbol": "TSLA",
         "mode": "locked",
         "isPopular": false,
+        "updatedAt": 1795450942125,
+        "symbol": "TSLA",
         "change24h": 9.28
       },
       "FROGG": {
-        "symbol": "FROGG",
-        "updatedAt": 1795096008297,
-        "verificationBadge": "none",
+        "isPopular": false,
         "mode": "live",
-        "isPopular": false
+        "updatedAt": 1795096008297,
+        "symbol": "FROGG",
+        "verificationBadge": "none"
       },
       "TRON": {
-        "updatedAt": 1795340102653,
-        "mode": "live",
         "verificationBadge": "none",
-        "globalSource": "binance",
+        "mode": "live",
         "symbol": "TRON",
-        "isPopular": true
+        "isPopular": true,
+        "globalSource": "binance",
+        "updatedAt": 1795340102653
       },
       "BTC": {
-        "isPopular": true,
-        "symbol": "BTC",
-        "mode": "live",
         "updatedAt": 1795077870415,
-        "verificationBadge": "gold"
+        "symbol": "BTC",
+        "verificationBadge": "gold",
+        "mode": "live",
+        "isPopular": true
       },
       "ANTHROPIC": {
-        "updatedAt": 1795095068719,
-        "globalSource": "auto",
-        "isPopular": true,
-        "mode": "live",
         "verificationBadge": "none",
+        "isPopular": true,
+        "globalSource": "auto",
+        "updatedAt": 1795095068719,
+        "mode": "live",
         "symbol": "ANTHROPIC"
       },
       "PIPI": {
-        "globalSource": "dexscreener",
         "globalSymbol": "PIPI",
         "updatedAt": 1795100795276,
-        "isPopular": true,
         "symbol": "PIPI",
-        "verificationBadge": "none",
-        "mode": "live"
-      },
-      "USDC": {
-        "verificationBadge": "gold",
-        "updatedAt": 1795077827673,
         "mode": "live",
-        "globalSource": "binance",
-        "symbol": "USDC",
+        "globalSource": "dexscreener",
+        "verificationBadge": "none",
         "isPopular": true
       },
+      "USDC": {
+        "globalSource": "binance",
+        "verificationBadge": "gold",
+        "isPopular": true,
+        "symbol": "USDC",
+        "updatedAt": 1795077827673,
+        "mode": "live"
+      },
       "POL": {
-        "verificationBadge": "none",
-        "updatedAt": 1795095967691,
-        "mode": "live",
         "globalSource": "auto",
         "isPopular": false,
-        "symbol": "POL"
+        "symbol": "POL",
+        "updatedAt": 1795095967691,
+        "mode": "live",
+        "verificationBadge": "none"
       },
       "ZEC": {
         "updatedAt": 1795450905297,
-        "verificationBadge": "green",
-        "mode": "locked",
         "manualPriceUsd": 848.4,
-        "isPopular": false,
         "change24h": 6.86,
         "symbol": "ZEC",
-        "globalSource": "binance"
+        "globalSource": "binance",
+        "verificationBadge": "green",
+        "isPopular": false,
+        "mode": "locked"
       },
       "LTC": {
         "updatedAt": 1795095970817,
-        "symbol": "LTC",
-        "mode": "live",
         "verificationBadge": "green",
+        "globalSource": "binance",
         "isPopular": false,
-        "globalSource": "binance"
+        "symbol": "LTC",
+        "mode": "live"
       },
       "AVAX": {
         "globalSource": "binance",
-        "updatedAt": 1795579380502,
-        "symbol": "AVAX",
-        "verificationBadge": "none",
+        "isPopular": false,
         "globalSymbol": "AVAXUSDT",
         "mode": "live",
-        "isPopular": false
+        "verificationBadge": "none",
+        "symbol": "AVAX",
+        "updatedAt": 1795579380502
       },
       "SEGO": {
-        "verificationBadge": "none",
-        "updatedAt": 1795096006559,
-        "mode": "live",
         "symbol": "SEGO",
-        "isPopular": false
+        "updatedAt": 1795096006559,
+        "verificationBadge": "none",
+        "isPopular": false,
+        "mode": "live"
       },
       "WOJ": {
         "isPopular": false,
+        "symbol": "WOJ",
         "verificationBadge": "green",
         "updatedAt": 1795269250204,
-        "symbol": "WOJ",
         "mode": "live"
       },
       "SUI": {
-        "globalSource": "binance",
-        "isPopular": false,
+        "mode": "live",
+        "updatedAt": 1795578563680,
+        "symbol": "SUI",
         "globalSymbol": "SUIUSDT",
         "verificationBadge": "none",
-        "symbol": "SUI",
-        "updatedAt": 1795578563680,
-        "mode": "live"
-      },
-      "GTA6": {
-        "updatedAt": 1795450892638,
-        "mode": "locked",
-        "manualPriceUsd": 0.001428,
-        "symbol": "GTA6",
-        "globalSource": "coingecko",
-        "isPopular": false,
-        "change24h": 30.05
-      },
-      "DOGE": {
-        "mode": "live",
-        "symbol": "DOGE",
-        "updatedAt": 1795095981199,
-        "verificationBadge": "gold",
+        "globalSource": "binance",
         "isPopular": false
       },
-      "HASH": {
-        "globalSymbol": "HASH-2",
+      "GTA6": {
+        "mode": "locked",
         "isPopular": false,
+        "updatedAt": 1795450892638,
+        "globalSource": "coingecko",
+        "change24h": 30.05,
+        "symbol": "GTA6",
+        "manualPriceUsd": 0.001428
+      },
+      "DOGE": {
+        "updatedAt": 1795095981199,
+        "mode": "live",
+        "verificationBadge": "gold",
+        "isPopular": false,
+        "symbol": "DOGE"
+      },
+      "HASH": {
+        "isPopular": false,
+        "globalSymbol": "HASH-2",
+        "globalSource": "coingecko",
         "symbol": "HASH",
         "mode": "live",
-        "globalSource": "coingecko",
-        "verificationBadge": "none",
-        "updatedAt": 1795491904377
+        "updatedAt": 1795491904377,
+        "verificationBadge": "none"
       },
       "ICP": {
-        "isPopular": false,
-        "symbol": "ICP",
-        "verificationBadge": "none",
-        "globalSource": "binance",
-        "mode": "live",
         "updatedAt": 1795578820636,
+        "symbol": "ICP",
+        "mode": "live",
+        "globalSource": "binance",
+        "verificationBadge": "none",
+        "isPopular": false,
         "globalSymbol": "ICPUSDT"
       },
       "MEME": {
-        "globalSymbol": "MEMEUSDT",
+        "globalSource": "binance",
         "isPopular": false,
-        "mode": "live",
-        "updatedAt": 1795493793043,
         "verificationBadge": "none",
+        "globalSymbol": "MEMEUSDT",
+        "mode": "live",
         "symbol": "MEME",
-        "globalSource": "binance"
+        "updatedAt": 1795493793043
       },
       "XMR": {
-        "globalSource": "binance",
         "isPopular": false,
-        "verificationBadge": "none",
-        "mode": "live",
+        "symbol": "XMR",
         "globalSymbol": "XMRUSDT",
-        "updatedAt": 1795578557822,
-        "symbol": "XMR"
+        "globalSource": "binance",
+        "mode": "live",
+        "verificationBadge": "none",
+        "updatedAt": 1795578557822
       },
       "BCH": {
-        "mode": "live",
-        "symbol": "BCH",
-        "globalSource": "binance",
-        "isPopular": false,
-        "verificationBadge": "none",
         "globalSymbol": "BCHUSDT",
-        "updatedAt": 1795578882115
+        "verificationBadge": "none",
+        "isPopular": false,
+        "globalSource": "binance",
+        "symbol": "BCH",
+        "updatedAt": 1795578882115,
+        "mode": "live"
       },
       "XRP": {
-        "globalSource": "binance",
-        "updatedAt": 1795578554484,
-        "symbol": "XRP",
         "globalSymbol": "XRPUSDT",
-        "verificationBadge": "none",
+        "symbol": "XRP",
+        "isPopular": false,
         "mode": "live",
-        "isPopular": false
+        "globalSource": "binance",
+        "verificationBadge": "none",
+        "updatedAt": 1795578554484
       },
       "SMOKETESTTOKEN": {
+        "updatedAt": 1795265029453,
         "change24h": 0,
-        "manualPriceUsd": 0,
         "symbol": "SMOKETESTTOKEN",
         "mode": "locked",
-        "updatedAt": 1795265029453
+        "manualPriceUsd": 0
       },
       "ANT": {
-        "updatedAt": 1795493743143,
-        "globalSymbol": "ANTUSDT",
-        "mode": "live",
-        "globalSource": "binance",
         "verificationBadge": "none",
+        "updatedAt": 1795493743143,
         "symbol": "ANT",
-        "isPopular": false
+        "mode": "live",
+        "isPopular": false,
+        "globalSource": "binance",
+        "globalSymbol": "ANTUSDT"
       },
       "DOT": {
-        "globalSource": "binance",
         "isPopular": false,
-        "globalSymbol": "DOTUSDT",
-        "updatedAt": 1795578430342,
+        "globalSource": "binance",
         "mode": "live",
-        "symbol": "DOT",
-        "verificationBadge": "none"
+        "globalSymbol": "DOTUSDT",
+        "verificationBadge": "none",
+        "updatedAt": 1795578430342,
+        "symbol": "DOT"
       },
       "HBAR": {
-        "updatedAt": 1795578875683,
-        "globalSymbol": "HBARUSDT",
+        "symbol": "HBAR",
         "verificationBadge": "none",
-        "globalSource": "binance",
+        "updatedAt": 1795578875683,
         "mode": "live",
         "isPopular": false,
-        "symbol": "HBAR"
+        "globalSymbol": "HBARUSDT",
+        "globalSource": "binance"
       },
       "TESTCUST": {
         "updatedAt": 1795449323808,
@@ -589,238 +587,256 @@
         "symbol": "TESTCUST"
       },
       "FIONA": {
-        "isPopular": true,
-        "verificationBadge": "none",
-        "globalSource": "coingecko",
+        "mode": "live",
         "updatedAt": 1795493883127,
+        "isPopular": true,
         "globalSymbol": "FIONA-THE-HIPPO",
+        "verificationBadge": "none",
         "symbol": "FIONA",
-        "mode": "live"
+        "globalSource": "coingecko"
       },
       "UNI": {
         "isPopular": false,
         "mode": "live",
-        "globalSource": "binance",
         "verificationBadge": "none",
-        "symbol": "UNI",
         "globalSymbol": "UNIUSDT",
-        "updatedAt": 1795574712526
+        "symbol": "UNI",
+        "updatedAt": 1795574712526,
+        "globalSource": "binance"
       },
       "OP": {
+        "mode": "live",
+        "globalSymbol": "OPUSDT",
         "updatedAt": 1795579242772,
+        "globalSource": "binance",
         "verificationBadge": "none",
         "isPopular": false,
-        "globalSymbol": "OPUSDT",
-        "mode": "live",
-        "globalSource": "binance",
         "symbol": "OP"
       },
       "JACKET": {
-        "symbol": "JACKET",
-        "isPopular": true,
-        "globalSource": "coingecko",
+        "mode": "live",
         "updatedAt": 1795494081708,
-        "globalSymbol": "REAL-WORLD-APPAREL",
+        "symbol": "JACKET",
+        "globalSource": "coingecko",
         "verificationBadge": "none",
-        "mode": "live"
+        "isPopular": true,
+        "globalSymbol": "REAL-WORLD-APPAREL"
       },
       "ALGO": {
+        "isPopular": false,
+        "verificationBadge": "none",
         "globalSymbol": "ALGOUSDT",
         "symbol": "ALGO",
         "mode": "live",
         "globalSource": "binance",
-        "isPopular": false,
-        "updatedAt": 1795578957894,
-        "verificationBadge": "none"
+        "updatedAt": 1795578957894
       },
       "BGB": {
-        "globalSymbol": "BITGET-TOKEN",
+        "globalSource": "coingecko",
         "isPopular": false,
         "verificationBadge": "none",
-        "updatedAt": 1795579460088,
+        "mode": "live",
+        "globalSymbol": "BITGET-TOKEN",
         "symbol": "BGB",
-        "globalSource": "coingecko",
-        "mode": "live"
+        "updatedAt": 1795579460088
       },
       "PUMP": {
-        "verificationBadge": "none",
+        "change24h": -2.76,
+        "globalSymbol": "PUMPUSDT",
+        "mode": "locked",
+        "globalSource": "binance",
+        "updatedAt": 1795578476982,
         "manualPriceUsd": 0.002432,
         "isPopular": false,
         "symbol": "PUMP",
-        "change24h": -2.76,
-        "mode": "locked",
-        "globalSymbol": "PUMPUSDT",
-        "globalSource": "binance",
-        "updatedAt": 1795578476982
+        "verificationBadge": "none"
       },
       "APT": {
-        "mode": "locked",
-        "globalSource": "binance",
-        "updatedAt": 1795579262505,
-        "manualPriceUsd": 0.3613,
-        "verificationBadge": "none",
-        "change24h": -5,
+        "isPopular": false,
         "globalSymbol": "APTUSDT",
         "symbol": "APT",
-        "isPopular": false
+        "verificationBadge": "none",
+        "updatedAt": 1795579262505,
+        "manualPriceUsd": 0.3613,
+        "mode": "locked",
+        "globalSource": "binance",
+        "change24h": -5
       },
       "ADA": {
+        "symbol": "ADA",
         "isPopular": false,
+        "verificationBadge": "none",
         "mode": "live",
-        "globalSymbol": "ADAUSDT",
         "updatedAt": 1795579326981,
         "globalSource": "binance",
-        "verificationBadge": "none",
-        "symbol": "ADA"
+        "globalSymbol": "ADAUSDT"
       },
       "SEI": {
-        "updatedAt": 1795579061427,
-        "globalSymbol": "SEIUSDT",
         "verificationBadge": "none",
-        "globalSource": "binance",
         "symbol": "SEI",
+        "globalSource": "binance",
         "isPopular": false,
-        "mode": "live"
+        "mode": "live",
+        "globalSymbol": "SEIUSDT",
+        "updatedAt": 1795579061427
       },
       "MNT": {
-        "globalSymbol": "MANTLE",
         "isPopular": false,
+        "symbol": "MNT",
         "verificationBadge": "none",
         "mode": "live",
-        "symbol": "MNT",
+        "globalSource": "coingecko",
         "updatedAt": 1795579002219,
-        "globalSource": "coingecko"
+        "globalSymbol": "MANTLE"
       },
       "DAI": {
+        "symbol": "DAI",
         "updatedAt": 1795579720873,
-        "globalSource": "binance",
-        "mode": "live",
-        "isPopular": false,
         "verificationBadge": "none",
+        "isPopular": false,
+        "mode": "live",
         "globalSymbol": "DAIUSDT",
-        "symbol": "DAI"
+        "globalSource": "binance"
       },
       "JUP": {
-        "updatedAt": 1795578559882,
-        "verificationBadge": "none",
-        "mode": "live",
-        "globalSource": "binance",
-        "symbol": "JUP",
-        "globalSymbol": "JUPUSDT",
-        "isPopular": false
-      },
-      "NEAR": {
-        "verificationBadge": "none",
-        "globalSymbol": "NEARUSDT",
         "isPopular": false,
         "mode": "live",
-        "updatedAt": 1795579084504,
+        "globalSymbol": "JUPUSDT",
+        "symbol": "JUP",
+        "updatedAt": 1795578559882,
         "globalSource": "binance",
-        "symbol": "NEAR"
+        "verificationBadge": "none"
+      },
+      "NEAR": {
+        "isPopular": false,
+        "mode": "live",
+        "symbol": "NEAR",
+        "globalSource": "binance",
+        "updatedAt": 1795579084504,
+        "globalSymbol": "NEARUSDT",
+        "verificationBadge": "none"
       },
       "TIA": {
         "updatedAt": 1795578971393,
-        "change24h": -4.35,
-        "globalSymbol": "TIAUSDT",
-        "symbol": "TIA",
-        "verificationBadge": "none",
         "manualPriceUsd": 0.321,
-        "mode": "locked",
         "isPopular": false,
+        "verificationBadge": "none",
+        "globalSymbol": "TIAUSDT",
+        "change24h": -4.35,
+        "mode": "locked",
+        "symbol": "TIA",
         "globalSource": "binance"
       },
       "AAVE": {
-        "updatedAt": 1795579151819,
-        "globalSource": "binance",
         "verificationBadge": "none",
-        "mode": "live",
-        "symbol": "AAVE",
         "isPopular": false,
-        "globalSymbol": "AAVEUSDT"
+        "mode": "live",
+        "updatedAt": 1795579151819,
+        "globalSymbol": "AAVEUSDT",
+        "symbol": "AAVE",
+        "globalSource": "binance"
       },
       "FIL": {
-        "verificationBadge": "none",
         "updatedAt": 1795578940686,
+        "verificationBadge": "none",
         "globalSymbol": "FILUSDT",
-        "mode": "live",
         "symbol": "FIL",
+        "mode": "live",
         "globalSource": "binance",
         "isPopular": false
       },
       "ETC": {
-        "globalSymbol": "ETCUSDT",
-        "verificationBadge": "none",
-        "symbol": "ETC",
-        "globalSource": "binance",
-        "isPopular": false,
         "updatedAt": 1795579387364,
-        "mode": "live"
+        "globalSource": "binance",
+        "symbol": "ETC",
+        "verificationBadge": "none",
+        "mode": "live",
+        "isPopular": false,
+        "globalSymbol": "ETCUSDT"
       },
       "XLM": {
-        "symbol": "XLM",
         "globalSource": "binance",
         "isPopular": false,
-        "mode": "live",
-        "updatedAt": 1795579194181,
+        "symbol": "XLM",
         "globalSymbol": "XLMUSDT",
-        "verificationBadge": "none"
+        "verificationBadge": "none",
+        "mode": "live",
+        "updatedAt": 1795579194181
       },
       "LINK": {
         "globalSymbol": "LINKUSDT",
-        "updatedAt": 1795578373234,
+        "isPopular": false,
+        "symbol": "LINK",
+        "globalSource": "binance",
         "mode": "live",
         "verificationBadge": "none",
-        "globalSource": "binance",
-        "symbol": "LINK",
-        "isPopular": false
+        "updatedAt": 1795578373234
       },
       "JIMMY": {
-        "globalSymbol": "JIMMY-RUSTLES",
-        "isPopular": false,
-        "mode": "live",
+        "updatedAt": 1795582311910,
         "symbol": "JIMMY",
         "verificationBadge": "none",
-        "updatedAt": 1795582311910,
-        "globalSource": "coingecko"
+        "isPopular": false,
+        "globalSymbol": "JIMMY-RUSTLES",
+        "globalSource": "coingecko",
+        "mode": "live"
       },
       "RENDER": {
-        "updatedAt": 1795579022523,
         "symbol": "RENDER",
         "globalSource": "binance",
-        "verificationBadge": "none",
+        "updatedAt": 1795579022523,
+        "globalSymbol": "RENDERUSDT",
         "mode": "live",
-        "isPopular": false,
-        "globalSymbol": "RENDERUSDT"
-      },
-      "KAS": {
-        "updatedAt": 1795579433200,
-        "globalSymbol": "KASUSDT",
-        "mode": "live",
-        "globalSource": "binance",
-        "isPopular": false,
-        "verificationBadge": "none",
-        "symbol": "KAS"
-      },
-      "CAKE": {
-        "updatedAt": 1795585897194,
-        "globalSymbol": "CAKEUSDT",
-        "mode": "live",
-        "globalSource": "binance",
-        "symbol": "CAKE",
         "verificationBadge": "none",
         "isPopular": false
+      },
+      "KAS": {
+        "verificationBadge": "none",
+        "globalSource": "binance",
+        "globalSymbol": "KASUSDT",
+        "updatedAt": 1795579433200,
+        "symbol": "KAS",
+        "isPopular": false,
+        "mode": "live"
+      },
+      "CAKE": {
+        "isPopular": false,
+        "mode": "live",
+        "verificationBadge": "none",
+        "symbol": "CAKE",
+        "globalSource": "binance",
+        "updatedAt": 1795585897194,
+        "globalSymbol": "CAKEUSDT"
       },
       "FTM": {
         "updatedAt": 1795585969913,
         "globalSource": "binance",
+        "globalSymbol": "FTMUSDT",
         "mode": "live",
         "symbol": "FTM",
         "isPopular": false,
+        "verificationBadge": "none"
+      },
+      "FIGHT": {
+        "updatedAt": 1796045615522,
         "verificationBadge": "none",
-        "globalSymbol": "FTMUSDT"
+        "symbol": "FIGHT",
+        "mode": "live",
+        "globalSymbol": "FIGHTUSDT",
+        "isPopular": false,
+        "globalSource": "auto"
+      },
+      "SPACEXCOIN": {
+        "updatedAt": 1795709159890,
+        "symbol": "SPACEXCOIN",
+        "verificationBadge": "none",
+        "globalSource": "dexscreener",
+        "mode": "live",
+        "isPopular": false,
+        "globalSymbol": "0XDDE27483DE8C958E4D2657D64EB7551717457777"
       }
     },
-    "updatedAt": 1795585969965
+    "updatedAt": 1796045615574
   },
   "pulseIndexConfig": {
     "enabled": true,
@@ -837,7 +853,6 @@
     "totalPayoutIdr": 0,
     "updatedAt": 0
   },
-  "userRtpOverrides": {},
   "supportConfig": {
     "telegramUsername": "@xpbased",
     "telegramSupportUrl": "https://t.me/brockwallet",
@@ -953,6 +968,53 @@
     }
   ],
   "customFuturesPairs": [
+    {
+      "createdAt": 1796045548718,
+      "pricePrecision": 4,
+      "baseSymbol": "FIGHT",
+      "priceMovementMode": "organic",
+      "volume24hUsd": "$1.04B",
+      "isPriceLocked": false,
+      "maxLeverage": 50,
+      "isPopular": true,
+      "initialPriceUsd": 0.02038,
+      "fundingRate": 0.00015,
+      "logoUrl": "https://coin-images.coingecko.com/coins/images/70650/large/FIGHT_Token_Icon_200x200.png?1762972217",
+      "symbol": "FIGHT/USDT",
+      "creatorEarningsUsd": 0,
+      "networkId": "solana",
+      "globalSymbol": "FIGHTUSDT",
+      "openInterestUsd": 250000,
+      "isCustom": true,
+      "name": "FIGHT Perpetual",
+      "verificationBadge": "none",
+      "creatorFeeSharePercent": 50,
+      "globalSource": "auto"
+    },
+    {
+      "initialPriceUsd": 0.0004886,
+      "volume24hUsd": "$2.96M",
+      "baseSymbol": "SPACEXCOIN",
+      "contractAddress": "0xDDE27483dE8c958e4D2657d64EB7551717457777",
+      "symbol": "SPACEXCOIN/USDT",
+      "verificationBadge": "none",
+      "pricePrecision": 7,
+      "name": "SpaceXCoin Perpetual",
+      "creatorEarningsUsd": 0,
+      "createdAt": 1795709144789,
+      "logoUrl": "https://cdn.dexscreener.com/cms/images/blbHUXPNUSUoNZnb?width=800&height=800&quality=95&format=auto",
+      "globalSource": "dexscreener",
+      "creatorFeeSharePercent": 50,
+      "maxLeverage": 20,
+      "isPopular": true,
+      "fundingRate": 0.00015,
+      "isCustom": true,
+      "networkId": "bsc-mainnet",
+      "isPriceLocked": false,
+      "openInterestUsd": 250000,
+      "priceMovementMode": "organic",
+      "globalSymbol": "0XDDE27483DE8C958E4D2657D64EB7551717457777"
+    },
     {
       "symbol": "FTM/USDT",
       "verificationBadge": "none",
@@ -1840,7 +1902,8 @@
       "volume24hUsd": "410M",
       "maxLeverage": 75,
       "createdAt": 1794930448748,
-      "openInterestUsd": 85000000
+      "openInterestUsd": 85000000,
+      "creatorEarningsUsd": 0.2535
     },
     {
       "openInterestUsd": 12000000,
@@ -1857,7 +1920,8 @@
       "pricePrecision": 6,
       "isPriceLocked": false,
       "maxLeverage": 50,
-      "baseSymbol": "BROCK"
+      "baseSymbol": "BROCK",
+      "creatorEarningsUsd": 0.515
     },
     {
       "name": "Solana Perpetual",
@@ -2152,262 +2216,6 @@
     "gasPriority": "fast",
     "serverVaultAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA"
   },
-  "depositOrders": [
-    {
-      "cryptoAmount": "5.56",
-      "status": "rejected",
-      "fiatCurrency": "IDR",
-      "createdAt": 1774300000000,
-      "fiatAmount": 100000,
-      "targetCrypto": "USDT",
-      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
-      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "paymentMethod": "qris",
-      "rateUsed": 17800,
-      "completedAt": 1774303600000,
-      "orderId": "356968",
-      "targetNetworkId": "base-mainnet",
-      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)",
-      "id": "ord_356968"
-    },
-    {
-      "createdAt": 1774296400000,
-      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "orderId": "353873",
-      "completedAt": 1774300000000,
-      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
-      "id": "ord_353873",
-      "status": "rejected",
-      "targetNetworkId": "base-mainnet",
-      "cryptoAmount": "5.62",
-      "fiatCurrency": "IDR",
-      "fiatAmount": 100000,
-      "paymentMethod": "qris",
-      "targetCrypto": "USDT",
-      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 100.000 (Ditolak)",
-      "rateUsed": 17800
-    },
-    {
-      "adminNote": "Ditolak Developer Control: Pembayaran tidak sesuai",
-      "fiatCurrency": "IDR",
-      "orderId": "937383",
-      "cryptoAmount": "14.04",
-      "status": "rejected",
-      "id": "ord_937383",
-      "rateUsed": 17800,
-      "createdAt": 1774292800000,
-      "targetCrypto": "USDT",
-      "targetNetworkId": "base-mainnet",
-      "proofNote": "Pembayaran QRIS Instan (ALINA CELL) Rp 250.000 (Ditolak)",
-      "fiatAmount": 250000,
-      "completedAt": 1774296400000,
-      "paymentMethod": "qris",
-      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435"
-    }
-  ],
-  "withdrawalOrders": [
-    {
-      "id": "wd_ord_1795069208502",
-      "tokenSymbol": "USDC",
-      "tokenAmount": "588",
-      "completedAt": 1795069277692,
-      "status": "completed",
-      "userAddress": "48jb81gvCuBbEmLSK3GUE7ZEqwJeXxjWzxhHbne8oQrz",
-      "fiatCurrency": "IDR",
-      "feeUsd": 0,
-      "createdAt": 1795069208502,
-      "fiatAmount": 10675140,
-      "orderId": "WD-239781",
-      "exchangeRate": 18155,
-      "destination": {
-        "accountNumber": "083166736732",
-        "accountHolderName": "Ria Puspita",
-        "method": "bank_transfer",
-        "notes": "Pencairan 588 USDC (Solana) ke DANA (083166736732 a.n Ria Puspita)",
-        "providerName": "DANA"
-      },
-      "networkId": "solana",
-      "txHash": "Already transferred"
-    },
-    {
-      "userAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
-      "updatedAt": 1793531841555,
-      "completedAt": 1794930573704,
-      "orderId": "WD-881294",
-      "exchangeRate": 16350,
-      "feeUsd": 0,
-      "tokenAmount": "5.0",
-      "status": "completed",
-      "tokenSymbol": "USDT",
-      "fiatAmount": 81750,
-      "fiatCurrency": "IDR",
-      "createdAt": 1793109008922,
-      "txHash": "WD-881294",
-      "destination": {
-        "accountHolderName": "ALINA CELL",
-        "method": "bank_transfer",
-        "accountNumber": "8038009200",
-        "providerName": "BCA"
-      },
-      "networkId": "base-mainnet",
-      "id": "wd_881294",
-      "adminNote": "Sedang Ditransfer oleh Admin ke BCA 8038009200 ALINA CELL"
-    }
-  ],
-  "supportTickets": [],
-  "accountBalances": {
-    "48jb81gvCuBbEmLSK3GUE7ZEqwJeXxjWzxhHbne8oQrz": {
-      "base-mainnet": {
-        "DAI": "0.00",
-        "ETH": "0.00000122",
-        "USDC": "0.00",
-        "USDT": "0.00"
-      },
-      "arbitrum": {
-        "ETH": "0.0000001",
-        "USDT": "0.00",
-        "ARB": "0.00"
-      },
-      "ethereum": {
-        "WBTC": "0.00",
-        "USDC": "0.00",
-        "USDT": "0.00",
-        "ETH": "0.00003952"
-      },
-      "bsc": {
-        "BNB": "0.00000888",
-        "USDT": "0.00",
-        "CAKE": "0.00"
-      },
-      "all": {
-        "USDC": "50.27",
-        "USDT": "180000.00"
-      },
-      "optimism": {
-        "ETH": "0.00",
-        "OP": "0.00"
-      },
-      "avalanche": {
-        "AVAX": "0.00"
-      },
-      "solana": {
-        "SOL": "0.000995",
-        "USDC": "64412.00"
-      },
-      "polygon": {
-        "POL": "0.00005108",
-        "USDT": "0.00"
-      },
-      "robinhood-chain": {
-        "ETH": "0.00"
-      },
-      "morph": {
-        "ETH": "0.00"
-      }
-    },
-    "0xd6192b52cfdfd3774027f88f2dd6a729800bb435": {
-      "base-mainnet": {
-        "USDC": "0.00",
-        "USDT": "0.00",
-        "DAI": "0.00",
-        "ETH": "0.00000122"
-      },
-      "all": {
-        "USDC": "50.27"
-      },
-      "solana": {
-        "USDC": "64412.00",
-        "SOL": "0.000995"
-      },
-      "bsc": {
-        "BNB": "0.00000888",
-        "CAKE": "0.00",
-        "USDT": "0.00"
-      },
-      "morph": {
-        "ETH": "0.00"
-      },
-      "robinhood-chain": {
-        "ETH": "0.00"
-      },
-      "polygon": {
-        "USDT": "0.00",
-        "POL": "0.00005108"
-      },
-      "arbitrum": {
-        "ETH": "0.0000001",
-        "ARB": "0.00",
-        "USDT": "0.00"
-      },
-      "ethereum": {
-        "USDT": "0.00",
-        "USDC": "0.00",
-        "ETH": "0.00003952",
-        "WBTC": "0.00"
-      },
-      "optimism": {
-        "ETH": "0.00",
-        "OP": "0.00"
-      },
-      "avalanche": {
-        "AVAX": "0.00"
-      }
-    },
-    "48jb81gvcubbemlsk3gue7zeqwjexxjwzxhhbne8oqrz": {
-      "solana": {
-        "USDC": "64412.00",
-        "SOL": "0.0010"
-      }
-    },
-    "0xd6192B52cFdFD3774027f88F2dd6a729800bB435": {
-      "all": {
-        "USDC": "50.27"
-      },
-      "optimism": {
-        "ETH": "0.00",
-        "OP": "0.00"
-      },
-      "solana": {
-        "USDC": "64412.00",
-        "SOL": "0.000995"
-      },
-      "base-mainnet": {
-        "DAI": "0.00",
-        "ETH": "0.00000122",
-        "USDT": "0.00",
-        "USDC": "0.00"
-      },
-      "ethereum": {
-        "WBTC": "0.00",
-        "ETH": "0.00003952",
-        "USDT": "0.00",
-        "USDC": "0.00"
-      },
-      "arbitrum": {
-        "ETH": "0.0000001",
-        "USDT": "0.00",
-        "ARB": "0.00"
-      },
-      "robinhood-chain": {
-        "ETH": "0.00"
-      },
-      "bsc": {
-        "BNB": "0.00000888",
-        "USDT": "0.00",
-        "CAKE": "0.00"
-      },
-      "morph": {
-        "ETH": "0.00"
-      },
-      "polygon": {
-        "POL": "0.00005108",
-        "USDT": "0.00"
-      },
-      "avalanche": {
-        "AVAX": "0.00"
-      }
-    }
-  },
   "verifiedMerchants": [
     {
       "walletAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
@@ -2492,8 +2300,8 @@
     "customTokens": 1795586103399,
     "depositOrders": 1795586103399,
     "withdrawalOrders": 1795586103399,
-    "customFuturesPairs": 1795586103399,
-    "priceOverrides": 1795586103399,
+    "customFuturesPairs": 1796045615574,
+    "priceOverrides": 1796045615574,
     "dapps": 1795586103399,
     "botConfig": 1795586103399,
     "accountBalances": 1795586122763,
@@ -2509,10 +2317,10 @@
     "loanConfig": 1795586122763,
     "supportConfig": 1795586103399,
     "supportTickets": 1795586103399,
-    "futuresMarketConfig": 1795586122763,
+    "futuresMarketConfig": 1796045615574,
     "stockMarketConfig": 1795586122763,
     "pulseIndexConfig": 1795586103399,
     "userRtpOverrides": 1795586103399
   },
-  "updatedAt": 1795586122763
+  "updatedAt": 1796045615574
 }

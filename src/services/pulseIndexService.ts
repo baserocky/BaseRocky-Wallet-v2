@@ -497,8 +497,8 @@ export const pulseIndexService = {
 
   async reportGameActivity(payload: {
     userAddress: string;
-    gameType: 'pulse_index' | 'slot_machine';
-    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'idle';
+    gameType: 'pulse_index' | 'slot_machine' | 'keno';
+    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'keno_draw' | 'idle';
     activeBet?: PlayerActiveBetInfo | null;
     settledRound?: PlayerRecentRoundLog & { volumeIdr?: number; payoutIdr?: number; networkId?: string; houseFee?: number };
   }): Promise<{

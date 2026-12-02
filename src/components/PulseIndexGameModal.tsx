@@ -41,6 +41,7 @@ interface PulseIndexGameModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
+  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno') => void;
 }
 
 type TimeframeKey = '10s' | '30s' | '2m' | '10m';
@@ -111,7 +112,8 @@ const DEFAULT_DEMO_IDR = 1_000_000;
 export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   isOpen,
   onClose,
-  onOpenDeposit
+  onOpenDeposit,
+  onSwitchGame
 }) => {
   const {
     activeAccount,
@@ -1339,9 +1341,38 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 </defs>
               </svg>
             </div>
-            <span className="text-sm font-extrabold tracking-tight text-white hidden xs:inline whitespace-nowrap">
-              Pulse Index
-            </span>
+            <div className="min-w-0">
+              <span className="text-sm font-extrabold tracking-tight text-white hidden xs:inline whitespace-nowrap">
+                Pulse Index
+              </span>
+              {onSwitchGame && (
+                <div className="hidden sm:flex items-center gap-1 mt-0.5">
+                  {(
+                    [
+                      { id: 'slot', label: 'Slot' },
+                      { id: 'pulse', label: 'Pulse' },
+                      { id: 'keno', label: 'Keno' }
+                    ] as const
+                  ).map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={Boolean(activePosition)}
+                      onClick={() => {
+                        if (item.id !== 'pulse') onSwitchGame(item.id);
+                      }}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                        item.id === 'pulse'
+                          ? 'bg-[#00c46c] text-black'
+                          : 'text-slate-400 hover:text-white hover:bg-[#142b34]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Center: Balance Pill + Mint Deposit Wallet Button */}
@@ -1471,6 +1502,33 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
             </button>
           </div>
         </div>
+        {onSwitchGame && (
+          <div className="sm:hidden max-w-lg mx-auto mt-2 grid grid-cols-3 gap-1 bg-[#071116] p-1 rounded-xl border border-[#142831]">
+            {(
+              [
+                { id: 'slot', label: 'Slot 6×5' },
+                { id: 'pulse', label: 'Pulse Index' },
+                { id: 'keno', label: 'Keno 1-40' }
+              ] as const
+            ).map(item => (
+              <button
+                key={item.id}
+                type="button"
+                disabled={Boolean(activePosition)}
+                onClick={() => {
+                  if (item.id !== 'pulse') onSwitchGame(item.id);
+                }}
+                className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                  item.id === 'pulse'
+                    ? 'bg-[#00c46c] text-black'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
       </header>
 
       {/* 2. Scrollable Main Arena Content */}

@@ -39,6 +39,7 @@ import { AssetVerifiedBadge } from './AssetVerifiedBadge';
 import { AssetVerificationBadge } from '../types';
 import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge } from '../services/futuresMarketControlService';
 import { LivePriceFlash } from './LivePriceFlash';
+import { GamesHubSection } from './GamesHubSection';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -46,7 +47,9 @@ interface DiscoverViewProps {
   onOpenWeb3Connect?: () => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
   onOpenAddFuturesPair?: () => void;
+  onOpenSlot?: () => void;
   onOpenPulseGame?: () => void;
+  onOpenKeno?: () => void;
 }
 
 interface MarketPairRowProps {
@@ -160,7 +163,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenWeb3Connect,
   onOpenTradingBot,
   onOpenAddFuturesPair,
-  onOpenPulseGame
+  onOpenSlot,
+  onOpenPulseGame,
+  onOpenKeno
 }) => {
   const {
     livePrices,
@@ -548,28 +553,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       )}
 
-      {/* 3.2 Pulse Index High-Frequency Up/Down Game Shortcut */}
-      {onOpenPulseGame && (
-        <button
-          type="button"
-          onClick={() => {
-            NativeBridge.hapticFeedback('medium');
-            onOpenPulseGame();
-          }}
-          className="w-full p-3.5 bg-[#0b1920] hover:bg-[#0f222b] border border-[#1a3a47] hover:border-[#5ce1e6]/60 rounded-2xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group"
-        >
-          <div className="min-w-0">
-            <div className="text-[11px] font-mono font-bold text-[#9bf2ea]">
-              10s · 30s · 2m · 10m · Up to 500×
-            </div>
-            <div className="text-sm font-extrabold text-white group-hover:text-[#9bf2ea] transition-colors">
-              Pulse Index Up / Down
-            </div>
-          </div>
-          <span className="px-3 py-2 rounded-xl bg-[#00c46c] text-white text-xs font-extrabold shrink-0 whitespace-nowrap">
-            {isId ? 'Main' : 'Play'}
-          </span>
-        </button>
+      {/* 3.2 Organized Games Hub (Slot, Pulse Index, Keno) */}
+      {(onOpenSlot || onOpenPulseGame || onOpenKeno) && (
+        <GamesHubSection
+          isId={isId}
+          compact
+          onOpenSlot={onOpenSlot}
+          onOpenPulseGame={onOpenPulseGame}
+          onOpenKeno={onOpenKeno}
+        />
       )}
 
       {/* 3.5 Bot Trading Memecoin Card */}

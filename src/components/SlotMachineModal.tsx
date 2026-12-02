@@ -64,6 +64,7 @@ interface SlotMachineModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
+  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno') => void;
 }
 
 // Realistic Casino Engine Loading Sequence
@@ -117,7 +118,7 @@ const LOADING_FEATURES = [
   }
 ];
 
-export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose, onOpenDeposit }) => {
+export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onClose, onOpenDeposit, onSwitchGame }) => {
   const {
     activeAccount,
     activeNetworkId,
@@ -1481,19 +1482,39 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 🐾
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs sm:text-sm md:text-base font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-emerald-300 to-yellow-400 truncate">
                     GATES OF ROCKY 3D
                   </span>
-                  <span className="text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono shrink-0">
-                    5D CASINO ENGINE
-                  </span>
-                  <span className="text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono shrink-0">
-                    10.000x MAXWIN
-                  </span>
+                  {onSwitchGame && !isSpinning && !inFreeSpinsRound && (
+                    <div className="hidden sm:flex items-center gap-1 bg-[#0b1120] border border-[#243048] rounded-lg p-0.5">
+                      {(
+                        [
+                          { id: 'slot', label: 'Slot' },
+                          { id: 'pulse', label: 'Pulse' },
+                          { id: 'keno', label: 'Keno' }
+                        ] as const
+                      ).map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            if (item.id !== 'slot') onSwitchGame(item.id);
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                            item.id === 'slot'
+                              ? 'bg-amber-400 text-black'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <span className="text-[8px] sm:text-[9px] text-slate-400 font-mono block truncate">
-                  Real 3D Rocky CGI Symbols • Pay Anywhere 6x5 • Multiplier Orbs up to 500x • Min Bet $0.01
+                <span className="text-[9px] text-slate-400 font-mono block truncate">
+                  Pay Anywhere 6×5 · Orb hingga 500× · Maxwin 10.000× · Min $0.01
                 </span>
               </div>
             </div>
@@ -1563,6 +1584,32 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               </button>
             </div>
           </div>
+          {onSwitchGame && !isSpinning && !inFreeSpinsRound && (
+            <div className="sm:hidden grid grid-cols-3 gap-1 bg-[#0b1120] p-1 rounded-xl border border-[#243048]">
+              {(
+                [
+                  { id: 'slot', label: 'Slot 6×5' },
+                  { id: 'pulse', label: 'Pulse Index' },
+                  { id: 'keno', label: 'Keno 1-40' }
+                ] as const
+              ).map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.id !== 'slot') onSwitchGame(item.id);
+                  }}
+                  className={`py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    item.id === 'slot'
+                      ? 'bg-amber-400 text-black'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Free Spins Active Golden Banner with Live Auto-Spin Status */}

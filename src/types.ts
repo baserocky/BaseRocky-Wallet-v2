@@ -1206,7 +1206,7 @@ export interface PlayerGameStats {
 
 export interface PlayerActiveBetInfo {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno';
   direction?: 'up' | 'down';
   indexLabel?: string;
   tokenSymbol?: string;
@@ -1225,7 +1225,7 @@ export interface PlayerActiveBetInfo {
 
 export interface PlayerRecentRoundLog {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno';
   direction?: 'up' | 'down';
   indexLabel?: string;
   currency: string;
@@ -1246,8 +1246,8 @@ export interface LivePlayerActivityRecord {
   userAddress?: string;
   status: 'playing' | 'idle' | 'offline';
   isOnline?: boolean;
-  lastGame?: 'pulse_index' | 'slot_machine' | null;
-  currentGame?: 'pulse_index' | 'slot_machine' | null;
+  lastGame?: 'pulse_index' | 'slot_machine' | 'keno' | null;
+  currentGame?: 'pulse_index' | 'slot_machine' | 'keno' | null;
   lastSeenAt: number;
   activeBet: PlayerActiveBetInfo | null;
   stats: PlayerGameStats;

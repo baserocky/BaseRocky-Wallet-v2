@@ -35,6 +35,7 @@ import { Web3ConnectModal } from './components/Web3ConnectModal';
 import { TradingBotModal } from './components/TradingBotModal';
 import { SlotMachineModal } from './components/SlotMachineModal';
 import { PulseIndexGameModal } from './components/PulseIndexGameModal';
+import { KenoGameModal, ArcadeGameTarget } from './components/KenoGameModal';
 import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
@@ -95,6 +96,7 @@ const WalletAppContent: React.FC = () => {
   const [botInitialTab, setBotInitialTab] = useState<'signals' | 'onchain_sniper' | 'memecoin' | 'chart_bot'>('signals');
   const [showSlotModal, setShowSlotModal] = useState<boolean>(false);
   const [showPulseGameModal, setShowPulseGameModal] = useState<boolean>(false);
+  const [showKenoModal, setShowKenoModal] = useState<boolean>(false);
   const [showEarnModal, setShowEarnModal] = useState<boolean>(false);
   const [showLoanModal, setShowLoanModal] = useState<boolean>(false);
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
@@ -144,6 +146,18 @@ const WalletAppContent: React.FC = () => {
   const handleOpenPulseGame = () => {
     NativeBridge.hapticFeedback('medium');
     setShowPulseGameModal(true);
+  };
+
+  const handleOpenKeno = () => {
+    NativeBridge.hapticFeedback('medium');
+    setShowKenoModal(true);
+  };
+
+  const handleSwitchGame = (target: ArcadeGameTarget) => {
+    NativeBridge.hapticFeedback('medium');
+    setShowSlotModal(target === 'slot');
+    setShowPulseGameModal(target === 'pulse');
+    setShowKenoModal(target === 'keno');
   };
 
   const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
@@ -255,6 +269,7 @@ const WalletAppContent: React.FC = () => {
             }}
             onOpenSlot={handleOpenSlot}
             onOpenPulseGame={handleOpenPulseGame}
+            onOpenKeno={handleOpenKeno}
             onOpenEarn={() => {
               NativeBridge.hapticFeedback('medium');
               setShowEarnModal(true);
@@ -276,7 +291,9 @@ const WalletAppContent: React.FC = () => {
               setShowTradingBotModal(true);
             }}
             onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
+            onOpenSlot={handleOpenSlot}
             onOpenPulseGame={handleOpenPulseGame}
+            onOpenKeno={handleOpenKeno}
           />
         )}
 
@@ -614,6 +631,7 @@ const WalletAppContent: React.FC = () => {
           isOpen={showSlotModal}
           onClose={() => setShowSlotModal(false)}
           onOpenDeposit={() => setShowDepositModal(true)}
+          onSwitchGame={handleSwitchGame}
         />
       )}
 
@@ -623,6 +641,17 @@ const WalletAppContent: React.FC = () => {
           isOpen={showPulseGameModal}
           onClose={() => setShowPulseGameModal(false)}
           onOpenDeposit={() => setShowDepositModal(true)}
+          onSwitchGame={handleSwitchGame}
+        />
+      )}
+
+      {/* Stake-Style 1-40 Keno Game Modal */}
+      {showKenoModal && (
+        <KenoGameModal
+          isOpen={showKenoModal}
+          onClose={() => setShowKenoModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
+          onSwitchGame={handleSwitchGame}
         />
       )}
 

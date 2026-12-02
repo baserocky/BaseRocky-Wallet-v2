@@ -18,8 +18,10 @@ import {
   Copy,
   Check,
   Share2,
-  Landmark
+  Landmark,
+  Gamepad2
 } from 'lucide-react';
+import { GamesHubSection } from './GamesHubSection';
 
 interface HomeViewProps {
   onOpenTrade: () => void;
@@ -34,6 +36,7 @@ interface HomeViewProps {
   onOpenP2P?: () => void;
   onOpenSlot?: () => void;
   onOpenPulseGame?: () => void;
+  onOpenKeno?: () => void;
   onOpenEarn?: () => void;
   onOpenLoan?: () => void;
 }
@@ -51,6 +54,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenP2P,
   onOpenSlot,
   onOpenPulseGame,
+  onOpenKeno,
   onOpenEarn,
   onOpenLoan
 }) => {
@@ -184,34 +188,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         )}
 
-        {/* Slot Engine 🎰 */}
+        {/* Zona Game Shortcut Pill (Slot · Pulse Index · Keno) */}
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
-            onOpenSlot?.();
+            (onOpenKeno || onOpenPulseGame || onOpenSlot)?.();
           }}
-          className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-amber-500/20 via-pink-500/20 to-purple-500/20 hover:from-amber-500/30 hover:to-purple-500/30 active:scale-95 border border-amber-400/50 rounded-full text-xs font-extrabold text-amber-300 transition-all shrink-0 shadow-lg shadow-amber-500/10 group cursor-pointer"
+          className="flex items-center gap-2 px-3.5 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#253244] hover:border-[#00f0ff]/50 rounded-full text-xs font-extrabold text-white transition-all shrink-0 shadow-sm cursor-pointer whitespace-nowrap"
         >
-          <span className="text-sm group-hover:scale-125 transition-transform">🎰</span>
-          <span className="flex items-center gap-1">
-            <span>Slot Engine</span>
-            <span className="text-[9px] bg-gradient-to-r from-amber-400 to-[#00f0ff] text-black px-1.5 py-0.2 rounded font-black">SPIN</span>
-          </span>
-        </button>
-
-        {/* Pulse Index Up/Down 500x */}
-        <button
-          onClick={() => {
-            NativeBridge.hapticFeedback('medium');
-            onOpenPulseGame?.();
-          }}
-          className="flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 hover:from-emerald-500/30 hover:to-cyan-500/30 active:scale-95 border border-emerald-400/50 rounded-full text-xs font-extrabold text-[#9bf2ea] transition-all shrink-0 shadow-lg shadow-emerald-500/10 group cursor-pointer whitespace-nowrap"
-        >
-          <span className="text-sm">📊</span>
-          <span className="flex items-center gap-1">
-            <span>Pulse Index</span>
-            <span className="text-[9px] bg-[#00c46c] text-white px-1.5 py-0.2 rounded font-black">500×</span>
-          </span>
+          <Gamepad2 className="w-3.5 h-3.5 text-[#00f0ff]" />
+          <span>{isId ? 'Zona Game' : 'Games'}</span>
         </button>
 
         {/* P2P Trading Pill */}
@@ -528,88 +514,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 3.5. GameFi Slot Engine & Arcade Showcase Card: Gates of Paw Patrol */}
-      <div
-        onClick={() => {
-          NativeBridge.hapticFeedback('medium');
-          onOpenSlot?.();
-        }}
-        className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0d1424] via-[#101b38] to-[#070b14] border border-blue-500/50 p-4 sm:p-5 flex items-center justify-between shadow-xl cursor-pointer hover:border-amber-400 group transition-all"
-      >
-        <div className="space-y-1.5 z-10 flex-1 pr-3">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-500/40 text-blue-300 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
-              <span>🚨</span>
-              <span>PAW PATROL 6x5 TUMBLE</span>
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black font-mono border border-emerald-400/30">
-              MIN BET $0.01
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-black font-mono border border-amber-400/30">
-              10.000x MAXWIN
-            </span>
-          </div>
-
-          <h3 className="text-base sm:text-lg font-black text-white leading-tight group-hover:text-amber-300 transition-colors flex items-center gap-1.5">
-            <span>Gates of Paw Patrol</span>
-            <span className="text-xs text-amber-400 font-bold">Rocky Adventure</span>
-          </h3>
-          <p className="text-xs text-slate-300 line-clamp-1">
-            {isId
-              ? 'Tumble 6x5 Pay Anywhere, ikon Chase, Marshall, Skye & Rocky, loading video game realistis, min bet $0.01 & Maxwin 10.000x!'
-              : '6x5 Tumble Pay Anywhere, Paw Patrol icons (Chase, Marshall, Skye, Rocky), video game loading, min bet $0.01 & 10,000x Maxwin!'}
-          </p>
-
-          <div className="pt-1 flex items-center gap-1 text-xs font-extrabold text-amber-400 group-hover:translate-x-1 transition-transform">
-            <span>{isId ? 'Mainkan Gates of Paw Patrol ($0.01)' : 'Play Gates of Paw Patrol ($0.01)'}</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </div>
-        </div>
-
-        <div className="relative shrink-0 flex items-center justify-center">
-          <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-blue-500/40 via-yellow-500/20 to-emerald-500/30 border border-blue-400/60 flex flex-col items-center justify-center text-3xl shadow-lg shadow-blue-500/25 group-hover:scale-105 transition-transform">
-            <span>🚨</span>
-            <span className="text-[9px] font-black text-amber-300 mt-0.5 font-mono">10,000x</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3.6. Pulse Index High-Frequency Up/Down Leverage Game Card */}
-      <div
-        onClick={() => {
-          NativeBridge.hapticFeedback('medium');
-          onOpenPulseGame?.();
-        }}
-        className="relative overflow-hidden rounded-3xl bg-[#0b1920] border border-[#1a3a47] hover:border-[#5ce1e6]/70 p-4 sm:p-5 flex items-center justify-between shadow-xl cursor-pointer group transition-all"
-      >
-        <div className="space-y-1.5 z-10 flex-1 pr-3">
-          <div className="text-[11px] font-bold text-[#9bf2ea] font-mono">
-            10s · 30s · 2m · 10m · Up to 500×
-          </div>
-
-          <h3 className="text-base sm:text-lg font-extrabold text-white leading-tight group-hover:text-[#9bf2ea] transition-colors">
-            Pulse Index Up / Down
-          </h3>
-          <p className="text-xs text-slate-300 line-clamp-2">
-            {isId
-              ? 'Prediksi arah grafik Index secara real-time dengan leverage 10×–500×. Mendukung saldo IDR, USDT & Mode Demo!'
-              : 'Predict real-time Index direction with 10×–500× leverage. Supports IDR, USDT & Demo mode!'}
-          </p>
-
-          <div className="pt-1 flex items-center gap-1 text-xs font-extrabold text-[#00c46c] group-hover:translate-x-1 transition-transform">
-            <span>{isId ? 'Mainkan Pulse Index Sekarang' : 'Play Pulse Index Now'}</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </div>
-        </div>
-
-        <div className="shrink-0 w-18 h-18 sm:w-20 sm:h-20 rounded-2xl bg-[#071116] border border-[#1a3a47] flex flex-col items-center justify-center gap-1 shadow-lg">
-          <div className="flex items-center gap-1 text-xs font-black">
-            <span className="text-[#00c46c]">↑</span>
-            <span className="text-[#ef234d]">↓</span>
-          </div>
-          <span className="text-[11px] font-mono font-extrabold text-white">300×</span>
-        </div>
-      </div>
+      {/* 3.5. Organized Arcade & Games Hub: Slot 6x5, Pulse Index & Keno */}
+      <GamesHubSection
+        isId={isId}
+        onOpenSlot={onOpenSlot}
+        onOpenPulseGame={onOpenPulseGame}
+        onOpenKeno={onOpenKeno}
+      />
 
       {/* 4. Section: Happening now (Screenshot 3) */}
       <div className="space-y-3 pt-2">

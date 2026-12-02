@@ -903,6 +903,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                           <Zap className="w-3 h-3" />
                           {player.activeBet.gameType === 'slot_machine'
                             ? 'SLOT ROCKY SPINNING'
+                            : player.activeBet.gameType === 'keno'
+                            ? `KENO ${player.activeBet.indexLabel || ''}`
                             : `PULSE INDEX ${player.activeBet.indexLabel || ''}`}
                         </span>
                         {player.activeBet.direction && (
@@ -1339,7 +1341,7 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                                   {round.outcome}
                                 </span>
                                 <span className="text-[10px] font-bold text-slate-300 uppercase">
-                                  {round.gameType === 'slot_machine' ? 'SLOT' : 'PULSE'}
+                                  {round.gameType === 'slot_machine' ? 'SLOT' : round.gameType === 'keno' ? 'KENO' : 'PULSE'}
                                 </span>
                                 {round.direction && (
                                   <span

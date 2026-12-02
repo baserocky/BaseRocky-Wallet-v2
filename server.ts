@@ -6415,8 +6415,8 @@ async function startServer() {
     }
     const key = cleanAddr.toLowerCase();
     const now = Date.now();
-    const normalizedGame: 'pulse_index' | 'slot_machine' =
-      gameType === 'slot_machine' ? 'slot_machine' : 'pulse_index';
+    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' =
+      gameType === 'slot_machine' ? 'slot_machine' : gameType === 'keno' ? 'keno' : 'pulse_index';
 
     const existing = serverPlayerActivities[key] || {
       walletAddress: cleanAddr,
@@ -6443,7 +6443,12 @@ async function startServer() {
     } else if ((event === 'bet_open' || event === 'heartbeat') && activeBet && typeof activeBet === 'object') {
       nextActiveBet = {
         ...activeBet,
-        gameType: activeBet.gameType === 'slot_machine' ? 'slot_machine' : 'pulse_index',
+        gameType:
+          activeBet.gameType === 'slot_machine'
+            ? 'slot_machine'
+            : activeBet.gameType === 'keno'
+            ? 'keno'
+            : 'pulse_index',
         updatedAt: now
       };
     }
@@ -6479,7 +6484,12 @@ async function startServer() {
 
         const roundLog = {
           id: roundId,
-          gameType: settledRound.gameType === 'slot_machine' ? 'slot_machine' : 'pulse_index',
+          gameType:
+            settledRound.gameType === 'slot_machine'
+              ? 'slot_machine'
+              : settledRound.gameType === 'keno'
+              ? 'keno'
+              : 'pulse_index',
           direction: settledRound.direction,
           outcome: settledRound.outcome || (isWin ? 'win' : 'loss'),
           currency: String(settledRound.currency || 'IDR'),

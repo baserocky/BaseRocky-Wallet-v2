@@ -39,6 +39,7 @@ import {
 } from '../services/smartAutoTradeService';
 import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
+import { LivePriceFlash } from './LivePriceFlash';
 
 interface SmartDexMarketRadarProps {
   onSelectTokenForTrade: (token: DexListedMemecoin, initialTab?: 'swap' | 'chart_order' | 'auto_buy' | 'auto_sell' | 'futures') => void;
@@ -459,10 +460,14 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="text-right min-w-[78px] tabular-nums">
                       <div className="text-xs sm:text-sm font-black font-mono text-white tracking-tight leading-tight tabular-nums">
-                        {item.priceUsd < 0.0001 ? `$${item.priceUsd.toFixed(7)}` : `$${item.priceUsd.toFixed(4)}`}
+                        <LivePriceFlash price={item.priceUsd} resetKey={uniqueKey}>
+                          {item.priceUsd < 0.0001 ? `$${item.priceUsd.toFixed(7)}` : `$${item.priceUsd.toFixed(4)}`}
+                        </LivePriceFlash>
                       </div>
                       <div className={`text-[11px] font-semibold font-mono leading-tight tabular-nums ${isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-                        {isPos ? '+' : ''}{Number(item.change5m || 0).toFixed(2)}% (5m)
+                        <LivePriceFlash price={item.priceUsd} resetKey={uniqueKey}>
+                          {isPos ? '+' : ''}{Number(item.change5m || 0).toFixed(2)}% (5m)
+                        </LivePriceFlash>
                       </div>
                     </div>
 

@@ -43,6 +43,7 @@ import {
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
 import { DEFAULT_PRICES, FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
 import { findDexPair, getPinnedDexPair } from '../services/dexTradesService';
+import { LivePriceFlash } from './LivePriceFlash';
 import {
   ChartTimeframe,
   ALL_CHART_TIMEFRAMES,
@@ -595,12 +596,19 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
     void pullQuotes();
     const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void pullQuotes();
     }, isStockPerp ? 6000 : isDexMemecoin ? 3000 : 1800);
+
+    const handleResumePull = () => {
+      if (!cancelled) void pullQuotes();
+    };
+    window.addEventListener('baserocky-app-resumed', handleResumePull);
 
     return () => {
       cancelled = true;
       clearInterval(intervalId);
+      window.removeEventListener('baserocky-app-resumed', handleResumePull);
     };
   }, [isOpen, isAdminControlled, currentPairMeta?.baseSymbol, currentPairMeta?.globalSource, currentPairMeta?.globalSymbol, currentPairMeta?.contractAddress, currentPairMeta?.networkId]);
 
@@ -1293,8 +1301,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         <AssetVerifiedBadge badge={resolveAssetVerificationBadge(currentPairMeta, getFuturesMarketAdminConfig())} size="sm" />
                         <ChevronDown className="w-3.5 h-3.5 text-neutral-400" />
                       </div>
-                      <div className="text-[11px] font-mono font-semibold text-[#fa3481] leading-none">
-                        ${formatCryptoPrice(currentPrice)}{' '}
+                      <div className={`text-[11px] font-mono font-semibold leading-none ${basePriceData.change24h >= 0 ? 'text-[#00d182]' : 'text-[#fa3481]'}`}>
+                        <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
+                          ${formatCryptoPrice(currentPrice)}
+                        </LivePriceFlash>{' '}
                         {basePriceData.change24h >= 0 ? '+' : ''}{basePriceData.change24h}%
                       </div>
                     </div>
@@ -1340,7 +1350,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 </div>
                               </div>
                               <div className="text-right font-mono">
-                                <div className="font-bold text-white">${pPrice >= 1 ? pPrice.toLocaleString() : pPrice.toFixed(6)}</div>
+                                <div className="font-bold text-white">
+                                  <LivePriceFlash price={pPrice} resetKey={p.symbol}>
+                                    ${pPrice >= 1 ? pPrice.toLocaleString() : pPrice.toFixed(6)}
+                                  </LivePriceFlash>
+                                </div>
                                 <div className={`text-[10px] font-bold ${pChange >= 0 ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                                   {pChange >= 0 ? '+' : ''}{pChange}%
                                 </div>
@@ -1456,8 +1470,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                   {/* Mid Price & Index Price Banner */}
                   <div className="my-2 py-1 border-y border-neutral-900 text-left">
-                    <div className="text-base font-extrabold font-mono text-[#fa3481] leading-tight">
-                      {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
+                    <div className={`text-base font-extrabold font-mono leading-tight ${isPositive ? 'text-[#00d182]' : 'text-[#fa3481]'}`}>
+                      <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
+                        {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
+                      </LivePriceFlash>
                     </div>
                     <div className="text-[10px] font-mono text-neutral-500">
                       {formatOrderBookPrice(currentPrice >= 1 ? currentPrice + 6 : currentPrice * 1.0001, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
@@ -2367,7 +2383,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 </div>
                               </div>
                               <div className="text-right font-mono">
-                                <div className="font-bold text-white">${pPrice >= 1 ? pPrice.toLocaleString() : pPrice.toFixed(6)}</div>
+                                <div className="font-bold text-white">
+                                  <LivePriceFlash price={pPrice} resetKey={p.symbol}>
+                                    ${pPrice >= 1 ? pPrice.toLocaleString() : pPrice.toFixed(6)}
+                                  </LivePriceFlash>
+                                </div>
                                 <div className={`text-[10px] font-bold ${pChange >= 0 ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                                   {pChange >= 0 ? '+' : ''}{pChange}%
                                 </div>
@@ -2424,16 +2444,20 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               {/* Big Price & Metrics */}
               <div className="px-4 pt-1 pb-2 bg-[#0c0e12]">
                 <div className="flex items-baseline gap-2">
-                  <h1 className="text-3xl sm:text-4xl font-extrabold text-white font-mono tracking-tight">
-                    {formatCryptoPrice(currentPrice)}
+                  <h1 className="text-3xl sm:text-4xl font-extrabold text-white font-mono tracking-tight tabular-nums">
+                    <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
+                      {formatCryptoPrice(currentPrice)}
+                    </LivePriceFlash>
                   </h1>
                 </div>
 
                 <div className="flex items-center gap-2 pt-0.5">
-                  <span className="text-xs font-mono text-neutral-400">
-                    ≈${formatCryptoPrice(currentPrice)}
+                  <span className="text-xs font-mono text-neutral-400 tabular-nums">
+                    <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
+                      ≈${formatCryptoPrice(currentPrice)}
+                    </LivePriceFlash>
                   </span>
-                  <span className={`text-xs font-mono font-bold ${isPositive ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
+                  <span className={`text-xs font-mono font-bold tabular-nums ${isPositive ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
                     {isPositive ? '+' : ''}{basePriceData.change24h}%
                   </span>
                 </div>
@@ -2443,7 +2467,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   <div>
                     <span className="text-neutral-500 block text-[9.5px]">Mark</span>
                     <span className="text-neutral-200 font-semibold tabular-nums">
-                      ${formatCryptoPrice(currentPrice)}
+                      <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
+                        ${formatCryptoPrice(currentPrice)}
+                      </LivePriceFlash>
                     </span>
                   </div>
                   <div>

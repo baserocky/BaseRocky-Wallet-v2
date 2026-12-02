@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useWallet } from '../context/WalletContext';
 import { CryptoIcon } from './CryptoIcon';
 import { NativeBridge } from '../services/nativeBridge';
-import { FUTURES_PAIRS_CATALOG } from '../services/liveMarket';
+import { FUTURES_PAIRS_CATALOG, fetchLiveCryptoPrices } from '../services/liveMarket';
 import { formatAddress } from '../services/crypto';
 import { getAllFuturesPairs, syncFuturesPairsWithServer } from '../services/tradingBotService';
 import {
@@ -38,6 +38,7 @@ import { getStockBySymbol, syncStocksFromMarketApi, getStockMarketAdminConfig } 
 import { AssetVerifiedBadge } from './AssetVerifiedBadge';
 import { AssetVerificationBadge } from '../types';
 import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge } from '../services/futuresMarketControlService';
+import { LivePriceFlash } from './LivePriceFlash';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -121,15 +122,19 @@ const MarketPairRow = React.memo<MarketPairRowProps>(({
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <div className="text-right shrink-0 min-w-[74px] sm:min-w-[88px] tabular-nums">
           <div className="text-xs sm:text-sm font-bold text-white font-mono leading-tight tabular-nums whitespace-nowrap">
-            {formattedPrice}
+            <LivePriceFlash price={priceUsd} resetKey={item.symbol}>
+              {formattedPrice}
+            </LivePriceFlash>
           </div>
           <div
             className={`text-[11px] font-semibold font-mono leading-tight tabular-nums whitespace-nowrap ${
               isPos ? 'text-[#00d182]' : 'text-[#ff3b69]'
             }`}
           >
-            {isPos ? '+' : ''}
-            {change24h.toFixed(2)}%
+            <LivePriceFlash price={priceUsd} resetKey={item.symbol}>
+              {isPos ? '+' : ''}
+              {change24h.toFixed(2)}%
+            </LivePriceFlash>
           </div>
         </div>
 
@@ -229,7 +234,13 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               p.maxLeverage === next[i]?.maxLeverage &&
               p.volume24hUsd === next[i]?.volume24hUsd &&
               p.isPopular === next[i]?.isPopular &&
-              p.verificationBadge === next[i]?.verificationBadge
+              p.verificationBadge === next[i]?.verificationBadge &&
+              p.globalSource === next[i]?.globalSource &&
+              p.globalSymbol === next[i]?.globalSymbol &&
+              p.isPriceLocked === next[i]?.isPriceLocked &&
+              p.priceMovementMode === next[i]?.priceMovementMode &&
+              p.initialPriceUsd === next[i]?.initialPriceUsd &&
+              p.contractAddress === next[i]?.contractAddress
           )
         ) {
           return prev;
@@ -238,7 +249,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       });
     };
 
-    syncFuturesPairsWithServer().then(syncIfChanged);
+    syncFuturesPairsWithServer().then(() => {
+      syncIfChanged();
+      void fetchLiveCryptoPrices(true);
+    });
     window.addEventListener('futures-pairs-updated', syncIfChanged);
     window.addEventListener('futures-market-config-updated', syncIfChanged);
     return () => {
@@ -321,9 +335,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             ₿
           </span>
           <span className="font-bold text-white">BTC</span>
-          <span className={`font-semibold tabular-nums ${btcPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-            {btcPrice.change24h >= 0 ? '+' : ''}{Number(btcPrice.change24h || 0).toFixed(2)}%
-          </span>
+          <LivePriceFlash price={btcPrice.priceUsd} resetKey="BTC">
+            <span className={`font-semibold tabular-nums ${btcPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+              {btcPrice.change24h >= 0 ? '+' : ''}{Number(btcPrice.change24h || 0).toFixed(2)}%
+            </span>
+          </LivePriceFlash>
         </button>
 
         <button
@@ -334,9 +350,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             Ξ
           </span>
           <span className="font-bold text-white">ETH</span>
-          <span className={`font-semibold tabular-nums ${ethPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-            {ethPrice.change24h >= 0 ? '+' : ''}{Number(ethPrice.change24h || 0).toFixed(2)}%
-          </span>
+          <LivePriceFlash price={ethPrice.priceUsd} resetKey="ETH">
+            <span className={`font-semibold tabular-nums ${ethPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+              {ethPrice.change24h >= 0 ? '+' : ''}{Number(ethPrice.change24h || 0).toFixed(2)}%
+            </span>
+          </LivePriceFlash>
         </button>
 
         <button
@@ -347,9 +365,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             S
           </span>
           <span className="font-bold text-white">SOL</span>
-          <span className={`font-semibold tabular-nums ${solPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-            {solPrice.change24h >= 0 ? '+' : ''}{Number(solPrice.change24h || 0).toFixed(2)}%
-          </span>
+          <LivePriceFlash price={solPrice.priceUsd} resetKey="SOL">
+            <span className={`font-semibold tabular-nums ${solPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+              {solPrice.change24h >= 0 ? '+' : ''}{Number(solPrice.change24h || 0).toFixed(2)}%
+            </span>
+          </LivePriceFlash>
         </button>
 
         <button
@@ -360,9 +380,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             ⚡
           </span>
           <span className="font-bold text-white">BROCK</span>
-          <span className={`font-semibold tabular-nums ${brockPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
-            {brockPrice.change24h >= 0 ? '+' : ''}{Number(brockPrice.change24h || 0).toFixed(2)}%
-          </span>
+          <LivePriceFlash price={brockPrice.priceUsd} resetKey="BROCK">
+            <span className={`font-semibold tabular-nums ${brockPrice.change24h >= 0 ? 'text-[#00d182]' : 'text-[#ff3b69]'}`}>
+              {brockPrice.change24h >= 0 ? '+' : ''}{Number(brockPrice.change24h || 0).toFixed(2)}%
+            </span>
+          </LivePriceFlash>
         </button>
 
         <button

@@ -873,3 +873,89 @@
   background-size: 200% 100%;
   animation: fomoShimmerSweep 1.4s linear infinite;
 }
+
+/* Real-Time Price Tick Blink Animations (Alternating A/B keyframes guarantee repeat ticks flash without DOM remounts) */
+@keyframes priceFlashUpA {
+  0% {
+    color: #00ffa3;
+    background-color: rgba(0, 255, 163, 0.24);
+    text-shadow: 0 0 10px rgba(0, 255, 163, 0.55);
+  }
+  45% {
+    color: #00ffa3;
+    background-color: rgba(0, 255, 163, 0.14);
+    text-shadow: 0 0 6px rgba(0, 255, 163, 0.35);
+  }
+  100% {
+    background-color: transparent;
+    text-shadow: none;
+  }
+}
+
+@keyframes priceFlashUpB {
+  0% {
+    color: #00ffa3;
+    background-color: rgba(0, 255, 163, 0.24);
+    text-shadow: 0 0 10px rgba(0, 255, 163, 0.55);
+  }
+  45% {
+    color: #00ffa3;
+    background-color: rgba(0, 255, 163, 0.14);
+    text-shadow: 0 0 6px rgba(0, 255, 163, 0.35);
+  }
+  100% {
+    background-color: transparent;
+    text-shadow: none;
+  }
+}
+
+@keyframes priceFlashDownA {
+  0% {
+    color: #ff3b69;
+    background-color: rgba(255, 59, 105, 0.24);
+    text-shadow: 0 0 10px rgba(255, 59, 105, 0.55);
+  }
+  45% {
+    color: #ff3b69;
+    background-color: rgba(255, 59, 105, 0.14);
+    text-shadow: 0 0 6px rgba(255, 59, 105, 0.35);
+  }
+  100% {
+    background-color: transparent;
+    text-shadow: none;
+  }
+}
+
+@keyframes priceFlashDownB {
+  0% {
+    color: #ff3b69;
+    background-color: rgba(255, 59, 105, 0.24);
+    text-shadow: 0 0 10px rgba(255, 59, 105, 0.55);
+  }
+  45% {
+    color: #ff3b69;
+    background-color: rgba(255, 59, 105, 0.14);
+    text-shadow: 0 0 6px rgba(255, 59, 105, 0.35);
+  }
+  100% {
+    background-color: transparent;
+    text-shadow: none;
+  }
+}
+
+.animate-price-flash-up-a {
+  animation: priceFlashUpA 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-price-flash-up-b {
+  animation: priceFlashUpB 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-price-flash-down-a {
+  animation: priceFlashDownA 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-price-flash-down-b {
+  animation: priceFlashDownB 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

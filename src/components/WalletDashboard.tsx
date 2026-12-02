@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { SolanaNodeModal } from './SolanaNodeModal';
 import { getActiveSolanaNode, getAllSolanaNodes } from '../services/solana';
+import { LivePriceFlash } from './LivePriceFlash';
 
 interface WalletDashboardProps {
   onOpenSend: (token?: Token) => void;
@@ -370,15 +371,13 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
                       )}
                     </div>
                     <div className="text-xs text-slate-400 flex items-center gap-1.5 font-mono">
-                      <span className={`transition-colors duration-300 ${
-                        liveP.direction === 'up'
-                          ? 'text-[#00d182]'
-                          : liveP.direction === 'down'
-                          ? 'text-[#ff3b69]'
-                          : 'text-slate-300'
-                      }`}>
+                      <LivePriceFlash
+                        price={liveP.priceUsd}
+                        resetKey={`${token.networkId || 'net'}_${token.symbol}`}
+                        className="text-slate-300"
+                      >
                         {formatCurrency(liveP.priceUsd)}
-                      </span>
+                      </LivePriceFlash>
                       <span
                         className={`font-semibold text-[11px] ${
                           isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'

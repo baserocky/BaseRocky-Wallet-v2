@@ -108,7 +108,8 @@ import {
   setLocalFuturesPairsTimestamp,
   getDeletedFuturesPairSymbols,
   stripUndefinedDeep,
-  getCustomFuturesPairs
+  getCustomFuturesPairs,
+  syncFuturesPairsWithServer
 } from '../services/tradingBotService';
 import { NativeBridge } from '../services/nativeBridge';
 import { NotificationService } from '../services/notificationService';
@@ -138,7 +139,8 @@ import {
 import {
   initStockMarketService,
   getAllStocks,
-  getStockBySymbol
+  getStockBySymbol,
+  syncStocksFromMarketApi
 } from '../services/stockMarketService';
 import { evaluatePriceAlerts, formatAlertPrice } from '../services/priceAlertService';
 import {
@@ -1927,17 +1929,71 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     // Real-time micro-tick every 1.5 seconds for responsive, aggressive live market updates
     const tickInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       applyLivePriceMicroTick();
     }, 1500);
 
-    // Full external API re-sync every 8 seconds
+    // Full external API re-sync every 3.5 seconds while app is visible
     const apiInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchLiveCryptoPrices();
-    }, 8000);
+    }, 3500);
+
+    // Immediate full re-sync when exiting & re-entering the app (mobile APK / PWA / browser tab) or reconnecting
+    let lastResumeSyncAt = 0;
+    const handleAppResumeSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 800) return;
+      lastResumeSyncAt = now;
+
+      void syncServerPriceOverrides();
+      void syncStocksFromMarketApi(true);
+      void syncFuturesPairsWithServer().then(() =>
+        fetchLiveCryptoPrices(true).then(prices => {
+          if (prices) {
+            setLivePrices({ ...prices });
+            triggerPriceAlertsEvaluation(prices, getAllStocks());
+          }
+        })
+      );
+      window.dispatchEvent(new CustomEvent('baserocky-app-resumed'));
+    };
+
+    let pairsUpdatedTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleFuturesPairsUpdated = () => {
+      if (pairsUpdatedTimer) clearTimeout(pairsUpdatedTimer);
+      pairsUpdatedTimer = setTimeout(() => {
+        void fetchLiveCryptoPrices(true).then(prices => {
+          if (prices) {
+            setLivePrices({ ...prices });
+            triggerPriceAlertsEvaluation(prices, getAllStocks());
+          }
+        });
+      }, 200);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleAppResumeSync();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', handleAppResumeSync);
+    window.addEventListener('pageshow', handleAppResumeSync);
+    window.addEventListener('online', handleAppResumeSync);
+    window.addEventListener('futures-pairs-updated', handleFuturesPairsUpdated);
 
     return () => {
       unsubscribe();
       window.removeEventListener('stocks-updated', handleStocksUpdated);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', handleAppResumeSync);
+      window.removeEventListener('pageshow', handleAppResumeSync);
+      window.removeEventListener('online', handleAppResumeSync);
+      window.removeEventListener('futures-pairs-updated', handleFuturesPairsUpdated);
+      if (pairsUpdatedTimer) clearTimeout(pairsUpdatedTimer);
       clearInterval(tickInterval);
       clearInterval(apiInterval);
     };

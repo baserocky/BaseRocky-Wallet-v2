@@ -26,6 +26,7 @@ import { NativeBridge } from '../services/nativeBridge';
 import { useWallet } from '../context/WalletContext';
 import { PriceAlertModal } from './PriceAlertModal';
 import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/priceAlertService';
+import { LivePriceFlash } from './LivePriceFlash';
 
 interface StockMarketViewProps {
   onBack?: () => void;
@@ -463,16 +464,20 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
                 {/* Right: Last Price + 24h Change */}
                 <div className="text-right shrink-0 min-w-[92px] tabular-nums">
                   <div className="text-sm font-bold font-mono text-white tabular-nums">
-                    {activeTab === 'indonesia' && isIndo
-                      ? `Rp${computedIdr.toLocaleString('id-ID')}`
-                      : `$${formatStockUsd(stock.priceUsd)}`}
+                    <LivePriceFlash price={stock.priceUsd} resetKey={stock.symbol}>
+                      {activeTab === 'indonesia' && isIndo
+                        ? `Rp${computedIdr.toLocaleString('id-ID')}`
+                        : `$${formatStockUsd(stock.priceUsd)}`}
+                    </LivePriceFlash>
                   </div>
                   <div
                     className={`text-xs font-bold font-mono mt-0.5 tabular-nums ${
                       isPositive ? 'text-[#00d182]' : 'text-[#ff3b69]'
                     }`}
                   >
-                    {isPositive ? '+' : ''}{Number(stock.change24h || 0).toFixed(2)}%
+                    <LivePriceFlash price={stock.priceUsd} resetKey={stock.symbol}>
+                      {isPositive ? '+' : ''}{Number(stock.change24h || 0).toFixed(2)}%
+                    </LivePriceFlash>
                   </div>
                 </div>
               </div>

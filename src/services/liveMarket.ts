@@ -1188,7 +1188,7 @@ export async function fetchLiveCryptoPrices(
       'UNI', 'HYPE', 'XMR', 'AAVE', 'MKR', 'INJ', 'CAKE', 'APT', 'TIA', 'SEI', 'FET', 'RENDER', 'WLD', 'JUP',
       'PYTH', 'ENA', 'PENDLE', 'ONDO', 'TAO', 'STX', 'IMX', 'GRT', 'LDO', 'CRV', 'SNX', 'COMP', 'SUSHI',
       'GMX', 'DYDX', 'STRK', 'ZK', 'EIGEN', 'FTM', 'XLM', 'ALGO', 'FIL', 'HBAR', 'BCH', 'ICP', 'ETC',
-      'KAS', 'MEME', 'ANT'
+      'KAS', 'MEME', 'ANT', 'FIGHT'
     ]);
 
     const CLIENT_COINGECKO_ID_MAP: Record<string, string> = {
@@ -1282,6 +1282,14 @@ export async function fetchLiveCryptoPrices(
           : (Number.isFinite(q.change24h) ? Number(q.change24h.toFixed(2)) : 0);
 
       const isDexSource = q.source === 'dexscreener';
+      const prevPrice = prev?.priceUsd || effectivePrice;
+      const nextDirection: 'up' | 'down' | 'neutral' =
+        effectivePrice > prevPrice
+          ? 'up'
+          : effectivePrice < prevPrice
+            ? 'down'
+            : (prev?.direction || 'neutral');
+
       const quoteObj: LivePriceData = {
         symbol: upper,
         priceUsd: effectivePrice,
@@ -1295,6 +1303,7 @@ export async function fetchLiveCryptoPrices(
         ...(isDexSource && q.chainId ? { chainId: q.chainId } : (isDexSource && prev?.chainId ? { chainId: prev.chainId } : {})),
         ...(q.contractAddress ? { contractAddress: q.contractAddress } : (isDexSource && prev?.contractAddress ? { contractAddress: prev.contractAddress } : {})),
         ...(q.source ? { source: q.source } : {}),
+        direction: nextDirection,
         lastUpdated: now
       };
 
@@ -1406,8 +1415,8 @@ export async function fetchLiveCryptoPrices(
       if (freshServerQuote) return;
 
       const lastGlobal = lastGlobalLivePrices[sym];
-      const isGlobalStillFresh = serverOk && lastGlobal && nowFallbackMs - (lastGlobal.lastUpdated || 0) <= 15000;
-      const throttleWindow = !serverOk && lastGlobal && nowFallbackMs - (lastGlobal.lastUpdated || 0) <= 2500;
+      const isGlobalStillFresh = !force && serverOk && lastGlobal && nowFallbackMs - (lastGlobal.lastUpdated || 0) <= 15000;
+      const throttleWindow = !force && !serverOk && lastGlobal && nowFallbackMs - (lastGlobal.lastUpdated || 0) <= 2500;
       if (isGlobalStillFresh || throttleWindow) return;
 
       const src = cfg?.globalSource || 'auto';
@@ -1432,7 +1441,8 @@ export async function fetchLiveCryptoPrices(
 
       const isExplicitBinance = src === 'binance';
       const isKnownBinance = knownBinanceBases.has(sym);
-      if (isExplicitBinance || isKnownBinance) {
+      const looksLikeBinanceUsdtPair = src === 'auto' && rawGSym.endsWith('USDT') && !hasValidContract;
+      if (isExplicitBinance || isKnownBinance || looksLikeBinanceUsdtPair) {
         const baseOrPair = rawGSym || sym;
         const pairTicker = baseOrPair.endsWith('USDT') ? baseOrPair : `${baseOrPair}USDT`;
         const arr = directBinanceTickerToSyms.get(pairTicker) || [];
@@ -1961,6 +1971,14 @@ export function syncExternalStockPricesToLiveMarket(
     const upper = sym.toUpperCase().trim();
     if (!upper || !q || !Number.isFinite(q.priceUsd) || q.priceUsd <= 0) return;
 
+    const prevStockPrice = currentLivePrices[upper]?.priceUsd || q.priceUsd;
+    const stockDir: 'up' | 'down' | 'neutral' =
+      q.priceUsd > prevStockPrice
+        ? 'up'
+        : q.priceUsd < prevStockPrice
+          ? 'down'
+          : (currentLivePrices[upper]?.direction || 'neutral');
+
     const quoteObj: LivePriceData = {
       symbol: upper,
       priceUsd: q.priceUsd,
@@ -1969,6 +1987,7 @@ export function syncExternalStockPricesToLiveMarket(
       low24h: q.low24h || currentLivePrices[upper]?.low24h || q.priceUsd * 0.98,
       volume24h: q.volumeRawUsd || currentLivePrices[upper]?.volume24h || 100000000,
       source: 'yahoo',
+      direction: stockDir,
       lastUpdated: Date.now()
     };
     lastGlobalLivePrices[upper] = quoteObj;

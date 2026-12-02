@@ -10278,7 +10278,7 @@ async function startServer() {
       } catch {}
       return knownBinanceExchangeTickers;
     })();
-    await Promise.race([ensureBinanceTickersPromise, new Promise(resolve => setTimeout(resolve, 1800))]);
+    await Promise.race([ensureBinanceTickersPromise, new Promise(resolve => setTimeout(resolve, 2200))]);
 
     descriptorsMap.forEach((d) => {
       const sym = d.baseSymbol;
@@ -10324,10 +10324,16 @@ async function startServer() {
       const allowUsdcExplicit = rawTicker === 'USDC' && src === 'binance';
       if (rawTicker && rawTicker !== 'USDT' && rawTicker !== 'BROCK' && (rawTicker !== 'USDC' || allowUsdcExplicit)) {
         const pairTicker = rawTicker.endsWith('USDT') ? rawTicker : `${rawTicker}USDT`;
+        const hasExplicitUsdtGlobalSymbol = Boolean(
+          d.globalSymbol &&
+          rawTicker.endsWith('USDT') &&
+          !isValidServerContract(d.contractAddress)
+        );
         const isConfirmedBinance =
           src === 'binance' ||
           knownBinanceBaseSet.has(sym) ||
           Boolean(BINANCE_TICKER_ALIASES[sym]) ||
+          hasExplicitUsdtGlobalSymbol ||
           Boolean(knownBinanceExchangeTickers?.has(pairTicker));
 
         if (!isConfirmedBinance && src === 'auto') {

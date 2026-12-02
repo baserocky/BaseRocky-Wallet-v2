@@ -243,6 +243,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const fetchSeqRef = useRef<number>(0);
   const loadedScopeRef = useRef<string>('');
   const loadedSeriesIsRealRef = useRef<boolean>(false);
+  const loadedSeriesSourceRef = useRef<string>('');
+  const triggerBackgroundRefreshRef = useRef<(() => void) | null>(null);
+  const lastSurgeRefetchAtRef = useRef<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // Initialize with deterministic seed placeholders while async loading overlay guards visual transitions
@@ -272,6 +275,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       fetchSeqRef.current++;
       loadedScopeRef.current = '';
       loadedSeriesIsRealRef.current = false;
+      loadedSeriesSourceRef.current = '';
       lastCandleTimeRef.current = 0;
       setHoverIndex(null);
       setIsChartLoading(true);
@@ -288,6 +292,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         abortControllerRef.current?.abort();
         loadedScopeRef.current = '';
         loadedSeriesIsRealRef.current = false;
+        loadedSeriesSourceRef.current = '';
         lastCandleTimeRef.current = 0;
         setHoverIndex(null);
         setIsChartLoading(true);
@@ -326,6 +331,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           const data = res?.candles;
           const isRealSeries = Boolean(res?.isRealMarketSeries && data && data.length > 0);
+          const seriesSource = String(res?.source || '');
           const rawBase =
             data && data.length > 0
               ? data
@@ -333,18 +339,26 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           let synced = normalizeAndSortCandles(rawBase.map(c => ({ ...c })));
           const targetPrice = latestPriceRef.current > 0 ? latestPriceRef.current : 0;
+          const hasAuthenticQuote =
+            effectiveAdminControlled ||
+            (latestQuoteSourceRef.current !== '' && latestQuoteSourceRef.current !== 'baseline');
+          const sourcesCompatible =
+            !seriesSource ||
+            !latestQuoteSourceRef.current ||
+            seriesSource === latestQuoteSourceRef.current ||
+            latestQuoteSourceRef.current === 'auto';
+          const maxRealSnapRatio = sourcesCompatible ? 0.60 : 0.35;
 
           if (targetPrice > 0 && synced.length > 0) {
             const lastIdx = synced.length - 1;
             const lastCandle = synced[lastIdx];
             const diffRatio = lastCandle.close > 0 ? Math.abs(lastCandle.close - targetPrice) / Math.max(lastCandle.close, targetPrice) : 0;
-            const hasAuthenticQuote = effectiveAdminControlled || latestQuoteSourceRef.current !== 'baseline';
             if (!isRealSeries && !effectiveAdminControlled && diffRatio > 0.08) {
               synced = normalizeAndSortCandles(
                 generateDeterministicPriceSeries(seedSym, targetPrice, change24h || 0, activeTimeframe)
               );
-            } else if ((!isRealSeries && diffRatio <= 0.08) || (isRealSeries && hasAuthenticQuote && diffRatio <= 0.025)) {
-              // Snap only the active forming candle within tight authentic spread; never paint vertical cliffs on real OHLC
+            } else if ((!isRealSeries && diffRatio <= 0.08) || (isRealSeries && hasAuthenticQuote && diffRatio <= maxRealSnapRatio)) {
+              // Snap forming candle to authentic live quote (supports real surges while blocking baseline mismatches)
               synced[lastIdx] = {
                 ...lastCandle,
                 close: targetPrice,
@@ -360,8 +374,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
           const curPeriod = Math.floor(now / dur) * dur;
           const tail = synced[synced.length - 1];
           if (tail && curPeriod > tail.time) {
-            const hasAuthenticQuote = effectiveAdminControlled || latestQuoteSourceRef.current !== 'baseline';
-            const maxSnapRatio = isRealSeries ? 0.025 : 0.08;
+            const maxSnapRatio = isRealSeries ? maxRealSnapRatio : 0.08;
             const closeForNewBar =
               targetPrice > 0 && hasAuthenticQuote && Math.abs(tail.close - targetPrice) / Math.max(tail.close, targetPrice) <= maxSnapRatio
                 ? targetPrice
@@ -369,8 +382,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             synced.push({
               time: curPeriod,
               open: tail.close,
-              high: Math.max(tail.close, closeForNewBar),
-              low: Math.min(tail.close, closeForNewBar),
+              high: Math.max(prevClose(tail), closeForNewBar),
+              low: Math.min(prevClose(tail), closeForNewBar),
               close: closeForNewBar,
               volume: Math.max(10, Math.round((tail.volume || 100) * 0.35))
             });
@@ -379,6 +392,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
           loadedScopeRef.current = chartScopeKey;
           loadedSeriesIsRealRef.current = isRealSeries;
+          loadedSeriesSourceRef.current = seriesSource;
 
           if (isBackgroundRefresh) {
             // Merge with accumulated intra-bar wicks & live rollover candles instead of clobbering
@@ -420,10 +434,17 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             );
             loadedScopeRef.current = chartScopeKey;
             loadedSeriesIsRealRef.current = false;
+            loadedSeriesSourceRef.current = 'deterministic';
             setCandles(fallback);
             setIsChartLoading(false);
           }
         });
+    };
+
+    const prevClose = (c: ChartCandle) => c.close;
+
+    triggerBackgroundRefreshRef.current = () => {
+      if (isMounted) loadCandles(true);
     };
 
     loadCandles(false);
@@ -433,20 +454,34 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       !isTokenPriceLocked(symbol) &&
       !isSubMinuteTf;
     const refreshTimer = shouldPollLiveCandles
-      ? setInterval(() => loadCandles(true), pairAddress ? 5000 : 6000)
+      ? setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          loadCandles(true);
+        }, pairAddress ? 3500 : 4000)
       : null;
+
+    const handleResumeChart = () => {
+      if (isMounted && shouldPollLiveCandles) {
+        loadCandles(true);
+      }
+    };
+    window.addEventListener('baserocky-app-resumed', handleResumeChart);
 
     return () => {
       isMounted = false;
+      triggerBackgroundRefreshRef.current = null;
       abortControllerRef.current?.abort();
       if (refreshTimer) clearInterval(refreshTimer);
+      window.removeEventListener('baserocky-app-resumed', handleResumeChart);
     };
   }, [chartScopeKey, intervalMs, isExternalLoading]);
 
-  // Update active live candle strictly when loaded scope matches (never draw fake vertical cliffs onto real OHLC!)
+  // Update active live candle strictly when loaded scope matches (supports authentic price surges)
   useEffect(() => {
     if (!hasValidCurrentPrice || currentTokenPrice <= 0) return;
     if (isExternalLoading || isChartLoading || loadedScopeRef.current !== chartScopeKey) return;
+    let shouldTriggerExchangeRefresh = false;
+
     setCandles(prev => {
       if (!prev || !prev.length) return prev;
       const last = prev[prev.length - 1];
@@ -454,10 +489,22 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
       const relMove = last.close > 0 ? Math.abs(currentTokenPrice - last.close) / last.close : 0;
 
-      // Protect real exchange/DEX candles from baseline placeholder prices or cross-source spikes (> 3%)
+      // Protect real exchange/DEX candles from baseline placeholder prices or huge unverified cross-source jumps
       if (loadedSeriesIsRealRef.current && !effectiveAdminControlled) {
-        if (latestQuoteSourceRef.current === 'baseline' || relMove > 0.03) {
+        if (latestQuoteSourceRef.current === 'baseline') {
           return prev;
+        }
+        const sourcesMatch =
+          !loadedSeriesSourceRef.current ||
+          !latestQuoteSourceRef.current ||
+          loadedSeriesSourceRef.current === latestQuoteSourceRef.current ||
+          latestQuoteSourceRef.current === 'auto';
+        const maxLiveRelMove = sourcesMatch ? 0.60 : 0.35;
+        if (relMove > maxLiveRelMove) {
+          return prev;
+        }
+        if (relMove >= 0.015) {
+          shouldTriggerExchangeRefresh = true;
         }
       }
 
@@ -477,6 +524,11 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       };
       return enrichWithIndicators([...prev.slice(0, -1), updatedLast]);
     });
+
+    if (shouldTriggerExchangeRefresh && Date.now() - lastSurgeRefetchAtRef.current > 2200) {
+      lastSurgeRefetchAtRef.current = Date.now();
+      triggerBackgroundRefreshRef.current?.();
+    }
   }, [currentTokenPrice, hasValidCurrentPrice, chartScopeKey, isChartLoading, isExternalLoading, effectiveAdminControlled, quoteSource]);
 
   // Real-time candle rollover following the selected timeframe
@@ -499,11 +551,18 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         const last = prev[prev.length - 1];
         if (currentPeriod <= last.time) return prev;
 
+        const sourcesMatch =
+          !loadedSeriesSourceRef.current ||
+          !latestQuoteSourceRef.current ||
+          loadedSeriesSourceRef.current === latestQuoteSourceRef.current ||
+          latestQuoteSourceRef.current === 'auto';
+        const maxRolloverMove = sourcesMatch ? 0.60 : 0.35;
+
         const canSnapRollover =
           latestPrice > 0 &&
           (!loadedSeriesIsRealRef.current ||
             effectiveAdminControlled ||
-            (latestQuoteSourceRef.current !== 'baseline' && Math.abs(latestPrice - last.close) / Math.max(last.close, 1e-12) <= 0.03));
+            (latestQuoteSourceRef.current !== 'baseline' && Math.abs(latestPrice - last.close) / Math.max(last.close, 1e-12) <= maxRolloverMove));
         const targetClose = canSnapRollover ? latestPrice : last.close;
 
         lastCandleTimeRef.current = currentPeriod;
@@ -564,7 +623,11 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const effectiveLivePrice = useMemo(() => {
     const tailClose = candles?.[candles.length - 1]?.close || 0;
     if (!hasValidCurrentPrice) return tailClose > 0 ? tailClose : currentTokenPrice;
-    if (loadedSeriesIsRealRef.current && tailClose > 0 && Math.abs(currentTokenPrice - tailClose) / tailClose > 0.12) {
+    if (
+      loadedSeriesIsRealRef.current &&
+      tailClose > 0 &&
+      (latestQuoteSourceRef.current === 'baseline' || Math.abs(currentTokenPrice - tailClose) / tailClose > 0.60)
+    ) {
       return tailClose;
     }
     return currentTokenPrice;

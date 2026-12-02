@@ -793,13 +793,23 @@ export async function fetchTokenKlineDataWithMeta(
       ? pairGlobalMeta.globalSource
       : (cachedQuote?.source && cachedQuote.source !== 'baseline' ? cachedQuote.source : 'auto');
 
+  const hasExplicitBinanceTicker = Boolean(
+    customBinanceTicker &&
+    customBinanceTicker.endsWith('USDT') &&
+    !hasValidContract &&
+    pairGlobalMeta.globalSource !== 'dexscreener' &&
+    pairGlobalMeta.globalSource !== 'coingecko' &&
+    pairGlobalMeta.globalSource !== 'yahoo'
+  );
+
   // Respect explicit or active DexScreener / CoinGecko / Yahoo sources so Binance never mismatches live quote source
   const useBinanceCrypto =
     marketType !== 'stock' &&
-    effectiveSource !== 'dexscreener' &&
-    effectiveSource !== 'coingecko' &&
-    effectiveSource !== 'yahoo' &&
-    Boolean(effectiveBinancePair);
+    (hasExplicitBinanceTicker ||
+      (effectiveSource !== 'dexscreener' &&
+        effectiveSource !== 'coingecko' &&
+        effectiveSource !== 'yahoo' &&
+        Boolean(effectiveBinancePair)));
   const useStockBackend = marketType === 'stock' || effectiveSource === 'yahoo' || (isStockSymbol && !binanceMap[sym]);
 
   const snapLastCandleToEstimate = (series: ChartCandle[], targetEst: number): ChartCandle[] => {
@@ -807,8 +817,8 @@ export async function fetchTokenKlineDataWithMeta(
     const lastIdx = series.length - 1;
     const last = series[lastIdx];
     const diffRatio = last.close > 0 ? Math.abs(last.close - targetEst) / Math.max(last.close, targetEst) : 0;
-    // Only snap forming candle close within tight live spread (<= 2.5%); never distort real OHLC history with vertical cliffs
-    if (diffRatio <= 0.025) {
+    const maxSnapRatio = hasExplicitBinanceTicker || (effectiveSource && effectiveSource !== 'baseline' && effectiveSource !== 'auto') ? 0.50 : 0.35;
+    if (diffRatio <= maxSnapRatio) {
       const next = [...series];
       next[lastIdx] = {
         ...last,
@@ -897,7 +907,7 @@ export async function fetchTokenKlineDataWithMeta(
         if (isSubMinuteTf) {
           // For 1s / 5s / 15s views, anchor smoothly to the authentic latest candle price on exact sub-minute buckets
           const anchorPrice =
-            estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.1
+            estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.50
               ? estPrice
               : candles[candles.length - 1].close;
           return {

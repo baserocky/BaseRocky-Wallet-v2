@@ -50,6 +50,7 @@ interface DiscoverViewProps {
   onOpenSlot?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
+  onOpenPlinko?: () => void;
 }
 
 interface MarketPairRowProps {
@@ -165,7 +166,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenAddFuturesPair,
   onOpenSlot,
   onOpenPulseGame,
-  onOpenKeno
+  onOpenKeno,
+  onOpenPlinko
 }) => {
   const {
     livePrices,
@@ -553,14 +555,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       )}
 
-      {/* 3.2 Organized Games Hub (Slot, Pulse Index, Keno) */}
-      {(onOpenSlot || onOpenPulseGame || onOpenKeno) && (
+      {/* 3.2 Organized Games Hub (Slot, Pulse Index, Keno, Plinko) */}
+      {(onOpenSlot || onOpenPulseGame || onOpenKeno || onOpenPlinko) && (
         <GamesHubSection
           isId={isId}
           compact
           onOpenSlot={onOpenSlot}
           onOpenPulseGame={onOpenPulseGame}
           onOpenKeno={onOpenKeno}
+          onOpenPlinko={onOpenPlinko}
         />
       )}
 

@@ -41,7 +41,7 @@ interface PulseIndexGameModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
-  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno') => void;
+  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko') => void;
 }
 
 type TimeframeKey = '10s' | '30s' | '2m' | '10m';
@@ -1360,7 +1360,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                     [
                       { id: 'slot', label: 'Slot' },
                       { id: 'pulse', label: 'Pulse' },
-                      { id: 'keno', label: 'Keno' }
+                      { id: 'keno', label: 'Keno' },
+                      { id: 'plinko', label: 'Plinko' }
                     ] as const
                   ).map(item => (
                     <button
@@ -1512,12 +1513,13 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           </div>
         </div>
         {onSwitchGame && (
-          <div className="sm:hidden max-w-lg mx-auto mt-2 grid grid-cols-3 gap-1 bg-[#071116] p-1 rounded-xl border border-[#142831]">
+          <div className="sm:hidden max-w-lg mx-auto mt-2 grid grid-cols-4 gap-1 bg-[#071116] p-1 rounded-xl border border-[#142831]">
             {(
               [
-                { id: 'slot', label: 'Slot 6×5' },
-                { id: 'pulse', label: 'Pulse Index' },
-                { id: 'keno', label: 'Keno 1-40' }
+                { id: 'slot', label: 'Slot' },
+                { id: 'pulse', label: 'Pulse' },
+                { id: 'keno', label: 'Keno' },
+                { id: 'plinko', label: 'Plinko' }
               ] as const
             ).map(item => (
               <button

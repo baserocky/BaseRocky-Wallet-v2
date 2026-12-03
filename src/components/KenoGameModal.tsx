@@ -37,7 +37,7 @@ import {
   BarChart3
 } from 'lucide-react';
 
-export type ArcadeGameTarget = 'slot' | 'pulse' | 'keno';
+export type ArcadeGameTarget = 'slot' | 'pulse' | 'keno' | 'plinko';
 
 interface KenoGameModalProps {
   isOpen: boolean;
@@ -820,7 +820,8 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                     [
                       { id: 'slot', label: 'Slot' },
                       { id: 'pulse', label: 'Pulse' },
-                      { id: 'keno', label: 'Keno' }
+                      { id: 'keno', label: 'Keno' },
+                      { id: 'plinko', label: 'Plinko' }
                     ] as const
                   ).map(item => (
                     <button
@@ -970,12 +971,13 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
         {/* Mobile Game Switcher Strip */}
         {onSwitchGame && (
-          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-3 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
+          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-4 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
             {(
               [
-                { id: 'slot', label: 'Slot 6×5' },
-                { id: 'pulse', label: 'Pulse Index' },
-                { id: 'keno', label: 'Keno 1-40' }
+                { id: 'slot', label: 'Slot' },
+                { id: 'pulse', label: 'Pulse' },
+                { id: 'keno', label: 'Keno' },
+                { id: 'plinko', label: 'Plinko' }
               ] as const
             ).map(item => (
               <button

@@ -37,6 +37,7 @@ interface HomeViewProps {
   onOpenSlot?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
+  onOpenPlinko?: () => void;
   onOpenEarn?: () => void;
   onOpenLoan?: () => void;
 }
@@ -55,6 +56,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenSlot,
   onOpenPulseGame,
   onOpenKeno,
+  onOpenPlinko,
   onOpenEarn,
   onOpenLoan
 }) => {
@@ -192,7 +194,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
-            (onOpenKeno || onOpenPulseGame || onOpenSlot)?.();
+            (onOpenPlinko || onOpenKeno || onOpenPulseGame || onOpenSlot)?.();
           }}
           className="flex items-center gap-2 px-3.5 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#253244] hover:border-[#00f0ff]/50 rounded-full text-xs font-extrabold text-white transition-all shrink-0 shadow-sm cursor-pointer whitespace-nowrap"
         >
@@ -514,12 +516,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 3.5. Organized Arcade & Games Hub: Slot 6x5, Pulse Index & Keno */}
+      {/* 3.5. Organized Arcade & Games Hub: Slot 6x5, Pulse Index, Keno & Plinko */}
       <GamesHubSection
         isId={isId}
         onOpenSlot={onOpenSlot}
         onOpenPulseGame={onOpenPulseGame}
         onOpenKeno={onOpenKeno}
+        onOpenPlinko={onOpenPlinko}
       />
 
       {/* 4. Section: Happening now (Screenshot 3) */}

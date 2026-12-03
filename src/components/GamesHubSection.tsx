@@ -1,6 +1,6 @@
 import React from 'react';
 import { NativeBridge } from '../services/nativeBridge';
-import { ChevronRight, Gamepad2, Grid3X3, Sparkles, TrendingUp } from 'lucide-react';
+import { ChevronRight, CircleDot, Gamepad2, Grid3X3, Sparkles, TrendingUp } from 'lucide-react';
 
 interface GamesHubSectionProps {
   isId: boolean;
@@ -8,6 +8,7 @@ interface GamesHubSectionProps {
   onOpenSlot?: () => void;
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
+  onOpenPlinko?: () => void;
 }
 
 export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
@@ -15,7 +16,8 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   compact = false,
   onOpenSlot,
   onOpenPulseGame,
-  onOpenKeno
+  onOpenKeno,
+  onOpenPlinko
 }) => {
   const games = [
     {
@@ -62,6 +64,21 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       ctaBg: 'bg-[#1475e1]/20 text-[#38bdf8] group-hover:bg-[#1475e1] group-hover:text-white',
       icon: Grid3X3,
       onClick: onOpenKeno
+    },
+    {
+      id: 'plinko' as const,
+      title: 'Plinko',
+      subtitle: '8–16 Pin',
+      meta: isId ? '3 Risiko · Max 1000×' : '3 Risks · Max 1000×',
+      desc: isId
+        ? 'Jatuhkan bola pin piramida dengan auto profit/lose'
+        : 'Drop balls down the peg pyramid with auto profit/loss stops',
+      accentText: 'text-cyan-300',
+      accentBorder: 'hover:border-cyan-400/60',
+      iconBg: 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300',
+      ctaBg: 'bg-cyan-500/20 text-cyan-300 group-hover:bg-cyan-400 group-hover:text-black',
+      icon: CircleDot,
+      onClick: onOpenPlinko
     }
   ].filter(g => typeof g.onClick === 'function');
 
@@ -79,14 +96,16 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
               {isId ? 'Zona Game' : 'Games Hub'}
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              {isId ? 'Slot, Pulse Index & Keno — saldo IDR, USDT & Demo' : 'Slot, Pulse Index & Keno — IDR, USDT & Demo'}
+              {isId
+                ? 'Slot, Pulse Index, Keno & Plinko — IDR, USDT & Demo'
+                : 'Slot, Pulse Index, Keno & Plinko — IDR, USDT & Demo'}
             </p>
           </div>
         </div>
       </div>
 
       {compact ? (
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {games.map(g => {
             const Icon = g.icon;
             return (
@@ -97,7 +116,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
                   NativeBridge.hapticFeedback('medium');
                   g.onClick?.();
                 }}
-                className={`p-2.5 rounded-2xl bg-[#161e29] hover:bg-[#1b2533] border border-[#243041] ${g.accentBorder} flex flex-col items-start justify-between gap-2 text-left transition-colors cursor-pointer group min-h-[104px]`}
+                className={`p-2.5 rounded-2xl bg-[#161e29] hover:bg-[#1b2533] border border-[#243041] ${g.accentBorder} flex flex-col items-start justify-between gap-2 text-left transition-colors cursor-pointer group min-h-[96px]`}
               >
                 <div className={`w-8 h-8 rounded-xl border flex items-center justify-center ${g.iconBg}`}>
                   <Icon className="w-4 h-4" />

@@ -6415,8 +6415,14 @@ async function startServer() {
     }
     const key = cleanAddr.toLowerCase();
     const now = Date.now();
-    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' =
-      gameType === 'slot_machine' ? 'slot_machine' : gameType === 'keno' ? 'keno' : 'pulse_index';
+    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' =
+      gameType === 'slot_machine'
+        ? 'slot_machine'
+        : gameType === 'keno'
+        ? 'keno'
+        : gameType === 'plinko'
+        ? 'plinko'
+        : 'pulse_index';
 
     const existing = serverPlayerActivities[key] || {
       walletAddress: cleanAddr,
@@ -6448,6 +6454,8 @@ async function startServer() {
             ? 'slot_machine'
             : activeBet.gameType === 'keno'
             ? 'keno'
+            : activeBet.gameType === 'plinko'
+            ? 'plinko'
             : 'pulse_index',
         updatedAt: now
       };
@@ -6489,6 +6497,8 @@ async function startServer() {
               ? 'slot_machine'
               : settledRound.gameType === 'keno'
               ? 'keno'
+              : settledRound.gameType === 'plinko'
+              ? 'plinko'
               : 'pulse_index',
           direction: settledRound.direction,
           outcome: settledRound.outcome || (isWin ? 'win' : 'loss'),

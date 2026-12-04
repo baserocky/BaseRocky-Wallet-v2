@@ -810,6 +810,7 @@ export interface WalletSettings {
   systemFeatures?: SystemFeatureFlags;
   slotEngineConfig?: SlotEngineConfig;
   pulseIndexConfig?: PulseIndexConfig;
+  limboConfig?: LimboConfig;
   earnConfig?: EarnGlobalConfig;
   loanConfig?: LoanGlobalConfig;
 }
@@ -1180,6 +1181,22 @@ export interface PulseIndexConfig {
   updatedAt?: number;
 }
 
+export type LimboControlMode = 'auto_rtp' | 'force_win' | 'force_lose';
+
+export interface LimboConfig {
+  enabled: boolean;
+  rtpPercent: number; // 5% - 110% (default 99.0% Stake standard)
+  controlMode: LimboControlMode;
+  houseFeePercent: number; // 0% - 15%
+  maxMultiplier: number; // up to 1,000,000x
+  totalRounds: number;
+  totalWins: number;
+  totalLosses: number;
+  totalVolumeIdr: number;
+  totalPayoutIdr: number;
+  updatedAt?: number;
+}
+
 export type UserRtpControlMode = 'follow_global' | 'auto_rtp' | 'force_win' | 'force_lose';
 
 export interface UserGameRtpOverride {
@@ -1206,7 +1223,7 @@ export interface PlayerGameStats {
 
 export interface PlayerActiveBetInfo {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo';
   direction?: 'up' | 'down';
   indexLabel?: string;
   tokenSymbol?: string;
@@ -1225,7 +1242,7 @@ export interface PlayerActiveBetInfo {
 
 export interface PlayerRecentRoundLog {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo';
   direction?: 'up' | 'down';
   indexLabel?: string;
   currency: string;
@@ -1246,8 +1263,8 @@ export interface LivePlayerActivityRecord {
   userAddress?: string;
   status: 'playing' | 'idle' | 'offline';
   isOnline?: boolean;
-  lastGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | null;
-  currentGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | null;
+  lastGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | null;
+  currentGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | null;
   lastSeenAt: number;
   activeBet: PlayerActiveBetInfo | null;
   stats: PlayerGameStats;

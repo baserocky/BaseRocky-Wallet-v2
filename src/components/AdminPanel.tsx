@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, PulseIndexConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
@@ -63,6 +63,11 @@ import {
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
   normalizePulseIndexConfig
 } from '../services/pulseIndexService';
+import {
+  limboService,
+  LIMBO_CONFIG_UPDATED_EVENT,
+  normalizeLimboConfig
+} from '../services/limboService';
 import { customerSupportService, CS_UPDATED_EVENT } from '../services/customerSupportService';
 import { TelegramIcon } from './CustomerSupportModal';
 import confetti from 'canvas-confetti';
@@ -253,7 +258,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const allNetworks = getAllNetworks();
 
-  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'customer_support'>('feature_toggles');
+  const [activeTab, setActiveTab] = useState<'feature_toggles' | 'earn_staking' | 'pinjaman_loan' | 'stock_market' | 'futures_market' | 'p2p_whitelist' | 'presale' | 'airdrop_control' | 'futures' | 'bot_market_maker' | 'withdrawals' | 'deposits' | 'dapps' | 'custom_tokens' | 'security_settings' | 'monetization' | 'qris' | 'manual_balance' | 'slot_engine' | 'pulse_index' | 'limbo_game' | 'customer_support'>('feature_toggles');
   const [earnConfigForm, setEarnConfigForm] = useState<EarnGlobalConfig>(() => normalizeEarnConfig(earnConfig));
   const [isSavingEarnConfig, setIsSavingEarnConfig] = useState<boolean>(false);
   const [earnSavedSuccess, setEarnSavedSuccess] = useState<boolean>(false);
@@ -372,6 +377,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     };
     window.addEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, syncPulseState);
     return () => window.removeEventListener(PULSE_INDEX_CONFIG_UPDATED_EVENT, syncPulseState);
+  }, []);
+
+  // --- Limbo 1,000,000x RTP & Win/Loss Control State ---
+  const [limboConfig, setLimboConfig] = useState<LimboConfig>(() => limboService.getConfig());
+  const [isSavingLimbo, setIsSavingLimbo] = useState<boolean>(false);
+  const [limboSavedSuccess, setLimboSavedSuccess] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncLimboState = () => {
+      setLimboConfig(prev => {
+        const latest = limboService.getConfig();
+        return latest.updatedAt && latest.updatedAt >= (prev.updatedAt || 0)
+          ? latest
+          : {
+              ...prev,
+              totalRounds: latest.totalRounds,
+              totalWins: latest.totalWins,
+              totalLosses: latest.totalLosses,
+              totalVolumeIdr: latest.totalVolumeIdr,
+              totalPayoutIdr: latest.totalPayoutIdr
+            };
+      });
+    };
+    window.addEventListener(LIMBO_CONFIG_UPDATED_EVENT, syncLimboState);
+    return () => window.removeEventListener(LIMBO_CONFIG_UPDATED_EVENT, syncLimboState);
   }, []);
 
   // --- Real-time Feature Toggles State (Sync to APK) ---
@@ -3716,6 +3746,71 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
   };
 
+  // --- Limbo RTP & Multiplier Handlers ---
+  const handleSaveLimboConfig = async () => {
+    try {
+      setIsSavingLimbo(true);
+      NativeBridge.hapticFeedback('success');
+      const saved = limboService.saveConfig({
+        ...limboConfig,
+        updatedAt: Date.now()
+      });
+      setLimboConfig(saved);
+      try {
+        await globalDeveloperSyncService.broadcastUpdate({
+          limboConfig: saved
+        });
+      } catch {}
+      setLimboSavedSuccess(true);
+      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+      showToast({
+        type: 'success',
+        title: 'Pengaturan Limbo Tersimpan!',
+        message: `Target RTP ${saved.rtpPercent}% · Maks ${saved.maxMultiplier.toLocaleString('id-ID')}× · Mode ${
+          saved.controlMode === 'force_win'
+            ? 'Paksa Menang'
+            : saved.controlMode === 'force_lose'
+            ? 'Paksa Kalah'
+            : 'Auto Target RTP'
+        } aktif.`
+      });
+      setTimeout(() => setLimboSavedSuccess(false), 3000);
+    } catch (err: any) {
+      NativeBridge.hapticFeedback('error');
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Limbo',
+        message: err?.message || 'Terjadi kesalahan saat menyimpan konfigurasi Limbo.'
+      });
+    } finally {
+      setIsSavingLimbo(false);
+    }
+  };
+
+  const handleResetLimboStats = async () => {
+    NativeBridge.hapticFeedback('medium');
+    const resetted = limboService.saveConfig({
+      ...limboConfig,
+      totalRounds: 0,
+      totalWins: 0,
+      totalLosses: 0,
+      totalVolumeIdr: 0,
+      totalPayoutIdr: 0,
+      updatedAt: Date.now()
+    });
+    setLimboConfig(resetted);
+    try {
+      await globalDeveloperSyncService.broadcastUpdate({
+        limboConfig: resetted
+      });
+    } catch {}
+    showToast({
+      type: 'info',
+      title: 'Statistik Limbo Direset',
+      message: 'Penghitung putaran, menang/kalah, dan volume Limbo telah diatur ulang ke 0.'
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 select-none animate-fade-in overflow-y-auto">
       <div className="w-full max-w-2xl bg-[#121720] border border-[#222c3c] rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl animate-scale-in relative text-white my-auto max-h-[92vh] flex flex-col">
@@ -4035,6 +4130,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             </span>
             {pulseConfig.enabled && (
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('limbo_game')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-all shrink-0 ${
+              activeTab === 'limbo_game'
+                ? 'bg-gradient-to-r from-[#38bdf8] via-[#1475e1] to-[#6366f1] text-white font-extrabold shadow-md shadow-[#1475e1]/25'
+                : 'text-slate-400 hover:text-white hover:bg-[#161d28]'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5 text-[#38bdf8]" />
+            <span>
+              Limbo RTP ({limboConfig.enabled ? `${limboConfig.rtpPercent}%` : 'Off'})
+            </span>
+            {limboConfig.enabled && (
+              <span className="w-2 h-2 rounded-full bg-[#38bdf8] animate-pulse" />
             )}
           </button>
         </div>
@@ -12168,6 +12280,329 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
               {/* Live Player Monitor & Per-User RTP Control */}
               <AdminUserRtpPanel gameFocus="pulse_index" />
+            </div>
+          )}
+
+          {/* TAB: LIMBO 1,000,000X RTP & WIN/LOSS CONTROL */}
+          {activeTab === 'limbo_game' && (
+            <div className="space-y-4">
+              {/* Header Card */}
+              <div className="bg-gradient-to-r from-[#0b1824] via-[#102438] to-[#0a141f] border border-[#38bdf8]/35 p-4 rounded-3xl space-y-3 shadow-lg">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-[#1475e1]/20 border border-[#38bdf8]/40 text-[#38bdf8] flex items-center justify-center shadow-lg shadow-[#1475e1]/20">
+                      <Zap className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>Limbo 1.000.000× RTP Control</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            limboConfig.enabled
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {limboConfig.enabled ? 'LIMBO AKTIF' : 'LIMBO DIJEDA'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-400">
+                        Atur Target RTP (5%–110%), mode menang/kalah, batas maksimal pengganda hingga 1.000.000×, dan House Fee.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveLimboConfig}
+                    disabled={isSavingLimbo}
+                    className={`px-5 py-2.5 font-extrabold text-xs rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-95 shrink-0 shadow-md ${
+                      limboSavedSuccess
+                        ? 'bg-gradient-to-r from-emerald-400 to-teal-400 text-black shadow-emerald-500/20'
+                        : 'bg-gradient-to-r from-[#38bdf8] via-[#1475e1] to-[#6366f1] hover:brightness-110 text-white shadow-[#1475e1]/25'
+                    }`}
+                  >
+                    {isSavingLimbo ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : limboSavedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Tersimpan & Live!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Simpan Pengaturan Limbo</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {limboSavedSuccess && (
+                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs rounded-2xl flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Konfigurasi RTP & Multiplier Limbo berhasil disiarkan ke seluruh pemain!</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Master Switch & Mode Kontrol Menang/Kalah */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-[#38bdf8]" />
+                    <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Sakelar Utama & Kontrol Hasil (Win / Loss)
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLimboConfig(prev => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                      limboConfig.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    }`}
+                  >
+                    <span className={`w-2 h-2 rounded-full ${limboConfig.enabled ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
+                    <span>{limboConfig.enabled ? 'Permainan AKTIF' : 'Permainan NONAKTIF'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setLimboConfig(prev => ({ ...prev, controlMode: 'auto_rtp' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      limboConfig.controlMode === 'auto_rtp'
+                        ? 'bg-gradient-to-br from-cyan-500/20 to-blue-500/10 border-[#38bdf8] shadow-md shadow-cyan-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-[#38bdf8]">⚖️ Auto Target RTP</span>
+                      {limboConfig.controlMode === 'auto_rtp' && <Check className="w-4 h-4 text-[#38bdf8]" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Peluang menang dikalibrasi otomatis mengikuti Target RTP ({limboConfig.rtpPercent}%) untuk setiap target pengganda pemain.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLimboConfig(prev => ({ ...prev, controlMode: 'force_win' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      limboConfig.controlMode === 'force_win'
+                        ? 'bg-gradient-to-br from-emerald-500/25 to-teal-500/10 border-emerald-400 shadow-md shadow-emerald-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-emerald-300">🚀 Paksa User Menang</span>
+                      {limboConfig.controlMode === 'force_win' && <Check className="w-4 h-4 text-emerald-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Hasil roll selalu mencapai atau melewati Target Pengganda yang dipasang pemain.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLimboConfig(prev => ({ ...prev, controlMode: 'force_lose' }))}
+                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                      limboConfig.controlMode === 'force_lose'
+                        ? 'bg-gradient-to-br from-rose-500/25 to-amber-500/10 border-rose-400 shadow-md shadow-rose-500/10'
+                        : 'bg-[#17202d] border-[#222e40] hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-extrabold text-rose-300">📉 Paksa User Kalah</span>
+                      {limboConfig.controlMode === 'force_lose' && <Check className="w-4 h-4 text-rose-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      Hasil roll dijaga berada di bawah Target Pengganda pemain untuk kontrol house edge maksimal.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* RTP Slider & Mathematical Parameters */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 rounded-3xl space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-[#38bdf8]" />
+                  <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                    Pengaturan Persentase RTP & Batas Pengganda
+                  </h4>
+                </div>
+
+                {/* Primary RTP Control Box */}
+                <div className="p-4 bg-[#17202d] border border-[#243448] rounded-2xl space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-white block">Target RTP Limbo (Return to Player)</span>
+                      <span className="text-[11px] text-slate-400">
+                        Standar Stake = 99% (2.00× = 49,50% peluang menang). Turunkan untuk meningkatkan keuntungan bandar.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={110}
+                        step={0.5}
+                        value={limboConfig.rtpPercent}
+                        onChange={e =>
+                          setLimboConfig(prev =>
+                            normalizeLimboConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 99 })
+                          )
+                        }
+                        className="w-16 bg-[#0e141d] border border-[#2a3b52] rounded-xl px-2 py-1 text-right text-sm font-mono font-extrabold text-[#38bdf8] focus:outline-none focus:border-[#38bdf8]"
+                      />
+                      <span className="text-xs font-bold text-slate-300">%</span>
+                    </div>
+                  </div>
+
+                  <input
+                    type="range"
+                    min={5}
+                    max={110}
+                    step={0.5}
+                    value={limboConfig.rtpPercent}
+                    onChange={e =>
+                      setLimboConfig(prev =>
+                        normalizeLimboConfig({ ...prev, rtpPercent: parseFloat(e.target.value) || 99 })
+                      )
+                    }
+                    className="w-full accent-[#38bdf8] cursor-pointer"
+                  />
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {[
+                      { label: '25% Sedot Kuat', val: 25, cls: 'text-rose-300 border-rose-500/40 bg-rose-500/10' },
+                      { label: '65% Ketat', val: 65, cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' },
+                      { label: '94% House 6%', val: 94, cls: 'text-[#5ce1e6] border-cyan-500/40 bg-cyan-500/10' },
+                      { label: '99% Stake Standar', val: 99, cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' },
+                      { label: '105% Promo Menang', val: 105, cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' }
+                    ].map(preset => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() =>
+                          setLimboConfig(prev => ({ ...prev, rtpPercent: preset.val, controlMode: 'auto_rtp' }))
+                        }
+                        className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all cursor-pointer hover:brightness-125 ${preset.cls}`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Secondary Controls: Max Multiplier & House Fee */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">Maksimum Pengganda (hingga 1.000.000×)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={100}
+                        max={1000000}
+                        step={1000}
+                        value={limboConfig.maxMultiplier}
+                        onChange={e =>
+                          setLimboConfig(prev =>
+                            normalizeLimboConfig({ ...prev, maxMultiplier: parseInt(e.target.value, 10) || 1000000 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-[#38bdf8] focus:outline-none focus:border-[#38bdf8]"
+                      />
+                      <span className="text-xs font-bold text-slate-400">×</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-[#17202d] border border-[#222e40] rounded-2xl space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-300 block">House Fee (% Profit)</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        step={0.5}
+                        value={limboConfig.houseFeePercent}
+                        onChange={e =>
+                          setLimboConfig(prev =>
+                            normalizeLimboConfig({ ...prev, houseFeePercent: parseFloat(e.target.value) || 0 })
+                          )
+                        }
+                        className="w-full bg-[#0e141d] border border-[#2a374a] rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-xs font-bold text-slate-400">%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Limbo Analytics & Reset */}
+              <div className="bg-gradient-to-br from-[#101825] to-[#0c1a1f] border border-[#223048] p-4 rounded-3xl space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-[#38bdf8]" />
+                    <span>Statistik Putaran Limbo (Live)</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={handleResetLimboStats}
+                    className="px-3 py-1.5 rounded-xl bg-[#1a2535] hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-[#2b3b52] text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    Reset Statistik
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Ronde</span>
+                    <span className="text-sm font-extrabold text-white font-mono mt-0.5 block">
+                      {limboConfig.totalRounds.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Menang / Kalah</span>
+                    <span className="text-sm font-extrabold font-mono mt-0.5 block">
+                      <span className="text-emerald-400">{limboConfig.totalWins}</span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="text-rose-400">{limboConfig.totalLosses}</span>
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Taruhan</span>
+                    <span className="text-sm font-extrabold text-[#5ce1e6] font-mono mt-0.5 block">
+                      Rp {Math.round(limboConfig.totalVolumeIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center">
+                    <span className="text-[10px] text-slate-400 block font-medium">Total Payout</span>
+                    <span className="text-sm font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      Rp {Math.round(limboConfig.totalPayoutIdr).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#131d2b] border border-[#1f2d43] rounded-2xl text-center col-span-2 sm:col-span-1">
+                    <span className="text-[10px] text-slate-400 block font-medium">Actual RTP</span>
+                    <span className="text-sm font-extrabold text-[#38bdf8] font-mono mt-0.5 block">
+                      {limboService.getActualRtpPercent(limboConfig).toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Player Monitor & Per-User RTP Control */}
+              <AdminUserRtpPanel gameFocus="limbo" />
             </div>
           )}
 

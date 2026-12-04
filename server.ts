@@ -452,6 +452,19 @@ let serverConfig = {
     totalPayoutIdr: 0,
     updatedAt: 0
   },
+  limboConfig: {
+    enabled: true,
+    rtpPercent: 99.0,
+    controlMode: 'auto_rtp' as 'auto_rtp' | 'force_win' | 'force_lose',
+    houseFeePercent: 0,
+    maxMultiplier: 1_000_000,
+    totalRounds: 0,
+    totalWins: 0,
+    totalLosses: 0,
+    totalVolumeIdr: 0,
+    totalPayoutIdr: 0,
+    updatedAt: 0
+  },
   userRtpOverrides: {} as Record<string, any>,
   supportConfig: {
     telegramUsername: '@tapdex_official_support',
@@ -2233,6 +2246,10 @@ async function loadStateFromFirestore(): Promise<any | null> {
         result.config.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...devData.pulseIndexConfig };
         secTs.pulseIndexConfig = getDevSecTs('pulseIndexConfig');
       }
+      if (devData.limboConfig && typeof devData.limboConfig === 'object') {
+        result.config.limboConfig = { ...serverConfig.limboConfig, ...devData.limboConfig };
+        secTs.limboConfig = getDevSecTs('limboConfig');
+      }
       if (devData.userRtpOverrides && typeof devData.userRtpOverrides === 'object') {
         result.config.userRtpOverrides = normalizeUserRtpOverridesMapServer(devData.userRtpOverrides);
         secTs.userRtpOverrides = getDevSecTs('userRtpOverrides');
@@ -3095,6 +3112,11 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.pulseIndexConfig = safeAdoptedTs(cloudSecTs.pulseIndexConfig);
           adoptedFromCloud = true;
         }
+        if (cloudState.config.limboConfig && typeof cloudState.config.limboConfig === 'object' && shouldTakeSection('limboConfig')) {
+          serverConfig.limboConfig = { ...serverConfig.limboConfig, ...cloudState.config.limboConfig };
+          serverSectionTimestamps.limboConfig = safeAdoptedTs(cloudSecTs.limboConfig);
+          adoptedFromCloud = true;
+        }
         if (cloudState.config.userRtpOverrides && typeof cloudState.config.userRtpOverrides === 'object' && shouldTakeSection('userRtpOverrides')) {
           serverConfig.userRtpOverrides = normalizeUserRtpOverridesMapServer(cloudState.config.userRtpOverrides);
           serverSectionTimestamps.userRtpOverrides = safeAdoptedTs(cloudSecTs.userRtpOverrides);
@@ -3342,6 +3364,11 @@ async function syncFromCloudFirestore() {
         if (val.pulseIndexConfig && typeof val.pulseIndexConfig === 'object' && allowDevSection('pulseIndexConfig')) {
           serverConfig.pulseIndexConfig = { ...serverConfig.pulseIndexConfig, ...val.pulseIndexConfig };
           serverSectionTimestamps.pulseIndexConfig = safeSnapTs(incomingSecTs.pulseIndexConfig);
+          changed = true;
+        }
+        if (val.limboConfig && typeof val.limboConfig === 'object' && allowDevSection('limboConfig')) {
+          serverConfig.limboConfig = { ...serverConfig.limboConfig, ...val.limboConfig };
+          serverSectionTimestamps.limboConfig = safeSnapTs(incomingSecTs.limboConfig);
           changed = true;
         }
         if (val.userRtpOverrides && typeof val.userRtpOverrides === 'object' && allowDevSection('userRtpOverrides')) {
@@ -3613,6 +3640,9 @@ function loadDatabase() {
             pulseIndexConfig: cleanParsedCfg.pulseIndexConfig
               ? { ...serverConfig.pulseIndexConfig, ...cleanParsedCfg.pulseIndexConfig }
               : serverConfig.pulseIndexConfig,
+            limboConfig: cleanParsedCfg.limboConfig
+              ? { ...serverConfig.limboConfig, ...cleanParsedCfg.limboConfig }
+              : serverConfig.limboConfig,
             userRtpOverrides: cleanParsedCfg.userRtpOverrides
               ? normalizeUserRtpOverridesMapServer(cleanParsedCfg.userRtpOverrides)
               : serverConfig.userRtpOverrides,
@@ -5705,6 +5735,7 @@ async function startServer() {
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
+      limboConfig: serverConfig.limboConfig,
       ...(isAdmin ? { userRtpOverrides: serverConfig.userRtpOverrides } : {}),
       supportConfig: serverConfig.supportConfig,
       ...(isAdmin ? { supportTickets: serverSupportTickets } : {}),
@@ -5821,6 +5852,7 @@ async function startServer() {
       stockMarketConfig,
       futuresMarketConfig,
       pulseIndexConfig,
+      limboConfig,
       userRtpOverrides,
       supportConfig,
       supportTickets
@@ -6032,6 +6064,14 @@ async function startServer() {
       };
       markSectionUpdated('pulseIndexConfig', nowTs);
     }
+    if (limboConfig && typeof limboConfig === 'object') {
+      serverConfig.limboConfig = {
+        ...serverConfig.limboConfig,
+        ...limboConfig,
+        updatedAt: nowTs
+      };
+      markSectionUpdated('limboConfig', nowTs);
+    }
     if (userRtpOverrides && typeof userRtpOverrides === 'object') {
       serverConfig.userRtpOverrides = req.body?.userRtpOverridesReplaceAll
         ? normalizeUserRtpOverridesMapServer(userRtpOverrides)
@@ -6150,6 +6190,7 @@ async function startServer() {
       earnConfig ||
       loanConfig ||
       pulseIndexConfig ||
+      limboConfig ||
       userRtpOverrides
     );
     const firestoreSynced = hasCriticalCatalogChange ? await flushCloudSaveNow(5000) : false;
@@ -6163,6 +6204,7 @@ async function startServer() {
       stockMarketConfig: serverConfig.stockMarketConfig,
       futuresMarketConfig: serverConfig.futuresMarketConfig,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
+      limboConfig: serverConfig.limboConfig,
       userRtpOverrides: serverConfig.userRtpOverrides,
       supportConfig: serverConfig.supportConfig,
       supportTickets: serverSupportTickets,
@@ -6415,13 +6457,15 @@ async function startServer() {
     }
     const key = cleanAddr.toLowerCase();
     const now = Date.now();
-    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' =
+    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' =
       gameType === 'slot_machine'
         ? 'slot_machine'
         : gameType === 'keno'
         ? 'keno'
         : gameType === 'plinko'
         ? 'plinko'
+        : gameType === 'limbo'
+        ? 'limbo'
         : 'pulse_index';
 
     const existing = serverPlayerActivities[key] || {
@@ -6456,6 +6500,8 @@ async function startServer() {
             ? 'keno'
             : activeBet.gameType === 'plinko'
             ? 'plinko'
+            : activeBet.gameType === 'limbo'
+            ? 'limbo'
             : 'pulse_index',
         updatedAt: now
       };
@@ -6499,6 +6545,8 @@ async function startServer() {
               ? 'keno'
               : settledRound.gameType === 'plinko'
               ? 'plinko'
+              : settledRound.gameType === 'limbo'
+              ? 'limbo'
               : 'pulse_index',
           direction: settledRound.direction,
           outcome: settledRound.outcome || (isWin ? 'win' : 'loss'),
@@ -6523,6 +6571,16 @@ async function startServer() {
             totalPayoutIdr: (serverConfig.pulseIndexConfig.totalPayoutIdr || 0) + payIdr
           };
           markSectionUpdated('pulseIndexConfig', now);
+        } else if (roundLog.gameType === 'limbo') {
+          serverConfig.limboConfig = {
+            ...serverConfig.limboConfig,
+            totalRounds: (serverConfig.limboConfig.totalRounds || 0) + 1,
+            totalWins: (serverConfig.limboConfig.totalWins || 0) + (isWin ? 1 : 0),
+            totalLosses: (serverConfig.limboConfig.totalLosses || 0) + (isWin ? 0 : 1),
+            totalVolumeIdr: (serverConfig.limboConfig.totalVolumeIdr || 0) + volIdr,
+            totalPayoutIdr: (serverConfig.limboConfig.totalPayoutIdr || 0) + payIdr
+          };
+          markSectionUpdated('limboConfig', now);
         }
       }
     }
@@ -6634,6 +6692,7 @@ async function startServer() {
       userOverride: override,
       userStats: stats,
       pulseIndexConfig: serverConfig.pulseIndexConfig,
+      limboConfig: serverConfig.limboConfig,
       treasuryCreditInfo,
       serverTime: now
     });

@@ -1076,7 +1076,8 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                       { id: 'slot', label: 'Slot' },
                       { id: 'pulse', label: 'Pulse' },
                       { id: 'keno', label: 'Keno' },
-                      { id: 'plinko', label: 'Plinko' }
+                      { id: 'plinko', label: 'Plinko' },
+                      { id: 'limbo', label: 'Limbo' }
                     ] as const
                   ).map(item => (
                     <button
@@ -1227,13 +1228,14 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
 
         {/* Mobile 4-Game Switcher Strip */}
         {onSwitchGame && (
-          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-4 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
+          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-5 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
             {(
               [
                 { id: 'slot', label: 'Slot' },
                 { id: 'pulse', label: 'Pulse' },
                 { id: 'keno', label: 'Keno' },
-                { id: 'plinko', label: 'Plinko' }
+                { id: 'plinko', label: 'Plinko' },
+                { id: 'limbo', label: 'Limbo' }
               ] as const
             ).map(item => (
               <button
@@ -1243,7 +1245,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                 onClick={() => {
                   if (item.id !== 'plinko') onSwitchGame(item.id);
                 }}
-                className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`py-1.5 rounded-lg text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 truncate ${
                   item.id === 'plinko'
                     ? 'bg-[#1475e1] text-white'
                     : 'text-slate-400 hover:text-white'

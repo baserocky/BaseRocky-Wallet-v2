@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 
 interface AdminUserRtpPanelProps {
-  gameFocus?: 'pulse_index' | 'slot_machine';
+  gameFocus?: 'pulse_index' | 'slot_machine' | 'limbo';
 }
 
 type FilterTab = 'all' | 'playing' | 'overridden' | 'history';
@@ -188,7 +188,7 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
         walletAddress: acc.address,
         status: 'offline',
         isOnline: false,
-        lastGame: gameFocus === 'slot_machine' ? 'slot_machine' : 'pulse_index',
+        lastGame: gameFocus === 'slot_machine' ? 'slot_machine' : gameFocus === 'limbo' ? 'limbo' : 'pulse_index',
         lastSeenAt: 0,
         activeBet: null,
         stats: {
@@ -907,6 +907,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                             ? `KENO ${player.activeBet.indexLabel || ''}`
                             : player.activeBet.gameType === 'plinko'
                             ? `PLINKO ${player.activeBet.indexLabel || ''}`
+                            : player.activeBet.gameType === 'limbo'
+                            ? `LIMBO ${player.activeBet.indexLabel || ''}`
                             : `PULSE INDEX ${player.activeBet.indexLabel || ''}`}
                         </span>
                         {player.activeBet.direction && (
@@ -1349,6 +1351,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                                     ? 'KENO'
                                     : round.gameType === 'plinko'
                                     ? 'PLINKO'
+                                    : round.gameType === 'limbo'
+                                    ? 'LIMBO'
                                     : 'PULSE'}
                                 </span>
                                 {round.direction && (

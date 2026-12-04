@@ -38,6 +38,7 @@ interface HomeViewProps {
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
   onOpenPlinko?: () => void;
+  onOpenLimbo?: () => void;
   onOpenEarn?: () => void;
   onOpenLoan?: () => void;
 }
@@ -57,6 +58,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenPulseGame,
   onOpenKeno,
   onOpenPlinko,
+  onOpenLimbo,
   onOpenEarn,
   onOpenLoan
 }) => {
@@ -194,7 +196,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <button
           onClick={() => {
             NativeBridge.hapticFeedback('medium');
-            (onOpenPlinko || onOpenKeno || onOpenPulseGame || onOpenSlot)?.();
+            (onOpenLimbo || onOpenPlinko || onOpenKeno || onOpenPulseGame || onOpenSlot)?.();
           }}
           className="flex items-center gap-2 px-3.5 py-2.5 bg-[#161c24] hover:bg-[#1c2430] active:scale-95 border border-[#253244] hover:border-[#00f0ff]/50 rounded-full text-xs font-extrabold text-white transition-all shrink-0 shadow-sm cursor-pointer whitespace-nowrap"
         >
@@ -523,6 +525,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onOpenPulseGame={onOpenPulseGame}
         onOpenKeno={onOpenKeno}
         onOpenPlinko={onOpenPlinko}
+        onOpenLimbo={onOpenLimbo}
       />
 
       {/* 4. Section: Happening now (Screenshot 3) */}

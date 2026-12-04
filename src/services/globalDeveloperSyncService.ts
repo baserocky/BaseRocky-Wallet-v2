@@ -22,6 +22,7 @@ import {
   StockMarketAdminConfig,
   FuturesMarketAdminConfig,
   PulseIndexConfig,
+  LimboConfig,
   UserGameRtpOverride
 } from '../types';
 import { safeSavePresaleCampaignsToStorage } from './imageCompressor';
@@ -36,6 +37,11 @@ import {
   USER_RTP_OVERRIDES_UPDATED_EVENT,
   normalizeUserRtpOverridesMap
 } from './pulseIndexService';
+import {
+  LIMBO_CONFIG_STORAGE_KEY,
+  LIMBO_CONFIG_UPDATED_EVENT,
+  normalizeLimboConfig
+} from './limboService';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
 import { adminFetch, isAdminSessionActiveSync, parseValidApiJson } from './adminAuthService';
 import {
@@ -76,6 +82,7 @@ const PUBLIC_DEV_CONTROL_PRIORITY_KEYS = [
   'futuresMarketConfig',
   'stockMarketConfig',
   'pulseIndexConfig',
+  'limboConfig',
   'priceOverrides',
   'customFuturesPairs',
   'customTokens',
@@ -296,6 +303,7 @@ export interface GlobalDeveloperControlPayload {
   stockMarketConfig?: StockMarketAdminConfig;
   futuresMarketConfig?: FuturesMarketAdminConfig;
   pulseIndexConfig?: PulseIndexConfig;
+  limboConfig?: LimboConfig;
   userRtpOverrides?: Record<string, UserGameRtpOverride>;
   updatedAt?: number;
   lastUpdatedBy?: string;
@@ -834,6 +842,12 @@ export const subscribeToDeveloperControl = (
                 const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
                 if (setJsonIfChanged(STORAGE_PULSE_INDEX_CONFIG_KEY, normalized)) {
                   window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+                }
+              }
+              if (data.limboConfig && typeof data.limboConfig === 'object' && hasSectionChanged('dev_limbo', data.limboConfig)) {
+                const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
+                if (setJsonIfChanged(LIMBO_CONFIG_STORAGE_KEY, normalizedLimbo)) {
+                  window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
                 }
               }
               if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object' && hasSectionChanged('dev_user_rtp', data.userRtpOverrides)) {
@@ -1612,6 +1626,12 @@ export const subscribeToDeveloperControl = (
                 window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
               }
             }
+            if (data.limboConfig && typeof data.limboConfig === 'object' && hasSectionChanged('poll_limbo', data.limboConfig)) {
+              const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
+              if (setJsonIfChanged(LIMBO_CONFIG_STORAGE_KEY, normalizedLimbo)) {
+                window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
+              }
+            }
             if (data.userRtpOverrides && typeof data.userRtpOverrides === 'object' && hasSectionChanged('poll_user_rtp', data.userRtpOverrides)) {
               const normalizedMap = normalizeUserRtpOverridesMap(data.userRtpOverrides);
               if (setJsonIfChanged(STORAGE_USER_RTP_OVERRIDES_KEY, normalizedMap)) {
@@ -1643,6 +1663,7 @@ export const subscribeToDeveloperControl = (
               stockMarketConfig: data.stockMarketConfig,
               futuresMarketConfig: data.futuresMarketConfig,
               pulseIndexConfig: data.pulseIndexConfig,
+              limboConfig: data.limboConfig,
               userRtpOverrides: data.userRtpOverrides,
               supportConfig: data.supportConfig,
               ...(mergedPollTickets ? { supportTickets: mergedPollTickets } : {}),
@@ -2049,6 +2070,7 @@ export const broadcastDeveloperControlGlobally = async (
   if (payload.stockMarketConfig) sectionTimestamps.stockMarketConfig = nowTs;
   if (payload.futuresMarketConfig) sectionTimestamps.futuresMarketConfig = nowTs;
   if (payload.pulseIndexConfig) sectionTimestamps.pulseIndexConfig = nowTs;
+  if (payload.limboConfig) sectionTimestamps.limboConfig = nowTs;
   if (payload.userRtpOverrides) sectionTimestamps.userRtpOverrides = nowTs;
   if (payload.supportConfig) sectionTimestamps.supportConfig = nowTs;
   if (payload.supportTickets) sectionTimestamps.supportTickets = nowTs;
@@ -2193,6 +2215,11 @@ export const broadcastDeveloperControlGlobally = async (
       const normalized = normalizePulseIndexConfig(payload.pulseIndexConfig);
       localStorage.setItem(STORAGE_PULSE_INDEX_CONFIG_KEY, JSON.stringify(normalized));
       window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+    }
+    if (payload.limboConfig && typeof payload.limboConfig === 'object') {
+      const normalizedLimbo = normalizeLimboConfig(payload.limboConfig);
+      localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
+      window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
     }
     if (payload.userRtpOverrides && typeof payload.userRtpOverrides === 'object') {
       const normalizedMap = normalizeUserRtpOverridesMap(payload.userRtpOverrides);

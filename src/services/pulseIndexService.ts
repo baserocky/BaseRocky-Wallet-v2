@@ -7,9 +7,15 @@ import {
   PlayerGameStats,
   PlayerActiveBetInfo,
   PlayerRecentRoundLog,
-  LivePlayerActivityRecord
+  LivePlayerActivityRecord,
+  LimboConfig
 } from '../types';
 import { adminFetch } from './adminAuthService';
+import {
+  LIMBO_CONFIG_STORAGE_KEY,
+  LIMBO_CONFIG_UPDATED_EVENT,
+  normalizeLimboConfig
+} from './limboService';
 
 export const PULSE_INDEX_CONFIG_STORAGE_KEY = 'baserocky_pulse_index_config_v1';
 export const PULSE_INDEX_CONFIG_UPDATED_EVENT = 'pulse-index-config-updated';
@@ -497,14 +503,15 @@ export const pulseIndexService = {
 
   async reportGameActivity(payload: {
     userAddress: string;
-    gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko';
-    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'keno_draw' | 'plinko_drop' | 'idle';
+    gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo';
+    event: 'heartbeat' | 'bet_open' | 'bet_settle' | 'slot_spin' | 'keno_draw' | 'plinko_drop' | 'limbo_roll' | 'idle';
     activeBet?: PlayerActiveBetInfo | null;
     settledRound?: PlayerRecentRoundLog & { volumeIdr?: number; payoutIdr?: number; networkId?: string; houseFee?: number };
   }): Promise<{
     userOverride: UserGameRtpOverride | null;
     userStats: PlayerGameStats | null;
     pulseIndexConfig?: PulseIndexConfig;
+    limboConfig?: LimboConfig;
     treasuryCreditInfo?: {
       address: string;
       networkId: string;
@@ -533,6 +540,11 @@ export const pulseIndexService = {
         const normalized = normalizePulseIndexConfig(data.pulseIndexConfig);
         localStorage.setItem(PULSE_INDEX_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
         window.dispatchEvent(new CustomEvent(PULSE_INDEX_CONFIG_UPDATED_EVENT, { detail: normalized }));
+      }
+      if (data.limboConfig && typeof data.limboConfig === 'object') {
+        const normalizedLimbo = normalizeLimboConfig(data.limboConfig);
+        localStorage.setItem(LIMBO_CONFIG_STORAGE_KEY, JSON.stringify(normalizedLimbo));
+        window.dispatchEvent(new CustomEvent(LIMBO_CONFIG_UPDATED_EVENT, { detail: normalizedLimbo }));
       }
       const normalizedOverride = data.userOverride
         ? normalizeUserRtpOverride(payload.userAddress, data.userOverride)
@@ -587,6 +599,7 @@ export const pulseIndexService = {
         userOverride: normalizedOverride,
         userStats: data.userStats || null,
         pulseIndexConfig: data.pulseIndexConfig ? normalizePulseIndexConfig(data.pulseIndexConfig) : undefined,
+        limboConfig: data.limboConfig ? normalizeLimboConfig(data.limboConfig) : undefined,
         treasuryCreditInfo: data.treasuryCreditInfo || null
       };
     } catch {

@@ -64,7 +64,7 @@ interface SlotMachineModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
-  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko') => void;
+  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo') => void;
 }
 
 // Realistic Casino Engine Loading Sequence
@@ -1503,7 +1503,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                           { id: 'slot', label: 'Slot' },
                           { id: 'pulse', label: 'Pulse' },
                           { id: 'keno', label: 'Keno' },
-                          { id: 'plinko', label: 'Plinko' }
+                          { id: 'plinko', label: 'Plinko' },
+                          { id: 'limbo', label: 'Limbo' }
                         ] as const
                       ).map(item => (
                         <button
@@ -1596,13 +1597,14 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </div>
           </div>
           {onSwitchGame && !isSpinning && !inFreeSpinsRound && (
-            <div className="sm:hidden grid grid-cols-4 gap-1 bg-[#0b1120] p-1 rounded-xl border border-[#243048]">
+            <div className="sm:hidden grid grid-cols-5 gap-1 bg-[#0b1120] p-1 rounded-xl border border-[#243048]">
               {(
                 [
                   { id: 'slot', label: 'Slot' },
                   { id: 'pulse', label: 'Pulse' },
                   { id: 'keno', label: 'Keno' },
-                  { id: 'plinko', label: 'Plinko' }
+                  { id: 'plinko', label: 'Plinko' },
+                  { id: 'limbo', label: 'Limbo' }
                 ] as const
               ).map(item => (
                 <button
@@ -1611,7 +1613,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   onClick={() => {
                     if (item.id !== 'slot') onSwitchGame(item.id);
                   }}
-                  className={`py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                  className={`py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer truncate ${
                     item.id === 'slot'
                       ? 'bg-amber-400 text-black'
                       : 'text-slate-400 hover:text-white'

@@ -41,7 +41,7 @@ interface PulseIndexGameModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
-  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko') => void;
+  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo') => void;
 }
 
 type TimeframeKey = '10s' | '30s' | '2m' | '10m';
@@ -1361,7 +1361,8 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                       { id: 'slot', label: 'Slot' },
                       { id: 'pulse', label: 'Pulse' },
                       { id: 'keno', label: 'Keno' },
-                      { id: 'plinko', label: 'Plinko' }
+                      { id: 'plinko', label: 'Plinko' },
+                      { id: 'limbo', label: 'Limbo' }
                     ] as const
                   ).map(item => (
                     <button
@@ -1513,13 +1514,14 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           </div>
         </div>
         {onSwitchGame && (
-          <div className="sm:hidden max-w-lg mx-auto mt-2 grid grid-cols-4 gap-1 bg-[#071116] p-1 rounded-xl border border-[#142831]">
+          <div className="sm:hidden max-w-lg mx-auto mt-2 grid grid-cols-5 gap-1 bg-[#071116] p-1 rounded-xl border border-[#142831]">
             {(
               [
                 { id: 'slot', label: 'Slot' },
                 { id: 'pulse', label: 'Pulse' },
                 { id: 'keno', label: 'Keno' },
-                { id: 'plinko', label: 'Plinko' }
+                { id: 'plinko', label: 'Plinko' },
+                { id: 'limbo', label: 'Limbo' }
               ] as const
             ).map(item => (
               <button
@@ -1529,7 +1531,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 onClick={() => {
                   if (item.id !== 'pulse') onSwitchGame(item.id);
                 }}
-                className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`py-1.5 rounded-lg text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 truncate ${
                   item.id === 'pulse'
                     ? 'bg-[#00c46c] text-black'
                     : 'text-slate-400 hover:text-white'

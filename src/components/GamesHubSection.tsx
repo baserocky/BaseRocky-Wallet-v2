@@ -1,6 +1,6 @@
 import React from 'react';
 import { NativeBridge } from '../services/nativeBridge';
-import { ChevronRight, CircleDot, Gamepad2, Grid3X3, Sparkles, TrendingUp } from 'lucide-react';
+import { ChevronRight, CircleDot, Gamepad2, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
 
 interface GamesHubSectionProps {
   isId: boolean;
@@ -9,6 +9,7 @@ interface GamesHubSectionProps {
   onOpenPulseGame?: () => void;
   onOpenKeno?: () => void;
   onOpenPlinko?: () => void;
+  onOpenLimbo?: () => void;
 }
 
 export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
@@ -17,7 +18,8 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   onOpenSlot,
   onOpenPulseGame,
   onOpenKeno,
-  onOpenPlinko
+  onOpenPlinko,
+  onOpenLimbo
 }) => {
   const games = [
     {
@@ -79,6 +81,21 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       ctaBg: 'bg-cyan-500/20 text-cyan-300 group-hover:bg-cyan-400 group-hover:text-black',
       icon: CircleDot,
       onClick: onOpenPlinko
+    },
+    {
+      id: 'limbo' as const,
+      title: 'Limbo',
+      subtitle: '1.000.000×',
+      meta: isId ? 'Instan · Max 1.000.000×' : 'Instant · Max 1,000,000×',
+      desc: isId
+        ? 'Target pengganda bebas hingga 1.000.000× & taruhan otomatis'
+        : 'Custom target multiplier up to 1,000,000× with autobet',
+      accentText: 'text-[#00e701]',
+      accentBorder: 'hover:border-[#00e701]/60',
+      iconBg: 'bg-[#00e701]/15 border-[#00e701]/40 text-[#00e701]',
+      ctaBg: 'bg-[#00e701]/15 text-[#00e701] group-hover:bg-[#00e701] group-hover:text-black',
+      icon: Rocket,
+      onClick: onOpenLimbo
     }
   ].filter(g => typeof g.onClick === 'function');
 
@@ -97,15 +114,15 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
               {isId
-                ? 'Slot, Pulse Index, Keno & Plinko — IDR, USDT & Demo'
-                : 'Slot, Pulse Index, Keno & Plinko — IDR, USDT & Demo'}
+                ? 'Slot, Pulse, Keno, Plinko & Limbo — IDR, USDT & Demo'
+                : 'Slot, Pulse, Keno, Plinko & Limbo — IDR, USDT & Demo'}
             </p>
           </div>
         </div>
       </div>
 
       {compact ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
           {games.map(g => {
             const Icon = g.icon;
             return (

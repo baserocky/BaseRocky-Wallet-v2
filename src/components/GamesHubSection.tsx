@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { NativeBridge } from '../services/nativeBridge';
-import { ChevronRight, CircleDot, Gamepad2, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
+import { ChevronDown, CircleDot, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
+import slotCoverImg from '../assets/images/stake_poster_slot_1796388596280.jpg';
+import pulseCoverImg from '../assets/images/stake_poster_pulse_1796388595006.jpg';
+import kenoCoverImg from '../assets/images/stake_poster_keno_1796388595008.jpg';
+import plinkoCoverImg from '../assets/images/stake_poster_plinko_1796388594204.jpg';
+import limboCoverImg from '../assets/images/stake_poster_limbo_1796388594388.jpg';
 
 interface GamesHubSectionProps {
   isId: boolean;
@@ -12,6 +17,25 @@ interface GamesHubSectionProps {
   onOpenLimbo?: () => void;
 }
 
+type HubCategoryFilter = 'all' | 'instant' | 'multiplier';
+type HubSortOption = 'popular' | 'max_win' | 'az';
+
+interface HubGameEntry {
+  id: 'slot' | 'limbo' | 'pulse' | 'keno' | 'plinko';
+  posterTitle: string;
+  publisherLabel: string;
+  category: 'instant' | 'multiplier';
+  popularityRank: number;
+  maxMultiplierVal: number;
+  maxWinLabel: string;
+  coverSrc: string;
+  coverAlt: string;
+  fallbackGradient: string;
+  bottomScrimClass: string;
+  icon: React.ComponentType<{ className?: string }>;
+  onClick?: () => void;
+}
+
 export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   isId,
   compact = false,
@@ -21,182 +45,242 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   onOpenPlinko,
   onOpenLimbo
 }) => {
-  const games = [
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [categoryFilter, setCategoryFilter] = useState<HubCategoryFilter>('all');
+  const [sortBy, setSortBy] = useState<HubSortOption>('popular');
+
+  const gameEntries: HubGameEntry[] = [
     {
-      id: 'slot' as const,
-      title: 'Slot 6×5',
-      subtitle: 'Gates of Rocky',
-      meta: isId ? 'Min $0.01 · Max 10.000×' : 'Min $0.01 · Max 10,000×',
-      desc: isId
-        ? 'Runtuhan tumble 6×5 dengan orb pengganda petir'
-        : '6×5 tumble cascades with multiplier orbs',
-      accentText: 'text-amber-300',
-      accentBorder: 'hover:border-amber-400/50',
-      iconBg: 'bg-amber-500/15 border-amber-400/30 text-amber-300',
-      ctaBg: 'bg-amber-400/15 text-amber-300 group-hover:bg-amber-400 group-hover:text-black',
-      icon: Sparkles,
-      onClick: onOpenSlot
+      id: 'limbo',
+      posterTitle: 'LIMBO',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'instant',
+      popularityRank: 1,
+      maxMultiplierVal: 1_000_000,
+      maxWinLabel: isId ? '1.000.000×' : '1,000,000×',
+      coverSrc: limboCoverImg,
+      coverAlt: 'Limbo Rocky Originals',
+      fallbackGradient: 'from-[#ff9a1f] via-[#ff6a00] to-[#d9480f]',
+      bottomScrimClass: 'from-[#9e3300]/95 via-[#d9480f]/60 to-transparent',
+      icon: Rocket,
+      onClick: onOpenLimbo
     },
     {
-      id: 'pulse' as const,
-      title: 'Pulse Index',
-      subtitle: 'Up / Down',
-      meta: isId ? '10s–10m · Up to 500×' : '10s–10m · Up to 500×',
-      desc: isId
-        ? 'Prediksi arah indeks real-time, IDR, USDT & Demo'
-        : 'Real-time index direction with IDR, USDT & Demo',
-      accentText: 'text-emerald-300',
-      accentBorder: 'hover:border-emerald-400/50',
-      iconBg: 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300',
-      ctaBg: 'bg-emerald-500/15 text-emerald-300 group-hover:bg-emerald-400 group-hover:text-black',
-      icon: TrendingUp,
-      onClick: onOpenPulseGame
-    },
-    {
-      id: 'keno' as const,
-      title: 'Keno',
-      subtitle: '1–40 Classic',
-      meta: isId ? '4 Level · Max 1000×' : '4 Risks · Max 1000×',
-      desc: isId
-        ? 'Pilih 1–10 angka, undian instan & mode otomatis'
-        : 'Pick 1–10 numbers with instant & auto-bet draws',
-      accentText: 'text-[#38bdf8]',
-      accentBorder: 'hover:border-[#1475e1]/60',
-      iconBg: 'bg-[#1475e1]/20 border-[#1475e1]/40 text-[#38bdf8]',
-      ctaBg: 'bg-[#1475e1]/20 text-[#38bdf8] group-hover:bg-[#1475e1] group-hover:text-white',
-      icon: Grid3X3,
-      onClick: onOpenKeno
-    },
-    {
-      id: 'plinko' as const,
-      title: 'Plinko',
-      subtitle: '8–16 Pin',
-      meta: isId ? '3 Risiko · Max 1000×' : '3 Risks · Max 1000×',
-      desc: isId
-        ? 'Jatuhkan bola pin piramida dengan auto profit/lose'
-        : 'Drop balls down the peg pyramid with auto profit/loss stops',
-      accentText: 'text-cyan-300',
-      accentBorder: 'hover:border-cyan-400/60',
-      iconBg: 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300',
-      ctaBg: 'bg-cyan-500/20 text-cyan-300 group-hover:bg-cyan-400 group-hover:text-black',
+      id: 'plinko',
+      posterTitle: 'PLINKO',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'instant',
+      popularityRank: 2,
+      maxMultiplierVal: 1_000,
+      maxWinLabel: '1.000×',
+      coverSrc: plinkoCoverImg,
+      coverAlt: 'Plinko Rocky Originals',
+      fallbackGradient: 'from-[#ffd43b] via-[#f59f00] to-[#e67700]',
+      bottomScrimClass: 'from-[#a64b00]/95 via-[#d97706]/55 to-transparent',
       icon: CircleDot,
       onClick: onOpenPlinko
     },
     {
-      id: 'limbo' as const,
-      title: 'Limbo',
-      subtitle: '1.000.000×',
-      meta: isId ? 'Instan · Max 1.000.000×' : 'Instant · Max 1,000,000×',
-      desc: isId
-        ? 'Target pengganda bebas hingga 1.000.000× & taruhan otomatis'
-        : 'Custom target multiplier up to 1,000,000× with autobet',
-      accentText: 'text-[#00e701]',
-      accentBorder: 'hover:border-[#00e701]/60',
-      iconBg: 'bg-[#00e701]/15 border-[#00e701]/40 text-[#00e701]',
-      ctaBg: 'bg-[#00e701]/15 text-[#00e701] group-hover:bg-[#00e701] group-hover:text-black',
-      icon: Rocket,
-      onClick: onOpenLimbo
+      id: 'keno',
+      posterTitle: 'KENO',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'instant',
+      popularityRank: 3,
+      maxMultiplierVal: 1_000,
+      maxWinLabel: '1.000×',
+      coverSrc: kenoCoverImg,
+      coverAlt: 'Keno Rocky Originals',
+      fallbackGradient: 'from-[#12e66a] via-[#00b84d] to-[#007f34]',
+      bottomScrimClass: 'from-[#005922]/95 via-[#008033]/55 to-transparent',
+      icon: Grid3X3,
+      onClick: onOpenKeno
+    },
+    {
+      id: 'pulse',
+      posterTitle: 'PULSE',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'multiplier',
+      popularityRank: 4,
+      maxMultiplierVal: 500,
+      maxWinLabel: '500×',
+      coverSrc: pulseCoverImg,
+      coverAlt: 'Pulse Index Rocky Originals',
+      fallbackGradient: 'from-[#2998ff] via-[#0d6efd] to-[#0041b8]',
+      bottomScrimClass: 'from-[#00297a]/95 via-[#0044ba]/55 to-transparent',
+      icon: TrendingUp,
+      onClick: onOpenPulseGame
+    },
+    {
+      id: 'slot',
+      posterTitle: 'SLOT 6×5',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'multiplier',
+      popularityRank: 5,
+      maxMultiplierVal: 10_000,
+      maxWinLabel: isId ? '10.000×' : '10,000×',
+      coverSrc: slotCoverImg,
+      coverAlt: 'Slot 6x5 Rocky Originals',
+      fallbackGradient: 'from-[#f43f5e] via-[#be123c] to-[#881337]',
+      bottomScrimClass: 'from-[#6b0c28]/95 via-[#9f1239]/55 to-transparent',
+      icon: Sparkles,
+      onClick: onOpenSlot
     }
-  ].filter(g => typeof g.onClick === 'function');
+  ];
 
-  if (games.length === 0) return null;
+  const availableGames = useMemo(
+    () => gameEntries.filter(g => typeof g.onClick === 'function'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isId, onOpenSlot, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo]
+  );
+
+  const visibleGames = useMemo(() => {
+    const filtered =
+      categoryFilter === 'all'
+        ? availableGames
+        : availableGames.filter(g => g.category === categoryFilter);
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'max_win') return b.maxMultiplierVal - a.maxMultiplierVal;
+      if (sortBy === 'az') return a.posterTitle.localeCompare(b.posterTitle);
+      return a.popularityRank - b.popularityRank;
+    });
+  }, [availableGames, categoryFilter, sortBy]);
+
+  if (availableGames.length === 0) return null;
+
+  const cycleFilter = () => {
+    NativeBridge.hapticFeedback('light');
+    setCategoryFilter(prev =>
+      prev === 'all' ? 'instant' : prev === 'instant' ? 'multiplier' : 'all'
+    );
+  };
+
+  const filterLabel =
+    categoryFilter === 'all'
+      ? isId
+        ? 'Semua Game'
+        : 'All Games'
+      : categoryFilter === 'instant'
+      ? isId
+        ? 'Game Instan'
+        : 'Instant Games'
+      : isId
+      ? 'Pengganda Tinggi'
+      : 'Multipliers';
 
   return (
-    <section className="rounded-3xl bg-[#111720] border border-[#1f2836] p-3.5 sm:p-4 space-y-3 shadow-xl">
-      <div className="flex items-center justify-between px-0.5">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-xl bg-[#192330] border border-[#283649] flex items-center justify-center text-[#00f0ff]">
-            <Gamepad2 className="w-4 h-4" />
-          </div>
-          <div>
-            <h3 className="text-sm font-extrabold text-white tracking-tight leading-none">
-              {isId ? 'Zona Game' : 'Games Hub'}
-            </h3>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              {isId
-                ? 'Slot, Pulse, Keno, Plinko & Limbo — IDR, USDT & Demo'
-                : 'Slot, Pulse, Keno, Plinko & Limbo — IDR, USDT & Demo'}
-            </p>
-          </div>
+    <section className="space-y-3 pt-1" aria-label={isId ? 'Zona Game' : 'Games Hub'}>
+      {/* Header & Stake-style Filter/Sort Controls Row */}
+      <div className="space-y-2.5">
+        <div className="flex items-baseline justify-between gap-2 px-0.5">
+          <h3 className="text-base font-bold text-white tracking-tight">
+            {isId ? 'Zona Game' : 'Games Hub'}
+          </h3>
+          <span className="text-xs font-medium text-slate-400 tabular-nums whitespace-nowrap">
+            IDR · USDT · Demo
+          </span>
         </div>
+
+        {!compact && (
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={cycleFilter}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#1e2d3b] hover:bg-[#263849] text-xs font-bold text-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {filterLabel}
+            </button>
+
+            <div className="relative shrink-0">
+              <select
+                aria-label={isId ? 'Urutkan Game' : 'Sort Games'}
+                value={sortBy}
+                onChange={e => {
+                  NativeBridge.hapticFeedback('light');
+                  setSortBy(e.target.value as HubSortOption);
+                }}
+                className="min-h-[40px] pl-3.5 pr-8 py-2 rounded-xl bg-[#1e2d3b] hover:bg-[#263849] text-xs font-bold text-slate-100 appearance-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00f0ff]"
+              >
+                <option value="popular" className="bg-[#16222d] text-white">
+                  {isId ? 'Populer' : 'Popular'}
+                </option>
+                <option value="max_win" className="bg-[#16222d] text-white">
+                  {isId ? 'Max Win' : 'Max Win'}
+                </option>
+                <option value="az" className="bg-[#16222d] text-white">
+                  A–Z
+                </option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-300 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
+        )}
       </div>
 
-      {compact ? (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-          {games.map(g => {
-            const Icon = g.icon;
-            return (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() => {
-                  NativeBridge.hapticFeedback('medium');
-                  g.onClick?.();
-                }}
-                className={`p-2.5 rounded-2xl bg-[#161e29] hover:bg-[#1b2533] border border-[#243041] ${g.accentBorder} flex flex-col items-start justify-between gap-2 text-left transition-colors cursor-pointer group min-h-[96px]`}
-              >
-                <div className={`w-8 h-8 rounded-xl border flex items-center justify-center ${g.iconBg}`}>
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div className="w-full min-w-0">
-                  <div className="text-xs font-extrabold text-white truncate">
-                    {g.title}
-                  </div>
-                  <div className={`text-[10px] font-mono truncate mt-0.5 ${g.accentText}`}>
-                    {g.subtitle}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {games.map(g => {
-            const Icon = g.icon;
-            return (
-              <button
-                key={g.id}
-                type="button"
-                onClick={() => {
-                  NativeBridge.hapticFeedback('medium');
-                  g.onClick?.();
-                }}
-                className={`w-full p-3 rounded-2xl bg-[#161e29] hover:bg-[#1b2533] border border-[#243041] ${g.accentBorder} flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group`}
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${g.iconBg}`}>
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-extrabold text-white truncate">
-                        {g.title}
-                      </span>
-                      <span className={`text-[11px] font-bold font-mono shrink-0 ${g.accentText}`}>
-                        {g.subtitle}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                      {g.desc}
-                    </div>
-                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                      {g.meta}
-                    </div>
-                  </div>
+      {/* Uniform 3-Column Stake Originals Poster Grid */}
+      <div className="grid grid-cols-3 gap-2.5">
+        {visibleGames.map(game => {
+          const Icon = game.icon;
+          const isBroken = Boolean(failedImages[game.id]);
+
+          return (
+            <button
+              key={game.id}
+              type="button"
+              onClick={() => {
+                NativeBridge.hapticFeedback('medium');
+                game.onClick?.();
+              }}
+              className="group flex flex-col items-stretch text-left focus-visible:outline-none cursor-pointer"
+            >
+              {/* 3:4 Vivid Poster Cover with Bold Condensed Bottom Typography */}
+              <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden shadow-lg transition-transform duration-200 group-hover:-translate-y-0.5 group-active:scale-[0.97] ring-1 ring-white/10 group-focus-visible:ring-2 group-focus-visible:ring-[#00f0ff]">
+                <div
+                  className={`absolute inset-0 bg-gradient-to-b ${game.fallbackGradient} flex items-center justify-center`}
+                >
+                  {isBroken ? (
+                    <Icon className="w-10 h-10 text-white/90 -mt-6" />
+                  ) : (
+                    <img
+                      src={game.coverSrc}
+                      alt={game.coverAlt}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      onError={() => setFailedImages(prev => ({ ...prev, [game.id]: true }))}
+                      className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.05]"
+                    />
+                  )}
                 </div>
 
-                <span
-                  className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1 shrink-0 transition-colors ${g.ctaBg}`}
-                >
-                  <span>{isId ? 'Main' : 'Play'}</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                {/* Color-matched lower scrim ensuring high-contrast white poster text */}
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t ${game.bottomScrimClass} pointer-events-none`}
+                />
+
+                {/* Bold Condensed Stake-Style Poster Title & Originals Subline */}
+                <div className="relative z-10 h-full flex flex-col items-center justify-end px-1.5 pb-2.5 text-center">
+                  <div className="font-poster-display text-[23px] xs:text-[26px] leading-[0.9] font-black uppercase tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)] select-none">
+                    {game.posterTitle}
+                  </div>
+                  <div className="mt-1 text-[8px] font-extrabold uppercase tracking-[0.14em] text-white/90 drop-shadow-sm whitespace-nowrap">
+                    {game.publisherLabel}
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Single-Line Unboxed Caption Directly Under Card */}
+              <div className="mt-1.5 px-0.5 flex items-center justify-between gap-1 text-[11px] leading-tight text-slate-300 tabular-nums">
+                <span className="font-semibold text-white font-mono truncate">
+                  {game.maxWinLabel}
                 </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+                <span className="text-slate-400 shrink-0">
+                  {isId ? 'Main' : 'Play'}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 };

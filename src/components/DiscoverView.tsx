@@ -39,7 +39,6 @@ import { AssetVerifiedBadge } from './AssetVerifiedBadge';
 import { AssetVerificationBadge } from '../types';
 import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge } from '../services/futuresMarketControlService';
 import { LivePriceFlash } from './LivePriceFlash';
-import { GamesHubSection } from './GamesHubSection';
 
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
@@ -47,11 +46,6 @@ interface DiscoverViewProps {
   onOpenWeb3Connect?: () => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
   onOpenAddFuturesPair?: () => void;
-  onOpenSlot?: () => void;
-  onOpenPulseGame?: () => void;
-  onOpenKeno?: () => void;
-  onOpenPlinko?: () => void;
-  onOpenLimbo?: () => void;
 }
 
 interface MarketPairRowProps {
@@ -164,12 +158,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenDApps,
   onOpenWeb3Connect,
   onOpenTradingBot,
-  onOpenAddFuturesPair,
-  onOpenSlot,
-  onOpenPulseGame,
-  onOpenKeno,
-  onOpenPlinko,
-  onOpenLimbo
+  onOpenAddFuturesPair
 }) => {
   const {
     livePrices,
@@ -555,19 +544,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </div>
           </div>
         </div>
-      )}
-
-      {/* 3.2 Organized Games Hub (Slot, Pulse Index, Keno, Plinko) */}
-      {(onOpenSlot || onOpenPulseGame || onOpenKeno || onOpenPlinko || onOpenLimbo) && (
-        <GamesHubSection
-          isId={isId}
-          compact
-          onOpenSlot={onOpenSlot}
-          onOpenPulseGame={onOpenPulseGame}
-          onOpenKeno={onOpenKeno}
-          onOpenPlinko={onOpenPlinko}
-          onOpenLimbo={onOpenLimbo}
-        />
       )}
 
       {/* 3.5 Bot Trading Memecoin Card */}

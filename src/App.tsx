@@ -309,11 +309,6 @@ const WalletAppContent: React.FC = () => {
               setShowTradingBotModal(true);
             }}
             onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
-            onOpenSlot={handleOpenSlot}
-            onOpenPulseGame={handleOpenPulseGame}
-            onOpenKeno={handleOpenKeno}
-            onOpenPlinko={handleOpenPlinko}
-            onOpenLimbo={handleOpenLimbo}
           />
         )}
 

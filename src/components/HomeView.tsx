@@ -214,8 +214,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         >
           <ArrowUpDown className="w-3.5 h-3.5 text-emerald-400 group-hover:rotate-180 transition-transform duration-300" />
           <span className="flex items-center gap-1">
-            <span>P2P IDR</span>
-            <span className="text-[9px] bg-emerald-500 text-black px-1.5 py-0.2 rounded font-black">0% FEE</span>
+            <span>{isId ? 'Rekber & P2P' : 'Escrow & P2P'}</span>
+            <span className="text-[9px] bg-emerald-500 text-black px-1.5 py-0.2 rounded font-black">ESCROW</span>
           </span>
         </button>
 

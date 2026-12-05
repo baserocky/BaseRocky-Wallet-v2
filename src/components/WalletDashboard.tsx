@@ -269,7 +269,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <div className="w-8 h-8 rounded-full bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform">
             <ArrowUpDown className="w-4 h-4" />
           </div>
-          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">P2P</span>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Rekber</span>
         </button>
       </div>
 

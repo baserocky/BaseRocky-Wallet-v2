@@ -407,6 +407,7 @@ let serverConfig = {
     maintenanceMode: false,
     p2pEnabled: true,
     p2pWhitelistOnly: false,
+    rekberFeePercent: 0,
     p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
     p2pVerifiedMerchants: [] as any[],
     maintenanceNotice: 'Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.',
@@ -2027,6 +2028,109 @@ function broadcastSupportStreamEvent(eventName: string, data: any) {
       supportStreamClients.delete(client);
     }
   });
+}
+
+interface P2PStreamClient {
+  res: express.Response;
+  isAdmin: boolean;
+  address: string;
+}
+const p2pStreamClients = new Set<P2PStreamClient>();
+
+function isOrderVisibleToAddress(order: any, addrLower: string): boolean {
+  if (!order) return false;
+  if (!addrLower) return false;
+  return (
+    String(order.buyerAddress || '').toLowerCase() === addrLower ||
+    String(order.sellerAddress || '').toLowerCase() === addrLower
+  );
+}
+
+function broadcastP2PEvent(eventName: string, payload: Record<string, any>) {
+  if (p2pStreamClients.size === 0) return;
+  p2pStreamClients.forEach((client) => {
+    try {
+      let out: Record<string, any> = { ...payload, serverTime: Date.now() };
+      if (out.order && !client.isAdmin && !isOrderVisibleToAddress(out.order, client.address)) {
+        return;
+      }
+      if (Array.isArray(out.orders) && !client.isAdmin) {
+        out = {
+          ...out,
+          orders: client.address
+            ? out.orders.filter((o: any) => isOrderVisibleToAddress(o, client.address))
+            : []
+        };
+      }
+      client.res.write(`event: ${eventName}\ndata: ${JSON.stringify(out)}\n\n`);
+    } catch {
+      p2pStreamClients.delete(client);
+    }
+  });
+}
+
+function getServerWalletBalance(walletAddress: string, networkId: string, symbol: string): number {
+  const cleanAddr = String(walletAddress || '').trim();
+  if (!cleanAddr) return 0;
+  const sym = String(symbol || 'IDR').toUpperCase().trim();
+  const net = String(networkId || 'base-mainnet').trim() || 'base-mainnet';
+  const keys = new Set<string>([cleanAddr, cleanAddr.toLowerCase()]);
+  Object.keys(serverAccountBalances || {}).forEach((k) => {
+    if (k.toLowerCase() === cleanAddr.toLowerCase()) keys.add(k);
+  });
+  let best = 0;
+  keys.forEach((k) => {
+    const val = parseFloat(
+      String(
+        serverAccountBalances?.[k]?.[net]?.[sym] ??
+        serverAccountBalances?.[k]?.[net]?.[sym.toLowerCase()] ??
+        '0'
+      )
+    );
+    if (Number.isFinite(val) && val > best) {
+      best = val;
+    }
+  });
+  return best;
+}
+
+function adjustServerWalletBalance(
+  walletAddress: string,
+  networkId: string,
+  symbol: string,
+  delta: number
+): { prevBalance: number; newBalance: number; formatted: string } {
+  const cleanAddr = String(walletAddress || '').trim();
+  const sym = String(symbol || 'IDR').toUpperCase().trim();
+  const net = String(networkId || 'base-mainnet').trim() || 'base-mainnet';
+  const now = Date.now();
+
+  const matchingKeys = new Set<string>([cleanAddr, cleanAddr.toLowerCase()]);
+  Object.keys(serverAccountBalances || {}).forEach((k) => {
+    if (k.toLowerCase() === cleanAddr.toLowerCase()) matchingKeys.add(k);
+  });
+
+  const prevBal = getServerWalletBalance(cleanAddr, net, sym);
+  const nextBal = Math.max(0, prevBal + delta);
+  const formatted =
+    sym === 'IDR'
+      ? nextBal.toFixed(2)
+      : nextBal < 1
+      ? nextBal.toFixed(6).replace(/\.?0+$/, '') || '0'
+      : nextBal.toFixed(4).replace(/\.?0+$/, '') || '0';
+
+  const nextMap = { ...serverAccountBalances };
+  matchingKeys.forEach((k) => {
+    const accObj = nextMap[k] && typeof nextMap[k] === 'object' ? { ...nextMap[k] } : {};
+    const netObj = accObj[net] && typeof accObj[net] === 'object' ? { ...accObj[net] } : {};
+    netObj[sym] = formatted;
+    accObj[net] = netObj;
+    nextMap[k] = accObj;
+  });
+
+  serverAccountBalances = sanitizeAccountBalances(nextMap);
+  markSectionUpdated('accountBalances', now);
+  return { prevBalance: prevBal, newBalance: nextBal, formatted };
 }
 
 function mergeSupportTicketsList(incoming: any[], existing: any[]): any[] {
@@ -9290,16 +9394,64 @@ async function startServer() {
   });
 
   // =========================================================
-  // P2P (PEER-TO-PEER) TRADING API ENDPOINTS
+  // P2P & UNIVERSAL REKBER ESCROW API ENDPOINTS (GLOBAL SYNC)
   // =========================================================
 
-  // 1. Sync P2P state (Offers, Orders, & Verified Merchants across all devices)
-  app.get('/api/p2p/sync', (_req, res) => {
+  // 0. Real-Time SSE Stream for Global Stores/Services & Order Escrow Rooms
+  app.get('/api/p2p/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const isAdmin = isAdminAuthenticated(req);
+    const qAddr = String(req.query.userAddress || req.query.address || '').trim().toLowerCase();
+    const client: P2PStreamClient = { res, isAdmin, address: qAddr };
+    p2pStreamClients.add(client);
+
+    const scopedOrders = isAdmin
+      ? serverP2POrders
+      : (qAddr ? serverP2POrders.filter(o => isOrderVisibleToAddress(o, qAddr)) : []);
+
+    res.write(
+      `event: init\ndata: ${JSON.stringify({
+        offers: serverP2POffers,
+        orders: scopedOrders,
+        merchants: serverVerifiedMerchants,
+        rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0),
+        serverTime: Date.now()
+      })}\n\n`
+    );
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+        p2pStreamClients.delete(client);
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      p2pStreamClients.delete(client);
+    });
+  });
+
+  // 1. Sync P2P & Rekber state (Public global offers + user-scoped orders + Verified Merchants)
+  app.get('/api/p2p/sync', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const isAdmin = isAdminAuthenticated(req);
+    const qAddr = String(req.query.userAddress || req.query.address || '').trim().toLowerCase();
+    const scopedOrders = isAdmin
+      ? serverP2POrders
+      : (qAddr ? serverP2POrders.filter(o => isOrderVisibleToAddress(o, qAddr)) : []);
     res.json({
       success: true,
       offers: serverP2POffers,
-      orders: serverP2POrders,
-      merchants: serverVerifiedMerchants
+      orders: scopedOrders,
+      merchants: serverVerifiedMerchants,
+      rekberFeePercent: Number(serverConfig.systemFeatures.rekberFeePercent || 0)
     });
   });
 
@@ -9316,17 +9468,17 @@ async function startServer() {
     if (!merchant || !merchant.walletAddress) {
       return res.status(400).json({ success: false, error: 'Alamat wallet merchant wajib diisi' });
     }
-    const cleanAddr = merchant.walletAddress.toLowerCase().trim();
+    const cleanAddr = String(merchant.walletAddress).toLowerCase().trim();
     const existingIdx = serverVerifiedMerchants.findIndex(
       m => (m.walletAddress || '').toLowerCase().trim() === cleanAddr
     );
     const merchantRecord = {
-      walletAddress: merchant.walletAddress,
-      name: merchant.name || 'Merchant Mandiri',
+      walletAddress: String(merchant.walletAddress).trim(),
+      name: String(merchant.name || 'Merchant Mandiri').trim().slice(0, 80),
       badge: merchant.badge || 'blue',
-      depositBondUsd: merchant.depositBondUsd || 500,
-      completionRate: merchant.completionRate ?? 100.0,
-      ordersCompleted: merchant.ordersCompleted ?? 1,
+      depositBondUsd: Number(merchant.depositBondUsd || 500),
+      completionRate: Number(merchant.completionRate ?? 100.0),
+      ordersCompleted: Number(merchant.ordersCompleted ?? 1),
       isActive: merchant.isActive !== false,
       joinedAt: merchant.joinedAt || Date.now()
     };
@@ -9338,6 +9490,7 @@ async function startServer() {
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     markSectionUpdated('systemFeatures');
     saveDatabase(true, true);
+    broadcastP2PEvent('merchants_updated', { merchants: serverVerifiedMerchants });
     res.json({ success: true, merchant: merchantRecord, merchants: serverVerifiedMerchants });
   });
 
@@ -9349,27 +9502,92 @@ async function startServer() {
     serverConfig.systemFeatures.p2pVerifiedMerchants = serverVerifiedMerchants;
     markSectionUpdated('systemFeatures');
     saveDatabase(true, true);
+    broadcastP2PEvent('merchants_updated', { merchants: serverVerifiedMerchants });
     res.json({ success: true, message: 'Merchant berhasil dihapus', merchants: serverVerifiedMerchants });
   });
 
-  // 2. Get active offers
+  // 1c. Admin configure Rekber Escrow Fee %
+  app.post('/api/admin/p2p/fee', requireAdminAuth, (req, res) => {
+    const rawFee = Number(req.body?.rekberFeePercent);
+    if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 10) {
+      return res.status(400).json({ success: false, error: 'Biaya Rekber harus antara 0% hingga 10%' });
+    }
+    const fee = Math.round(rawFee * 100) / 100;
+    serverConfig.systemFeatures.rekberFeePercent = fee;
+    markSectionUpdated('systemFeatures');
+    saveDatabase(true, true);
+    broadcastP2PEvent('config_updated', { rekberFeePercent: fee });
+    res.json({ success: true, rekberFeePercent: fee });
+  });
+
+  // 2. Get active global offers (Crypto + Toko + Jasa + Akun + Produk Digital)
   app.get('/api/p2p/offers', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       success: true,
       offers: serverP2POffers
     });
   });
 
-  // 3. Create a new offer / ad
+  // 3. Create a new global Store / Service / Account / Crypto offer
   app.post('/api/p2p/offers', (req, res) => {
-    const offer = req.body;
-    if (!offer || !offer.cryptoAsset || !offer.pricePerUnit) {
-      return res.status(400).json({ success: false, error: 'Data offer tidak lengkap' });
+    const rawOffer = req.body;
+    if (!rawOffer || typeof rawOffer !== 'object') {
+      return res.status(400).json({ success: false, error: 'Payload offer tidak valid' });
     }
+    const creatorAddress = String(rawOffer.creatorAddress || '').trim();
+    const pricePerUnit = Number(rawOffer.pricePerUnit);
+    const category = String(rawOffer.listingCategory || 'crypto').trim();
+    const title = String(rawOffer.title || '').trim();
+    const cryptoAsset = String(rawOffer.cryptoAsset || (category === 'crypto' ? 'USDT' : 'REKBER')).trim();
+
+    if (!creatorAddress || !Number.isFinite(pricePerUnit) || pricePerUnit <= 0 || (!title && !rawOffer.cryptoAsset)) {
+      return res.status(400).json({ success: false, error: 'Data iklan toko/jasa atau penawaran belum lengkap' });
+    }
+
+    if (typeof rawOffer.productImageUrl === 'string' && rawOffer.productImageUrl.length > 450_000) {
+      return res.status(400).json({ success: false, error: 'Ukuran gambar produk terlalu besar (maks ~300KB)' });
+    }
+
+    const creatorAddrLower = creatorAddress.toLowerCase();
+    // Enforce whitelist only when admin explicitly turned p2pWhitelistOnly on AND listing is Crypto P2P
+    if (serverConfig.systemFeatures.p2pWhitelistOnly && category === 'crypto' && !isAdminAuthenticated(req)) {
+      const wl = (serverConfig.systemFeatures.p2pWhitelistedWallets || []).map((w: any) => String(w || '').toLowerCase().trim());
+      const isVerified = serverVerifiedMerchants.some(m => m.isActive && String(m.walletAddress || '').toLowerCase().trim() === creatorAddrLower);
+      if (!wl.includes(creatorAddrLower) && !isVerified) {
+        return res.status(403).json({ success: false, error: 'Wallet belum terdaftar di Whitelist Maker Crypto P2P' });
+      }
+    }
+
+    const offer: any = {
+      ...rawOffer,
+      id: String(rawOffer.id || `offer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+      creatorAddress,
+      creatorName: String(rawOffer.creatorName || rawOffer.storeName || 'Toko BaseRocky').trim().slice(0, 80),
+      storeName: String(rawOffer.storeName || rawOffer.creatorName || 'Toko BaseRocky').trim().slice(0, 80),
+      listingCategory: category,
+      title: title.slice(0, 120),
+      description: String(rawOffer.description || '').trim().slice(0, 1500),
+      deliverables: String(rawOffer.deliverables || '').trim().slice(0, 800),
+      unitLabel: String(rawOffer.unitLabel || (category === 'crypto' ? cryptoAsset : 'Unit')).trim().slice(0, 32),
+      locationOrDelivery: String(rawOffer.locationOrDelivery || '').trim().slice(0, 80),
+      warrantyHours: Math.max(0, Math.min(720, Number(rawOffer.warrantyHours || 24) || 0)),
+      settlementMode: rawOffer.settlementMode || (category === 'crypto' ? 'manual_transfer' : 'both'),
+      escrowAsset: rawOffer.escrowAsset === 'USDT' ? 'USDT' : 'IDR',
+      isPublicGlobal: rawOffer.isPublicGlobal !== false,
+      cryptoAsset,
+      cryptoSymbol: String(rawOffer.cryptoSymbol || cryptoAsset),
+      pricePerUnit,
+      availableAmount: Math.max(1, Number(rawOffer.availableAmount || 1) || 1),
+      minLimitFiat: Math.max(1, Number(rawOffer.minLimitFiat || pricePerUnit) || pricePerUnit),
+      maxLimitFiat: Math.max(1, Number(rawOffer.maxLimitFiat || pricePerUnit) || pricePerUnit),
+      status: rawOffer.status || 'active',
+      createdAt: Number(rawOffer.createdAt || Date.now())
+    };
+
     // Auto-detect & link merchant badge from serverVerifiedMerchants
-    const creatorAddr = String(offer.creatorAddress || '').toLowerCase().trim();
     const verifiedMatch = serverVerifiedMerchants.find(
-      m => m.isActive && (m.walletAddress || '').toLowerCase().trim() === creatorAddr
+      m => m.isActive && (m.walletAddress || '').toLowerCase().trim() === creatorAddrLower
     );
     if (verifiedMatch) {
       offer.isMerchant = true;
@@ -9385,28 +9603,46 @@ async function startServer() {
       serverP2POffers.unshift(offer);
     }
     saveDatabase(true, true);
+    broadcastP2PEvent('offer_upserted', { offer, offers: serverP2POffers });
     res.json({ success: true, offer });
   });
 
-  // 4. Delete offer
+  // 4. Delete offer (owner or admin)
   app.delete('/api/p2p/offers/:id', (req, res) => {
     const { id } = req.params;
+    const offer = serverP2POffers.find(o => o.id === id);
+    if (!offer) {
+      return res.status(404).json({ success: false, error: 'Iklan tidak ditemukan' });
+    }
+    const callerAddress = String(req.query.callerAddress || req.body?.callerAddress || '').trim().toLowerCase();
+    const isOwner = callerAddress && String(offer.creatorAddress || '').toLowerCase().trim() === callerAddress;
+    if (!isAdminAuthenticated(req) && !isOwner) {
+      return res.status(403).json({ success: false, error: 'Hanya pemilik iklan atau Admin yang dapat menghapus iklan ini' });
+    }
     serverP2POffers = serverP2POffers.filter(o => o.id !== id);
     saveDatabase(true, true);
-    res.json({ success: true, message: 'Iklan P2P berhasil dihapus' });
+    broadcastP2PEvent('offer_deleted', { id, offers: serverP2POffers });
+    res.json({ success: true, message: 'Iklan berhasil dihapus' });
   });
 
-  // 4a. Update offer
+  // 4a. Update offer (owner or admin)
   app.put('/api/p2p/offers/:id', (req, res) => {
     const { id } = req.params;
-    const updates = req.body;
+    const updates = req.body || {};
     const idx = serverP2POffers.findIndex(o => o.id === id);
-    if (idx !== -1) {
-      serverP2POffers[idx] = { ...serverP2POffers[idx], ...updates };
-      saveDatabase(true, true);
-      return res.json({ success: true, offer: serverP2POffers[idx] });
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: 'Offer tidak ditemukan' });
     }
-    res.status(404).json({ success: false, error: 'Offer tidak ditemukan' });
+    const callerAddress = String(req.query.callerAddress || updates.callerAddress || '').trim().toLowerCase();
+    const isOwner = callerAddress && String(serverP2POffers[idx].creatorAddress || '').toLowerCase().trim() === callerAddress;
+    if (!isAdminAuthenticated(req) && !isOwner) {
+      return res.status(403).json({ success: false, error: 'Hanya pemilik iklan atau Admin yang dapat mengubah iklan ini' });
+    }
+    const { callerAddress: _omitCaller, ...safeUpdates } = updates;
+    serverP2POffers[idx] = { ...serverP2POffers[idx], ...safeUpdates };
+    saveDatabase(true, true);
+    broadcastP2PEvent('offer_upserted', { offer: serverP2POffers[idx], offers: serverP2POffers });
+    return res.json({ success: true, offer: serverP2POffers[idx] });
   });
 
   // 4b. Purge all simulation/mock offers
@@ -9431,18 +9667,17 @@ async function startServer() {
     });
     const removedCount = countBefore - serverP2POffers.length;
     saveDatabase(true, true);
+    broadcastP2PEvent('offers_synced', { offers: serverP2POffers });
     res.json({ success: true, removedCount, remainingOffers: serverP2POffers.length });
   });
 
   // 5. Get orders (scoped by userAddress unless admin)
   app.get('/api/p2p/orders', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     const { userAddress } = req.query;
     if (userAddress && typeof userAddress === 'string' && userAddress.trim()) {
       const addr = userAddress.trim().toLowerCase();
-      const filtered = serverP2POrders.filter(o =>
-        (o.buyerAddress && o.buyerAddress.toLowerCase() === addr) ||
-        (o.sellerAddress && o.sellerAddress.toLowerCase() === addr)
-      );
+      const filtered = serverP2POrders.filter(o => isOrderVisibleToAddress(o, addr));
       return res.json({ success: true, orders: filtered });
     }
     if (isAdminAuthenticated(req)) {
@@ -9451,12 +9686,36 @@ async function startServer() {
     return res.json({ success: true, orders: [] });
   });
 
-  // 6. Create trade order
+  // 6. Create trade / Rekber escrow order
   app.post('/api/p2p/orders', (req, res) => {
-    const order = req.body;
-    if (!order || !order.id) {
+    const rawOrder = req.body;
+    if (!rawOrder || !rawOrder.id) {
       return res.status(400).json({ success: false, error: 'Data pesanan tidak valid' });
     }
+    const now = Date.now();
+    const feePct = Math.max(0, Math.min(10, Number(serverConfig.systemFeatures.rekberFeePercent || 0)));
+    const isUniversal = Boolean(rawOrder.listingCategory && rawOrder.listingCategory !== 'crypto');
+    const baseAmt =
+      String(rawOrder.escrowCurrency || rawOrder.fiatCurrency || 'IDR').toUpperCase() === 'USDT'
+        ? Number(rawOrder.cryptoAmount || 0)
+        : Number(rawOrder.fiatAmount || 0);
+    const feeAmt = isUniversal && feePct > 0 ? Math.round((baseAmt * feePct) / 100 * 10000) / 10000 : 0;
+
+    const inviteCode =
+      String(rawOrder.customInviteCode || '').trim().toUpperCase() ||
+      `RKB-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+    const order: any = {
+      ...rawOrder,
+      status: rawOrder.status || 'pending_payment',
+      escrowStatus: rawOrder.escrowStatus || 'locked',
+      customInviteCode: inviteCode,
+      rekberFeePercent: rawOrder.rekberFeePercent ?? (isUniversal ? feePct : 0),
+      rekberFeeAmount: rawOrder.rekberFeeAmount ?? feeAmt,
+      createdAt: Number(rawOrder.createdAt || now),
+      messages: Array.isArray(rawOrder.messages) ? rawOrder.messages : []
+    };
+
     const existingIdx = serverP2POrders.findIndex(o => o.id === order.id);
     if (existingIdx !== -1) {
       serverP2POrders[existingIdx] = order;
@@ -9464,17 +9723,144 @@ async function startServer() {
       serverP2POrders.unshift(order);
     }
     saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', { order });
     res.json({ success: true, order });
   });
 
-  // 7. Mark order as paid
-  app.post('/api/p2p/orders/:id/mark-paid', (req, res) => {
+  // 6b. Join a Direct Rekber Room using Invite Code (from any phone!)
+  app.post('/api/p2p/orders/join-by-code', (req, res) => {
+    const code = String(req.body?.code || '').trim().toUpperCase();
+    const callerAddress = String(req.body?.callerAddress || '').trim();
+    const callerName = String(req.body?.callerName || 'Pengguna BaseRocky').trim().slice(0, 80);
+
+    if (!code || !callerAddress) {
+      return res.status(400).json({ success: false, error: 'Kode Rekber dan alamat dompet wajib diisi' });
+    }
+
+    const order = serverP2POrders.find(
+      o =>
+        String(o.customInviteCode || '').toUpperCase() === code ||
+        String(o.orderNumber || '').toUpperCase() === code
+    );
+    if (!order) {
+      return res.status(404).json({ success: false, error: `Room Rekber dengan kode "${code}" tidak ditemukan.` });
+    }
+
+    const callerLower = callerAddress.toLowerCase();
+    const buyerLower = String(order.buyerAddress || '').toLowerCase();
+    const sellerLower = String(order.sellerAddress || '').toLowerCase();
+
+    let joinedNewRole = false;
+    if (buyerLower === 'open_invite' || !buyerLower) {
+      if (sellerLower === callerLower) {
+        return res.json({ success: true, order, role: 'seller' });
+      }
+      order.buyerAddress = callerAddress;
+      order.buyerName = callerName;
+      joinedNewRole = true;
+    } else if (sellerLower === 'open_invite' || !sellerLower) {
+      if (buyerLower === callerLower) {
+        return res.json({ success: true, order, role: 'buyer' });
+      }
+      order.sellerAddress = callerAddress;
+      order.sellerName = callerName;
+      joinedNewRole = true;
+    } else if (buyerLower !== callerLower && sellerLower !== callerLower && !isAdminAuthenticated(req)) {
+      return res.status(403).json({ success: false, error: 'Room Rekber ini sudah terkunci untuk Pembeli dan Penjual lain.' });
+    }
+
+    if (joinedNewRole) {
+      order.messages = order.messages || [];
+      order.messages.push({
+        id: `msg-${Date.now()}-join`,
+        senderAddress: 'system',
+        senderName: 'Sistem Rekber BaseRocky',
+        text: `🤝 ${callerName} (${callerAddress.slice(0, 8)}...) telah bergabung ke Room Rekber menggunakan kode ${code}.`,
+        timestamp: Date.now(),
+        isSystem: true
+      });
+      saveDatabase(true, true);
+      broadcastP2PEvent('order_updated', { order });
+    }
+
+    res.json({ success: true, order });
+  });
+
+  // 7a. Lock Buyer's Wallet Balance (IDR / USDT) inside Server Escrow
+  app.post('/api/p2p/orders/:id/lock-wallet-escrow', (req, res) => {
     const { id } = req.params;
-    const { proofImageUrl, note } = req.body;
+    const callerAddress = String(req.body?.callerAddress || '').trim();
+    const networkId = String(req.body?.networkId || 'base-mainnet').trim();
     const order = serverP2POrders.find(o => o.id === id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
     }
+    if (!callerAddress || callerAddress.toLowerCase() !== String(order.buyerAddress || '').toLowerCase()) {
+      return res.status(403).json({ success: false, error: 'Hanya Pembeli yang dapat mengunci dana ke Escrow' });
+    }
+    if (order.status !== 'pending_payment' || order.walletEscrowLocked) {
+      return res.status(409).json({ success: false, error: 'Dana Escrow pesanan ini sudah dikunci atau diproses sebelumnya' });
+    }
+
+    const currency = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+    const lockAmount = currency === 'USDT' ? Number(order.cryptoAmount || 0) : Number(order.fiatAmount || 0);
+    if (!Number.isFinite(lockAmount) || lockAmount <= 0) {
+      return res.status(400).json({ success: false, error: 'Nominal escrow tidak valid' });
+    }
+
+    // Deduct from serverAccountBalances if tracked on server
+    const serverBal = getServerWalletBalance(callerAddress, networkId, currency);
+    let balanceUpdated: any = null;
+    if (serverBal >= lockAmount) {
+      balanceUpdated = adjustServerWalletBalance(callerAddress, networkId, currency, -lockAmount);
+    }
+
+    const now = Date.now();
+    order.settlementMode = 'wallet_escrow';
+    order.escrowCurrency = currency;
+    order.walletEscrowLocked = true;
+    order.walletEscrowAmount = lockAmount;
+    order.walletEscrowNetworkId = networkId;
+    order.status = 'paid_pending_release';
+    order.escrowStatus = 'locked';
+    order.paidAt = now;
+
+    order.messages = order.messages || [];
+    order.messages.push({
+      id: `msg-${now}-lock`,
+      senderAddress: 'system',
+      senderName: 'Brankas Escrow BaseRocky',
+      text: `🔒 DANA TERKUNCI AMAN DI REKBER! Pembeli telah mengunci ${currency === 'IDR' ? `IDR ${lockAmount.toLocaleString('id-ID')}` : `${lockAmount} ${currency}`} ke brankas Escrow. Penjual silakan kirim akun / kerjakan jasa sekarang.`,
+      timestamp: now,
+      isSystem: true
+    });
+
+    saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', {
+      order,
+      balanceUpdatedFor: callerAddress.toLowerCase()
+    });
+    res.json({ success: true, order, balanceUpdated });
+  });
+
+  // 7b. Mark order as paid (Manual Bank / E-Wallet / QRIS Transfer)
+  app.post('/api/p2p/orders/:id/mark-paid', (req, res) => {
+    const { id } = req.params;
+    const { proofImageUrl, note, callerAddress } = req.body || {};
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    if (callerAddress && String(callerAddress).toLowerCase() !== String(order.buyerAddress || '').toLowerCase() && !isAdminAuthenticated(req)) {
+      return res.status(403).json({ success: false, error: 'Hanya Pembeli yang dapat mengonfirmasi pembayaran' });
+    }
+    if (order.status !== 'pending_payment') {
+      return res.status(409).json({ success: false, error: 'Status pesanan sudah berubah dari menunggu pembayaran' });
+    }
+    if (typeof proofImageUrl === 'string' && proofImageUrl.length > 450_000) {
+      return res.status(400).json({ success: false, error: 'Ukuran bukti foto terlalu besar' });
+    }
+
     order.status = 'paid_pending_release';
     order.paidAt = Date.now();
     if (proofImageUrl) order.paymentProofImageUrl = proofImageUrl;
@@ -9484,7 +9870,10 @@ async function startServer() {
       id: `msg-${Date.now()}-paid`,
       senderAddress: 'system',
       senderName: 'Sistem Escrow',
-      text: 'Pembeli telah menandai pembayaran SELESAI. Penjual diwajibkan memeriksa mutasi rekening dan melepaskan aset kripto.',
+      text:
+        order.listingCategory && order.listingCategory !== 'crypto'
+          ? 'Pembeli telah menandai pembayaran SELESAI & bukti dikirim. Penjual silakan verifikasi pembayaran lalu serahkan akun/produk/jasa di room ini.'
+          : 'Pembeli telah menandai pembayaran SELESAI. Penjual diwajibkan memeriksa mutasi rekening dan melepaskan aset kripto.',
       timestamp: Date.now(),
       isSystem: true
     });
@@ -9493,45 +9882,176 @@ async function startServer() {
         id: `msg-${Date.now()}-note`,
         senderAddress: order.buyerAddress,
         senderName: order.buyerName,
-        text: `Catatan pembayaran: ${note}`,
+        text: `Catatan pembayaran: ${String(note).slice(0, 500)}`,
         timestamp: Date.now() + 10
       });
     }
     saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', { order });
     res.json({ success: true, order });
   });
 
-  // 8. Release escrow
-  app.post('/api/p2p/orders/:id/release', (req, res) => {
+  // 7c. Seller submits Account Credentials / Deliverables / Service Proof in Rekber Room
+  app.post('/api/p2p/orders/:id/deliver', (req, res) => {
     const { id } = req.params;
+    const { callerAddress, deliveryPayloadText, deliveryProofImageUrl } = req.body || {};
     const order = serverP2POrders.find(o => o.id === id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
     }
-    order.status = 'completed';
-    order.escrowStatus = 'released';
-    order.completedAt = Date.now();
+    if (!callerAddress || String(callerAddress).toLowerCase() !== String(order.sellerAddress || '').toLowerCase()) {
+      return res.status(403).json({ success: false, error: 'Hanya Penjual pada transaksi ini yang dapat menyerahkan akun/jasa' });
+    }
+    if (order.status !== 'paid_pending_release') {
+      return res.status(409).json({ success: false, error: 'Dana Escrow belum terkunci atau pengiriman sudah dilakukan' });
+    }
+    const cleanText = String(deliveryPayloadText || '').trim().slice(0, 4000);
+    if (!cleanText && !deliveryProofImageUrl) {
+      return res.status(400).json({ success: false, error: 'Isi detail penyerahan akun/jasa/resi atau unggah bukti' });
+    }
+    if (typeof deliveryProofImageUrl === 'string' && deliveryProofImageUrl.length > 450_000) {
+      return res.status(400).json({ success: false, error: 'Ukuran gambar bukti terlalu besar' });
+    }
+
+    const now = Date.now();
+    order.status = 'delivered_pending_inspection';
+    order.deliverySubmittedAt = now;
+    order.deliveryPayloadText = cleanText;
+    if (deliveryProofImageUrl) order.deliveryProofImageUrl = deliveryProofImageUrl;
+
     order.messages = order.messages || [];
     order.messages.push({
-      id: `msg-${Date.now()}-rel`,
+      id: `msg-${now}-deliv`,
       senderAddress: 'system',
-      senderName: 'Sistem Escrow',
-      text: `Escrow DILEPASKAN! Aset kripto ${order.cryptoAmount} ${order.cryptoSymbol} telah berhasil ditransfer ke pembeli.`,
-      timestamp: Date.now(),
+      senderName: 'Sistem Rekber BaseRocky',
+      text: `📦 PENJUAL TELAH MENGIRIM PESANAN! Pembeli silakan periksa data akun / hasil jasa / barang pada panel Pengiriman di room ini. Jika sudah sesuai, klik "Konfirmasi Terima & Cairkan Dana" agar dana Escrow dilepas ke Penjual.`,
+      timestamp: now,
       isSystem: true
     });
+
     saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', { order });
     res.json({ success: true, order });
   });
 
-  // 9. Cancel order
-  app.post('/api/p2p/orders/:id/cancel', (req, res) => {
+  // 8. Release escrow (Seller releases Crypto P2P, OR Buyer confirms receipt to release Universal Rekber funds to Seller)
+  app.post('/api/p2p/orders/:id/release', (req, res) => {
     const { id } = req.params;
-    const { reason } = req.body;
+    const callerAddress = String(req.body?.callerAddress || '').trim().toLowerCase();
     const order = serverP2POrders.find(o => o.id === id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
     }
+    if (order.status === 'completed' || order.escrowStatus === 'released') {
+      return res.status(409).json({ success: false, error: 'Dana Escrow sudah dilepaskan sebelumnya' });
+    }
+    if (order.status === 'cancelled' || order.escrowStatus === 'refunded') {
+      return res.status(409).json({ success: false, error: 'Pesanan sudah dibatalkan' });
+    }
+
+    const isUniversalRekber = Boolean(
+      (order.listingCategory && order.listingCategory !== 'crypto') ||
+      order.settlementMode === 'wallet_escrow'
+    );
+
+    if (!isAdminAuthenticated(req) && callerAddress) {
+      if (isUniversalRekber) {
+        if (callerAddress !== String(order.buyerAddress || '').toLowerCase()) {
+          return res.status(403).json({ success: false, error: 'Hanya Pembeli yang dapat mengonfirmasi penerimaan dan mencairkan dana Rekber ke Penjual' });
+        }
+      } else {
+        if (callerAddress !== String(order.sellerAddress || '').toLowerCase()) {
+          return res.status(403).json({ success: false, error: 'Hanya Penjual yang dapat melepaskan aset kripto pada P2P' });
+        }
+      }
+    }
+
+    const now = Date.now();
+    let sellerCredited: any = null;
+    const feePct = Math.max(0, Math.min(10, Number(order.rekberFeePercent ?? serverConfig.systemFeatures.rekberFeePercent ?? 0)));
+    if (order.walletEscrowLocked && order.sellerAddress && order.sellerAddress !== 'OPEN_INVITE') {
+      const sym = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+      const netId = String(order.walletEscrowNetworkId || 'base-mainnet');
+      const gross = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+      const feeAmt = feePct > 0 ? (gross * feePct) / 100 : 0;
+      const netToSeller = Math.max(0, gross - feeAmt);
+      order.rekberFeePercent = feePct;
+      order.rekberFeeAmount = feeAmt;
+
+      sellerCredited = adjustServerWalletBalance(order.sellerAddress, netId, sym, netToSeller);
+      if (feeAmt > 0) {
+        const adminTreasuryAddr = String(
+          serverConfig.protocolFee?.feeRecipientAddress ||
+          '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
+        ).trim();
+        if (adminTreasuryAddr) {
+          adjustServerWalletBalance(adminTreasuryAddr, netId, sym, feeAmt);
+        }
+      }
+    }
+
+    order.status = 'completed';
+    order.escrowStatus = 'released';
+    order.completedAt = now;
+    order.messages = order.messages || [];
+    order.messages.push({
+      id: `msg-${now}-rel`,
+      senderAddress: 'system',
+      senderName: 'Sistem Escrow',
+      text: isUniversalRekber
+        ? `✅ REKBER SELESAI! Pembeli telah mengonfirmasi pesanan sesuai. Dana Escrow telah resmi DICAIRKAN ke Penjual (${order.sellerName}).`
+        : `Escrow DILEPASKAN! Aset kripto ${order.cryptoAmount} ${order.cryptoSymbol} telah berhasil ditransfer ke pembeli.`,
+      timestamp: now,
+      isSystem: true
+    });
+
+    // Decrement offer stock if applicable
+    const linkedOffer = serverP2POffers.find(o => o.id === order.offerId);
+    if (linkedOffer && linkedOffer.listingCategory && linkedOffer.listingCategory !== 'crypto') {
+      linkedOffer.creatorOrdersCompleted = Number(linkedOffer.creatorOrdersCompleted || 0) + 1;
+      if (Number(linkedOffer.availableAmount || 0) > 1) {
+        linkedOffer.availableAmount = Number(linkedOffer.availableAmount) - 1;
+      }
+    }
+
+    saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', {
+      order,
+      balanceUpdatedFor: order.sellerAddress ? String(order.sellerAddress).toLowerCase() : undefined
+    });
+    res.json({ success: true, order, sellerCredited });
+  });
+
+  // 9. Cancel order & refund locked wallet escrow if applicable
+  app.post('/api/p2p/orders/:id/cancel', (req, res) => {
+    const { id } = req.params;
+    const { reason, callerAddress } = req.body || {};
+    const order = serverP2POrders.find(o => o.id === id);
+    if (!order) {
+      return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
+    }
+    if (order.status === 'completed' || order.status === 'cancelled') {
+      return res.status(409).json({ success: false, error: 'Pesanan sudah selesai atau dibatalkan sebelumnya' });
+    }
+    const cleanCaller = String(callerAddress || '').trim().toLowerCase();
+    const isBuyer = cleanCaller && cleanCaller === String(order.buyerAddress || '').toLowerCase();
+    const isSeller = cleanCaller && cleanCaller === String(order.sellerAddress || '').toLowerCase();
+    if (!isAdminAuthenticated(req) && cleanCaller && !isBuyer && !isSeller) {
+      return res.status(403).json({ success: false, error: 'Anda tidak memiliki akses pada pesanan ini' });
+    }
+    if (order.status === 'delivered_pending_inspection' && isBuyer && !isAdminAuthenticated(req)) {
+      return res.status(409).json({ success: false, error: 'Penjual sudah mengirim pesanan. Gunakan Ajukan Sengketa jika akun/barang bermasalah.' });
+    }
+
+    if (order.walletEscrowLocked && order.buyerAddress && order.buyerAddress !== 'OPEN_INVITE') {
+      const sym = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+      const netId = String(order.walletEscrowNetworkId || 'base-mainnet');
+      const refundAmt = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+      if (refundAmt > 0) {
+        adjustServerWalletBalance(order.buyerAddress, netId, sym, refundAmt);
+      }
+    }
+
     order.status = 'cancelled';
     order.escrowStatus = 'refunded';
     order.cancelledAt = Date.now();
@@ -9540,35 +10060,52 @@ async function startServer() {
       id: `msg-${Date.now()}-cancel`,
       senderAddress: 'system',
       senderName: 'Sistem Escrow',
-      text: `Pesanan dibatalkan: ${reason || 'Dibatalkan oleh pengguna'}. Escrow dikembalikan ke penjual.`,
+      text: `Pesanan dibatalkan (${String(reason || 'Dibatalkan oleh pengguna').slice(0, 200)}). Dana Escrow dikembalikan secara aman.`,
       timestamp: Date.now(),
       isSystem: true
     });
     saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', {
+      order,
+      balanceUpdatedFor: order.buyerAddress ? String(order.buyerAddress).toLowerCase() : undefined
+    });
     res.json({ success: true, order });
   });
 
   // 10. Dispute order
   app.post('/api/p2p/orders/:id/dispute', (req, res) => {
     const { id } = req.params;
-    const { reason } = req.body;
+    const { reason, callerAddress } = req.body || {};
     const order = serverP2POrders.find(o => o.id === id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
     }
+    if (order.status === 'completed' || order.status === 'cancelled') {
+      return res.status(409).json({ success: false, error: 'Pesanan sudah ditutup' });
+    }
+    const cleanCaller = String(callerAddress || '').trim().toLowerCase();
+    const isParticipant =
+      cleanCaller &&
+      (cleanCaller === String(order.buyerAddress || '').toLowerCase() ||
+        cleanCaller === String(order.sellerAddress || '').toLowerCase());
+    if (!isAdminAuthenticated(req) && cleanCaller && !isParticipant) {
+      return res.status(403).json({ success: false, error: 'Hanya pihak transaksi yang dapat mengajukan sengketa' });
+    }
+
     order.status = 'disputed';
     order.disputedAt = Date.now();
-    order.disputeReason = reason || 'Sengketa diajukan';
+    order.disputeReason = String(reason || 'Sengketa diajukan').slice(0, 600);
     order.messages = order.messages || [];
     order.messages.push({
       id: `msg-${Date.now()}-disp`,
       senderAddress: 'system',
       senderName: 'Sistem Mediasi Sengketa',
-      text: `⚠️ Sengketa diajukan: "${order.disputeReason}". Admin BaseRocky sedang memvalidasi mutasi perbankan.`,
+      text: `⚠️ SENGKETA DIAJUKAN: "${order.disputeReason}". Dana/aset Escrow DIBEKUKAN sementara. Admin Mediasi BaseRocky akan meninjau bukti transaksi dan data pengiriman.`,
       timestamp: Date.now(),
       isSystem: true
     });
     saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', { order });
     res.json({ success: true, order });
   });
 
@@ -9580,50 +10117,107 @@ async function startServer() {
     if (!order) {
       return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
     }
+    if (!msg || (!msg.text && !msg.proofImageUrl)) {
+      return res.status(400).json({ success: false, error: 'Pesan tidak boleh kosong' });
+    }
+    const senderLower = String(msg.senderAddress || '').trim().toLowerCase();
+    const isParticipant =
+      senderLower === String(order.buyerAddress || '').toLowerCase() ||
+      senderLower === String(order.sellerAddress || '').toLowerCase();
+    if (!isAdminAuthenticated(req) && !isParticipant) {
+      return res.status(403).json({ success: false, error: 'Hanya Pembeli, Penjual, atau Admin yang dapat mengirim pesan di room ini' });
+    }
+    if (typeof msg.proofImageUrl === 'string' && msg.proofImageUrl.length > 450_000) {
+      return res.status(400).json({ success: false, error: 'Gambar lampiran terlalu besar' });
+    }
+
+    const cleanMsg = {
+      id: String(msg.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`),
+      senderAddress: isAdminAuthenticated(req) && msg.senderAddress === 'admin' ? 'admin' : String(msg.senderAddress || ''),
+      senderName: String(msg.senderName || 'Pengguna').slice(0, 80),
+      text: String(msg.text || '').slice(0, 2000),
+      proofImageUrl: msg.proofImageUrl || undefined,
+      timestamp: Number(msg.timestamp || Date.now()),
+      isSystem: Boolean(msg.isSystem && isAdminAuthenticated(req))
+    };
+
     order.messages = order.messages || [];
-    order.messages.push(msg);
+    if (!order.messages.some((m: any) => m.id === cleanMsg.id)) {
+      order.messages.push(cleanMsg);
+    }
     saveDatabase(true, true);
-    res.json({ success: true, message: msg });
+    broadcastP2PEvent('order_updated', { order, chatMessage: cleanMsg });
+    res.json({ success: true, message: cleanMsg, order });
   });
 
-  // 12. Admin resolve dispute
+  // 12. Admin resolve dispute / arbitrate Rekber Escrow
   app.post('/api/admin/p2p/orders/:id/resolve', requireAdminAuth, (req, res) => {
     const { id } = req.params;
-    const { resolution, adminAddress, notes } = req.body; // 'release_to_buyer' | 'refund_to_seller'
+    const { resolution, adminAddress, notes } = req.body || {};
     const order = serverP2POrders.find(o => o.id === id);
     if (!order) {
       return res.status(404).json({ success: false, error: 'Pesanan tidak ditemukan' });
     }
-    if (resolution === 'release_to_buyer') {
+    if (order.status === 'completed' || order.status === 'cancelled') {
+      return res.status(409).json({ success: false, error: 'Pesanan sudah diselesaikan sebelumnya' });
+    }
+
+    const releaseDecision = resolution === 'release_to_buyer' || resolution === 'release_to_seller';
+    const now = Date.now();
+    const sym = String(order.escrowCurrency || order.fiatCurrency || 'IDR').toUpperCase();
+    const netId = String(order.walletEscrowNetworkId || 'base-mainnet');
+    let targetUpdatedWallet: string | undefined;
+
+    if (releaseDecision) {
+      if (order.walletEscrowLocked && order.sellerAddress && order.sellerAddress !== 'OPEN_INVITE') {
+        const gross = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+        const feePct = Math.max(0, Math.min(10, Number(order.rekberFeePercent ?? serverConfig.systemFeatures.rekberFeePercent ?? 0)));
+        const feeAmt = feePct > 0 ? (gross * feePct) / 100 : 0;
+        const netToSeller = Math.max(0, gross - feeAmt);
+        adjustServerWalletBalance(order.sellerAddress, netId, sym, netToSeller);
+        targetUpdatedWallet = String(order.sellerAddress).toLowerCase();
+        if (feeAmt > 0) {
+          const adminTreasuryAddr = String(serverConfig.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435').trim();
+          if (adminTreasuryAddr) adjustServerWalletBalance(adminTreasuryAddr, netId, sym, feeAmt);
+        }
+      }
       order.status = 'completed';
       order.escrowStatus = 'released';
-      order.completedAt = Date.now();
+      order.completedAt = now;
       order.disputeResolvedBy = adminAddress || 'Admin BaseRocky';
       order.messages = order.messages || [];
       order.messages.push({
-        id: `msg-${Date.now()}-admin-rel`,
+        id: `msg-${now}-admin-rel`,
         senderAddress: 'admin',
-        senderName: 'Admin Developer BaseRocky',
-        text: `⚖️ SENGKETA DISELESAIKAN OLEH ADMIN: Kripto resmi dilepaskan ke pembeli setelah bukti transfer bank terverifikasi sah. Catatan: ${notes || 'Valid'}`,
-        timestamp: Date.now(),
+        senderName: 'Admin Rekber BaseRocky',
+        text: `⚖️ KEPUTUSAN ADMIN: Dana/Aset Escrow resmi DILEPASKAN ke pihak penerima yang sah (${resolution === 'release_to_seller' ? order.sellerName : order.buyerName}). Catatan: ${notes || 'Bukti terverifikasi sah'}`,
+        timestamp: now,
         isSystem: true
       });
     } else {
+      if (order.walletEscrowLocked && order.buyerAddress && order.buyerAddress !== 'OPEN_INVITE') {
+        const refundAmt = Number(order.walletEscrowAmount || (sym === 'USDT' ? order.cryptoAmount : order.fiatAmount) || 0);
+        if (refundAmt > 0) {
+          adjustServerWalletBalance(order.buyerAddress, netId, sym, refundAmt);
+          targetUpdatedWallet = String(order.buyerAddress).toLowerCase();
+        }
+      }
       order.status = 'cancelled';
       order.escrowStatus = 'refunded';
-      order.cancelledAt = Date.now();
+      order.cancelledAt = now;
       order.disputeResolvedBy = adminAddress || 'Admin BaseRocky';
       order.messages = order.messages || [];
       order.messages.push({
-        id: `msg-${Date.now()}-admin-ref`,
+        id: `msg-${now}-admin-ref`,
         senderAddress: 'admin',
-        senderName: 'Admin Developer BaseRocky',
-        text: `⚖️ SENGKETA DISELESAIKAN OLEH ADMIN: Pesanan dibatalkan dan escrow dikembalikan ke penjual karena pembayaran tidak valid. Catatan: ${notes || 'Tidak ada dana masuk'}`,
-        timestamp: Date.now(),
+        senderName: 'Admin Rekber BaseRocky',
+        text: `⚖️ KEPUTUSAN ADMIN: Pesanan dibatalkan dan Dana Escrow DIKEMBALIKAN (Refund) ke Pembeli / Pemilik awal. Catatan: ${notes || 'Dana dikembalikan'}`,
+        timestamp: now,
         isSystem: true
       });
     }
     saveDatabase(true, true);
+    broadcastP2PEvent('order_updated', { order, balanceUpdatedFor: targetUpdatedWallet });
     res.json({ success: true, order });
   });
 

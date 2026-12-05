@@ -1,4 +1,11 @@
-import { P2POffer, P2POrder, P2PChatMessage, P2PPaymentMethod, NetworkId } from '../types';
+import {
+  P2POffer,
+  P2POrder,
+  P2PChatMessage,
+  P2PPaymentMethod,
+  RekberCategory,
+  NetworkId
+} from '../types';
 import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
 
 const STORAGE_OFFERS_KEY = 'baserocky_p2p_offers_v1';
@@ -30,7 +37,10 @@ export const isSimulatedP2POffer = (offer: P2POffer | any): boolean => {
 class P2PService {
   private offers: P2POffer[] = [];
   private orders: P2POrder[] = [];
+  private rekberFeePercent = 0;
   private isInitialized = false;
+  private eventSource: EventSource | null = null;
+  private activeStreamAddress = '';
 
   constructor() {
     this.loadFromStorage();
@@ -47,7 +57,6 @@ class P2PService {
       if (rawOffers) {
         const parsed = JSON.parse(rawOffers);
         if (Array.isArray(parsed)) {
-          // Strictly purge all simulation offers
           const cleaned = parsed.filter(o => !isSimulatedP2POffer(o));
           this.offers = cleaned;
           if (cleaned.length !== parsed.length) {
@@ -92,23 +101,182 @@ class P2PService {
     }
   }
 
-  // Sync with server if available (Bidirectional global sync across all devices)
-  public async syncWithServer(): Promise<void> {
+  private upsertLocalOrder(order: P2POrder) {
+    if (!order || !order.id) return;
+    const idx = this.orders.findIndex(o => o.id === order.id);
+    if (idx !== -1) {
+      this.orders[idx] = order;
+    } else {
+      this.orders.unshift(order);
+    }
+    this.saveOrdersToStorage();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('p2p-orders-updated', { detail: order }));
+    }
+  }
+
+  private upsertLocalOffer(offer: P2POffer) {
+    if (!offer || !offer.id || isSimulatedP2POffer(offer)) return;
+    const idx = this.offers.findIndex(o => o.id === offer.id);
+    if (idx !== -1) {
+      this.offers[idx] = offer;
+    } else {
+      this.offers.unshift(offer);
+    }
+    this.saveOffersToStorage();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('p2p-offers-updated', { detail: offer }));
+    }
+  }
+
+  private applyVerifiedMerchantsUpdate(merchants: any[]) {
+    if (!Array.isArray(merchants)) return;
     try {
-      const res = await fetch('/api/p2p/sync');
+      const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
+      let features: any = {};
+      if (rawFeatures) features = JSON.parse(rawFeatures);
+      const currentMerchants: any[] = features.p2pVerifiedMerchants || [];
+      const merchantMap = new Map<string, any>();
+      currentMerchants.forEach(m => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
+      merchants.forEach((m: any) => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
+      features.p2pVerifiedMerchants = Array.from(merchantMap.values());
+      features.rekberFeePercent = this.rekberFeePercent;
+      localStorage.setItem('baserocky_system_features_v1', JSON.stringify(features));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
+        window.dispatchEvent(new CustomEvent('p2p-merchants-updated', { detail: features.p2pVerifiedMerchants }));
+      }
+    } catch {}
+  }
+
+  public async syncWalletBalanceFromServer(userAddress?: string): Promise<void> {
+    if (!userAddress || typeof window === 'undefined') return;
+    try {
+      const res = await fetch(`/api/balances?address=${encodeURIComponent(userAddress)}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data?.success || !data?.balances || typeof data.balances !== 'object') return;
+      const rawLocal = localStorage.getItem('baserocky_balances_v1');
+      const localMap = rawLocal ? JSON.parse(rawLocal) : {};
+      const merged = { ...localMap };
+      Object.entries(data.balances).forEach(([addrKey, netMap]: [string, any]) => {
+        if (!netMap || typeof netMap !== 'object') return;
+        merged[addrKey] = { ...(merged[addrKey] || {}) };
+        Object.entries(netMap).forEach(([netId, tokMap]: [string, any]) => {
+          if (!tokMap || typeof tokMap !== 'object') return;
+          merged[addrKey][netId] = { ...(merged[addrKey][netId] || {}), ...tokMap };
+        });
+      });
+      localStorage.setItem('baserocky_balances_v1', JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent('baserocky_balances_updated', { detail: { balances: merged } }));
+    } catch {}
+  }
+
+  public getRekberFeePercent(): number {
+    return this.rekberFeePercent;
+  }
+
+  // Real-time SSE subscription so all stores/services & Rekber orders update instantly across phones
+  public startRealtimeSync(userAddress?: string): void {
+    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    const cleanAddr = String(userAddress || '').trim().toLowerCase();
+    if (this.eventSource && this.activeStreamAddress === cleanAddr) return;
+    this.stopRealtimeSync();
+    this.activeStreamAddress = cleanAddr;
+
+    try {
+      const qs = cleanAddr ? `?userAddress=${encodeURIComponent(cleanAddr)}` : '';
+      const es = new EventSource(`/api/p2p/stream${qs}`);
+      this.eventSource = es;
+
+      const handlePayload = (rawData: string) => {
+        try {
+          const data = JSON.parse(rawData);
+          if (typeof data.rekberFeePercent === 'number') {
+            this.rekberFeePercent = data.rekberFeePercent;
+          }
+          if (Array.isArray(data.offers)) {
+            this.offers = data.offers.filter((o: any) => !isSimulatedP2POffer(o));
+            this.saveOffersToStorage();
+            window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+          } else if (data.offer) {
+            this.upsertLocalOffer(data.offer);
+          }
+          if (Array.isArray(data.orders)) {
+            const map = new Map<string, P2POrder>();
+            this.orders.forEach(o => map.set(o.id, o));
+            data.orders.forEach((o: P2POrder) => map.set(o.id, o));
+            this.orders = Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+            this.saveOrdersToStorage();
+            window.dispatchEvent(new CustomEvent('p2p-orders-updated'));
+          } else if (data.order) {
+            this.upsertLocalOrder(data.order);
+          }
+          if (Array.isArray(data.merchants)) {
+            this.applyVerifiedMerchantsUpdate(data.merchants);
+          }
+          if (
+            data.balanceUpdatedFor &&
+            cleanAddr &&
+            String(data.balanceUpdatedFor).toLowerCase() === cleanAddr
+          ) {
+            this.syncWalletBalanceFromServer(cleanAddr).catch(() => {});
+          }
+        } catch {}
+      };
+
+      es.addEventListener('init', (ev: any) => handlePayload(ev.data));
+      es.addEventListener('offer_upserted', (ev: any) => handlePayload(ev.data));
+      es.addEventListener('offer_deleted', (ev: any) => {
+        try {
+          const data = JSON.parse(ev.data);
+          if (data?.id) {
+            this.offers = this.offers.filter(o => o.id !== data.id);
+            this.saveOffersToStorage();
+            window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
+          }
+        } catch {}
+      });
+      es.addEventListener('offers_synced', (ev: any) => handlePayload(ev.data));
+      es.addEventListener('order_updated', (ev: any) => handlePayload(ev.data));
+      es.addEventListener('merchants_updated', (ev: any) => handlePayload(ev.data));
+      es.addEventListener('config_updated', (ev: any) => handlePayload(ev.data));
+      es.onerror = () => {
+        // Keep silent; EventSource auto-reconnects and polling fallback continues
+      };
+    } catch {}
+  }
+
+  public stopRealtimeSync(): void {
+    if (this.eventSource) {
+      try {
+        this.eventSource.close();
+      } catch {}
+      this.eventSource = null;
+      this.activeStreamAddress = '';
+    }
+  }
+
+  // Sync with server (Bidirectional global sync across all devices)
+  public async syncWithServer(userAddress?: string): Promise<void> {
+    try {
+      const cleanAddr = String(userAddress || '').trim();
+      const qs = cleanAddr ? `?userAddress=${encodeURIComponent(cleanAddr)}` : '';
+      const res = await fetch(`/api/p2p/sync${qs}`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        
-        // 1. Process server offers
+        if (typeof data.rekberFeePercent === 'number') {
+          this.rekberFeePercent = data.rekberFeePercent;
+        }
+
+        // 1. Server offers are global across all user devices
         const serverOffers: P2POffer[] = Array.isArray(data.offers)
           ? data.offers.filter((o: any) => !isSimulatedP2POffer(o))
           : [];
 
-        // 2. Identify local active offers that the server doesn't have yet (e.g. created on this device)
+        // 2. Push local active offers missing on server
         const localActiveOffers = this.offers.filter(o => !isSimulatedP2POffer(o) && o.status === 'active');
         const missingOnServer = localActiveOffers.filter(lo => !serverOffers.some(so => so.id === lo.id));
-
-        // Push any missing local offers to the server so other phones (Hp B) can immediately see them
         if (missingOnServer.length > 0) {
           for (const missing of missingOnServer) {
             fetch('/api/p2p/offers', {
@@ -119,50 +287,24 @@ class P2PService {
           }
         }
 
-        // 3. Merge server offers with local offers (avoiding duplicates)
         const offerMap = new Map<string, P2POffer>();
         serverOffers.forEach(o => offerMap.set(o.id, o));
         missingOnServer.forEach(o => offerMap.set(o.id, o));
-
-        this.offers = Array.from(offerMap.values());
+        this.offers = Array.from(offerMap.values()).sort((a, b) => b.createdAt - a.createdAt);
         this.saveOffersToStorage();
 
-        // 4. Process server orders
+        // 3. Merge server orders (authoritative state overrides stale local status)
         const serverOrders: P2POrder[] = Array.isArray(data.orders) ? data.orders : [];
         const localOrders = this.orders || [];
         const orderMap = new Map<string, P2POrder>();
-        serverOrders.forEach(o => orderMap.set(o.id, o));
-        localOrders.forEach(o => {
-          if (!orderMap.has(o.id)) {
-            orderMap.set(o.id, o);
-            fetch('/api/p2p/orders', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(o)
-            }).catch(() => {});
-          }
-        });
+        localOrders.forEach(o => orderMap.set(o.id, o));
+        serverOrders.forEach(so => orderMap.set(so.id, so));
 
-        this.orders = Array.from(orderMap.values());
+        this.orders = Array.from(orderMap.values()).sort((a, b) => b.createdAt - a.createdAt);
         this.saveOrdersToStorage();
 
-        // 5. Process verified merchants across all devices (Hp A <-> Hp B)
-        if (Array.isArray(data.merchants) && data.merchants.length > 0) {
-          try {
-            const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
-            let features: any = {};
-            if (rawFeatures) features = JSON.parse(rawFeatures);
-            const currentMerchants: any[] = features.p2pVerifiedMerchants || [];
-            const merchantMap = new Map<string, any>();
-            currentMerchants.forEach(m => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
-            data.merchants.forEach((m: any) => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
-            features.p2pVerifiedMerchants = Array.from(merchantMap.values());
-            localStorage.setItem('baserocky_system_features_v1', JSON.stringify(features));
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
-              window.dispatchEvent(new CustomEvent('p2p-merchants-updated', { detail: features.p2pVerifiedMerchants }));
-            }
-          } catch {}
+        if (Array.isArray(data.merchants)) {
+          this.applyVerifiedMerchantsUpdate(data.merchants);
         }
 
         if (typeof window !== 'undefined') {
@@ -175,13 +317,11 @@ class P2PService {
     }
   }
 
-  // Get all offers (for developer/admin control)
   public getAllOffers(): P2POffer[] {
     if (!this.isInitialized) this.loadFromStorage();
     return [...this.offers];
   }
 
-  // Purge any simulated or mock offers permanently
   public purgeSimulationOffers(): number {
     if (!this.isInitialized) this.loadFromStorage();
     const countBefore = this.offers.length;
@@ -191,100 +331,154 @@ class P2PService {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
     }
-    // Also notify server when admin session is active
     if (isAdminSessionActiveSync()) {
       adminFetch('/api/p2p/offers/purge-simulation', { method: 'POST' }).catch(() => {});
     }
     return removedCount;
   }
 
-  // Get offers with optional filters
+  // Get offers with universal filters (Toko, Jasa, Akun, Produk Digital, Barang, Kripto)
   public getOffers(filters?: {
+    listingCategory?: 'ALL' | RekberCategory;
     type?: 'buy' | 'sell';
     cryptoAsset?: string;
     paymentMethodType?: string;
     fiatAmount?: number;
+    searchQuery?: string;
   }): P2POffer[] {
     if (!this.isInitialized) this.loadFromStorage();
-    let result = [...this.offers].filter(o => o.status === 'active');
+    let result = [...this.offers].filter(o => o.status === 'active' && o.isPublicGlobal !== false);
+
+    if (filters?.listingCategory && filters.listingCategory !== 'ALL') {
+      result = result.filter(o => (o.listingCategory || 'crypto') === filters.listingCategory);
+    }
 
     if (filters?.type) {
       result = result.filter(o => o.type === filters.type);
     }
+
     if (filters?.cryptoAsset && filters.cryptoAsset !== 'ALL') {
-      result = result.filter(o => o.cryptoAsset.toUpperCase() === filters.cryptoAsset!.toUpperCase());
+      result = result.filter(o => String(o.cryptoAsset || '').toUpperCase() === filters.cryptoAsset!.toUpperCase());
     }
+
     if (filters?.paymentMethodType && filters.paymentMethodType !== 'ALL') {
-      result = result.filter(o => o.paymentMethods.some(pm => pm.name.toLowerCase().includes(filters.paymentMethodType!.toLowerCase()) || pm.type === filters.paymentMethodType));
+      if (filters.paymentMethodType === 'wallet_escrow') {
+        result = result.filter(
+          o =>
+            o.settlementMode === 'wallet_escrow' ||
+            o.settlementMode === 'both' ||
+            (o.listingCategory && o.listingCategory !== 'crypto')
+        );
+      } else {
+        result = result.filter(o =>
+          (o.paymentMethods || []).some(
+            pm =>
+              pm.name.toLowerCase().includes(filters.paymentMethodType!.toLowerCase()) ||
+              pm.type === filters.paymentMethodType
+          )
+        );
+      }
     }
+
     if (filters?.fiatAmount && filters.fiatAmount > 0) {
       result = result.filter(o => filters.fiatAmount! >= o.minLimitFiat && filters.fiatAmount! <= o.maxLimitFiat);
     }
 
-    return result;
+    if (filters?.searchQuery && filters.searchQuery.trim()) {
+      const q = filters.searchQuery.trim().toLowerCase();
+      result = result.filter(o => {
+        const hay = [
+          o.title,
+          o.storeName,
+          o.creatorName,
+          o.description,
+          o.deliverables,
+          o.cryptoAsset,
+          o.listingCategory
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    return result.sort((a, b) => {
+      // Verified stores / newer ads prioritized cleanly
+      const badgeScore = (o: P2POffer) =>
+        o.verificationBadge === 'gold' ? 2 : o.verificationBadge === 'blue' ? 1 : 0;
+      const diff = badgeScore(b) - badgeScore(a);
+      if (diff !== 0) return diff;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
   }
 
   public getOfferById(id: string): P2POffer | undefined {
     return this.offers.find(o => o.id === id);
   }
 
-  // Create a new P2P ad/offer
-  public createOffer(newOffer: Omit<P2POffer, 'id' | 'createdAt' | 'status'>): P2POffer {
+  // Create a new global Store / Service / Account / Crypto ad
+  public async createOffer(newOffer: Omit<P2POffer, 'id' | 'createdAt' | 'status'>): Promise<P2POffer> {
     const offer: P2POffer = {
       ...newOffer,
       id: `offer-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       createdAt: Date.now(),
-      status: 'active'
+      status: 'active',
+      isPublicGlobal: newOffer.isPublicGlobal !== false
     };
-    this.offers.unshift(offer);
-    this.saveOffersToStorage();
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
-    }
 
-    // Broadcast to server
-    fetch('/api/p2p/offers', {
+    const res = await fetch('/api/p2p/offers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(offer)
-    }).catch(() => {});
-
-    return offer;
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.error || 'Gagal menerbitkan iklan toko/jasa ke server global');
+    }
+    const data = await res.json();
+    const savedOffer: P2POffer = data?.offer || offer;
+    this.upsertLocalOffer(savedOffer);
+    return savedOffer;
   }
 
-  public updateOffer(id: string, updates: Partial<P2POffer>): P2POffer | null {
+  public updateOffer(id: string, updates: Partial<P2POffer>, callerAddress?: string): P2POffer | null {
     if (!this.isInitialized) this.loadFromStorage();
     const idx = this.offers.findIndex(o => o.id === id);
     if (idx === -1) return null;
 
-    this.offers[idx] = {
-      ...this.offers[idx],
-      ...updates
-    };
-
+    this.offers[idx] = { ...this.offers[idx], ...updates };
     this.saveOffersToStorage();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
     }
 
-    fetch(`/api/p2p/offers/${id}`, {
+    const reqFn = isAdminSessionActiveSync() ? adminFetch : fetch;
+    reqFn(`/api/p2p/offers/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(this.offers[idx])
+      body: JSON.stringify({ ...this.offers[idx], callerAddress })
     }).catch(() => {});
 
     return this.offers[idx];
   }
 
-  public deleteOffer(id: string): boolean {
+  public deleteOffer(id: string, callerAddress?: string): boolean {
     const idx = this.offers.findIndex(o => o.id === id);
     if (idx !== -1) {
+      const target = this.offers[idx];
       this.offers.splice(idx, 1);
       this.saveOffersToStorage();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
       }
-      fetch(`/api/p2p/offers/${id}`, { method: 'DELETE' }).catch(() => {});
+      const qs = callerAddress ? `?callerAddress=${encodeURIComponent(callerAddress)}` : '';
+      const reqFn = isAdminSessionActiveSync() ? adminFetch : fetch;
+      reqFn(`/api/p2p/offers/${id}${qs}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callerAddress: callerAddress || target.creatorAddress })
+      }).catch(() => {});
       return true;
     }
     return false;
@@ -293,19 +487,23 @@ class P2PService {
   // Orders
   public getOrders(userAddress?: string): P2POrder[] {
     if (!this.isInitialized) this.loadFromStorage();
-    if (!userAddress) return this.orders;
-    const addr = userAddress.toLowerCase();
-    return this.orders.filter(o => 
-      o.buyerAddress.toLowerCase() === addr || o.sellerAddress.toLowerCase() === addr
-    ).sort((a, b) => b.createdAt - a.createdAt);
+    if (!userAddress) return [...this.orders].sort((a, b) => b.createdAt - a.createdAt);
+    const addr = userAddress.toLowerCase().trim();
+    return this.orders
+      .filter(
+        o =>
+          (o.buyerAddress && o.buyerAddress.toLowerCase() === addr) ||
+          (o.sellerAddress && o.sellerAddress.toLowerCase() === addr)
+      )
+      .sort((a, b) => b.createdAt - a.createdAt);
   }
 
   public getOrderById(id: string): P2POrder | undefined {
     return this.orders.find(o => o.id === id);
   }
 
-  // Create a new P2P trade order
-  public createOrder(params: {
+  // Create a new P2P / Marketplace Rekber order from a listing
+  public async createOrder(params: {
     offer: P2POffer;
     takerAddress: string;
     takerName: string;
@@ -313,10 +511,28 @@ class P2PService {
     cryptoAmount: number;
     fiatAmount: number;
     selectedPaymentMethod: P2PPaymentMethod;
-  }): P2POrder {
-    const { offer, takerAddress, takerName, takerType, cryptoAmount, fiatAmount, selectedPaymentMethod } = params;
+    settlementMode?: 'wallet_escrow' | 'manual_transfer';
+    escrowCurrency?: 'IDR' | 'USDT';
+    buyerNote?: string;
+  }): Promise<P2POrder> {
+    const {
+      offer,
+      takerAddress,
+      takerName,
+      takerType,
+      cryptoAmount,
+      fiatAmount,
+      selectedPaymentMethod,
+      settlementMode,
+      escrowCurrency,
+      buyerNote
+    } = params;
     const now = Date.now();
-    const orderNumber = `P2P-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const category = offer.listingCategory || 'crypto';
+    const isUniversal = category !== 'crypto';
+    const prefix = isUniversal ? 'RKB' : 'P2P';
+    const orderNumber = `${prefix}-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const inviteCode = `RKB-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
     let buyerAddress = '';
     let buyerName = '';
@@ -324,17 +540,50 @@ class P2PService {
     let sellerName = '';
 
     if (takerType === 'buy') {
-      // User is BUYING crypto from the maker (seller)
       buyerAddress = takerAddress;
       buyerName = takerName;
       sellerAddress = offer.creatorAddress;
-      sellerName = offer.creatorName;
+      sellerName = offer.storeName || offer.creatorName;
     } else {
-      // User is SELLING crypto to the maker (buyer)
       sellerAddress = takerAddress;
       sellerName = takerName;
       buyerAddress = offer.creatorAddress;
-      buyerName = offer.creatorName;
+      buyerName = offer.storeName || offer.creatorName;
+    }
+
+    const resolvedSettlement: 'wallet_escrow' | 'manual_transfer' =
+      settlementMode ||
+      (selectedPaymentMethod.type === 'wallet_escrow' ? 'wallet_escrow' : 'manual_transfer');
+
+    const orderTitle = offer.title || `${takerType === 'buy' ? 'Beli' : 'Jual'} ${offer.cryptoSymbol}`;
+
+    const introText = isUniversal
+      ? `Room Rekber ${orderNumber} (${orderTitle}) aktif. Kode Undangan: ${inviteCode}. ${
+          resolvedSettlement === 'wallet_escrow'
+            ? 'Silakan Pembeli klik "Kunci Saldo Dompet ke Escrow" agar Penjual bisa memproses penyerahan akun/jasa dengan aman.'
+            : `Silakan transfer IDR ${fiatAmount.toLocaleString('id-ID')} lalu unggah bukti bayar agar Penjual menyerahkan pesanan di room ini.`
+        }`
+      : `Pesanan ${orderNumber} berhasil dibuat. Sebanyak ${cryptoAmount.toLocaleString()} ${offer.cryptoSymbol} diamankan dengan perlindungan Escrow BaseRocky.`;
+
+    const messages: P2PChatMessage[] = [
+      {
+        id: `msg-${now}-1`,
+        senderAddress: 'system',
+        senderName: 'Sistem Rekber BaseRocky',
+        text: introText,
+        timestamp: now,
+        isSystem: true
+      }
+    ];
+
+    if (buyerNote && buyerNote.trim()) {
+      messages.push({
+        id: `msg-${now}-note`,
+        senderAddress: takerAddress,
+        senderName: takerName,
+        text: `Catatan pesanan: ${buyerNote.trim()}`,
+        timestamp: now + 200
+      });
     }
 
     const order: P2POrder = {
@@ -342,6 +591,14 @@ class P2PService {
       orderNumber,
       offerId: offer.id,
       takerType,
+      listingCategory: category,
+      orderTitle,
+      orderDescription: offer.description,
+      deliverables: offer.deliverables,
+      warrantyHours: offer.warrantyHours ?? 24,
+      settlementMode: resolvedSettlement,
+      escrowCurrency: escrowCurrency || offer.escrowAsset || 'IDR',
+      customInviteCode: inviteCode,
       buyerAddress,
       buyerName,
       sellerAddress,
@@ -351,185 +608,294 @@ class P2PService {
       cryptoAmount,
       pricePerUnit: offer.pricePerUnit,
       fiatAmount,
-      fiatCurrency: offer.fiatCurrency,
+      fiatCurrency: escrowCurrency || offer.fiatCurrency || 'IDR',
       selectedPaymentMethod,
       status: 'pending_payment',
       escrowStatus: 'locked',
-      escrowAmount: cryptoAmount,
+      escrowAmount: resolvedSettlement === 'wallet_escrow' && (escrowCurrency || offer.escrowAsset) === 'IDR' ? fiatAmount : cryptoAmount,
       createdAt: now,
-      expiresAt: now + (offer.paymentTimeLimitMinutes || 15) * 60 * 1000,
+      expiresAt: now + Math.max(15, offer.paymentTimeLimitMinutes || 60) * 60 * 1000,
+      messages
+    };
+
+    const res = await fetch('/api/p2p/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(order)
+    });
+    const data = res.ok ? await res.json().catch(() => null) : null;
+    const saved: P2POrder = data?.order || order;
+    this.upsertLocalOrder(saved);
+    return saved;
+  }
+
+  // Create a direct 1-on-1 Custom Rekber Room (Seller <-> Buyer for ANY Account / Service / Item)
+  public async createDirectRekberOrder(params: {
+    creatorAddress: string;
+    creatorName: string;
+    creatorRole: 'buyer' | 'seller';
+    counterpartyAddress?: string;
+    counterpartyName?: string;
+    category: RekberCategory;
+    title: string;
+    description: string;
+    deliverables: string;
+    priceAmount: number;
+    currency: 'IDR' | 'USDT';
+    settlementMode: 'wallet_escrow' | 'manual_transfer';
+    paymentMethod?: P2PPaymentMethod;
+    warrantyHours?: number;
+  }): Promise<P2POrder> {
+    const now = Date.now();
+    const orderNumber = `RKB-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const inviteCode = `RKB-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+    const cleanCounterparty = (params.counterpartyAddress || '').trim();
+    const hasCounterparty = cleanCounterparty.length >= 10;
+
+    const buyerAddress =
+      params.creatorRole === 'buyer'
+        ? params.creatorAddress
+        : hasCounterparty
+        ? cleanCounterparty
+        : 'OPEN_INVITE';
+    const buyerName =
+      params.creatorRole === 'buyer'
+        ? params.creatorName
+        : hasCounterparty
+        ? params.counterpartyName || `Pembeli (${cleanCounterparty.slice(0, 8)}...)`
+        : 'Menunggu Pembeli (Via Kode Rekber)';
+
+    const sellerAddress =
+      params.creatorRole === 'seller'
+        ? params.creatorAddress
+        : hasCounterparty
+        ? cleanCounterparty
+        : 'OPEN_INVITE';
+    const sellerName =
+      params.creatorRole === 'seller'
+        ? params.creatorName
+        : hasCounterparty
+        ? params.counterpartyName || `Penjual (${cleanCounterparty.slice(0, 8)}...)`
+        : 'Menunggu Penjual (Via Kode Rekber)';
+
+    const defaultPm: P2PPaymentMethod =
+      params.paymentMethod || {
+        id: 'pm-wallet-escrow',
+        type: 'wallet_escrow',
+        name: `Brankas Escrow BaseRocky (${params.currency})`,
+        accountNumber: 'ESCROW-VAULT',
+        accountHolder: 'BaseRocky Rekber Aman'
+      };
+
+    const isUsdt = params.currency === 'USDT';
+    const order: P2POrder = {
+      id: `order-${now}-${Math.random().toString(36).substring(2, 7)}`,
+      orderNumber,
+      offerId: 'custom-rekber-direct',
+      takerType: params.creatorRole === 'buyer' ? 'buy' : 'sell',
+      listingCategory: params.category,
+      orderTitle: params.title.trim(),
+      orderDescription: params.description.trim(),
+      deliverables: params.deliverables.trim(),
+      warrantyHours: params.warrantyHours ?? 24,
+      settlementMode: params.settlementMode,
+      escrowCurrency: params.currency,
+      customInviteCode: inviteCode,
+      initiatedByRole: params.creatorRole,
+      buyerAddress,
+      buyerName,
+      sellerAddress,
+      sellerName,
+      cryptoAsset: isUsdt ? 'USDT' : 'IDR',
+      cryptoSymbol: isUsdt ? 'USDT' : 'IDR',
+      cryptoAmount: isUsdt ? params.priceAmount : 1,
+      pricePerUnit: params.priceAmount,
+      fiatAmount: isUsdt ? Math.round(params.priceAmount * 16500) : params.priceAmount,
+      fiatCurrency: params.currency,
+      selectedPaymentMethod: defaultPm,
+      status: 'pending_payment',
+      escrowStatus: 'locked',
+      escrowAmount: params.priceAmount,
+      createdAt: now,
+      expiresAt: now + 24 * 60 * 60 * 1000,
       messages: [
         {
-          id: `msg-${now}-1`,
+          id: `msg-${now}-init`,
           senderAddress: 'system',
-          senderName: 'Sistem Escrow BaseRocky',
-          text: `Pesanan ${orderNumber} berhasil dibuat. Sebanyak ${cryptoAmount.toLocaleString()} ${offer.cryptoSymbol} telah DIKUNCI di rekening bersama Escrow. Dana penjual aman dan tidak dapat ditarik selama transaksi berlangsung.`,
+          senderName: 'Sistem Rekber BaseRocky',
+          text: `🛡️ Room Rekber Khusus "${params.title.trim()}" dibuat! Kode Undangan Room: ${inviteCode}. Bagikan kode ini ke ${
+            params.creatorRole === 'seller' ? 'Pembeli' : 'Penjual'
+          } Anda agar mereka bisa masuk & melihat transaksi secara global dari HP mana pun.`,
           timestamp: now,
           isSystem: true
-        },
-        {
-          id: `msg-${now}-2`,
-          senderAddress: offer.creatorAddress,
-          senderName: offer.creatorName,
-          text: `Halo ${takerName}! Silakan transfer sejumlah IDR ${fiatAmount.toLocaleString('id-ID')} ke rekening ${selectedPaymentMethod.name} (${selectedPaymentMethod.accountNumber} a.n. ${selectedPaymentMethod.accountHolder}). Jangan lupa klik 'Saya Sudah Bayar' setelah transfer selesai.`,
-          timestamp: now + 500
         }
       ]
     };
 
-    this.orders.unshift(order);
-    this.saveOrdersToStorage();
-
-    // Broadcast to server
-    fetch('/api/p2p/orders', {
+    const res = await fetch('/api/p2p/orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(order)
-    }).catch(() => {});
-
-    return order;
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.error || 'Gagal membuat Room Rekber');
+    }
+    const data = await res.json();
+    const saved: P2POrder = data?.order || order;
+    this.upsertLocalOrder(saved);
+    return saved;
   }
 
-  // Mark order as paid by buyer
-  public markOrderAsPaid(orderId: string, proofImageUrl?: string, note?: string): P2POrder {
-    const order = this.orders.find(o => o.id === orderId);
-    if (!order) throw new Error('Order tidak ditemukan');
-
-    const now = Date.now();
-    order.status = 'paid_pending_release';
-    order.paidAt = now;
-    if (proofImageUrl) {
-      order.paymentProofImageUrl = proofImageUrl;
-    }
-
-    order.messages.push({
-      id: `msg-${now}-${Math.random().toString(36).substring(2, 6)}`,
-      senderAddress: 'system',
-      senderName: 'Sistem Escrow',
-      text: `Pembeli telah menandai pembayaran SELESAI. Penjual diwajibkan memeriksa mutasi rekening dan melepaskan kripto jika dana sudah masuk.`,
-      timestamp: now,
-      isSystem: true
-    });
-
-    if (note) {
-      order.messages.push({
-        id: `msg-${now}-note`,
-        senderAddress: order.buyerAddress,
-        senderName: order.buyerName,
-        text: `Catatan pembayaran: ${note}`,
-        timestamp: now + 100
-      });
-    }
-
-    if (proofImageUrl) {
-      order.messages.push({
-        id: `msg-${now}-proof`,
-        senderAddress: order.buyerAddress,
-        senderName: order.buyerName,
-        text: 'Bukti transfer telah dilampirkan.',
-        proofImageUrl,
-        timestamp: now + 200
-      });
-    }
-
-    this.saveOrdersToStorage();
-    fetch(`/api/p2p/orders/${orderId}/mark-paid`, {
+  public async joinRekberByCode(code: string, callerAddress: string, callerName: string): Promise<P2POrder> {
+    const res = await fetch('/api/p2p/orders/join-by-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proofImageUrl, note })
-    }).catch(() => {});
-
-    return order;
+      body: JSON.stringify({ code: code.trim().toUpperCase(), callerAddress, callerName })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal bergabung ke Room Rekber');
+    }
+    this.upsertLocalOrder(data.order);
+    return data.order;
   }
 
-  // Release crypto escrow by seller
-  public releaseEscrow(orderId: string): P2POrder {
-    const order = this.orders.find(o => o.id === orderId);
-    if (!order) throw new Error('Order tidak ditemukan');
-
-    const now = Date.now();
-    order.status = 'completed';
-    order.escrowStatus = 'released';
-    order.completedAt = now;
-
-    order.messages.push({
-      id: `msg-${now}-${Math.random().toString(36).substring(2, 6)}`,
-      senderAddress: 'system',
-      senderName: 'Sistem Escrow',
-      text: `Penjual telah mengonfirmasi penerimaan dana Rupiah! Sebanyak ${order.cryptoAmount.toLocaleString()} ${order.cryptoSymbol} telah DILEPASKAN dari Escrow dan masuk ke dompet ${order.buyerName} (${order.buyerAddress}). Transaksi P2P SELESAI.`,
-      timestamp: now,
-      isSystem: true
+  // Lock Buyer's Wallet Balance (IDR / USDT) into Escrow on server
+  public async lockWalletEscrow(orderId: string, callerAddress: string, networkId: NetworkId = 'base-mainnet'): Promise<P2POrder> {
+    const res = await fetch(`/api/p2p/orders/${orderId}/lock-wallet-escrow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callerAddress, networkId })
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal mengunci saldo ke Escrow');
+    }
+    this.upsertLocalOrder(data.order);
+    return data.order;
+  }
 
-    this.saveOrdersToStorage();
-    fetch(`/api/p2p/orders/${orderId}/release`, { method: 'POST' }).catch(() => {});
+  // Mark order as paid by buyer (Manual Bank / E-Wallet / QRIS)
+  public async markOrderAsPaid(
+    orderId: string,
+    proofImageUrl?: string,
+    note?: string,
+    callerAddress?: string
+  ): Promise<P2POrder> {
+    const res = await fetch(`/api/p2p/orders/${orderId}/mark-paid`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proofImageUrl, note, callerAddress })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal mengonfirmasi pembayaran');
+    }
+    this.upsertLocalOrder(data.order);
+    return data.order;
+  }
 
-    return order;
+  // Seller submits Account credentials / Service deliverables / Shipping proof
+  public async submitOrderDelivery(
+    orderId: string,
+    callerAddress: string,
+    deliveryPayloadText: string,
+    deliveryProofImageUrl?: string
+  ): Promise<P2POrder> {
+    const res = await fetch(`/api/p2p/orders/${orderId}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callerAddress, deliveryPayloadText, deliveryProofImageUrl })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal mengirim data penyerahan pesanan');
+    }
+    this.upsertLocalOrder(data.order);
+    return data.order;
+  }
+
+  // Release Escrow funds/crypto
+  public async releaseEscrow(orderId: string, callerAddress?: string): Promise<P2POrder> {
+    const res = await fetch(`/api/p2p/orders/${orderId}/release`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callerAddress })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal melepaskan dana Escrow');
+    }
+    this.upsertLocalOrder(data.order);
+    if (callerAddress) {
+      this.syncWalletBalanceFromServer(callerAddress).catch(() => {});
+    }
+    return data.order;
   }
 
   // Cancel order
-  public cancelOrder(orderId: string, reason?: string): P2POrder {
-    const order = this.orders.find(o => o.id === orderId);
-    if (!order) throw new Error('Order tidak ditemukan');
-
-    const now = Date.now();
-    order.status = 'cancelled';
-    order.escrowStatus = 'refunded';
-    order.cancelledAt = now;
-
-    order.messages.push({
-      id: `msg-${now}-${Math.random().toString(36).substring(2, 6)}`,
-      senderAddress: 'system',
-      senderName: 'Sistem Escrow',
-      text: `Pesanan P2P DIBATALKAN (${reason || 'Dibatalkan oleh pengguna'}). Aset kripto sebanyak ${order.cryptoAmount.toLocaleString()} ${order.cryptoSymbol} telah dikembalikan ke dompet penjual.`,
-      timestamp: now,
-      isSystem: true
-    });
-
-    this.saveOrdersToStorage();
-    fetch(`/api/p2p/orders/${orderId}/cancel`, {
+  public async cancelOrder(orderId: string, reason?: string, callerAddress?: string): Promise<P2POrder> {
+    const res = await fetch(`/api/p2p/orders/${orderId}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason })
-    }).catch(() => {});
-
-    return order;
+      body: JSON.stringify({ reason, callerAddress })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal membatalkan pesanan');
+    }
+    this.upsertLocalOrder(data.order);
+    if (callerAddress) {
+      this.syncWalletBalanceFromServer(callerAddress).catch(() => {});
+    }
+    return data.order;
   }
 
   // Dispute order
-  public disputeOrder(orderId: string, reason: string): P2POrder {
-    const order = this.orders.find(o => o.id === orderId);
-    if (!order) throw new Error('Order tidak ditemukan');
-
-    const now = Date.now();
-    order.status = 'disputed';
-    order.disputedAt = now;
-    order.disputeReason = reason;
-
-    order.messages.push({
-      id: `msg-${now}-${Math.random().toString(36).substring(2, 6)}`,
-      senderAddress: 'system',
-      senderName: 'Sistem Mediasi Sengketa',
-      text: `⚠️ SENGKETA DIAJUKAN: "${reason}". Aset kripto tetap diamankan di rekening Escrow. Tim Mediasi Admin BaseRocky sedang meninjau bukti transaksi. Silakan unggah bukti transfer dan riwayat mutasi bank Anda.`,
-      timestamp: now,
-      isSystem: true
-    });
-
-    this.saveOrdersToStorage();
-    fetch(`/api/p2p/orders/${orderId}/dispute`, {
+  public async disputeOrder(orderId: string, reason: string, callerAddress?: string): Promise<P2POrder> {
+    const res = await fetch(`/api/p2p/orders/${orderId}/dispute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason })
-    }).catch(() => {});
-
-    return order;
+      body: JSON.stringify({ reason, callerAddress })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal mengajukan sengketa');
+    }
+    this.upsertLocalOrder(data.order);
+    return data.order;
   }
 
-  // Send message in P2P chat
-  public sendChatMessage(orderId: string, senderAddress: string, senderName: string, text: string, proofImageUrl?: string): P2PChatMessage {
-    const order = this.orders.find(o => o.id === orderId);
-    if (!order) throw new Error('Order tidak ditemukan');
+  // Admin Dispute Resolution
+  public async resolveDisputeAdmin(
+    orderId: string,
+    resolution: 'release_to_seller' | 'release_to_buyer' | 'refund_to_buyer',
+    adminAddress: string,
+    notes: string
+  ): Promise<P2POrder> {
+    const res = await adminFetch(`/api/admin/p2p/orders/${orderId}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resolution, adminAddress, notes })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.order) {
+      throw new Error(data?.error || 'Gagal menyelesaikan sengketa');
+    }
+    this.upsertLocalOrder(data.order);
+    return data.order;
+  }
 
+  // Send message in P2P/Rekber live chat
+  public async sendChatMessage(
+    orderId: string,
+    senderAddress: string,
+    senderName: string,
+    text: string,
+    proofImageUrl?: string
+  ): Promise<P2PChatMessage> {
     const msg: P2PChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       senderAddress,
@@ -539,15 +905,22 @@ class P2PService {
       timestamp: Date.now()
     };
 
-    order.messages.push(msg);
-    this.saveOrdersToStorage();
-
-    fetch(`/api/p2p/orders/${orderId}/chat`, {
+    const res = await fetch(`/api/p2p/orders/${orderId}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(msg)
-    }).catch(() => {});
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.order) {
+      this.upsertLocalOrder(data.order);
+      return data.message || msg;
+    }
 
+    const order = this.orders.find(o => o.id === orderId);
+    if (order) {
+      order.messages.push(msg);
+      this.saveOrdersToStorage();
+    }
     return msg;
   }
 }

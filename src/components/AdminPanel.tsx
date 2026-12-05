@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ethers } from 'ethers';
 import { useWallet } from '../context/WalletContext';
-import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
+import { PresaleCampaign, NetworkId, BuyOrderRecord, WithdrawalOrderRecord, ProtocolFeeConfig, QRISMerchantConfig, DAppItem, Token, SystemFeatureFlags, P2PVerifiedMerchant, P2PVerificationBadge, P2POffer, P2POrder, SlotEngineConfig, PulseIndexConfig, LimboConfig, CustomerSupportConfig, SupportTicket, FuturesConfig, EarnAssetSymbol, EarnGlobalConfig, LoanGlobalConfig, LoanBorrowSymbol, LoanCollateralSymbol } from '../types';
 import { NativeBridge } from '../services/nativeBridge';
 import { SUPPORTED_NETWORKS, getAllNetworks } from '../services/networks';
 import { formatAddress, deriveSolanaAddress, isValidSolanaAddress } from '../services/crypto';
@@ -424,7 +424,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       slotEngineEnabled: src.slotEngineEnabled ?? true,
       stocksEnabled: src.stocksEnabled ?? true,
       p2pEnabled: src.p2pEnabled ?? true,
-      p2pWhitelistOnly: src.p2pWhitelistOnly ?? true,
+      p2pWhitelistOnly: src.p2pWhitelistOnly ?? false,
+      rekberFeePercent: src.rekberFeePercent ?? 0,
       p2pWhitelistedWallets: src.p2pWhitelistedWallets || [
         '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'
       ],
@@ -449,13 +450,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isSavingFeatures, setIsSavingFeatures] = useState<boolean>(false);
   const [featureSavedSuccess, setFeatureSavedSuccess] = useState<boolean>(false);
 
-  // P2P Whitelist & Merchant Management States
+  // P2P & Universal Rekber Management States
   const [newP2PWalletInput, setNewP2PWalletInput] = useState<string>('');
   const [newMerchantAddress, setNewMerchantAddress] = useState<string>('');
   const [newMerchantName, setNewMerchantName] = useState<string>('');
   const [newMerchantBadge, setNewMerchantBadge] = useState<P2PVerificationBadge>('gold');
   const [isPurgingSimulation, setIsPurgingSimulation] = useState<boolean>(false);
   const [activeMarketOffers, setActiveMarketOffers] = useState<P2POffer[]>([]);
+  const [rekberOrders, setRekberOrders] = useState<P2POrder[]>([]);
+  const [rekberFeeInput, setRekberFeeInput] = useState<string>(() => String(settings.systemFeatures?.rekberFeePercent ?? 0));
+  const [isSavingRekberFee, setIsSavingRekberFee] = useState<boolean>(false);
+  const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
+  const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const lastUserToggleTimeRef = useRef<number>(0);
 
   useEffect(() => {
@@ -644,13 +650,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     });
   };
 
-  // Fetch active P2P market offers when p2p tab is open or offers updated
-  const refreshActiveP2POffers = () => {
+  // Fetch active global offers & Rekber orders when p2p_whitelist tab is open
+  const refreshActiveP2POffers = async () => {
     try {
+      await p2pService.syncWithServer(activeAccount?.address);
       const liveOffers = p2pService.getOffers();
       setActiveMarketOffers(liveOffers);
+      setRekberFeeInput(String(p2pService.getRekberFeePercent()));
     } catch (err) {
       console.warn('[AdminPanel] Error loading active P2P offers:', err);
+    }
+    try {
+      const res = await adminFetch('/api/p2p/orders', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && Array.isArray(data.orders)) {
+        setRekberOrders(data.orders);
+      }
+    } catch (err) {
+      console.warn('[AdminPanel] Error loading Rekber orders:', err);
     }
   };
 
@@ -659,13 +676,104 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       refreshActiveP2POffers();
     }
     const handleOffersChanged = () => {
-      refreshActiveP2POffers();
+      setActiveMarketOffers(p2pService.getOffers());
+    };
+    const handleOrdersChanged = () => {
+      if (activeTab === 'p2p_whitelist') {
+        refreshActiveP2POffers();
+      }
     };
     window.addEventListener('p2p-offers-updated', handleOffersChanged);
+    window.addEventListener('p2p-orders-updated', handleOrdersChanged);
     return () => {
       window.removeEventListener('p2p-offers-updated', handleOffersChanged);
+      window.removeEventListener('p2p-orders-updated', handleOrdersChanged);
     };
   }, [activeTab]);
+
+  const handleSaveRekberFee = async () => {
+    const parsed = Number(rekberFeeInput);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10) {
+      showToast({
+        type: 'error',
+        title: 'Biaya Rekber Tidak Valid',
+        message: 'Masukkan persentase biaya antara 0% sampai 10%.'
+      });
+      return;
+    }
+    setIsSavingRekberFee(true);
+    try {
+      const res = await adminFetch('/api/admin/p2p/fee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rekberFeePercent: parsed })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Gagal menyimpan biaya Rekber');
+      }
+      const savedFee = Number(data.rekberFeePercent ?? parsed);
+      const updated: SystemFeatureFlags = {
+        ...featureFlags,
+        rekberFeePercent: savedFee
+      };
+      setFeatureFlags(updated);
+      updateSettings({ systemFeatures: updated });
+      try {
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
+        window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
+      } catch {}
+      showToast({
+        type: 'success',
+        title: 'Biaya Rekber Diperbarui',
+        message: `Biaya admin Rekber global kini ${savedFee}% per transaksi selesai.`
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Menyimpan Biaya',
+        message: err?.message || 'Tidak dapat menghubungi server.'
+      });
+    } finally {
+      setIsSavingRekberFee(false);
+    }
+  };
+
+  const handleAdminResolveRekber = async (
+    orderId: string,
+    decision: 'release_to_seller' | 'refund_to_buyer'
+  ) => {
+    if (resolvingOrderId) return;
+    setResolvingOrderId(orderId);
+    NativeBridge.hapticFeedback('medium');
+    try {
+      const note =
+        (resolutionNotes[orderId] || '').trim() ||
+        (decision === 'release_to_seller'
+          ? 'Mediasi Admin: Dana Rekber dicairkan ke Penjual setelah verifikasi bukti.'
+          : 'Mediasi Admin: Dana Rekber dikembalikan (refund) penuh ke Pembeli.');
+      await p2pService.resolveDisputeAdmin(
+        orderId,
+        decision,
+        activeAccount?.address || 'admin',
+        note
+      );
+      await refreshActiveP2POffers();
+      showToast({
+        type: 'success',
+        title: decision === 'release_to_seller' ? 'Dana Dicairkan ke Penjual' : 'Dana Di-Refund ke Pembeli',
+        message: 'Keputusan mediasi Admin berhasil dieksekusi & disinkronkan secara global.'
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Gagal Memproses Mediasi',
+        message: err?.message || 'Terjadi kesalahan saat memproses sengketa Rekber.'
+      });
+    } finally {
+      setResolvingOrderId(null);
+    }
+  };
 
   // Add or update a verified merchant (Gold / Blue Badge)
   const handleAddOrUpdateMerchant = async (addressToAdd?: string) => {
@@ -3933,9 +4041,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             }`}
           >
             <ArrowUpDown className="w-3.5 h-3.5" />
-            <span>P2P Whitelist & Iklan ({(featureFlags.p2pWhitelistedWallets || []).length} Wallet)</span>
-            {featureFlags.p2pWhitelistOnly && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>Rekber, Toko Global & Whitelist ({activeMarketOffers.length})</span>
+            {(rekberOrders.some(o => o.status === 'disputed') || featureFlags.p2pWhitelistOnly) && (
+              <span className={`w-2 h-2 rounded-full animate-pulse ${rekberOrders.some(o => o.status === 'disputed') ? 'bg-rose-400' : 'bg-emerald-400'}`} />
             )}
           </button>
 
@@ -4628,18 +4736,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       <ShieldCheck className="w-6 h-6" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                        <span>P2P Whitelist & Kontrol Verifikasi Merchant</span>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>Pusat Rekber Universal, Toko Global & Whitelist</span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                           featureFlags.p2pWhitelistOnly
                             ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
                             : 'bg-amber-500/15 border-amber-500/40 text-amber-400'
                         }`}>
-                          {featureFlags.p2pWhitelistOnly ? '🛡️ MODE WHITELIST AKTIF' : '🔓 PUBLIK BEBAS'}
+                          {featureFlags.p2pWhitelistOnly ? '🛡️ WHITELIST KRIPTO AKTIF' : '🔓 TOKO & REKBER PUBLIK'}
                         </span>
                       </h3>
                       <p className="text-[11px] text-slate-300">
-                        Kelola merchant terverifikasi (Centang Emas & Biru), pantau merchant aktif di pasar, dan atur whitelist iklan P2P IDR.
+                        Atur biaya admin Rekber, mediasi sengketa Jual/Beli Akun, Jasa & Barang, serta kelola merchant terverifikasi lintas semua perangkat.
                       </p>
                     </div>
                   </div>
@@ -4666,7 +4774,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       }`}
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      <span>{featureFlags.p2pWhitelistOnly ? 'Whitelist Wajib' : 'Publik Bebas'}</span>
+                      <span>{featureFlags.p2pWhitelistOnly ? 'Whitelist Kripto Wajib' : 'Publik Bebas'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Global Rekber Admin Fee Control */}
+                <div className="p-3.5 bg-[#0e1923] border border-cyan-500/25 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-2">
+                      <DollarSign className="w-4 h-4 text-emerald-400" />
+                      <span>Pengaturan Biaya Layanan Rekber (%)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Otomatis dipotong saat dana Escrow dicairkan ke penjual (0% = Gratis, maks 10%). Saat ini: <strong className="text-emerald-400">{featureFlags.rekberFeePercent ?? 0}%</strong>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="relative w-28">
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        step={0.1}
+                        value={rekberFeeInput}
+                        onChange={(e) => setRekberFeeInput(e.target.value)}
+                        className="w-full bg-[#16212e] border border-[#28384d] rounded-xl pl-3 pr-7 py-2 text-xs text-white font-mono outline-none focus:border-cyan-400"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">%</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveRekberFee}
+                      disabled={isSavingRekberFee}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-extrabold transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingRekberFee ? 'Menyimpan...' : 'Simpan Fee'}
                     </button>
                   </div>
                 </div>
@@ -4674,10 +4817,183 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 <div className="p-3 bg-cyan-950/40 border border-cyan-500/20 rounded-2xl text-xs text-cyan-200/90 leading-relaxed flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold text-white block mb-0.5">Sistem Verifikasi Merchant & Keamanan:</span>
-                    Merchant terverifikasi mendapatkan tanda verifikasi resmi di samping nama mereka. <strong className="text-amber-300">Centang Emas 🌟</strong> untuk Mitra Resmi / Official Desk dan <strong className="text-[#00f0ff]">Centang Biru 🔹</strong> untuk Verified Merchant teruji. Merchant yang didaftarkan otomatis mendapat izin publikasi iklan.
+                    <span className="font-bold text-white block mb-0.5">Sinkronisasi Global Multi-HP & Perlindungan Escrow:</span>
+                    Semua toko/iklan (Akun, Jasa, Produk Digital, Barang, Kripto) tersinkronisasi global ke seluruh perangkat pengguna. Whitelist hanya membatasi kategori Kripto bila diaktifkan, sedangkan Toko/Jasa & Room Rekber 1-on-1 terbuka agar user bisa bertransaksi aman.
                   </div>
                 </div>
+              </div>
+
+              {/* SECTION 0: MEDIASI SENGKETA & PANTAU TRANSAKSI REKBER GLOBAL */}
+              <div className="bg-[#121822] border border-[#1e2736] p-4 sm:p-5 rounded-3xl space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#1b2332] pb-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-amber-400" />
+                    <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                      Mediasi Sengketa & Transaksi Rekber Global ({rekberOrders.length})
+                    </h4>
+                    {rekberOrders.filter(o => o.status === 'disputed').length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-black">
+                        {rekberOrders.filter(o => o.status === 'disputed').length} SENGKETA AKTIF
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={refreshActiveP2POffers}
+                    className="text-xs font-bold text-cyan-400 hover:text-cyan-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Muat Ulang Transaksi</span>
+                  </button>
+                </div>
+
+                {rekberOrders.length === 0 ? (
+                  <div className="p-6 text-center bg-[#17202d] rounded-2xl border border-dashed border-[#26354a] space-y-1">
+                    <p className="text-xs font-bold text-slate-300">Belum ada transaksi Rekber / P2P tercatat di server</p>
+                    <p className="text-[11px] text-slate-500">
+                      Saat pembeli/penjual membuka Room Rekber atau berbelanja dari Etalase Global, seluruh status & sengketa muncul di sini.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+                    {[...rekberOrders]
+                      .sort((a, b) => {
+                        const rank = (s: string) =>
+                          s === 'disputed' ? 0 : s === 'delivered_pending_inspection' ? 1 : s === 'paid_pending_release' ? 2 : s === 'pending_payment' ? 3 : 4;
+                        const d = rank(a.status) - rank(b.status);
+                        return d !== 0 ? d : b.createdAt - a.createdAt;
+                      })
+                      .map((ord) => {
+                        const isDisputed = ord.status === 'disputed';
+                        const canArbitrate = !['completed', 'cancelled', 'expired'].includes(ord.status);
+                        const currency = ord.escrowCurrency || ord.fiatCurrency || 'IDR';
+                        const amountLabel =
+                          currency === 'USDT'
+                            ? `${ord.cryptoAmount} USDT`
+                            : `IDR ${Number(ord.fiatAmount || ord.escrowAmount || 0).toLocaleString('id-ID')}`;
+
+                        return (
+                          <div
+                            key={ord.id}
+                            className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                              isDisputed
+                                ? 'bg-rose-950/20 border-rose-500/40'
+                                : 'bg-[#17202d] border-[#222e40]'
+                            }`}
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-mono font-bold text-cyan-300">{ord.orderNumber}</span>
+                                  {ord.customInviteCode && (
+                                    <span className="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[10px] font-mono font-bold">
+                                      Kode: {ord.customInviteCode}
+                                    </span>
+                                  )}
+                                  <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase">
+                                    {ord.listingCategory || 'crypto'}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                      ord.status === 'disputed'
+                                        ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                        : ord.status === 'completed'
+                                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                        : ord.status === 'delivered_pending_inspection'
+                                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                        : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                                    }`}
+                                  >
+                                    {ord.status}
+                                  </span>
+                                  {ord.walletEscrowLocked && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                      🔒 Saldo Terkunci di Escrow
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs font-extrabold text-white">
+                                  {ord.orderTitle || `Transaksi ${ord.cryptoSymbol}`}
+                                </div>
+                                <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                  <span>
+                                    Pembeli: <strong className="text-slate-200">{ord.buyerName}</strong>{' '}
+                                    <span className="font-mono text-[10px]">({ord.buyerAddress === 'OPEN_INVITE' ? 'Menunggu Join' : formatAddress(ord.buyerAddress)})</span>
+                                  </span>
+                                  <span>
+                                    Penjual: <strong className="text-slate-200">{ord.sellerName}</strong>{' '}
+                                    <span className="font-mono text-[10px]">({ord.sellerAddress === 'OPEN_INVITE' ? 'Menunggu Join' : formatAddress(ord.sellerAddress)})</span>
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="text-left sm:text-right shrink-0">
+                                <div className="text-sm font-black text-emerald-400 font-mono">{amountLabel}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  Fee Rekber: {ord.rekberFeePercent ?? 0}% • Chat: {ord.messages?.length || 0} pesan
+                                </div>
+                              </div>
+                            </div>
+
+                            {(ord.deliverables || ord.deliveryPayloadText || ord.disputeReason) && (
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                                {ord.deliverables && (
+                                  <div className="p-2.5 rounded-xl bg-[#101721] border border-[#223042]">
+                                    <span className="font-bold text-slate-400 block mb-0.5">Item / Deliverables Dijanjikan:</span>
+                                    <span className="text-slate-200">{ord.deliverables}</span>
+                                  </div>
+                                )}
+                                {ord.deliveryPayloadText && (
+                                  <div className="p-2.5 rounded-xl bg-amber-950/20 border border-amber-500/30">
+                                    <span className="font-bold text-amber-300 block mb-0.5">Data Serah Terima dari Penjual:</span>
+                                    <span className="text-amber-100 whitespace-pre-wrap break-all">{ord.deliveryPayloadText}</span>
+                                  </div>
+                                )}
+                                {ord.disputeReason && (
+                                  <div className="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/30 md:col-span-2">
+                                    <span className="font-bold text-rose-300 block mb-0.5">Alasan Sengketa:</span>
+                                    <span className="text-rose-100">{ord.disputeReason}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {canArbitrate && (
+                              <div className="pt-2 border-t border-[#223042] flex flex-col lg:flex-row lg:items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={resolutionNotes[ord.id] || ''}
+                                  onChange={(e) =>
+                                    setResolutionNotes((prev) => ({ ...prev, [ord.id]: e.target.value }))
+                                  }
+                                  placeholder="Catatan putusan mediasi Admin (opsional)..."
+                                  className="flex-1 bg-[#101721] border border-[#222e40] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400"
+                                />
+                                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                  <button
+                                    type="button"
+                                    disabled={resolvingOrderId === ord.id}
+                                    onClick={() => handleAdminResolveRekber(ord.id, 'release_to_seller')}
+                                    className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-extrabold transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {resolvingOrderId === ord.id ? 'Memproses...' : 'Cairkan Dana ke Penjual'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={resolvingOrderId === ord.id}
+                                    onClick={() => handleAdminResolveRekber(ord.id, 'refund_to_buyer')}
+                                    className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-extrabold transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {resolvingOrderId === ord.id ? 'Memproses...' : 'Refund ke Pembeli'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
 
               {/* SECTION 1: MANAJEMEN MERCHANT TERVERIFIKASI (CENTANG EMAS & BIRU) */}
@@ -4946,28 +5262,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                           className="p-3.5 bg-[#17202d] border border-[#222e40] hover:border-cyan-500/30 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-xl bg-[#101721] border border-[#232f3f] flex items-center justify-center font-black text-xs text-white shrink-0">
-                              {offer.cryptoSymbol.slice(0, 3)}
+                            <div className="w-9 h-9 rounded-xl bg-[#101721] border border-[#232f3f] flex items-center justify-center font-black text-[10px] text-white shrink-0 uppercase">
+                              {(offer.listingCategory || offer.cryptoSymbol || 'P2P').slice(0, 4)}
                             </div>
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs font-black text-white">{offer.creatorName}</span>
-                                <P2PVerifiedBadge badge={currentBadge} size="sm" showText={true} />
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                                  offer.type === 'sell' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
-                                }`}>
-                                  {offer.type === 'sell' ? 'JUAL (User Beli)' : 'BELI (User Jual)'} {offer.cryptoSymbol}
+                                <span className="text-xs font-black text-white">
+                                  {offer.storeName || offer.creatorName}
                                 </span>
+                                <P2PVerifiedBadge badge={currentBadge} size="sm" showText={true} />
+                                {offer.listingCategory && offer.listingCategory !== 'crypto' ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 uppercase">
+                                    {offer.listingCategory}
+                                  </span>
+                                ) : (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                    offer.type === 'sell' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
+                                  }`}>
+                                    {offer.type === 'sell' ? 'JUAL (User Beli)' : 'BELI (User Jual)'} {offer.cryptoSymbol}
+                                  </span>
+                                )}
                                 {isOwner && (
                                   <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[10px] font-black">
                                     IKLAN SAYA
                                   </span>
                                 )}
                               </div>
+                              {offer.title && (
+                                <div className="text-xs font-bold text-cyan-200 mt-0.5 truncate">
+                                  {offer.title}
+                                </div>
+                              )}
                               <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 flex-wrap">
-                                <span className="text-white font-bold font-mono">IDR {offer.pricePerUnit.toLocaleString('id-ID')}</span>
+                                <span className="text-white font-bold font-mono">
+                                  {(offer.escrowAsset || 'IDR') === 'USDT'
+                                    ? `${offer.pricePerUnit} USDT`
+                                    : `IDR ${offer.pricePerUnit.toLocaleString('id-ID')}`}
+                                </span>
                                 <span>•</span>
-                                <span>Tersedia: {offer.availableAmount} {offer.cryptoSymbol}</span>
+                                <span>Stok: {offer.availableAmount} {offer.unitLabel || offer.cryptoSymbol}</span>
                                 <span>•</span>
                                 <span className="font-mono text-slate-400">Maker: {formatAddress(offer.creatorAddress)}</span>
                               </div>
@@ -5016,12 +5349,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                             <button
                               type="button"
                               onClick={() => {
-                                p2pService.deleteOffer(offer.id);
+                                p2pService.deleteOffer(offer.id, activeAccount?.address);
                                 refreshActiveP2POffers();
                                 showToast({
                                   type: 'info',
                                   title: 'Iklan Dihapus',
-                                  message: 'Iklan penawaran berhasil dihapus dari pasar P2P.'
+                                  message: 'Iklan penawaran berhasil dihapus secara global dari Etalase.'
                                 });
                               }}
                               className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"

@@ -731,6 +731,7 @@ export interface SystemFeatureFlags {
   p2pWhitelistOnly?: boolean;
   p2pWhitelistedWallets?: string[];
   p2pVerifiedMerchants?: P2PVerifiedMerchant[];
+  rekberFeePercent?: number;
   slotEngineEnabled?: boolean;
   slotEngineConfig?: SlotEngineConfig;
   pulseIndexConfig?: PulseIndexConfig;
@@ -764,6 +765,7 @@ export const DEFAULT_SYSTEM_FEATURES: SystemFeatureFlags = {
   minWithdrawUsd: 2.0,
   p2pEnabled: true,
   p2pWhitelistOnly: false,
+  rekberFeePercent: 0,
   p2pWhitelistedWallets: ['0xd6192B52cFdFD3774027f88F2dd6a729800bB435', '0x395b00F298F2fA982C944c688c2227d8961726aA'],
   p2pVerifiedMerchants: [
     {
@@ -1064,12 +1066,22 @@ export interface GlobalKeystoreStatus {
 // P2P (PEER-TO-PEER) TRADING TYPES
 // ==========================================
 
-export type P2PPaymentMethodType = 'bank_transfer' | 'e_wallet' | 'qris';
+export type P2PPaymentMethodType = 'bank_transfer' | 'e_wallet' | 'qris' | 'wallet_escrow';
+
+export type RekberCategory =
+  | 'account'
+  | 'service'
+  | 'digital_goods'
+  | 'physical_goods'
+  | 'crypto'
+  | 'custom_rekber';
+
+export type RekberSettlementOption = 'wallet_escrow' | 'manual_transfer' | 'both';
 
 export interface P2PPaymentMethod {
   id: string;
   type: P2PPaymentMethodType;
-  name: string; // e.g. 'BCA', 'Bank Mandiri', 'DANA', 'GoPay', 'QRIS'
+  name: string; // e.g. 'BCA', 'Bank Mandiri', 'DANA', 'GoPay', 'QRIS', 'Dompet Escrow BaseRocky'
   accountNumber: string;
   accountHolder: string;
   bankName?: string;
@@ -1083,13 +1095,25 @@ export interface P2POffer {
   creatorAvatar?: string;
   creatorOrdersCompleted: number;
   creatorCompletionRate: number; // e.g. 99.4%
-  type: 'buy' | 'sell'; // 'sell' = maker sells crypto, user buys crypto; 'buy' = maker buys crypto, user sells crypto
+  type: 'buy' | 'sell'; // 'sell' = maker sells item/service/crypto; 'buy' = maker seeks/buys item/service/crypto
+  listingCategory?: RekberCategory;
+  title?: string;
+  storeName?: string;
+  description?: string;
+  deliverables?: string;
+  productImageUrl?: string;
+  warrantyHours?: number;
+  unitLabel?: string;
+  locationOrDelivery?: string;
+  settlementMode?: RekberSettlementOption;
+  escrowAsset?: 'IDR' | 'USDT';
+  isPublicGlobal?: boolean;
   cryptoAsset: string;
   cryptoSymbol: string;
   networkId: NetworkId;
-  fiatCurrency: string; // 'IDR'
-  pricePerUnit: number; // in IDR
-  availableAmount: number; // in crypto units
+  fiatCurrency: string; // 'IDR' | 'USDT'
+  pricePerUnit: number; // in IDR (or USD if USDT)
+  availableAmount: number; // in units / stock
   minLimitFiat: number;
   maxLimitFiat: number;
   paymentMethods: P2PPaymentMethod[];
@@ -1116,11 +1140,12 @@ export interface P2PVerifiedMerchant {
 }
 
 export type P2POrderStatus =
-  | 'pending_payment'      // Buyer has to transfer fiat within countdown timer
-  | 'paid_pending_release' // Buyer transferred fiat & uploaded proof, awaiting seller confirmation
-  | 'completed'            // Seller released crypto escrow to buyer
-  | 'cancelled'            // Order cancelled (buyer cancelled or timer expired)
-  | 'disputed';            // Dispute raised for admin mediation
+  | 'pending_payment'             // Buyer has to lock wallet funds or transfer fiat within countdown timer
+  | 'paid_pending_release'        // Funds locked in Escrow / fiat paid -> awaiting crypto release or seller item delivery
+  | 'delivered_pending_inspection'// Seller delivered account/service/item -> Buyer inspecting before releasing escrow
+  | 'completed'                   // Escrow released to Seller / Buyer confirmed
+  | 'cancelled'                   // Order cancelled & escrow refunded
+  | 'disputed';                   // Dispute raised for admin mediation
 
 export interface P2PChatMessage {
   id: string;
@@ -1134,9 +1159,23 @@ export interface P2PChatMessage {
 
 export interface P2POrder {
   id: string;
-  orderNumber: string; // e.g. 'P2P-260916-4821'
+  orderNumber: string; // e.g. 'RKB-261205-4821' or 'P2P-260916-4821'
   offerId: string;
-  takerType: 'buy' | 'sell'; // 'buy' = active user is buying crypto, 'sell' = active user is selling crypto
+  takerType: 'buy' | 'sell'; // 'buy' = active user is buying, 'sell' = active user is selling
+  listingCategory?: RekberCategory;
+  orderTitle?: string;
+  orderDescription?: string;
+  deliverables?: string;
+  warrantyHours?: number;
+  settlementMode?: 'wallet_escrow' | 'manual_transfer';
+  escrowCurrency?: string; // 'IDR' | 'USDT' | cryptoSymbol
+  walletEscrowLocked?: boolean;
+  walletEscrowAmount?: number;
+  walletEscrowNetworkId?: NetworkId;
+  rekberFeePercent?: number;
+  rekberFeeAmount?: number;
+  customInviteCode?: string; // e.g. 'RKB-7492'
+  initiatedByRole?: 'buyer' | 'seller';
   buyerAddress: string;
   buyerName: string;
   sellerAddress: string;
@@ -1154,10 +1193,14 @@ export interface P2POrder {
   createdAt: number;
   expiresAt: number;
   paidAt?: number;
+  deliverySubmittedAt?: number;
+  deliveryPayloadText?: string;
+  deliveryProofImageUrl?: string;
   completedAt?: number;
   cancelledAt?: number;
   disputedAt?: number;
   disputeReason?: string;
+  disputeResolvedBy?: string;
   paymentProofImageUrl?: string;
   messages: P2PChatMessage[];
 }

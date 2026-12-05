@@ -3072,7 +3072,119 @@
       }
     }
   },
-  "walletVaults": {},
+  "walletVaults": {
+    "85fce6760c3fb9f21f2d1449a0bb41d4f50691b2276e907d201694ba9bf5c3a2": {
+      "encryptedVault": {
+        "version": 2,
+        "salt": "wUaF/bhojrJYnyz3Cmu9xw==",
+        "iv": "bQ1IzS9lPLl3C83l",
+        "ciphertext": "cXM4GUgoSZo9aZhQ7WucTQti8uW4XDh9FQhKnDKQ2x3AqOYoMHZmzmM5Xa3uy+oYnARWxPTg749NaMdhFIlafoDCQumhi/sJ2CgoDh+Zucsf0z7kkmKzjXD0N9zErQ9VXZjIITKb9Xv/nIUh82e3wT+wwE+EMCVUBjr/3+O0U2qx7lf9NHqPf03tbdq06B4qXijneJNwszYuPH9Ov177veqJ2iFFLvwWvYiCZYaQwFWLpW8/g55T18p31oVq3c0kBiz7WP1bstOVy7P1jJ4faNGG4I3/B8TgU1dwFq3j1l+Al6ucIblIK2NwFgvp2ERoYxGx7VVCnwBhcYPQf1ds2nBiNdrryfoR4puvTp4ip1SwfzTpBiz9AuNNfhaLo5vGdgDGHquu7kjnTNqDzYsDQjsMNcV0A0Fb6g==",
+        "hasMnemonic": true,
+        "accounts": [
+          {
+            "id": "acc_56af68df",
+            "name": "Account 1",
+            "address": "0x56aF68DF961bff08A3D5CcDE16e5C18829e4e70f",
+            "index": 0
+          }
+        ]
+      },
+      "activeAccountId": "acc_56af68df",
+      "transactions": [],
+      "futuresPositions": [],
+      "settings": {
+        "autoLockMinutes": 5,
+        "language": "id",
+        "currency": "USD",
+        "activeNetworkId": "ethereum",
+        "developerMode": false,
+        "hideDeveloperMode": true,
+        "testnetsEnabled": false,
+        "hapticsEnabled": true,
+        "systemFeatures": {
+          "depositEnabled": true,
+          "withdrawEnabled": true,
+          "swapEnabled": true,
+          "futuresEnabled": true,
+          "presaleEnabled": true,
+          "maintenanceMode": false,
+          "maintenanceNotice": "Sistem BaseRocky sedang dalam pemeliharaan terencana oleh Tim Developer.",
+          "announcementNotice": "",
+          "depositBankName": "QRIS All Payment / BCA / Mandiri / GoPay / Dana / OVO",
+          "depositAccountNumber": "QRIS-LIVE-888",
+          "depositAccountHolder": "ALINA CELL / BaseRocky Treasury",
+          "depositCryptoAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
+          "depositMinIdr": 50000,
+          "depositMaxIdr": 50000000,
+          "withdrawMinUsd": 10,
+          "dappsEnabled": true,
+          "qrisEnabled": true,
+          "sendEnabled": true,
+          "receiveEnabled": true,
+          "minDepositUsd": 1,
+          "minWithdrawUsd": 2,
+          "p2pEnabled": true,
+          "p2pWhitelistOnly": false,
+          "rekberFeePercent": 0,
+          "p2pWhitelistedWallets": [
+            "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+            "0x395b00F298F2fA982C944c688c2227d8961726aA"
+          ],
+          "p2pVerifiedMerchants": [
+            {
+              "completionRate": 100,
+              "depositBondUsd": 5000,
+              "joinedAt": 1704067200000,
+              "walletAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+              "name": "StakeStore Official",
+              "isActive": true,
+              "ordersCompleted": 1250,
+              "badge": "gold"
+            },
+            {
+              "badge": "blue",
+              "name": "ALINA CELL Merchant",
+              "depositBondUsd": 10000,
+              "completionRate": 99.8,
+              "joinedAt": 1704067200000,
+              "isActive": true,
+              "walletAddress": "0x395b00F298F2fA982C944c688c2227d8961726aA",
+              "ordersCompleted": 3420
+            }
+          ],
+          "slotEngineEnabled": true,
+          "earnEnabled": true,
+          "loanEnabled": true,
+          "stocksEnabled": true,
+          "withdrawFiatEnabled": true,
+          "futuresTrading": true,
+          "qrisDepositEnabled": true,
+          "dexSwapEnabled": true
+        },
+        "protocolFee": {
+          "feePercent": 5,
+          "feeRecipientAddress": "0xd6192B52cFdFD3774027f88F2dd6a729800bB435",
+          "enabled": true,
+          "presaleListingFeeEth": 0.005,
+          "ownerMasterPin": "240998"
+        }
+      },
+      "contacts": [
+        {
+          "id": "c1",
+          "name": "Vitalik Buterin",
+          "address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+        },
+        {
+          "id": "c2",
+          "name": "Bitget Hot Wallet",
+          "address": "0x5efffd461f579e321a17ee373e64d5aaea1e4e9a"
+        }
+      ],
+      "updatedAt": 1796467064335,
+      "lastSeenAt": 1796467064335
+    }
+  },
   "playerActivities": {
     "0x0000000000000000000000000000000000000001": {
       "walletAddress": "0x0000000000000000000000000000000000000001",

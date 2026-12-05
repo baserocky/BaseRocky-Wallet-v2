@@ -11936,6 +11936,11 @@ async function startServer() {
     }
   });
 
+  // Ensure unmatched /api/* endpoints NEVER fall through to Vite or static HTML SPA fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ success: false, error: 'Endpoint API tidak ditemukan' });
+  });
+
   // Vite middleware for development vs static asset serving for production
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');

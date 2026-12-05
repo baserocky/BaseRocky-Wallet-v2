@@ -6,7 +6,15 @@ import {
   RekberCategory,
   NetworkId
 } from '../types';
-import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
+import {
+  apiFetch,
+  adminFetch,
+  resolveApiUrl,
+  isAdminSessionActiveSync,
+  getConfiguredBackendUrl,
+  isNativeLocalhostOrigin,
+  BACKEND_URL_CHANGED_EVENT
+} from './adminAuthService';
 
 const STORAGE_OFFERS_KEY = 'baserocky_p2p_offers_v1';
 const STORAGE_ORDERS_KEY = 'baserocky_p2p_orders_v1';
@@ -41,14 +49,95 @@ class P2PService {
   private isInitialized = false;
   private eventSource: EventSource | null = null;
   private activeStreamAddress = '';
+  private serverSyncIssue: 'missing_backend' | 'warmup' | 'google_auth' | null = null;
 
   constructor() {
     this.loadFromStorage();
     if (typeof window !== 'undefined') {
+      window.addEventListener(BACKEND_URL_CHANGED_EVENT, () => {
+        this.serverSyncIssue = null;
+        const addr = this.activeStreamAddress;
+        this.stopRealtimeSync();
+        if (addr) {
+          this.startRealtimeSync(addr);
+        }
+        this.syncWithServer(addr || undefined).catch(() => {});
+      });
       setTimeout(() => {
         this.syncWithServer().catch(() => {});
       }, 50);
     }
+  }
+
+  public getServerSyncIssue(): 'missing_backend' | 'warmup' | 'google_auth' | null {
+    return this.serverSyncIssue;
+  }
+
+  private async requestP2PJson<T = any>(
+    path: string,
+    init: RequestInit = {},
+    fallbackError = 'Gagal memproses permintaan ke server Rekber',
+    useAdminAuth = false
+  ): Promise<T> {
+    const doFetch = () => (useAdminAuth ? adminFetch(path, init) : apiFetch(path, init));
+    let res = await doFetch();
+    let text = await res.text().catch(() => '');
+    let trimmed = text.trim();
+    let ct = String(res.headers.get('content-type') || '').toLowerCase();
+
+    const isWarmupHtml = (body: string) => {
+      const low = body.toLowerCase();
+      return (
+        low.includes('warmup') ||
+        low.includes('waking up') ||
+        low.includes('starting up') ||
+        low.includes('please wait while')
+      );
+    };
+
+    // Retry once automatically if Cloud Run container is waking up or restarting
+    if ((res.status === 502 || res.status === 503 || isWarmupHtml(trimmed)) && (!init.method || init.method.toUpperCase() === 'GET' || isWarmupHtml(trimmed))) {
+      await new Promise((r) => setTimeout(r, 1200));
+      res = await doFetch();
+      text = await res.text().catch(() => '');
+      trimmed = text.trim();
+      ct = String(res.headers.get('content-type') || '').toLowerCase();
+    }
+
+    if (!trimmed) {
+      throw new Error(res.ok ? 'Server mengembalikan respons kosong.' : `${fallbackError} (HTTP ${res.status})`);
+    }
+
+    if (trimmed.startsWith('<') || ct.includes('text/html')) {
+      const low = trimmed.toLowerCase();
+      if (isWarmupHtml(low)) {
+        this.serverSyncIssue = 'warmup';
+        throw new Error('Server backend sedang memulai ulang (warmup). Tunggu 3–5 detik lalu coba lagi.');
+      }
+      if (low.includes('accounts.google.com') || low.includes('sign in - google') || low.includes('forbidden')) {
+        this.serverSyncIssue = 'google_auth';
+        throw new Error('Server membutuhkan autentikasi akses. Buka URL Server aktif langsung di browser atau hubungkan URL Server Backend di Pengaturan.');
+      }
+      this.serverSyncIssue = 'missing_backend';
+      const noConfiguredUrl = !getConfiguredBackendUrl();
+      if (isNativeLocalhostOrigin() && noConfiguredUrl) {
+        throw new Error('Aplikasi lokal/APK belum terhubung ke URL Server Backend. Hubungkan URL Server Backend BaseRocky agar Rekber & Toko Global aktif.');
+      }
+      throw new Error('Host aplikasi saat ini hanya menyajikan halaman statis tanpa backend API Rekber. Hubungkan URL Server Backend BaseRocky di bawah atau buka langsung dari URL Server aktif.');
+    }
+
+    let parsed: any;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error(`${fallbackError} (respons server bukan JSON valid, HTTP ${res.status})`);
+    }
+
+    this.serverSyncIssue = null;
+    if (!res.ok) {
+      throw new Error(parsed?.error || parsed?.message || `${fallbackError} (HTTP ${res.status})`);
+    }
+    return parsed as T;
   }
 
   private loadFromStorage() {
@@ -152,9 +241,11 @@ class P2PService {
   public async syncWalletBalanceFromServer(userAddress?: string): Promise<void> {
     if (!userAddress || typeof window === 'undefined') return;
     try {
-      const res = await fetch(`/api/balances?address=${encodeURIComponent(userAddress)}`, { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await this.requestP2PJson(
+        `/api/balances?address=${encodeURIComponent(userAddress)}`,
+        { cache: 'no-store' },
+        'Gagal sinkronisasi saldo'
+      );
       if (!data?.success || !data?.balances || typeof data.balances !== 'object') return;
       const rawLocal = localStorage.getItem('baserocky_balances_v1');
       const localMap = rawLocal ? JSON.parse(rawLocal) : {};
@@ -186,7 +277,8 @@ class P2PService {
 
     try {
       const qs = cleanAddr ? `?userAddress=${encodeURIComponent(cleanAddr)}` : '';
-      const es = new EventSource(`/api/p2p/stream${qs}`);
+      const streamUrl = resolveApiUrl(`/api/p2p/stream${qs}`);
+      const es = new EventSource(streamUrl);
       this.eventSource = es;
 
       const handlePayload = (rawData: string) => {
@@ -262,9 +354,12 @@ class P2PService {
     try {
       const cleanAddr = String(userAddress || '').trim();
       const qs = cleanAddr ? `?userAddress=${encodeURIComponent(cleanAddr)}` : '';
-      const res = await fetch(`/api/p2p/sync${qs}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await this.requestP2PJson(
+        `/api/p2p/sync${qs}`,
+        { cache: 'no-store' },
+        'Gagal sinkronisasi etalase global'
+      );
+      if (data) {
         if (typeof data.rekberFeePercent === 'number') {
           this.rekberFeePercent = data.rekberFeePercent;
         }
@@ -279,7 +374,7 @@ class P2PService {
         const missingOnServer = localActiveOffers.filter(lo => !serverOffers.some(so => so.id === lo.id));
         if (missingOnServer.length > 0) {
           for (const missing of missingOnServer) {
-            fetch('/api/p2p/offers', {
+            apiFetch('/api/p2p/offers', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(missing)
@@ -427,16 +522,15 @@ class P2PService {
       isPublicGlobal: newOffer.isPublicGlobal !== false
     };
 
-    const res = await fetch('/api/p2p/offers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(offer)
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData?.error || 'Gagal menerbitkan iklan toko/jasa ke server global');
-    }
-    const data = await res.json();
+    const data = await this.requestP2PJson(
+      '/api/p2p/offers',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(offer)
+      },
+      'Gagal menerbitkan iklan toko/jasa ke server global'
+    );
     const savedOffer: P2POffer = data?.offer || offer;
     this.upsertLocalOffer(savedOffer);
     return savedOffer;
@@ -453,7 +547,7 @@ class P2PService {
       window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
     }
 
-    const reqFn = isAdminSessionActiveSync() ? adminFetch : fetch;
+    const reqFn = isAdminSessionActiveSync() ? adminFetch : apiFetch;
     reqFn(`/api/p2p/offers/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -473,7 +567,7 @@ class P2PService {
         window.dispatchEvent(new CustomEvent('p2p-offers-updated'));
       }
       const qs = callerAddress ? `?callerAddress=${encodeURIComponent(callerAddress)}` : '';
-      const reqFn = isAdminSessionActiveSync() ? adminFetch : fetch;
+      const reqFn = isAdminSessionActiveSync() ? adminFetch : apiFetch;
       reqFn(`/api/p2p/offers/${id}${qs}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
@@ -618,12 +712,15 @@ class P2PService {
       messages
     };
 
-    const res = await fetch('/api/p2p/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(order)
-    });
-    const data = res.ok ? await res.json().catch(() => null) : null;
+    const data = await this.requestP2PJson(
+      '/api/p2p/orders',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(order)
+      },
+      'Gagal membuat pesanan Rekber'
+    );
     const saved: P2POrder = data?.order || order;
     this.upsertLocalOrder(saved);
     return saved;
@@ -733,30 +830,32 @@ class P2PService {
       ]
     };
 
-    const res = await fetch('/api/p2p/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(order)
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData?.error || 'Gagal membuat Room Rekber');
-    }
-    const data = await res.json();
+    const data = await this.requestP2PJson(
+      '/api/p2p/orders',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(order)
+      },
+      'Gagal membuat Room Rekber'
+    );
     const saved: P2POrder = data?.order || order;
     this.upsertLocalOrder(saved);
     return saved;
   }
 
   public async joinRekberByCode(code: string, callerAddress: string, callerName: string): Promise<P2POrder> {
-    const res = await fetch('/api/p2p/orders/join-by-code', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: code.trim().toUpperCase(), callerAddress, callerName })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
-      throw new Error(data?.error || 'Gagal bergabung ke Room Rekber');
+    const data = await this.requestP2PJson(
+      '/api/p2p/orders/join-by-code',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code.trim().toUpperCase(), callerAddress, callerName })
+      },
+      'Gagal bergabung ke Room Rekber'
+    );
+    if (!data?.order) {
+      throw new Error(data?.error || 'Room Rekber tidak ditemukan');
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -764,13 +863,16 @@ class P2PService {
 
   // Lock Buyer's Wallet Balance (IDR / USDT) into Escrow on server
   public async lockWalletEscrow(orderId: string, callerAddress: string, networkId: NetworkId = 'base-mainnet'): Promise<P2POrder> {
-    const res = await fetch(`/api/p2p/orders/${orderId}/lock-wallet-escrow`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ callerAddress, networkId })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/p2p/orders/${orderId}/lock-wallet-escrow`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callerAddress, networkId })
+      },
+      'Gagal mengunci saldo ke Escrow'
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal mengunci saldo ke Escrow');
     }
     this.upsertLocalOrder(data.order);
@@ -784,13 +886,16 @@ class P2PService {
     note?: string,
     callerAddress?: string
   ): Promise<P2POrder> {
-    const res = await fetch(`/api/p2p/orders/${orderId}/mark-paid`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proofImageUrl, note, callerAddress })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/p2p/orders/${orderId}/mark-paid`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proofImageUrl, note, callerAddress })
+      },
+      'Gagal mengonfirmasi pembayaran'
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal mengonfirmasi pembayaran');
     }
     this.upsertLocalOrder(data.order);
@@ -804,13 +909,16 @@ class P2PService {
     deliveryPayloadText: string,
     deliveryProofImageUrl?: string
   ): Promise<P2POrder> {
-    const res = await fetch(`/api/p2p/orders/${orderId}/deliver`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ callerAddress, deliveryPayloadText, deliveryProofImageUrl })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/p2p/orders/${orderId}/deliver`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callerAddress, deliveryPayloadText, deliveryProofImageUrl })
+      },
+      'Gagal mengirim data penyerahan pesanan'
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal mengirim data penyerahan pesanan');
     }
     this.upsertLocalOrder(data.order);
@@ -819,13 +927,16 @@ class P2PService {
 
   // Release Escrow funds/crypto
   public async releaseEscrow(orderId: string, callerAddress?: string): Promise<P2POrder> {
-    const res = await fetch(`/api/p2p/orders/${orderId}/release`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ callerAddress })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/p2p/orders/${orderId}/release`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callerAddress })
+      },
+      'Gagal melepaskan dana Escrow'
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal melepaskan dana Escrow');
     }
     this.upsertLocalOrder(data.order);
@@ -837,13 +948,16 @@ class P2PService {
 
   // Cancel order
   public async cancelOrder(orderId: string, reason?: string, callerAddress?: string): Promise<P2POrder> {
-    const res = await fetch(`/api/p2p/orders/${orderId}/cancel`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason, callerAddress })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/p2p/orders/${orderId}/cancel`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, callerAddress })
+      },
+      'Gagal membatalkan pesanan'
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal membatalkan pesanan');
     }
     this.upsertLocalOrder(data.order);
@@ -855,13 +969,16 @@ class P2PService {
 
   // Dispute order
   public async disputeOrder(orderId: string, reason: string, callerAddress?: string): Promise<P2POrder> {
-    const res = await fetch(`/api/p2p/orders/${orderId}/dispute`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason, callerAddress })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/p2p/orders/${orderId}/dispute`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, callerAddress })
+      },
+      'Gagal mengajukan sengketa'
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal mengajukan sengketa');
     }
     this.upsertLocalOrder(data.order);
@@ -875,13 +992,17 @@ class P2PService {
     adminAddress: string,
     notes: string
   ): Promise<P2POrder> {
-    const res = await adminFetch(`/api/admin/p2p/orders/${orderId}/resolve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resolution, adminAddress, notes })
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.order) {
+    const data = await this.requestP2PJson(
+      `/api/admin/p2p/orders/${orderId}/resolve`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution, adminAddress, notes })
+      },
+      'Gagal menyelesaikan sengketa',
+      true
+    );
+    if (!data?.order) {
       throw new Error(data?.error || 'Gagal menyelesaikan sengketa');
     }
     this.upsertLocalOrder(data.order);
@@ -905,16 +1026,21 @@ class P2PService {
       timestamp: Date.now()
     };
 
-    const res = await fetch(`/api/p2p/orders/${orderId}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(msg)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.order) {
-      this.upsertLocalOrder(data.order);
-      return data.message || msg;
-    }
+    try {
+      const data = await this.requestP2PJson(
+        `/api/p2p/orders/${orderId}/chat`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(msg)
+        },
+        'Gagal mengirim pesan chat Rekber'
+      );
+      if (data?.order) {
+        this.upsertLocalOrder(data.order);
+        return data.message || msg;
+      }
+    } catch {}
 
     const order = this.orders.find(o => o.id === orderId);
     if (order) {

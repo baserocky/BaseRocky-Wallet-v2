@@ -18,6 +18,11 @@ import { P2PVerifiedBadge } from './P2PVerifiedBadge';
 import { compressImageFile } from '../services/imageCompressor';
 import { NotificationService } from '../services/notificationService';
 import { getStoredAppLanguage, setStoredAppLanguage, LANGUAGE_CHANGED_EVENT } from '../services/i18n';
+import {
+  connectBackendServerUrl,
+  getConfiguredBackendUrl,
+  isNativeLocalhostOrigin
+} from '../services/adminAuthService';
 import confetti from 'canvas-confetti';
 import {
   X,
@@ -242,6 +247,52 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       setLiveFeatures(settings.systemFeatures);
     }
   }, [settings?.systemFeatures]);
+
+  // Inline backend connection helper for Capacitor APK / static origins
+  const [backendMissingWarning, setBackendMissingWarning] = useState<boolean>(
+    () => isNativeLocalhostOrigin() && !getConfiguredBackendUrl()
+  );
+  const [quickServerUrlInput, setQuickServerUrlInput] = useState<string>(() => getConfiguredBackendUrl());
+  const [isConnectingServer, setIsConnectingServer] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const syncCheck = () => {
+      const issue = p2pService.getServerSyncIssue();
+      setBackendMissingWarning(
+        issue === 'missing_backend' || (isNativeLocalhostOrigin() && !getConfiguredBackendUrl())
+      );
+    };
+    syncCheck();
+    const timer = setInterval(syncCheck, 2500);
+    return () => clearInterval(timer);
+  }, [isOpen]);
+
+  const handleQuickConnectBackend = async () => {
+    const trimmed = quickServerUrlInput.trim();
+    if (!trimmed) return;
+    setIsConnectingServer(true);
+    try {
+      const res = await connectBackendServerUrl(trimmed);
+      if (res.ok) {
+        setBackendMissingWarning(false);
+        await p2pService.syncWithServer(activeAccount?.address || activeAddress || '');
+        showToast({
+          type: 'success',
+          title: isId ? 'Terhubung ke Server Rekber' : 'Connected to Rekber Server',
+          message: res.normalized
+        });
+      } else {
+        showToast({
+          type: 'error',
+          title: isId ? 'Gagal Terhubung' : 'Connection Failed',
+          message: res.diagnosticHint || 'Pastikan URL Server Node.js BaseRocky benar dan aktif.'
+        });
+      }
+    } finally {
+      setIsConnectingServer(false);
+    }
+  };
 
   // Wallet real IDR & USDT balances for Wallet Escrow payment
   const walletBalances = useMemo(() => {
@@ -1384,6 +1435,42 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             <span>{isId ? 'Buka Toko / Iklan' : 'Open Store'}</span>
           </button>
         </div>
+
+        {/* Inline Server Connector Banner when running from APK / static host without backend */}
+        {backendMissingWarning && (
+          <div className="mx-3.5 mt-2.5 p-3 bg-amber-950/50 border border-amber-500/40 rounded-2xl space-y-2 shrink-0">
+            <div className="flex items-start gap-2 text-xs text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-white">
+                  {isId ? 'Hubungkan URL Server Backend BaseRocky' : 'Connect BaseRocky Backend Server URL'}
+                </div>
+                <p className="text-[11px] text-amber-200/85">
+                  {isId
+                    ? 'Host aplikasi ini belum terhubung ke server API Rekber. Tempel URL server aktif Anda (misal https://...run.app) agar Toko & Room Rekber sinkron global.'
+                    : 'This origin has no Node.js backend API connected. Paste your active server URL so Marketplace & Rekber sync globally.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={quickServerUrlInput}
+                onChange={(e) => setQuickServerUrlInput(e.target.value)}
+                placeholder="https://ais-pre-....run.app"
+                className="flex-1 bg-[#0b1017] border border-amber-500/30 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
+              />
+              <button
+                type="button"
+                disabled={isConnectingServer || !quickServerUrlInput.trim()}
+                onClick={handleQuickConnectBackend}
+                className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-extrabold disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                {isConnectingServer ? '...' : isId ? 'Hubungkan' : 'Connect'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Dismissible Push Notification Banner */}
         {notifPermState !== 'granted' && !isNotifBannerDismissed && (

@@ -1,15 +1,29 @@
-export type CurrencyCode = 'USD' | 'USDT' | 'IDR' | 'EUR' | 'GBP' | 'JPY' | 'SGD' | 'MYR' | 'CNY' | 'AUD';
+export type CurrencyCode =
+  | 'USD'
+  | 'USDT'
+  | 'IDR'
+  | 'EUR'
+  | 'CAD'
+  | 'CNY'
+  | 'INR'
+  | 'GBP'
+  | 'JPY'
+  | 'SGD'
+  | 'MYR'
+  | 'AUD';
 
 export const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: '$',
   USDT: '₮',
   IDR: 'Rp',
   EUR: '€',
+  CAD: 'CA$',
+  CNY: '¥',
+  INR: '₹',
   GBP: '£',
   JPY: '¥',
   SGD: 'S$',
   MYR: 'RM',
-  CNY: '¥',
   AUD: 'A$'
 };
 
@@ -34,6 +48,8 @@ export function convertUsdToCurrency(
     return amountUsd * rate;
   }
   if (curr === 'EUR') return amountUsd * 0.92;
+  if (curr === 'CAD') return amountUsd * 1.38;
+  if (curr === 'INR') return amountUsd * 84.5;
   if (curr === 'GBP') return amountUsd * 0.78;
   if (curr === 'JPY') return amountUsd * 155.0;
   if (curr === 'SGD') return amountUsd * 1.35;

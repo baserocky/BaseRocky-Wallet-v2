@@ -17,7 +17,7 @@ import {
   formatPlinkoBucketText
 } from '../services/plinkoService';
 import { ArcadeGameTarget } from './KenoGameModal';
-import { GameCurrencySelector } from './GameCurrencySelector';
+import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
 import {
   AppliedAssetTarget,
   WalletFundingSource,
@@ -352,14 +352,16 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
     };
   }, [isOpen]);
 
-  // Keep default bet sensible when switching currencies
+  // Keep default bet sensible when switching currencies (across fiat & crypto scales)
   useEffect(() => {
     const meta = getGameCurrencyMeta(currencyMode);
     setBetInput(prev => {
       const val = parseFloat(prev.replace(/,/g, '.'));
       if (!Number.isFinite(val) || val <= 0) return String(meta.defaultBet);
-      if (meta.isInteger && val < meta.minBet) return String(meta.defaultBet);
-      if (!meta.isInteger && val >= 50) return String(meta.defaultBet);
+      if (val < meta.minBet || val > Math.max(100, meta.defaultBet * 25)) return String(meta.defaultBet);
+      if (!meta.isFiat && meta.code !== 'USDT' && meta.code !== 'DEMO' && val > meta.defaultBet * 10) {
+        return String(meta.defaultBet);
+      }
       return prev;
     });
   }, [currencyMode]);
@@ -1363,11 +1365,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                     placeholder="0.00"
                     className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                   />
-                  <span
-                    className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                  >
-                    {getGameCurrencyMeta(currencyMode).badge}
-                  </span>
+                  <CurrencyBadgeIcon code={currencyMode} size={20} />
                 </div>
 
                 <div className="flex items-stretch border-l border-[#2a4254] bg-[#243948] shrink-0">
@@ -1626,11 +1624,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                           placeholder="0.00"
                           className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                         />
-                        <span
-                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                        >
-                          {getGameCurrencyMeta(currencyMode).badge}
-                        </span>
+                        <CurrencyBadgeIcon code={currencyMode} size={20} />
                       </div>
                     </div>
 
@@ -1657,11 +1651,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                           placeholder="0.00"
                           className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                         />
-                        <span
-                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                        >
-                          {getGameCurrencyMeta(currencyMode).badge}
-                        </span>
+                        <CurrencyBadgeIcon code={currencyMode} size={20} />
                       </div>
                     </div>
                   </div>

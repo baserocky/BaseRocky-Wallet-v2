@@ -16,7 +16,7 @@ import {
   drawRandomUniqueNumbers,
   formatKenoMultiplier
 } from '../services/kenoService';
-import { GameCurrencySelector } from './GameCurrencySelector';
+import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
 import {
   AppliedAssetTarget,
   WalletFundingSource,
@@ -267,14 +267,16 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
     };
   }, [isOpen]);
 
-  // Sync sensible default bet when switching currency if bet is 0 or invalid
+  // Sync sensible default bet when switching currency if bet is 0 or out of scale
   useEffect(() => {
     const meta = getGameCurrencyMeta(currencyMode);
     setBetInput(prev => {
-      const val = parseFloat(prev);
+      const val = parseFloat(prev.replace(/,/g, '.'));
       if (!Number.isFinite(val) || val <= 0) return String(meta.defaultBet);
-      if (meta.isInteger && val < meta.minBet) return String(meta.defaultBet);
-      if (!meta.isInteger && val >= 100) return String(meta.defaultBet);
+      if (val < meta.minBet || val > Math.max(100, meta.defaultBet * 25)) return String(meta.defaultBet);
+      if (!meta.isFiat && meta.code !== 'USDT' && meta.code !== 'DEMO' && val > meta.defaultBet * 10) {
+        return String(meta.defaultBet);
+      }
       return prev;
     });
   }, [currencyMode]);
@@ -1171,11 +1173,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                     placeholder="0.00"
                     className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                   />
-                  <span
-                    className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                  >
-                    {getGameCurrencyMeta(currencyMode).badge}
-                  </span>
+                  <CurrencyBadgeIcon code={currencyMode} size={20} />
                 </div>
 
                 <div className="flex items-stretch border-l border-[#2a4254] bg-[#243948] shrink-0">
@@ -1431,11 +1429,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                           placeholder="0.00"
                           className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                         />
-                        <span
-                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                        >
-                          {getGameCurrencyMeta(currencyMode).badge}
-                        </span>
+                        <CurrencyBadgeIcon code={currencyMode} size={20} />
                       </div>
                     </div>
 
@@ -1462,11 +1456,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                           placeholder="0.00"
                           className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                         />
-                        <span
-                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                        >
-                          {getGameCurrencyMeta(currencyMode).badge}
-                        </span>
+                        <CurrencyBadgeIcon code={currencyMode} size={20} />
                       </div>
                     </div>
                   </div>

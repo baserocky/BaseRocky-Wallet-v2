@@ -9,17 +9,23 @@ export type GameBetCurrency =
   | 'USDT'
   | 'USD'
   | 'EUR'
+  | 'CAD'
+  | 'CNY'
+  | 'INR'
   | 'SGD'
   | 'MYR'
   | 'GBP'
   | 'JPY'
-  | 'DEMO';
+  | 'AUD'
+  | 'DEMO'
+  | (string & {});
 
 export type WalletFundingSource = 'ALL_NETWORKS' | string; // `${networkId}::${symbol}`
 
 export interface GameCurrencyMeta {
   code: GameBetCurrency;
   badge: string;
+  flag: string;
   symbol: string;
   nameId: string;
   nameEn: string;
@@ -28,24 +34,28 @@ export interface GameCurrencyMeta {
   defaultBet: number;
   autoStepMin: number;
   isInteger: boolean;
+  isFiat: boolean;
 }
 
 export const GAME_CURRENCY_LIST: GameCurrencyMeta[] = [
   {
     code: 'IDR',
     badge: 'ID',
+    flag: '🇮🇩',
     symbol: 'Rp',
-    nameId: 'Rupiah (IDR)',
-    nameEn: 'Rupiah (IDR)',
+    nameId: 'Rupiah Indonesia',
+    nameEn: 'Indonesian Rupiah',
     badgeBgClass: 'bg-rose-600 text-white',
     minBet: 100,
     defaultBet: 5000,
     autoStepMin: 100,
-    isInteger: true
+    isInteger: true,
+    isFiat: true
   },
   {
     code: 'USDT',
     badge: '₮',
+    flag: '₮',
     symbol: '$',
     nameId: 'Tether (USDT)',
     nameEn: 'Tether (USDT)',
@@ -53,23 +63,27 @@ export const GAME_CURRENCY_LIST: GameCurrencyMeta[] = [
     minBet: 0.01,
     defaultBet: 0.5,
     autoStepMin: 0.01,
-    isInteger: false
+    isInteger: false,
+    isFiat: false
   },
   {
     code: 'USD',
     badge: '$',
+    flag: '🇺🇸',
     symbol: '$',
-    nameId: 'US Dollar (USD)',
+    nameId: 'Dolar AS (USD)',
     nameEn: 'US Dollar (USD)',
     badgeBgClass: 'bg-sky-400 text-black',
     minBet: 0.01,
     defaultBet: 0.5,
     autoStepMin: 0.01,
-    isInteger: false
+    isInteger: false,
+    isFiat: true
   },
   {
     code: 'EUR',
     badge: '€',
+    flag: '🇪🇺',
     symbol: '€',
     nameId: 'Euro (EUR)',
     nameEn: 'Euro (EUR)',
@@ -77,59 +91,125 @@ export const GAME_CURRENCY_LIST: GameCurrencyMeta[] = [
     minBet: 0.01,
     defaultBet: 0.5,
     autoStepMin: 0.01,
-    isInteger: false
+    isInteger: false,
+    isFiat: true
+  },
+  {
+    code: 'CAD',
+    badge: 'C$',
+    flag: '🇨🇦',
+    symbol: 'CA$',
+    nameId: 'Dolar Kanada',
+    nameEn: 'Canadian Dollar',
+    badgeBgClass: 'bg-red-500 text-white',
+    minBet: 0.01,
+    defaultBet: 0.5,
+    autoStepMin: 0.01,
+    isInteger: false,
+    isFiat: true
+  },
+  {
+    code: 'CNY',
+    badge: '¥',
+    flag: '🇨🇳',
+    symbol: '¥',
+    nameId: 'Yuan Tiongkok',
+    nameEn: 'Chinese Yuan',
+    badgeBgClass: 'bg-red-600 text-amber-200',
+    minBet: 0.05,
+    defaultBet: 2,
+    autoStepMin: 0.05,
+    isInteger: false,
+    isFiat: true
+  },
+  {
+    code: 'INR',
+    badge: '₹',
+    flag: '🇮🇳',
+    symbol: '₹',
+    nameId: 'Rupee India',
+    nameEn: 'Indian Rupee',
+    badgeBgClass: 'bg-orange-500 text-white',
+    minBet: 1,
+    defaultBet: 25,
+    autoStepMin: 1,
+    isInteger: false,
+    isFiat: true
   },
   {
     code: 'SGD',
     badge: 'S$',
+    flag: '🇸🇬',
     symbol: 'S$',
-    nameId: 'Dollar Singapura (SGD)',
-    nameEn: 'Singapore Dollar (SGD)',
+    nameId: 'Dolar Singapura',
+    nameEn: 'Singapore Dollar',
     badgeBgClass: 'bg-teal-400 text-black',
     minBet: 0.01,
     defaultBet: 0.5,
     autoStepMin: 0.01,
-    isInteger: false
+    isInteger: false,
+    isFiat: true
   },
   {
     code: 'MYR',
     badge: 'RM',
+    flag: '🇲🇾',
     symbol: 'RM',
-    nameId: 'Ringgit Malaysia (MYR)',
-    nameEn: 'Malaysian Ringgit (MYR)',
+    nameId: 'Ringgit Malaysia',
+    nameEn: 'Malaysian Ringgit',
     badgeBgClass: 'bg-amber-400 text-black',
     minBet: 0.05,
     defaultBet: 1,
     autoStepMin: 0.05,
-    isInteger: false
+    isInteger: false,
+    isFiat: true
   },
   {
     code: 'GBP',
     badge: '£',
+    flag: '🇬🇧',
     symbol: '£',
-    nameId: 'Poundsterling (GBP)',
-    nameEn: 'British Pound (GBP)',
+    nameId: 'Poundsterling',
+    nameEn: 'British Pound',
     badgeBgClass: 'bg-purple-400 text-black',
     minBet: 0.01,
     defaultBet: 0.5,
     autoStepMin: 0.01,
-    isInteger: false
+    isInteger: false,
+    isFiat: true
   },
   {
     code: 'JPY',
     badge: '¥',
+    flag: '🇯🇵',
     symbol: '¥',
-    nameId: 'Yen Jepang (JPY)',
-    nameEn: 'Japanese Yen (JPY)',
+    nameId: 'Yen Jepang',
+    nameEn: 'Japanese Yen',
     badgeBgClass: 'bg-pink-400 text-black',
     minBet: 10,
     defaultBet: 100,
     autoStepMin: 10,
-    isInteger: true
+    isInteger: true,
+    isFiat: true
+  },
+  {
+    code: 'AUD',
+    badge: 'A$',
+    flag: '🇦🇺',
+    symbol: 'A$',
+    nameId: 'Dolar Australia',
+    nameEn: 'Australian Dollar',
+    badgeBgClass: 'bg-blue-500 text-white',
+    minBet: 0.01,
+    defaultBet: 0.5,
+    autoStepMin: 0.01,
+    isInteger: false,
+    isFiat: true
   },
   {
     code: 'DEMO',
     badge: 'D',
+    flag: '🎮',
     symbol: 'Rp',
     nameId: 'Demo (Gratis)',
     nameEn: 'Demo (Practice)',
@@ -137,24 +217,144 @@ export const GAME_CURRENCY_LIST: GameCurrencyMeta[] = [
     minBet: 100,
     defaultBet: 5000,
     autoStepMin: 100,
-    isInteger: true
+    isInteger: true,
+    isFiat: false
   }
+];
+
+export const FIAT_DISPLAY_CURRENCIES: GameCurrencyMeta[] = GAME_CURRENCY_LIST.filter(c => c.isFiat);
+
+export interface CoreWalletCoinCatalogItem {
+  symbol: string;
+  name: string;
+  defaultNetworkId: NetworkId;
+  badgeText: string;
+  colorClass: string;
+}
+
+export const CORE_WALLET_COIN_CATALOG: CoreWalletCoinCatalogItem[] = [
+  { symbol: 'USDT', name: 'Tether USD', defaultNetworkId: 'base-mainnet', badgeText: '₮', colorClass: 'bg-[#26a17b] text-white' },
+  { symbol: 'IDR', name: 'Rupiah Indonesia', defaultNetworkId: 'base-mainnet', badgeText: 'ID', colorClass: 'bg-rose-600 text-white' },
+  { symbol: 'BNB', name: 'BNB Smart Chain', defaultNetworkId: 'bsc', badgeText: 'B', colorClass: 'bg-[#f3ba2f] text-black' },
+  { symbol: 'SOL', name: 'Solana', defaultNetworkId: 'solana', badgeText: '◎', colorClass: 'bg-gradient-to-br from-[#00ffa3] to-[#dc1fff] text-black' },
+  { symbol: 'POL', name: 'Polygon (POL)', defaultNetworkId: 'polygon', badgeText: 'P', colorClass: 'bg-[#8247e5] text-white' },
+  { symbol: 'TRX', name: 'TRON (TRX)', defaultNetworkId: 'bsc', badgeText: 'T', colorClass: 'bg-[#ef0027] text-white' },
+  { symbol: 'ETH', name: 'Ethereum', defaultNetworkId: 'ethereum', badgeText: 'Ξ', colorClass: 'bg-[#627eea] text-white' },
+  { symbol: 'BTC', name: 'Bitcoin', defaultNetworkId: 'base-mainnet', badgeText: '₿', colorClass: 'bg-[#f7931a] text-white' },
+  { symbol: 'USDC', name: 'USD Coin', defaultNetworkId: 'base-mainnet', badgeText: '$', colorClass: 'bg-[#2775ca] text-white' },
+  { symbol: 'AVAX', name: 'Avalanche', defaultNetworkId: 'avalanche', badgeText: 'A', colorClass: 'bg-[#e84142] text-white' },
+  { symbol: 'FTM', name: 'Fantom', defaultNetworkId: 'fantom', badgeText: 'F', colorClass: 'bg-[#1969ff] text-white' },
+  { symbol: 'BROCK', name: 'BaseRocky', defaultNetworkId: 'base-mainnet', badgeText: 'R', colorClass: 'bg-emerald-400 text-black' }
 ];
 
 export const GAME_BET_CURRENCY_STORAGE_KEY = 'baserocky_game_bet_currency_v1';
 export const GAME_FUNDING_SOURCE_STORAGE_KEY = 'baserocky_game_funding_source_v1';
+export const WALLET_DISPLAY_PREFS_STORAGE_KEY = 'baserocky_wallet_display_prefs_v1';
+export const WALLET_DISPLAY_PREFS_EVENT = 'baserocky-wallet-display-prefs-updated';
 const STORAGE_BALANCES_KEY = 'baserocky_balances_v2';
 
+export interface WalletDisplayPreferences {
+  hideZeroBalances: boolean;
+  displayInFiat: boolean;
+  preferredFiat: GameBetCurrency;
+}
+
+export function loadWalletDisplayPrefs(): WalletDisplayPreferences {
+  try {
+    const raw = localStorage.getItem(WALLET_DISPLAY_PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const fiatCand = String(parsed?.preferredFiat || 'IDR').toUpperCase();
+      const validFiat = FIAT_DISPLAY_CURRENCIES.some(c => c.code === fiatCand) ? fiatCand : 'IDR';
+      return {
+        hideZeroBalances: Boolean(parsed?.hideZeroBalances),
+        displayInFiat: parsed?.displayInFiat !== undefined ? Boolean(parsed.displayInFiat) : true,
+        preferredFiat: validFiat
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    hideZeroBalances: false,
+    displayInFiat: true,
+    preferredFiat: 'IDR'
+  };
+}
+
+export function saveWalletDisplayPrefs(prefs: WalletDisplayPreferences): void {
+  try {
+    localStorage.setItem(WALLET_DISPLAY_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    window.dispatchEvent(new CustomEvent(WALLET_DISPLAY_PREFS_EVENT, { detail: prefs }));
+  } catch {
+    // ignore
+  }
+}
+
+export function isFiatGameCurrency(code: string): boolean {
+  const upper = String(code || '').toUpperCase();
+  return FIAT_DISPLAY_CURRENCIES.some(c => c.code === upper);
+}
+
+const CRYPTO_COIN_STYLE_MAP: Record<string, { badge: string; badgeBgClass: string; name: string }> = {
+  BTC: { badge: '₿', badgeBgClass: 'bg-[#f7931a] text-white', name: 'Bitcoin' },
+  WBTC: { badge: '₿', badgeBgClass: 'bg-[#f7931a] text-white', name: 'Wrapped BTC' },
+  ETH: { badge: 'Ξ', badgeBgClass: 'bg-[#627eea] text-white', name: 'Ethereum' },
+  WETH: { badge: 'Ξ', badgeBgClass: 'bg-[#627eea] text-white', name: 'Wrapped ETH' },
+  BNB: { badge: 'B', badgeBgClass: 'bg-[#f3ba2f] text-black', name: 'BNB' },
+  SOL: { badge: '◎', badgeBgClass: 'bg-[#14f195] text-black', name: 'Solana' },
+  POL: { badge: 'P', badgeBgClass: 'bg-[#8247e5] text-white', name: 'Polygon' },
+  MATIC: { badge: 'P', badgeBgClass: 'bg-[#8247e5] text-white', name: 'Polygon' },
+  TRX: { badge: 'T', badgeBgClass: 'bg-[#ef0027] text-white', name: 'TRON' },
+  USDC: { badge: '$', badgeBgClass: 'bg-[#2775ca] text-white', name: 'USD Coin' },
+  AVAX: { badge: 'A', badgeBgClass: 'bg-[#e84142] text-white', name: 'Avalanche' },
+  FTM: { badge: 'F', badgeBgClass: 'bg-[#1969ff] text-white', name: 'Fantom' },
+  BROCK: { badge: 'R', badgeBgClass: 'bg-emerald-400 text-black', name: 'BaseRocky' },
+  LTC: { badge: 'Ł', badgeBgClass: 'bg-slate-300 text-black', name: 'Litecoin' },
+  DOGE: { badge: 'Ð', badgeBgClass: 'bg-amber-400 text-black', name: 'Dogecoin' },
+  XRP: { badge: '✕', badgeBgClass: 'bg-slate-600 text-white', name: 'Ripple' }
+};
+
+function computeCleanCryptoStep(targetUsd: number, priceUsd: number): number {
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0) return 0.0001;
+  const raw = targetUsd / priceUsd;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / pow;
+  const nice = norm >= 5 ? 5 : norm >= 2 ? 2 : 1;
+  return Number((nice * pow).toPrecision(2));
+}
+
 export function getGameCurrencyMeta(code: string): GameCurrencyMeta {
-  const upper = String(code || 'IDR').toUpperCase();
-  return GAME_CURRENCY_LIST.find(c => c.code === upper) || GAME_CURRENCY_LIST[0];
+  const upper = String(code || 'IDR').toUpperCase().trim();
+  const known = GAME_CURRENCY_LIST.find(c => c.code === upper);
+  if (known) return known;
+
+  const coinStyle = CRYPTO_COIN_STYLE_MAP[upper];
+  const priceUsd = resolveAssetUsdPrice(upper) || 1;
+  const minBet = computeCleanCryptoStep(0.01, priceUsd);
+  const defaultBet = computeCleanCryptoStep(0.5, priceUsd);
+
+  return {
+    code: upper,
+    badge: coinStyle?.badge || upper.slice(0, 2),
+    flag: coinStyle?.badge || upper.slice(0, 2),
+    symbol: '',
+    nameId: coinStyle?.name || upper,
+    nameEn: coinStyle?.name || upper,
+    badgeBgClass: coinStyle?.badgeBgClass || 'bg-cyan-500 text-black',
+    minBet,
+    defaultBet,
+    autoStepMin: minBet,
+    isInteger: false,
+    isFiat: false
+  };
 }
 
 export function loadSavedGameCurrency(fallback: GameBetCurrency = 'IDR'): GameBetCurrency {
   try {
     const saved = localStorage.getItem(GAME_BET_CURRENCY_STORAGE_KEY);
-    if (saved && GAME_CURRENCY_LIST.some(c => c.code === saved)) {
-      return saved as GameBetCurrency;
+    if (saved && saved.trim()) {
+      return saved.toUpperCase().trim() as GameBetCurrency;
     }
   } catch {
     // ignore
@@ -190,7 +390,7 @@ export function savePreferredFundingSource(source: WalletFundingSource): void {
 
 export function getCurrencyPerUsd(currency: string, idrPerUsd: number = 16350): number {
   const safeIdr = Number.isFinite(idrPerUsd) && idrPerUsd > 1000 ? idrPerUsd : 16350;
-  const upper = String(currency || 'IDR').toUpperCase();
+  const upper = String(currency || 'IDR').toUpperCase().trim();
   switch (upper) {
     case 'IDR':
     case 'DEMO':
@@ -201,6 +401,12 @@ export function getCurrencyPerUsd(currency: string, idrPerUsd: number = 16350): 
       return 1;
     case 'EUR':
       return 0.92;
+    case 'CAD':
+      return 1.38;
+    case 'CNY':
+      return 7.25;
+    case 'INR':
+      return 84.5;
     case 'SGD':
       return 1.35;
     case 'MYR':
@@ -209,8 +415,12 @@ export function getCurrencyPerUsd(currency: string, idrPerUsd: number = 16350): 
       return 0.78;
     case 'JPY':
       return 155;
-    default:
-      return 1;
+    case 'AUD':
+      return 1.52;
+    default: {
+      const coinPriceUsd = resolveAssetUsdPrice(upper, undefined, undefined, safeIdr);
+      return coinPriceUsd > 0 ? 1 / coinPriceUsd : 1;
+    }
   }
 }
 
@@ -259,22 +469,34 @@ export function roundGameCurrencyAmount(
   betAmountForScale: number = 1
 ): number {
   if (!Number.isFinite(amount)) return 0;
-  const upper = String(currency || 'IDR').toUpperCase();
+  const upper = String(currency || 'IDR').toUpperCase().trim();
   if (upper === 'IDR' || upper === 'DEMO' || upper === 'JPY') {
     return Math.round(amount);
   }
-  const scale = betAmountForScale > 0 && betAmountForScale < 0.05 ? 1000000 : 10000;
+  const isCrypto = !isFiatGameCurrency(upper) && upper !== 'USDT';
+  const scale = isCrypto
+    ? 100_000_000
+    : betAmountForScale > 0 && betAmountForScale < 0.05
+    ? 1_000_000
+    : 10_000;
   return Math.round(amount * scale) / scale;
 }
 
 export function formatGameBalanceText(amount: number, currency: GameBetCurrency | string): string {
   const safe = Number.isFinite(amount) ? Math.max(0, amount) : 0;
-  const upper = String(currency || 'IDR').toUpperCase();
+  const upper = String(currency || 'IDR').toUpperCase().trim();
   if (upper === 'IDR' || upper === 'DEMO') {
     return Math.round(safe).toLocaleString('id-ID');
   }
   if (upper === 'JPY') {
     return Math.round(safe).toLocaleString('en-US');
+  }
+  if (!isFiatGameCurrency(upper)) {
+    // Crypto balances use crisp 8-decimal Stake style (or 4-8 decimals for larger values)
+    return safe.toLocaleString('en-US', {
+      minimumFractionDigits: safe === 0 || safe < 1 ? 8 : 4,
+      maximumFractionDigits: 8
+    });
   }
   return safe.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -284,7 +506,7 @@ export function formatGameBalanceText(amount: number, currency: GameBetCurrency 
 
 export function formatGameMoneyWithUnit(amount: number, currency: GameBetCurrency | string): string {
   const safe = Number.isFinite(amount) ? amount : 0;
-  const upper = String(currency || 'IDR').toUpperCase();
+  const upper = String(currency || 'IDR').toUpperCase().trim();
   const sign = safe < 0 ? '-' : '';
   const abs = Math.abs(safe);
   const meta = getGameCurrencyMeta(upper);
@@ -298,6 +520,10 @@ export function formatGameMoneyWithUnit(amount: number, currency: GameBetCurrenc
   if (upper === 'USDT') {
     const dec = abs > 0 && abs < 1 ? 4 : 2;
     return `${sign}$${abs.toFixed(dec)} USDT`;
+  }
+  if (!meta.isFiat) {
+    const dec = abs === 0 ? 4 : abs < 0.01 ? 8 : abs < 1 ? 6 : 4;
+    return `${sign}${abs.toFixed(dec)} ${upper}`;
   }
   const dec = abs > 0 && abs < 1 ? 4 : 2;
   return `${sign}${meta.symbol}${abs.toFixed(dec)} ${upper}`;
@@ -703,6 +929,9 @@ export async function applyMultiChainGameDelta(params: {
   if (!targetAsset && fundingSource && fundingSource !== 'ALL_NETWORKS') {
     targetAsset = portfolio.assets.find(a => a.key === fundingSource);
   }
+  if (!targetAsset && !isFiatGameCurrency(betCurrency)) {
+    targetAsset = portfolio.assets.find(a => a.symbol === betCurrency);
+  }
   if (!targetAsset && (betCurrency === 'IDR' || betCurrency === 'USDT')) {
     targetAsset = portfolio.assets.find(a => a.symbol === betCurrency);
   }
@@ -712,7 +941,7 @@ export async function applyMultiChainGameDelta(params: {
   const targetSymbol: string =
     targetAsset?.symbol ||
     preferredCreditTarget?.symbol ||
-    (betCurrency === 'IDR' ? 'IDR' : 'USDT');
+    (betCurrency === 'IDR' ? 'IDR' : isFiatGameCurrency(betCurrency) ? 'USDT' : betCurrency);
 
   const targetPriceUsd =
     targetAsset?.priceUsd && targetAsset.priceUsd > 0

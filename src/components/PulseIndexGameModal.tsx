@@ -23,7 +23,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { PulseIndexConfig, UserGameRtpOverride, PlayerGameStats, PlayerActiveBetInfo } from '../types';
-import { GameCurrencySelector } from './GameCurrencySelector';
+import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
 import {
   AppliedAssetTarget,
   GAME_CURRENCY_LIST,
@@ -269,14 +269,16 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     setLeverage(prev => Math.min(prev, maxAllowed));
   }, [pulseConfig.maxLeverage]);
 
-  // Sync sensible default bet amount when switching currencies
+  // Sync sensible default bet amount when switching currencies (across fiat & crypto scales)
   useEffect(() => {
     const meta = getGameCurrencyMeta(currencyMode);
     setBetInput(prev => {
-      const n = parseFloat(prev);
+      const n = parseFloat(prev.replace(/,/g, '.'));
       if (!Number.isFinite(n) || n <= 0) return String(meta.defaultBet);
-      if (meta.isInteger && n < meta.minBet) return String(meta.defaultBet);
-      if (!meta.isInteger && n >= 100) return String(meta.defaultBet);
+      if (n < meta.minBet || n > Math.max(100, meta.defaultBet * 25)) return String(meta.defaultBet);
+      if (!meta.isFiat && meta.code !== 'USDT' && meta.code !== 'DEMO' && n > meta.defaultBet * 10) {
+        return String(meta.defaultBet);
+      }
       return prev;
     });
   }, [currencyMode]);
@@ -1699,11 +1701,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
                 <div className="flex items-center gap-1.5 bg-[#091418] border border-[#182f39] rounded-xl p-1.5">
                   <div className="flex items-center gap-2 flex-1 min-w-0 pl-1.5">
-                    <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
-                    >
-                      {getGameCurrencyMeta(currencyMode).badge}
-                    </span>
+                    <CurrencyBadgeIcon code={currencyMode} size={22} />
 
                     <div className="flex items-center gap-1 flex-1 min-w-0">
                       <span className="text-sm font-bold text-slate-400 shrink-0">
@@ -1978,11 +1976,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                       >
                         <div className="flex items-center gap-2.5 text-left">
                           <Check className={`w-4 h-4 shrink-0 ${active ? 'text-[#5ce1e6]' : 'opacity-0'}`} />
-                          <span
-                            className={`w-5 h-5 rounded-md flex items-center justify-center text-[9px] font-black shrink-0 ${item.badgeBgClass}`}
-                          >
-                            {item.badge}
-                          </span>
+                          <CurrencyBadgeIcon code={item.code} size={20} />
                           <div>
                             <div className="text-xs font-extrabold">{item.code}</div>
                             <div className="text-[10px] text-slate-400">

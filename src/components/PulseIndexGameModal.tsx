@@ -10,7 +10,6 @@ import {
   Crown,
   Volume2,
   VolumeX,
-  Wallet as WalletIcon,
   X,
   Minus,
   Plus,
@@ -23,8 +22,28 @@ import {
   Coins,
   AlertTriangle
 } from 'lucide-react';
-import { NetworkId, PulseIndexConfig, UserGameRtpOverride, PlayerGameStats, PlayerActiveBetInfo } from '../types';
-import { getAllNetworks } from '../services/networks';
+import { PulseIndexConfig, UserGameRtpOverride, PlayerGameStats, PlayerActiveBetInfo } from '../types';
+import { GameCurrencySelector } from './GameCurrencySelector';
+import {
+  AppliedAssetTarget,
+  GAME_CURRENCY_LIST,
+  GameBetCurrency,
+  WalletFundingSource,
+  applyMultiChainGameDelta,
+  collectAllWalletGameAssets,
+  convertGameCurrencyToIdr,
+  convertUsdToGameCurrency,
+  formatBetEquivalentPreview,
+  formatGameBalanceText,
+  formatGameMoneyWithUnit,
+  getAvailableBalanceInCurrency,
+  getGameCurrencyMeta,
+  loadSavedFundingSource,
+  loadSavedGameCurrency,
+  roundGameCurrencyAmount,
+  savePreferredFundingSource,
+  savePreferredGameCurrency
+} from '../services/gameWalletBridge';
 import {
   pulseIndexService,
   PULSE_INDEX_CONFIG_UPDATED_EVENT,
@@ -45,7 +64,7 @@ interface PulseIndexGameModalProps {
 }
 
 type TimeframeKey = '10s' | '30s' | '2m' | '10m';
-type WalletCurrencyMode = 'IDR' | 'USDT' | 'DEMO';
+type WalletCurrencyMode = GameBetCurrency;
 type GameBottomTab = 'play' | 'history' | 'ranks' | 'rules' | 'wallet';
 
 interface RoundBadgeItem {
@@ -67,6 +86,7 @@ interface ActiveBetPosition {
   startedAt: number;
   settleAt: number;
   roundAffinity: number;
+  stakedTarget?: AppliedAssetTarget | null;
 }
 
 interface SettledRoundRecord {
@@ -200,87 +220,39 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     } catch {}
   }, [demoBalanceIdr]);
 
-  const realBalances = useMemo(() => {
-    const addr = activeAccount?.address;
-    const allNetKeys = Object.keys(getAllNetworks()) as NetworkId[];
-    const candidateNets: NetworkId[] = Array.from(
-      new Set([
-        ...(activeNetworkId && activeNetworkId !== 'all' ? [activeNetworkId] : []),
-        'base-mainnet',
-        'ethereum',
-        'bsc',
-        'solana',
-        'arbitrum',
-        'polygon',
-        ...allNetKeys
-      ] as NetworkId[])
-    );
+  const walletPortfolio = useMemo(
+    () =>
+      collectAllWalletGameAssets({
+        address: activeAccount?.address,
+        tokens,
+        getAccountBalances,
+        getTokenBalance,
+        idrPerUsd
+      }),
+    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, idrPerUsd, balanceTick]
+  );
 
-    let idrBal = 0;
-    let idrNet: NetworkId = 'base-mainnet';
-    let usdtBal = 0;
-    let usdtNet: NetworkId = 'base-mainnet';
-
-    if (addr) {
-      for (const net of candidateNets) {
-        try {
-          const map = getAccountBalances(addr, net);
-          const rawIdr = parseFloat(String(map?.['IDR'] ?? map?.['idr'] ?? '0'));
-          if (Number.isFinite(rawIdr) && rawIdr > idrBal) {
-            idrBal = rawIdr;
-            idrNet = net;
-          }
-          const rawUsdt = parseFloat(String(map?.['USDT'] ?? map?.['usdt'] ?? '0'));
-          if (Number.isFinite(rawUsdt) && rawUsdt > usdtBal) {
-            usdtBal = rawUsdt;
-            usdtNet = net;
-          }
-        } catch {}
-      }
-
-      try {
-        const directUsdt = getTokenBalance('USDT', activeNetworkId, addr);
-        if (Number.isFinite(directUsdt) && directUsdt > usdtBal) {
-          usdtBal = directUsdt;
-        }
-      } catch {}
-    }
-
-    for (const tok of tokens || []) {
-      const sym = tok.symbol.toUpperCase();
-      const val = parseFloat(String(tok.balance || '0').replace(/,/g, ''));
-      if (!Number.isFinite(val)) continue;
-      if (sym === 'IDR' && val > idrBal) {
-        idrBal = val;
-        idrNet = (tok.networkId as NetworkId) || idrNet;
-      }
-      if (sym === 'USDT' && val > usdtBal) {
-        usdtBal = val;
-        usdtNet = (tok.networkId as NetworkId) || usdtNet;
-      }
-    }
-
-    return {
-      idr: Math.max(0, idrBal),
-      idrNet,
-      usdt: Math.max(0, usdtBal),
-      usdtNet
-    };
-  }, [activeAccount?.address, activeNetworkId, getAccountBalances, getTokenBalance, tokens, balanceTick]);
-
-  const [currencyMode, setCurrencyMode] = useState<WalletCurrencyMode>(() => {
-    if (realBalances.idr >= 100) return 'IDR';
-    if (realBalances.usdt >= 0.1) return 'USDT';
-    return 'DEMO';
-  });
+  const [fundingSource, setFundingSource] = useState<WalletFundingSource>(() => loadSavedFundingSource());
+  const [currencyMode, setCurrencyMode] = useState<WalletCurrencyMode>(() => loadSavedGameCurrency('IDR'));
   const [showCurrencyMenu, setShowCurrencyMenu] = useState(false);
   const [showIndexMenu, setShowIndexMenu] = useState(false);
 
-  const activeBalance = useMemo(() => {
-    if (currencyMode === 'IDR') return realBalances.idr;
-    if (currencyMode === 'USDT') return realBalances.usdt;
-    return demoBalanceIdr;
-  }, [currencyMode, realBalances, demoBalanceIdr]);
+  const activeBalance = useMemo(
+    () =>
+      getAvailableBalanceInCurrency({
+        portfolio: walletPortfolio,
+        fundingSource,
+        betCurrency: currencyMode,
+        demoBalanceIdr,
+        idrPerUsd
+      }),
+    [walletPortfolio, fundingSource, currencyMode, demoBalanceIdr, idrPerUsd]
+  );
+
+  const walletPortfolioRef = useRef(walletPortfolio);
+  walletPortfolioRef.current = walletPortfolio;
+  const fundingSourceRef = useRef(fundingSource);
+  fundingSourceRef.current = fundingSource;
 
   // Game UI State
   const [bottomTab, setBottomTab] = useState<GameBottomTab>('play');
@@ -299,19 +271,14 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
   // Sync sensible default bet amount when switching currencies
   useEffect(() => {
-    if (currencyMode === 'USDT') {
-      setBetInput(prev => {
-        const n = parseFloat(prev);
-        if (!Number.isFinite(n) || n > 100 || n <= 0) return '1';
-        return prev;
-      });
-    } else {
-      setBetInput(prev => {
-        const n = parseFloat(prev);
-        if (!Number.isFinite(n) || n < 500) return '10000';
-        return prev;
-      });
-    }
+    const meta = getGameCurrencyMeta(currencyMode);
+    setBetInput(prev => {
+      const n = parseFloat(prev);
+      if (!Number.isFinite(n) || n <= 0) return String(meta.defaultBet);
+      if (meta.isInteger && n < meta.minBet) return String(meta.defaultBet);
+      if (!meta.isInteger && n >= 100) return String(meta.defaultBet);
+      return prev;
+    });
   }, [currencyMode]);
 
   const activeIndexPreset = INDEX_PRESETS[selectedIndexIdx] || INDEX_PRESETS[0];
@@ -451,30 +418,41 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     }
   }, [isOpen, activeIndexPreset, timeframe, seedInitialHistory]);
 
-  // Wallet balance adjuster for Real IDR, Real USDT, and Demo
-  const applyBalanceDelta = useCallback(async (mode: WalletCurrencyMode, delta: number, note: string) => {
-    if (mode === 'DEMO') {
-      setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-      return;
-    }
-    if (!activeAccount?.address) return;
-    const netId = mode === 'IDR' ? realBalances.idrNet : realBalances.usdtNet;
-    try {
-      await manualAdjustUserBalance(
-        activeAccount.address,
-        netId,
-        mode,
-        delta,
-        note
-      );
-      if (typeof refreshBalances === 'function') {
-        refreshBalances();
+  // Multi-chain Wallet balance adjuster across all networks & currencies + Demo
+  const applyBalanceDelta = useCallback(
+    async (
+      mode: WalletCurrencyMode,
+      delta: number,
+      note: string,
+      preferredTarget?: AppliedAssetTarget | null
+    ): Promise<AppliedAssetTarget | null> => {
+      if (mode === 'DEMO') {
+        setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
+        return null;
       }
-      setBalanceTick(v => v + 1);
-    } catch (err) {
-      console.warn('Pulse Index balance update warning:', err);
-    }
-  }, [activeAccount?.address, manualAdjustUserBalance, realBalances.idrNet, realBalances.usdtNet, refreshBalances]);
+      if (!activeAccount?.address) return null;
+      try {
+        const res = await applyMultiChainGameDelta({
+          address: activeAccount.address,
+          fundingSource: fundingSourceRef.current,
+          betCurrency: mode,
+          deltaCurrencyAmount: delta,
+          idrPerUsd,
+          portfolio: walletPortfolioRef.current,
+          manualAdjustUserBalance,
+          refreshBalances,
+          note,
+          preferredCreditTarget: preferredTarget
+        });
+        setBalanceTick(v => v + 1);
+        return res.primaryTarget;
+      } catch (err) {
+        console.warn('Pulse Index balance update warning:', err);
+        return null;
+      }
+    },
+    [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
+  );
 
   // Settlement helper (auto-expiry, bust, or manual cash-out) with idempotency lock
   const settlePosition = useCallback((pos: ActiveBetPosition, exitPrice: number, reason: 'expiry' | 'bust' | 'cashout') => {
@@ -517,12 +495,13 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       void applyBalanceDelta(
         pos.currency,
         finalPayout,
-        `Pulse Index ${pos.direction.toUpperCase()} (${pos.leverage}x) ${outcome.toUpperCase()}`
+        `Pulse Index ${pos.direction.toUpperCase()} (${pos.leverage}x) ${outcome.toUpperCase()}`,
+        pos.stakedTarget || null
       );
     }
 
     // Track aggregate stats for RTP feedback loop + sync per-user settlement to backend
-    const toIdr = (amt: number) => (pos.currency === 'USDT' ? amt * idrPerUsd : amt);
+    const toIdr = (amt: number) => convertGameCurrencyToIdr(amt, pos.currency, idrPerUsd);
     const updatedCfg = pulseIndexService.recordRoundOutcome({
       betIdr: toIdr(pos.betAmount),
       payoutIdr: toIdr(finalPayout),
@@ -548,7 +527,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
             pnl,
             roePct,
             leverage: pos.leverage,
-            networkId: pos.currency === 'USDT' ? realBalances.usdtNet : realBalances.idrNet,
+            networkId: pos.stakedTarget?.networkId || (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId),
             houseFee: evalRes.houseFee,
             timestamp: Date.now(),
             volumeIdr: toIdr(pos.betAmount),
@@ -621,7 +600,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       NativeBridge.hapticFeedback('light');
       playFx('loss');
     }
-  }, [activeIndexPreset.label, applyBalanceDelta, idrPerUsd, playFx]);
+  }, [activeIndexPreset.label, activeNetworkId, applyBalanceDelta, idrPerUsd, playFx]);
 
   // High-frequency live price ticker (~240-340ms calibrated stream with RTP drift)
   useEffect(() => {
@@ -1120,36 +1099,17 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   }, [isOpen, bottomTab, timeframe, activeIndexPreset.basePrice, settlePosition]);
 
   // Format helpers
-  const formatBalanceValue = (val: number, mode: WalletCurrencyMode) => {
-    if (mode === 'USDT') {
-      return `${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    }
-    return Math.round(val).toLocaleString('id-ID');
-  };
+  const formatBalanceValue = (val: number, mode: WalletCurrencyMode) => formatGameBalanceText(val, mode);
 
-  const formatMoneyWithUnit = (val: number, mode: WalletCurrencyMode) => {
-    if (mode === 'USDT') {
-      const abs = Math.abs(val);
-      const dec = abs > 0 && abs < 1 ? 4 : 2;
-      const sign = val < 0 ? '-' : '';
-      return `${sign}$${abs.toFixed(dec)}`;
-    }
-    const rounded = Math.round(val);
-    const sign = rounded < 0 ? '-' : '';
-    return `${sign}Rp ${Math.abs(rounded).toLocaleString('id-ID')}`;
-  };
+  const formatMoneyWithUnit = (val: number, mode: WalletCurrencyMode) => formatGameMoneyWithUnit(val, mode);
 
   const parsedBet = Math.max(0, parseFloat(betInput.replace(/,/g, '.')) || 0);
   const bustMovePct = computePulseBustMovePct(leverage);
 
-  const equivalentDisplay = useMemo(() => {
-    if (currencyMode === 'USDT') {
-      const idrEq = Math.round(parsedBet * idrPerUsd);
-      return `Rp ${idrEq.toLocaleString('id-ID')}`;
-    }
-    const usdtEq = parsedBet / idrPerUsd;
-    return `${usdtEq.toFixed(2)} USDT`;
-  }, [currencyMode, parsedBet, idrPerUsd]);
+  const equivalentDisplay = useMemo(
+    () => formatBetEquivalentPreview(parsedBet, currencyMode, idrPerUsd),
+    [currencyMode, parsedBet, idrPerUsd]
+  );
 
   // Live Unrealized PnL using authoritative displayed price & exact config rules
   const livePosMetrics = useMemo(() => {
@@ -1202,25 +1162,25 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       return;
     }
 
-    const minBet = currencyMode === 'USDT' ? 0.1 : 500;
+    const minBet = getGameCurrencyMeta(currencyMode).minBet;
     if (!Number.isFinite(parsedBet) || parsedBet < minBet) {
       showToast({
         type: 'warning',
         title: isId ? 'Nominal Terlalu Kecil' : 'Bet Too Small',
         message: isId
-          ? `Minimal taruhan ${currencyMode === 'USDT' ? '0.10 USDT' : 'Rp 500'}.`
-          : `Minimum bet is ${currencyMode === 'USDT' ? '0.10 USDT' : 'Rp 500'}.`
+          ? `Minimal taruhan ${formatGameMoneyWithUnit(minBet, currencyMode)}.`
+          : `Minimum bet is ${formatGameMoneyWithUnit(minBet, currencyMode)}.`
       });
       return;
     }
 
-    if (parsedBet > activeBalance) {
+    if (parsedBet > activeBalance + 1e-9) {
       showToast({
         type: 'error',
         title: isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance',
         message: isId
-          ? `Saldo ${currencyMode} Anda tidak cukup. Deposit atau beralih ke mode DEMO.`
-          : `Not enough ${currencyMode} balance. Deposit funds or switch to DEMO mode.`
+          ? `Total saldo dompet (${currencyMode}) tidak cukup. Isi saldo atau beralih ke mode DEMO.`
+          : `Not enough wallet balance (${currencyMode}). Deposit funds or switch to DEMO mode.`
       });
       return;
     }
@@ -1235,6 +1195,12 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
     const durationSec = TIMEFRAME_SECONDS[timeframe];
     const now = Date.now();
+    const stakedTarget = await applyBalanceDelta(
+      currencyMode,
+      -parsedBet,
+      `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
+    );
+
     const pos: ActiveBetPosition = {
       id: `pulse_${now}_${Math.random().toString(36).slice(2, 6)}`,
       direction,
@@ -1246,14 +1212,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
       timeframe,
       startedAt: now,
       settleAt: now + durationSec * 1000,
-      roundAffinity: (Math.random() - 0.5) * 0.34
+      roundAffinity: (Math.random() - 0.5) * 0.34,
+      stakedTarget
     };
-
-    await applyBalanceDelta(
-      currencyMode,
-      -parsedBet,
-      `Pulse Index Entry ${direction.toUpperCase()} ${effectiveLeverage}x`
-    );
 
     setLastOutcomeBanner(null);
     setRoundSecondsLeft(durationSec);
@@ -1287,15 +1248,18 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   const adjustBetMultiplier = (factor: 'half' | 'double' | 'max') => {
     playFx('click');
     NativeBridge.hapticFeedback('light');
+    const meta = getGameCurrencyMeta(currencyMode);
     if (factor === 'max') {
-      const val = currencyMode === 'USDT' ? Math.floor(activeBalance * 100) / 100 : Math.floor(activeBalance);
+      const val = meta.isInteger
+        ? Math.floor(activeBalance)
+        : Math.floor(activeBalance * 10000) / 10000;
       setBetInput(String(val));
       return;
     }
-    const base = parsedBet > 0 ? parsedBet : (currencyMode === 'USDT' ? 1 : 1000);
+    const base = parsedBet > 0 ? parsedBet : meta.defaultBet;
     const next = factor === 'half' ? base / 2 : base * 2;
-    const clamped = Math.min(activeBalance > 0 ? activeBalance : next, next);
-    setBetInput(currencyMode === 'USDT' ? String(Math.max(0.1, Math.round(clamped * 100) / 100)) : String(Math.max(100, Math.round(clamped))));
+    const clamped = Math.min(activeBalance > 0 ? activeBalance : next, Math.max(meta.minBet, next));
+    setBetInput(String(roundGameCurrencyAmount(clamped, currencyMode, meta.minBet)));
   };
 
   // Timer progress bar percentage
@@ -1314,7 +1278,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   const sessionStats = useMemo(() => {
     const wins = roundHistory.filter(r => r.pnl > 0).length;
     const total = roundHistory.length;
-    const netPnl = roundHistory.reduce((acc, r) => acc + (r.currency === 'USDT' ? r.pnl * idrPerUsd : r.pnl), 0);
+    const netPnl = roundHistory.reduce((acc, r) => acc + convertGameCurrencyToIdr(r.pnl, r.currency, idrPerUsd), 0);
     const bestRoe = roundHistory.reduce((best, r) => Math.max(best, r.roePct), 0);
     return { wins, total, winRate: total > 0 ? Math.round((wins / total) * 100) : 0, netPnl, bestRoe };
   }, [roundHistory, idrPerUsd]);
@@ -1386,92 +1350,50 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
             </div>
           </div>
 
-          {/* Center: Balance Pill + Mint Deposit Wallet Button */}
-          <div className="relative flex items-center bg-[#0e1f26] border border-[#1b343f] rounded-xl p-0.5 shadow-inner">
-            <button
-              type="button"
-              onClick={() => {
-                playFx('click');
-                setShowCurrencyMenu(v => !v);
-              }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-[#142b34] transition-colors min-h-[36px] cursor-pointer"
-            >
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black shrink-0 ${
-                  currencyMode === 'USDT'
-                    ? 'bg-emerald-500 text-black'
-                    : currencyMode === 'DEMO'
-                    ? 'bg-[#5ce1e6] text-black'
-                    : 'bg-teal-400 text-black'
-                }`}
-              >
-                {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'Rp'}
-              </span>
-              <span className="text-xs font-extrabold text-white font-mono tabular-nums whitespace-nowrap">
-                {currencyMode} {formatBalanceValue(activeBalance, currencyMode)}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playFx('click');
-                if (currencyMode === 'DEMO') {
-                  setDemoBalanceIdr(DEFAULT_DEMO_IDR);
-                  showToast({
-                    type: 'success',
-                    title: isId ? 'Saldo Demo Diisi Ulang' : 'Demo Balance Reset',
-                    message: 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
-                  });
-                } else if (onOpenDeposit) {
-                  onClose();
-                  onOpenDeposit();
-                } else {
-                  setBottomTab('wallet');
-                }
-              }}
-              title={currencyMode === 'DEMO' ? 'Reset Saldo Demo' : 'Deposit Saldo'}
-              className="w-9 h-9 rounded-lg bg-[#9bf2ea] hover:bg-[#7ae8de] active:scale-95 text-[#062025] flex items-center justify-center transition-all shrink-0 cursor-pointer"
-            >
-              <WalletIcon className="w-4 h-4 stroke-[2.2]" />
-            </button>
-
-            {/* Balance Mode Dropdown */}
-            {showCurrencyMenu && (
-              <div className="absolute top-full left-0 mt-1.5 w-60 bg-[#0d1d24] border border-[#1d3945] rounded-xl shadow-2xl p-1.5 z-40">
-                {(['IDR', 'USDT', 'DEMO'] as WalletCurrencyMode[]).map(mode => {
-                  const val =
-                    mode === 'IDR' ? realBalances.idr : mode === 'USDT' ? realBalances.usdt : demoBalanceIdr;
-                  const active = currencyMode === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => {
-                        playFx('click');
-                        setCurrencyMode(mode);
-                        setShowCurrencyMenu(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
-                        active ? 'bg-[#15313d] text-white font-bold' : 'text-slate-300 hover:bg-[#11262f]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold">{mode}</span>
-                        <span className="text-[10px] text-slate-400">
-                          {mode === 'DEMO' ? (isId ? 'Latihan' : 'Practice') : (isId ? 'Dompet Asli' : 'Real Wallet')}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums font-bold text-[#5ce1e6]">
-                        {formatBalanceValue(val, mode)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {/* Center: Universal Multi-Chain Currency & Balance Selector */}
+          <GameCurrencySelector
+            accentTheme="mint"
+            currencyMode={currencyMode}
+            fundingSource={fundingSource}
+            activeBalance={activeBalance}
+            demoBalanceIdr={demoBalanceIdr}
+            portfolio={walletPortfolio}
+            idrPerUsd={idrPerUsd}
+            isId={isId}
+            isOpenMenu={showCurrencyMenu}
+            disabled={Boolean(activePosition)}
+            onToggleMenu={() => {
+              playFx('click');
+              setShowCurrencyMenu(v => !v);
+            }}
+            onCloseMenu={() => setShowCurrencyMenu(false)}
+            onSelectCurrency={nextCurr => {
+              playFx('click');
+              setCurrencyMode(nextCurr);
+              savePreferredGameCurrency(nextCurr);
+            }}
+            onSelectFundingSource={nextSrc => {
+              playFx('click');
+              setFundingSource(nextSrc);
+              savePreferredFundingSource(nextSrc);
+            }}
+            onActionWalletButton={() => {
+              playFx('click');
+              if (currencyMode === 'DEMO') {
+                setDemoBalanceIdr(DEFAULT_DEMO_IDR);
+                showToast({
+                  type: 'success',
+                  title: isId ? 'Saldo Demo Diisi Ulang' : 'Demo Balance Reset',
+                  message: 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
+                });
+              } else if (onOpenDeposit) {
+                onClose();
+                onOpenDeposit();
+              } else {
+                setBottomTab('wallet');
+              }
+            }}
+          />
 
           {/* Right: Sound, Ranks, Close */}
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1778,20 +1700,14 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 <div className="flex items-center gap-1.5 bg-[#091418] border border-[#182f39] rounded-xl p-1.5">
                   <div className="flex items-center gap-2 flex-1 min-w-0 pl-1.5">
                     <span
-                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
-                        currencyMode === 'USDT'
-                          ? 'bg-emerald-500 text-black'
-                          : currencyMode === 'DEMO'
-                          ? 'bg-[#5ce1e6] text-black'
-                          : 'bg-[#b6525f] text-white'
-                      }`}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
                     >
-                      {currencyMode === 'USDT' ? '$' : 'Rp'}
+                      {getGameCurrencyMeta(currencyMode).badge}
                     </span>
 
                     <div className="flex items-center gap-1 flex-1 min-w-0">
                       <span className="text-sm font-bold text-slate-400 shrink-0">
-                        {currencyMode === 'USDT' ? 'USDT' : 'IDR'}
+                        {currencyMode === 'DEMO' ? 'IDR' : currencyMode}
                       </span>
                       <input
                         type="number"
@@ -2016,48 +1932,130 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
 
           {/* Wallet Tab */}
           {bottomTab === 'wallet' && (
-            <div className="bg-[#0d1b21] border border-[#162d36] rounded-2xl p-4 space-y-3">
-              <h3 className="text-sm font-extrabold text-white">
-                {isId ? 'Dompet Permainan' : 'Game Wallet'}
-              </h3>
+            <div className="bg-[#0d1b21] border border-[#162d36] rounded-2xl p-4 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-white">
+                  {isId ? 'Dompet Multi-Jaringan' : 'Multi-Chain Game Wallet'}
+                </h3>
+                <span className="text-xs font-mono font-bold text-[#5ce1e6]">
+                  Total ${walletPortfolio.totalUsd.toFixed(2)}
+                </span>
+              </div>
 
-              <div className="space-y-2">
-                {(['IDR', 'USDT', 'DEMO'] as WalletCurrencyMode[]).map(mode => {
-                  const val =
-                    mode === 'IDR' ? realBalances.idr : mode === 'USDT' ? realBalances.usdt : demoBalanceIdr;
-                  const active = currencyMode === mode;
-                  return (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {isId ? 'Pilih Mata Uang Taruhan' : 'Select Betting Currency'}
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
+                  {GAME_CURRENCY_LIST.map(item => {
+                    const val =
+                      item.code === 'DEMO'
+                        ? demoBalanceIdr
+                        : fundingSource && fundingSource !== 'ALL_NETWORKS'
+                        ? (() => {
+                            const picked = walletPortfolio.assets.find(a => a.key === fundingSource);
+                            if (!picked) return 0;
+                            return picked.symbol === item.code
+                              ? picked.amount
+                              : convertUsdToGameCurrency(picked.valueUsd, item.code, idrPerUsd);
+                          })()
+                        : convertUsdToGameCurrency(walletPortfolio.totalUsd, item.code, idrPerUsd);
+                    const active = currencyMode === item.code;
+                    return (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => {
+                          playFx('click');
+                          setCurrencyMode(item.code);
+                          savePreferredGameCurrency(item.code);
+                        }}
+                        className={`w-full p-2.5 rounded-xl border flex items-center justify-between transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#122a33] border-[#5ce1e6]/60 text-white'
+                            : 'bg-[#091418] border-[#162c35] text-slate-300 hover:bg-[#0f2128]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 text-left">
+                          <Check className={`w-4 h-4 shrink-0 ${active ? 'text-[#5ce1e6]' : 'opacity-0'}`} />
+                          <span
+                            className={`w-5 h-5 rounded-md flex items-center justify-center text-[9px] font-black shrink-0 ${item.badgeBgClass}`}
+                          >
+                            {item.badge}
+                          </span>
+                          <div>
+                            <div className="text-xs font-extrabold">{item.code}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {isId ? item.nameId : item.nameEn}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-extrabold font-mono tabular-nums text-[#5ce1e6]">
+                          {formatBalanceValue(val, item.code)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {currencyMode !== 'DEMO' && (
+                <div className="space-y-1.5 border-t border-[#162d36] pt-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {isId ? 'Sumber Saldo Jaringan (BNB · SOL · POL · TRX · ETH · BTC)' : 'Wallet Network Source'}
+                  </div>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                     <button
-                      key={mode}
                       type="button"
                       onClick={() => {
                         playFx('click');
-                        setCurrencyMode(mode);
+                        setFundingSource('ALL_NETWORKS');
+                        savePreferredFundingSource('ALL_NETWORKS');
                       }}
-                      className={`w-full p-3 rounded-xl border flex items-center justify-between transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#122a33] border-[#5ce1e6]/60 text-white'
-                          : 'bg-[#091418] border-[#162c35] text-slate-300 hover:bg-[#0f2128]'
+                      className={`w-full p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer ${
+                        fundingSource === 'ALL_NETWORKS'
+                          ? 'bg-[#122a33] border-emerald-400/50 text-white'
+                          : 'bg-[#091418] border-[#162c35] text-slate-300'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 text-left">
-                        <Check className={`w-4 h-4 ${active ? 'text-[#5ce1e6]' : 'opacity-0'}`} />
-                        <div>
-                          <div className="text-xs font-extrabold">{mode}</div>
-                          <div className="text-[11px] text-slate-400">
-                            {mode === 'DEMO'
-                              ? (isId ? 'Saldo latihan gratis' : 'Free practice balance')
-                              : (isId ? 'Terhubung ke Dompet BaseRocky' : 'Connected to BaseRocky Wallet')}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-sm font-extrabold font-mono tabular-nums text-[#5ce1e6]">
-                        {formatMoneyWithUnit(val, mode)}
+                      <span className="font-bold">
+                        {isId ? 'Semua Jaringan Wallet (Auto)' : 'All Wallet Networks (Auto)'}
+                      </span>
+                      <span className="font-mono text-emerald-300 font-bold">
+                        ${walletPortfolio.totalUsd.toFixed(2)}
                       </span>
                     </button>
-                  );
-                })}
-              </div>
+
+                    {walletPortfolio.positiveAssets.map(asset => {
+                      const active = fundingSource === asset.key;
+                      return (
+                        <button
+                          key={asset.key}
+                          type="button"
+                          onClick={() => {
+                            playFx('click');
+                            setFundingSource(asset.key);
+                            savePreferredFundingSource(asset.key);
+                          }}
+                          className={`w-full p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer ${
+                            active
+                              ? 'bg-[#122a33] border-[#5ce1e6]/60 text-white'
+                              : 'bg-[#091418] border-[#162c35] text-slate-300'
+                          }`}
+                        >
+                          <div className="text-left">
+                            <span className="font-bold">{asset.symbol}</span>{' '}
+                            <span className="text-[10px] text-slate-400">({asset.networkName})</span>
+                          </div>
+                          <span className="font-mono text-[#5ce1e6]">
+                            {asset.amount.toLocaleString('en-US', { maximumFractionDigits: 6 })} {asset.symbol} · ${asset.valueUsd.toFixed(2)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button

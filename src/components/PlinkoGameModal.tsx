@@ -17,14 +17,30 @@ import {
   formatPlinkoBucketText
 } from '../services/plinkoService';
 import { ArcadeGameTarget } from './KenoGameModal';
+import { GameCurrencySelector } from './GameCurrencySelector';
+import {
+  AppliedAssetTarget,
+  WalletFundingSource,
+  applyMultiChainGameDelta,
+  collectAllWalletGameAssets,
+  convertGameCurrencyToIdr,
+  formatBetEquivalentPreview,
+  formatGameBalanceText,
+  formatGameMoneyWithUnit,
+  getAvailableBalanceInCurrency,
+  getGameCurrencyMeta,
+  loadSavedFundingSource,
+  loadSavedGameCurrency,
+  roundGameCurrencyAmount,
+  savePreferredFundingSource,
+  savePreferredGameCurrency
+} from '../services/gameWalletBridge';
 import { NetworkId, UserGameRtpOverride } from '../types';
 import confetti from 'canvas-confetti';
 import {
   X,
   Volume2,
   VolumeX,
-  Wallet as WalletIcon,
-  ChevronDown,
   Zap,
   ShieldCheck,
   History,
@@ -34,7 +50,8 @@ import {
   Square,
   BarChart3,
   TimerReset,
-  CircleDot
+  CircleDot,
+  ChevronDown
 } from 'lucide-react';
 
 interface PlinkoGameModalProps {
@@ -49,6 +66,7 @@ interface ActivePlinkoBall {
   startTime: number;
   durationMs: number;
   lastSoundStep: number;
+  stakedTarget?: AppliedAssetTarget | null;
   onSettled?: (round: PlinkoRoundRecord) => void;
 }
 
@@ -176,69 +194,40 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
     }
   }, [demoBalanceIdr]);
 
-  const realBalances = useMemo(() => {
-    const addr = activeAccount?.address;
-    let idrBal = 0;
-    let usdtBal = 0;
-    let idrNet: NetworkId = activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId;
-    let usdtNet: NetworkId = activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId;
+  const walletPortfolio = useMemo(
+    () =>
+      collectAllWalletGameAssets({
+        address: activeAccount?.address,
+        tokens,
+        getAccountBalances,
+        getTokenBalance,
+        idrPerUsd
+      }),
+    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, idrPerUsd, balanceTick]
+  );
 
-    if (addr) {
-      const accBals = getAccountBalances(addr);
-      for (const [netId, netMap] of Object.entries(accBals || {})) {
-        if (!netMap || typeof netMap !== 'object') continue;
-        const rawIdr = parseFloat(String((netMap as Record<string, string>)['IDR'] || '0'));
-        if (Number.isFinite(rawIdr) && rawIdr > idrBal) {
-          idrBal = rawIdr;
-          idrNet = netId as NetworkId;
-        }
-        const rawUsdt = parseFloat(String((netMap as Record<string, string>)['USDT'] || '0'));
-        if (Number.isFinite(rawUsdt) && rawUsdt > usdtBal) {
-          usdtBal = rawUsdt;
-          usdtNet = netId as NetworkId;
-        }
-      }
-    }
-
-    for (const tok of tokens || []) {
-      const sym = String(tok.symbol || '').toUpperCase();
-      if (sym !== 'IDR' && sym !== 'USDT') continue;
-      const stored = getTokenBalance(tok);
-      const val = parseFloat(stored || tok.balance || '0');
-      if (!Number.isFinite(val)) continue;
-      if (sym === 'IDR' && val > idrBal) {
-        idrBal = val;
-        idrNet = (tok.networkId as NetworkId) || idrNet;
-      }
-      if (sym === 'USDT' && val > usdtBal) {
-        usdtBal = val;
-        usdtNet = (tok.networkId as NetworkId) || usdtNet;
-      }
-    }
-
-    return {
-      idr: Math.max(0, idrBal),
-      idrNet,
-      usdt: Math.max(0, usdtBal),
-      usdtNet
-    };
-  }, [activeAccount?.address, activeNetworkId, getAccountBalances, getTokenBalance, tokens, balanceTick]);
-
-  const [currencyMode, setCurrencyMode] = useState<PlinkoCurrencyMode>(() => {
-    if (realBalances.idr >= 100) return 'IDR';
-    if (realBalances.usdt >= 0.05) return 'USDT';
-    return 'DEMO';
-  });
+  const [fundingSource, setFundingSource] = useState<WalletFundingSource>(() => loadSavedFundingSource());
+  const [currencyMode, setCurrencyMode] = useState<PlinkoCurrencyMode>(() => loadSavedGameCurrency('IDR'));
   const [showCurrencyMenu, setShowCurrencyMenu] = useState(false);
 
-  const activeBalance = useMemo(() => {
-    if (currencyMode === 'IDR') return realBalances.idr;
-    if (currencyMode === 'USDT') return realBalances.usdt;
-    return demoBalanceIdr;
-  }, [currencyMode, realBalances, demoBalanceIdr]);
+  const activeBalance = useMemo(
+    () =>
+      getAvailableBalanceInCurrency({
+        portfolio: walletPortfolio,
+        fundingSource,
+        betCurrency: currencyMode,
+        demoBalanceIdr,
+        idrPerUsd
+      }),
+    [walletPortfolio, fundingSource, currencyMode, demoBalanceIdr, idrPerUsd]
+  );
 
   const activeBalanceRef = useRef(activeBalance);
   activeBalanceRef.current = activeBalance;
+  const walletPortfolioRef = useRef(walletPortfolio);
+  walletPortfolioRef.current = walletPortfolio;
+  const fundingSourceRef = useRef(fundingSource);
+  fundingSourceRef.current = fundingSource;
 
   // User override & backend activity sync
   const [userOverride, setUserOverride] = useState<UserGameRtpOverride | null>(() =>
@@ -365,19 +354,14 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
 
   // Keep default bet sensible when switching currencies
   useEffect(() => {
-    if (currencyMode === 'USDT') {
-      setBetInput(prev => {
-        const val = parseFloat(prev);
-        if (!Number.isFinite(val) || val === 0 || val >= 100) return '0.10';
-        return prev;
-      });
-    } else {
-      setBetInput(prev => {
-        const val = parseFloat(prev);
-        if (!Number.isFinite(val) || val === 0 || (val > 0 && val < 50)) return '5000';
-        return prev;
-      });
-    }
+    const meta = getGameCurrencyMeta(currencyMode);
+    setBetInput(prev => {
+      const val = parseFloat(prev.replace(/,/g, '.'));
+      if (!Number.isFinite(val) || val <= 0) return String(meta.defaultBet);
+      if (meta.isInteger && val < meta.minBet) return String(meta.defaultBet);
+      if (!meta.isInteger && val >= 50) return String(meta.defaultBet);
+      return prev;
+    });
   }, [currencyMode]);
 
   // Synthesized Plinko WebAudio chimes
@@ -449,26 +433,40 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
   const playSoundRef = useRef(playSound);
   playSoundRef.current = playSound;
 
-  // Balance Adjuster
+  // Balance Adjuster across all wallet networks & currencies
   const applyBalanceDelta = useCallback(
-    async (mode: PlinkoCurrencyMode, delta: number, note: string) => {
+    async (
+      mode: PlinkoCurrencyMode,
+      delta: number,
+      note: string,
+      preferredTarget?: AppliedAssetTarget | null
+    ): Promise<AppliedAssetTarget | null> => {
       if (mode === 'DEMO') {
         setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
-        return;
+        return null;
       }
-      if (!activeAccount?.address) return;
-      const netId = mode === 'IDR' ? realBalances.idrNet : realBalances.usdtNet;
+      if (!activeAccount?.address) return null;
       try {
-        await manualAdjustUserBalance(activeAccount.address, netId, mode, delta, note);
-        if (typeof refreshBalances === 'function') {
-          refreshBalances();
-        }
+        const res = await applyMultiChainGameDelta({
+          address: activeAccount.address,
+          fundingSource: fundingSourceRef.current,
+          betCurrency: mode,
+          deltaCurrencyAmount: delta,
+          idrPerUsd,
+          portfolio: walletPortfolioRef.current,
+          manualAdjustUserBalance,
+          refreshBalances,
+          note,
+          preferredCreditTarget: preferredTarget
+        });
         setBalanceTick(v => v + 1);
+        return res.primaryTarget;
       } catch (err) {
         console.warn('Plinko balance update warning:', err);
+        return null;
       }
     },
-    [activeAccount?.address, manualAdjustUserBalance, realBalances.idrNet, realBalances.usdtNet, refreshBalances]
+    [activeAccount?.address, idrPerUsd, manualAdjustUserBalance, refreshBalances]
   );
 
   const applyBalanceDeltaRef = useRef(applyBalanceDelta);
@@ -480,51 +478,31 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
     return Number.isFinite(num) && num >= 0 ? num : 0;
   }, [betInput]);
 
-  const equivalentDisplay = useMemo(() => {
-    if (currencyMode === 'USDT') {
-      const idrEq = Math.round(parsedBet * idrPerUsd);
-      return `Rp ${idrEq.toLocaleString('id-ID')}`;
-    }
-    const usdtEq = parsedBet / idrPerUsd;
-    return `${usdtEq.toFixed(8)} USDT`;
-  }, [currencyMode, parsedBet, idrPerUsd]);
+  const equivalentDisplay = useMemo(
+    () => formatBetEquivalentPreview(parsedBet, currencyMode, idrPerUsd),
+    [currencyMode, parsedBet, idrPerUsd]
+  );
 
-  const formatBalanceText = (val: number, mode: PlinkoCurrencyMode) => {
-    if (mode === 'USDT') {
-      return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-    }
-    return Math.round(val).toLocaleString('id-ID');
-  };
+  const formatBalanceText = (val: number, mode: PlinkoCurrencyMode) =>
+    formatGameBalanceText(val, mode);
 
-  const formatMoneyWithUnit = (val: number, mode: PlinkoCurrencyMode) => {
-    if (mode === 'USDT') {
-      const abs = Math.abs(val);
-      const dec = abs > 0 && abs < 1 ? 4 : 2;
-      const sign = val < 0 ? '-' : '';
-      return `${sign}$${abs.toFixed(dec)} USDT`;
-    }
-    const rounded = Math.round(val);
-    const sign = rounded < 0 ? '-' : '';
-    return `${sign}Rp ${Math.abs(rounded).toLocaleString('id-ID')}`;
-  };
+  const formatMoneyWithUnit = (val: number, mode: PlinkoCurrencyMode) =>
+    formatGameMoneyWithUnit(val, mode);
 
   const adjustBet = (factor: 'half' | 'double') => {
     if (isAutoRunning) return;
     playSound('click');
     NativeBridge.hapticFeedback('light');
-    const fallbackBase = currencyMode === 'USDT' ? 0.1 : 1000;
+    const meta = getGameCurrencyMeta(currencyMode);
+    const fallbackBase = meta.defaultBet;
     const base = parsedBet > 0 ? parsedBet : fallbackBase;
     const next = factor === 'half' ? base / 2 : base * 2;
-    const minVal = currencyMode === 'USDT' ? 0.01 : 100;
+    const minVal = meta.minBet;
     const clamped = Math.min(
       activeBalance > 0 ? activeBalance : next,
       Math.max(minVal, next)
     );
-    if (currencyMode === 'USDT') {
-      setBetInput(String(Math.round(clamped * 10000) / 10000));
-    } else {
-      setBetInput(String(Math.round(clamped)));
-    }
+    setBetInput(String(roundGameCurrencyAmount(clamped, currencyMode, clamped)));
   };
 
   // Settle a ball once it hits its destination bucket
@@ -537,7 +515,8 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         void applyBalanceDeltaRef.current(
           round.currency,
           round.payout,
-          `Plinko Win ${formatPlinkoMultiplier(round.multiplier)} (${round.rows}P ${round.risk})`
+          `Plinko Win ${formatPlinkoMultiplier(round.multiplier)} (${round.rows}P ${round.risk})`,
+          ball.stakedTarget
         );
       }
 
@@ -573,7 +552,10 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
       }
 
       if (activeAccount?.address) {
-        const toIdr = (v: number) => (round.currency === 'USDT' ? v * idrPerUsd : v);
+        const toIdr = (v: number) => convertGameCurrencyToIdr(v, round.currency, idrPerUsd);
+        const netIdForLog: NetworkId =
+          ball.stakedTarget?.networkId ||
+          (activeNetworkId === 'all' ? 'base-mainnet' : activeNetworkId);
         void pulseIndexService
           .reportGameActivity({
             userAddress: activeAccount.address,
@@ -589,7 +571,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
               payout: round.payout,
               pnl: round.pnl,
               multiplier: round.multiplier,
-              networkId: round.currency === 'USDT' ? realBalances.usdtNet : realBalances.idrNet,
+              networkId: netIdForLog,
               outcome: round.pnl >= 0 ? 'win' : 'loss',
               timestamp: round.timestamp,
               volumeIdr: toIdr(round.betAmount),
@@ -603,7 +585,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
 
       ball.onSettled?.(round);
     },
-    [activeAccount?.address, idrPerUsd, realBalances.idrNet, realBalances.usdtNet]
+    [activeAccount?.address, activeNetworkId, idrPerUsd]
   );
 
   const handleBallLandedRef = useRef(handleBallLanded);
@@ -878,14 +860,15 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
       }
 
       const activeBetAmt = overrideBetAmount !== undefined ? overrideBetAmount : parsedBet;
-      const minBet = currencyMode === 'USDT' ? 0.01 : 100;
+      const betMeta = getGameCurrencyMeta(currencyMode);
+      const minBet = betMeta.minBet;
       if (!Number.isFinite(activeBetAmt) || activeBetAmt < minBet) {
         showToast({
           type: 'warning',
           title: isId ? 'Nominal Terlalu Kecil' : 'Bet Too Small',
           message: isId
-            ? `Minimal taruhan ${currencyMode === 'USDT' ? '0.01 USDT' : 'Rp 100'}.`
-            : `Minimum bet is ${currencyMode === 'USDT' ? '0.01 USDT' : 'Rp 100'}.`
+            ? `Minimal taruhan ${formatGameMoneyWithUnit(minBet, currencyMode)}.`
+            : `Minimum bet is ${formatGameMoneyWithUnit(minBet, currencyMode)}.`
         });
         return null;
       }
@@ -895,14 +878,14 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
           type: 'error',
           title: isId ? 'Saldo Tidak Mencukupi' : 'Insufficient Balance',
           message: isId
-            ? `Saldo ${currencyMode} Anda tidak mencukupi. Isi saldo atau gunakan mode DEMO.`
-            : `Insufficient ${currencyMode} balance. Deposit or switch to DEMO mode.`
+            ? `Saldo ${currencyMode} Anda tidak mencukupi (BNB/SOL/POL/TRX/ETH/BTC/USDT/IDR). Isi saldo atau gunakan mode DEMO.`
+            : `Insufficient ${currencyMode} balance across wallet networks. Deposit or switch to DEMO mode.`
         });
         return null;
       }
 
       NativeBridge.hapticFeedback('light');
-      await applyBalanceDelta(
+      const stakedTarget = await applyBalanceDelta(
         currencyMode,
         -activeBetAmt,
         `Plinko Bet (${rows}P · ${risk})`
@@ -927,6 +910,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
           startTime: performance.now(),
           durationMs,
           lastSoundStep: -1,
+          stakedTarget,
           onSettled: settled => resolve(settled)
         };
         activeBallsRef.current = [...activeBallsRef.current, ball];
@@ -1005,10 +989,11 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
         } else {
           nextBet = onLossMode === 'reset' ? baseBetSnapshot : currentAutoBet * (1 + lossIncPct / 100);
         }
-        const formattedNext =
-          currencyMode === 'USDT'
-            ? Math.max(0.01, Math.round(nextBet * 10000) / 10000)
-            : Math.max(100, Math.round(nextBet));
+        const stepMeta = getGameCurrencyMeta(currencyMode);
+        const formattedNext = Math.max(
+          stepMeta.autoStepMin,
+          roundGameCurrencyAmount(nextBet, currencyMode, nextBet)
+        );
         currentAutoBet = formattedNext;
         setBetInput(String(formattedNext));
       }
@@ -1045,7 +1030,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
     const wins = history.filter(r => r.pnl > 0).length;
     const bestMult = history.reduce((m, r) => Math.max(m, r.multiplier), 0);
     const netIdr = history.reduce(
-      (acc, r) => acc + (r.currency === 'USDT' ? r.pnl * idrPerUsd : r.pnl),
+      (acc, r) => acc + convertGameCurrencyToIdr(r.pnl, r.currency, idrPerUsd),
       0
     );
     return { total, wins, winRate: total > 0 ? Math.round((wins / total) * 100) : 0, bestMult, netIdr };
@@ -1101,89 +1086,47 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
             </div>
           </div>
 
-          {/* Center: Currency & Balance Pill */}
-          <div className="relative flex items-center bg-[#091620] border border-[#22394a] rounded-xl p-0.5 shadow-inner">
-            <button
-              type="button"
-              onClick={() => {
-                playSound('click');
-                setShowCurrencyMenu(v => !v);
-              }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-[#142a3a] transition-colors min-h-[36px] cursor-pointer"
-            >
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-black shrink-0 ${
-                  currencyMode === 'USDT'
-                    ? 'bg-emerald-500 text-black'
-                    : currencyMode === 'DEMO'
-                    ? 'bg-[#00f0ff] text-black'
-                    : 'bg-teal-400 text-black'
-                }`}
-              >
-                {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'Rp'}
-              </span>
-              <span className="text-xs font-extrabold text-white font-mono tabular-nums whitespace-nowrap">
-                {currencyMode === 'DEMO' ? 'DEMO' : currencyMode} {formatBalanceText(activeBalance, currencyMode)}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playSound('click');
-                if (currencyMode === 'DEMO') {
-                  setDemoBalanceIdr(DEFAULT_DEMO_IDR);
-                  showToast({
-                    type: 'success',
-                    title: isId ? 'Saldo Demo Diisi Ulang' : 'Demo Balance Reset',
-                    message: 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
-                  });
-                } else if (onOpenDeposit) {
-                  onClose();
-                  onOpenDeposit();
-                }
-              }}
-              title={currencyMode === 'DEMO' ? 'Reset Saldo Demo' : 'Deposit'}
-              className="w-9 h-9 rounded-lg bg-[#1475e1] hover:bg-[#1e84f5] active:scale-95 text-white flex items-center justify-center transition-all shrink-0 cursor-pointer"
-            >
-              <WalletIcon className="w-4 h-4" />
-            </button>
-
-            {showCurrencyMenu && (
-              <div className="absolute top-full left-0 mt-1.5 w-60 bg-[#0f212e] border border-[#243d4f] rounded-xl shadow-2xl p-1.5 z-40">
-                {(['IDR', 'USDT', 'DEMO'] as PlinkoCurrencyMode[]).map(mode => {
-                  const val =
-                    mode === 'IDR' ? realBalances.idr : mode === 'USDT' ? realBalances.usdt : demoBalanceIdr;
-                  const active = currencyMode === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => {
-                        playSound('click');
-                        setCurrencyMode(mode);
-                        setShowCurrencyMenu(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs transition-colors cursor-pointer ${
-                        active ? 'bg-[#1a3345] text-white font-bold' : 'text-slate-300 hover:bg-[#152a38]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold">{mode}</span>
-                        <span className="text-[10px] text-slate-400">
-                          {mode === 'DEMO' ? (isId ? 'Latihan' : 'Practice') : isId ? 'Dompet' : 'Wallet'}
-                        </span>
-                      </div>
-                      <span className="font-mono tabular-nums font-bold text-[#00f0ff]">
-                        {formatBalanceText(val, mode)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {/* Center: Universal Multi-Chain Currency & Balance Selector */}
+          <GameCurrencySelector
+            currencyMode={currencyMode}
+            fundingSource={fundingSource}
+            activeBalance={activeBalance}
+            demoBalanceIdr={demoBalanceIdr}
+            portfolio={walletPortfolio}
+            idrPerUsd={idrPerUsd}
+            isId={isId}
+            isOpenMenu={showCurrencyMenu}
+            disabled={isAutoRunning}
+            onToggleMenu={() => {
+              playSound('click');
+              setShowCurrencyMenu(v => !v);
+            }}
+            onCloseMenu={() => setShowCurrencyMenu(false)}
+            onSelectCurrency={nextCurr => {
+              playSound('click');
+              setCurrencyMode(nextCurr);
+              savePreferredGameCurrency(nextCurr);
+            }}
+            onSelectFundingSource={nextSrc => {
+              playSound('click');
+              setFundingSource(nextSrc);
+              savePreferredFundingSource(nextSrc);
+            }}
+            onActionWalletButton={() => {
+              playSound('click');
+              if (currencyMode === 'DEMO') {
+                setDemoBalanceIdr(DEFAULT_DEMO_IDR);
+                showToast({
+                  type: 'success',
+                  title: isId ? 'Saldo Demo Diisi Ulang' : 'Demo Balance Reset',
+                  message: 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
+                });
+              } else if (onOpenDeposit) {
+                onClose();
+                onOpenDeposit();
+              }
+            }}
+          />
 
           {/* Right: Turbo, Sound, Close */}
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1409,7 +1352,7 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
               <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl overflow-hidden">
                 <div className="flex items-center gap-2 flex-1 min-w-0 px-3 py-2.5">
                   <span className="text-xs font-extrabold text-slate-400 shrink-0">
-                    {currencyMode === 'USDT' ? 'USDT' : 'IDR'}
+                    {currencyMode === 'DEMO' ? 'IDR' : currencyMode}
                   </span>
                   <input
                     type="number"
@@ -1421,15 +1364,9 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                     className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                   />
                   <span
-                    className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${
-                      currencyMode === 'USDT'
-                        ? 'bg-emerald-500 text-black'
-                        : currencyMode === 'DEMO'
-                        ? 'bg-[#00f0ff] text-black'
-                        : 'bg-rose-600 text-white'
-                    }`}
+                    className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
                   >
-                    {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'ID'}
+                    {getGameCurrencyMeta(currencyMode).badge}
                   </span>
                 </div>
 
@@ -1673,14 +1610,12 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                           {isId ? 'Berhenti saat Profit' : 'Stop on Profit'}
                         </span>
                         <span className="font-mono tabular-nums text-slate-400">
-                          {currencyMode === 'USDT'
-                            ? `Rp ${Math.round((parseFloat(stopOnProfitInput) || 0) * idrPerUsd).toLocaleString('id-ID')}`
-                            : `${((parseFloat(stopOnProfitInput) || 0) / idrPerUsd).toFixed(8)} USDT`}
+                          {formatBetEquivalentPreview(parseFloat(stopOnProfitInput) || 0, currencyMode, idrPerUsd)}
                         </span>
                       </div>
                       <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl px-3 h-11 gap-2">
                         <span className="text-xs font-extrabold text-slate-400 shrink-0">
-                          {currencyMode === 'USDT' ? 'USDT' : 'IDR'}
+                          {currencyMode === 'DEMO' ? 'IDR' : currencyMode}
                         </span>
                         <input
                           type="number"
@@ -1692,15 +1627,9 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                           className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                         />
                         <span
-                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${
-                            currencyMode === 'USDT'
-                              ? 'bg-emerald-500 text-black'
-                              : currencyMode === 'DEMO'
-                              ? 'bg-[#00f0ff] text-black'
-                              : 'bg-rose-600 text-white'
-                          }`}
+                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
                         >
-                          {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'ID'}
+                          {getGameCurrencyMeta(currencyMode).badge}
                         </span>
                       </div>
                     </div>
@@ -1712,14 +1641,12 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                           {isId ? 'Berhenti saat Kalah' : 'Stop on Loss'}
                         </span>
                         <span className="font-mono tabular-nums text-slate-400">
-                          {currencyMode === 'USDT'
-                            ? `Rp ${Math.round((parseFloat(stopOnLossInput) || 0) * idrPerUsd).toLocaleString('id-ID')}`
-                            : `${((parseFloat(stopOnLossInput) || 0) / idrPerUsd).toFixed(8)} USDT`}
+                          {formatBetEquivalentPreview(parseFloat(stopOnLossInput) || 0, currencyMode, idrPerUsd)}
                         </span>
                       </div>
                       <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl px-3 h-11 gap-2">
                         <span className="text-xs font-extrabold text-slate-400 shrink-0">
-                          {currencyMode === 'USDT' ? 'USDT' : 'IDR'}
+                          {currencyMode === 'DEMO' ? 'IDR' : currencyMode}
                         </span>
                         <input
                           type="number"
@@ -1731,15 +1658,9 @@ export const PlinkoGameModal: React.FC<PlinkoGameModalProps> = ({
                           className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
                         />
                         <span
-                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${
-                            currencyMode === 'USDT'
-                              ? 'bg-emerald-500 text-black'
-                              : currencyMode === 'DEMO'
-                              ? 'bg-[#00f0ff] text-black'
-                              : 'bg-rose-600 text-white'
-                          }`}
+                          className={`w-5 h-5 rounded-sm flex items-center justify-center text-[9px] font-black shrink-0 ${getGameCurrencyMeta(currencyMode).badgeBgClass}`}
                         >
-                          {currencyMode === 'USDT' ? '₮' : currencyMode === 'DEMO' ? 'D' : 'ID'}
+                          {getGameCurrencyMeta(currencyMode).badge}
                         </span>
                       </div>
                     </div>

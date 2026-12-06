@@ -198,6 +198,12 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
   POL: { symbol: 'POL', priceUsd: 0.42, change24h: 0.85, high24h: 0.44, low24h: 0.41, volume24h: 65000000 },
   MATIC: { symbol: 'MATIC', priceUsd: 0.42, change24h: 0.85, high24h: 0.44, low24h: 0.41, volume24h: 65000000 },
   BASE: { symbol: 'BASE', priceUsd: 2650.00, change24h: 1.82, high24h: 2720, low24h: 2590, volume24h: 2100000000 },
+  TRX: { symbol: 'TRX', priceUsd: 0.25, change24h: 1.15, high24h: 0.26, low24h: 0.24, volume24h: 480000000 },
+  AVAX: { symbol: 'AVAX', priceUsd: 35.40, change24h: 2.10, high24h: 36.8, low24h: 34.1, volume24h: 320000000 },
+  FTM: { symbol: 'FTM', priceUsd: 0.65, change24h: 1.40, high24h: 0.68, low24h: 0.62, volume24h: 95000000 },
+  WBTC: { symbol: 'WBTC', priceUsd: 81014.00, change24h: 2.45, high24h: 82500, low24h: 79800, volume24h: 420000000 },
+  WETH: { symbol: 'WETH', priceUsd: 2650.00, change24h: 1.82, high24h: 2720, low24h: 2590, volume24h: 380000000 },
+  DAI: { symbol: 'DAI', priceUsd: 1.00, change24h: 0.00, high24h: 1.001, low24h: 0.999, volume24h: 210000000 },
   USDT: { symbol: 'USDT', priceUsd: 1.00, change24h: 0.01, high24h: 1.002, low24h: 0.998, volume24h: 15000000000 },
   USDC: { symbol: 'USDC', priceUsd: 1.00, change24h: -0.01, high24h: 1.001, low24h: 0.999, volume24h: 8000000000 }
 };

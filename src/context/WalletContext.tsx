@@ -6367,7 +6367,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const normTarget = ethers.isAddress(targetAddress) ? ethers.getAddress(targetAddress) : targetAddress;
     const existingBalances = getAccountBalances(normTarget, networkId);
     const currentVal = parseFloat(existingBalances[tokenSymbol.toUpperCase()] || existingBalances[tokenSymbol] || '0');
-    const newVal = Math.max(0, currentVal + amountChange).toFixed(amountChange % 1 === 0 ? 2 : 4);
+    const rawNext = Math.max(0, currentVal + amountChange);
+    const decimals =
+      tokenSymbol.toUpperCase() === 'IDR'
+        ? 2
+        : Math.abs(amountChange) > 0 && Math.abs(amountChange) < 0.05
+        ? 8
+        : amountChange % 1 === 0 && rawNext >= 1
+        ? 2
+        : 6;
+    const newVal =
+      decimals > 2
+        ? rawNext.toFixed(decimals).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '.00')
+        : rawNext.toFixed(2);
 
     saveAccountTokenBalance(normTarget, networkId, tokenSymbol, newVal, true);
 
@@ -6379,9 +6391,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const isCurrentActiveTarget = !targetAddress || (activeAccAddr && normTarget.toLowerCase() === activeAccAddr.toLowerCase()) || activeAccountId === targetAddress;
 
     if ((activeNetworkId === networkId || activeNetworkId === 'all') && isCurrentActiveTarget) {
+      const normNet = normalizeNetworkId(networkId);
       setTokens(prev =>
         prev.map(tok => {
-          if (tok.symbol.toUpperCase() === tokenSymbol.toUpperCase()) {
+          if (
+            tok.symbol.toUpperCase() === tokenSymbol.toUpperCase() &&
+            (!tok.networkId || normalizeNetworkId(tok.networkId) === normNet)
+          ) {
             return { ...tok, balance: newVal };
           }
           return tok;

@@ -16,6 +16,7 @@ import {
   LIMBO_CONFIG_UPDATED_EVENT,
   normalizeLimboConfig
 } from './limboService';
+import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
 export const PULSE_INDEX_CONFIG_STORAGE_KEY = 'baserocky_pulse_index_config_v1';
 export const PULSE_INDEX_CONFIG_UPDATED_EVENT = 'pulse-index-config-updated';
@@ -114,13 +115,8 @@ export function normalizeUserRtpOverridesMap(
   return out;
 }
 
-export function roundPulseCurrency(amount: number, currency: 'IDR' | 'USDT' | 'DEMO', betAmount = 1): number {
-  if (!Number.isFinite(amount)) return 0;
-  if (currency === 'USDT') {
-    const scale = betAmount < 1 ? 10000 : 100;
-    return Math.round(amount * scale) / scale;
-  }
-  return Math.round(amount);
+export function roundPulseCurrency(amount: number, currency: GameBetCurrency | string, betAmount = 1): number {
+  return roundGameCurrencyAmount(amount, currency, betAmount);
 }
 
 export function computePulseBustMovePct(leverage: number): number {
@@ -156,7 +152,7 @@ export function computePulseRoeAndPayout(params: {
   leverage: number;
   houseFeePercent: number;
   maxPayoutMultiplier: number;
-  currency: 'IDR' | 'USDT' | 'DEMO';
+  currency: GameBetCurrency | string;
   forceBust?: boolean;
 }): PulseRoeEvaluation {
   const {

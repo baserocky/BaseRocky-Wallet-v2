@@ -4027,6 +4027,11 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
 loadDatabase();
 
 async function startServer() {
+  // Start Cloud Firestore sync in background immediately so it runs in parallel with Express & Vite setup
+  const initialCloudSyncPromise = syncFromCloudFirestore().catch((err) => {
+    console.warn('[Database] Initial cloud sync error:', err);
+  });
+
   const app = express();
   app.set('trust proxy', 1);
 
@@ -11985,11 +11990,13 @@ async function startServer() {
     }
   });
 
-  // Ensure Cloud Firestore sync finishes (or times out cleanly at 3s) before accepting API requests
-  await Promise.race([
-    syncFromCloudFirestore(),
-    new Promise<void>(resolve => setTimeout(resolve, 3000))
-  ]);
+  // If local DB is not yet initialized, wait briefly (max 500ms) for initial cloud sync; otherwise listen immediately
+  if (!serverDbInitialized) {
+    await Promise.race([
+      initialCloudSyncPromise,
+      new Promise<void>(resolve => setTimeout(resolve, 500))
+    ]);
+  }
 
   app.listen(PORT, hostFromArgs, () => {
     console.log(`BaseRocky Wallet server running on http://${hostFromArgs}:${PORT}`);

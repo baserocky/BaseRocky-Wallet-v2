@@ -1,7 +1,8 @@
 import { LimboConfig, LimboControlMode, UserGameRtpOverride } from '../types';
 import { sha256Hex } from './kenoService';
+import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
-export type LimboCurrencyMode = 'IDR' | 'USDT' | 'DEMO';
+export type LimboCurrencyMode = GameBetCurrency;
 
 export interface LimboRoundRecord {
   id: string;
@@ -323,9 +324,7 @@ export const limboService = {
     const netPayoutRaw = Math.max(0, grossPayout - houseFeeRaw);
 
     const roundMoney = (v: number) =>
-      params.currency === 'USDT'
-        ? Math.round(v * 1000000) / 1000000
-        : Math.round(v);
+      roundGameCurrencyAmount(v, params.currency, params.betAmount);
 
     const payout = roundMoney(netPayoutRaw);
     const houseFee = roundMoney(houseFeeRaw);

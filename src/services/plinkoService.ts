@@ -1,9 +1,10 @@
 import { UserGameRtpOverride } from '../types';
 import { sha256Hex } from './kenoService';
+import { GameBetCurrency, roundGameCurrencyAmount } from './gameWalletBridge';
 
 export type PlinkoRiskLevel = 'low' | 'medium' | 'high';
 export type PlinkoRows = 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
-export type PlinkoCurrencyMode = 'IDR' | 'USDT' | 'DEMO';
+export type PlinkoCurrencyMode = GameBetCurrency;
 
 export interface PlinkoRoundRecord {
   id: string;
@@ -278,14 +279,8 @@ export const plinkoService = {
     const multiplier = multTable[bucketIndex] ?? 0;
 
     const rawPayout = params.betAmount * multiplier;
-    const payout =
-      params.currency === 'USDT'
-        ? Math.round(rawPayout * 1000000) / 1000000
-        : Math.round(rawPayout);
-    const pnl =
-      params.currency === 'USDT'
-        ? Math.round((payout - params.betAmount) * 1000000) / 1000000
-        : Math.round(payout - params.betAmount);
+    const payout = roundGameCurrencyAmount(rawPayout, params.currency, params.betAmount);
+    const pnl = roundGameCurrencyAmount(payout - params.betAmount, params.currency, params.betAmount);
 
     const resultHash = await sha256Hex(
       `${seeds.serverSeed}:${seeds.clientSeed}:${nextNonce}:${directions.join('')}`

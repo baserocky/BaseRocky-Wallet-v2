@@ -18,7 +18,25 @@ import {
   PlayerGameStats
 } from '../types';
 import { pulseIndexService, USER_RTP_OVERRIDES_UPDATED_EVENT } from '../services/pulseIndexService';
-import { getAllNetworks } from '../services/networks';
+import { GameCurrencySelector } from './GameCurrencySelector';
+import {
+  AppliedAssetTarget,
+  GAME_CURRENCY_LIST,
+  GameBetCurrency,
+  WalletFundingSource,
+  applyMultiChainGameDelta,
+  collectAllWalletGameAssets,
+  convertGameCurrencyToIdr,
+  convertGameCurrencyToUsd,
+  formatGameMoneyWithUnit,
+  getAvailableBalanceInCurrency,
+  getGameCurrencyMeta,
+  loadSavedFundingSource,
+  loadSavedGameCurrency,
+  resolveAssetUsdPrice,
+  savePreferredFundingSource,
+  savePreferredGameCurrency
+} from '../services/gameWalletBridge';
 import {
   RockySlotIcon,
   PragmaticMultiplierOrb,
@@ -123,8 +141,6 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     activeAccount,
     activeNetworkId,
     tokens,
-    totalPortfolioUsd,
-    convertCurrency,
     refreshBalances,
     getTokenBalance,
     getAccountBalances,
@@ -158,16 +174,49 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const [loadingLogIndex, setLoadingLogIndex] = useState<number>(0);
   const [loadingReady, setLoadingReady] = useState<boolean>(false);
 
+  const getSlotDefaultBet = (sym: string): number => {
+    const upper = sym.toUpperCase();
+    if (upper === 'IDR' || upper === 'DEMO') return 200;
+    if (upper === 'JPY') return 50;
+    if (upper === 'MYR') return 0.1;
+    if (upper === 'BROCK') return 1;
+    if (upper === 'ETH') return 0.000005;
+    return 0.01;
+  };
+
   // Game Mode: 'free' | 'wager'
   const [activeTab, setActiveTab] = useState<'free' | 'wager'>('wager');
-  const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string>(() => (isId ? 'IDR' : 'USDT'));
-  const [baseBetAmount, setBaseBetAmount] = useState<number>(() => (isId ? 200 : 0.01));
+  const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string>(() =>
+    loadSavedGameCurrency(isId ? 'IDR' : 'USDT')
+  );
+  const [fundingSource, setFundingSource] = useState<WalletFundingSource>(() => loadSavedFundingSource());
+  const [showCurrencyMenu, setShowCurrencyMenu] = useState<boolean>(false);
+  const [baseBetAmount, setBaseBetAmount] = useState<number>(() =>
+    getSlotDefaultBet(loadSavedGameCurrency(isId ? 'IDR' : 'USDT'))
+  );
   const [idrBalanceVersion, setIdrBalanceVersion] = useState<number>(0);
+  const [demoBalanceIdr, setDemoBalanceIdr] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('baserocky_pulse_index_demo_idr_v1');
+      const val = saved ? Number(saved) : NaN;
+      return Number.isFinite(val) && val >= 0 ? val : 1_000_000;
+    } catch {
+      return 1_000_000;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('baserocky_pulse_index_demo_idr_v1', String(Math.round(demoBalanceIdr)));
+    } catch {
+      // ignore
+    }
+  }, [demoBalanceIdr]);
 
   // Ante Bet (Taruhan Ganda +25%)
   const [hasAnteBet, setHasAnteBet] = useState<boolean>(false);
   const effectiveBetAmount = hasAnteBet
-    ? selectedTokenSymbol === 'IDR'
+    ? selectedTokenSymbol === 'IDR' || selectedTokenSymbol === 'DEMO' || selectedTokenSymbol === 'JPY'
       ? Math.round(baseBetAmount * (config.anteBetMultiplier || 1.25))
       : baseBetAmount * (config.anteBetMultiplier || 1.25)
     : baseBetAmount;
@@ -586,126 +635,179 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoadingScreen, isSpinning, isOpen, inFreeSpinsRound]);
 
+  const walletPortfolio = useMemo(
+    () =>
+      collectAllWalletGameAssets({
+        address: activeAccount?.address,
+        tokens,
+        getAccountBalances,
+        getTokenBalance,
+        idrPerUsd
+      }),
+    [activeAccount?.address, getAccountBalances, getTokenBalance, tokens, idrPerUsd, idrBalanceVersion]
+  );
+
+  const walletPortfolioRef = useRef(walletPortfolio);
+  walletPortfolioRef.current = walletPortfolio;
+  const fundingSourceRef = useRef(fundingSource);
+  fundingSourceRef.current = fundingSource;
+  const lastBetTargetRef = useRef<AppliedAssetTarget | null>(null);
+
+  const isStdGameCurrency = useCallback(
+    (sym: string): sym is GameBetCurrency => GAME_CURRENCY_LIST.some(c => c.code === sym.toUpperCase()),
+    []
+  );
+
+  const getSlotTokenUsdPrice = useCallback(
+    (sym: string): number => {
+      const upper = String(sym || 'IDR').toUpperCase();
+      if (isStdGameCurrency(upper)) {
+        return convertGameCurrencyToUsd(1, upper, idrPerUsd);
+      }
+      if (upper === 'BROCK') {
+        const tok = (tokens || []).find(t => t.symbol.toUpperCase() === 'BROCK');
+        if (tok?.priceUsd && tok.priceUsd > 0) return tok.priceUsd;
+        return 0.05;
+      }
+      return resolveAssetUsdPrice(upper, undefined, undefined, idrPerUsd) || 1;
+    },
+    [idrPerUsd, isStdGameCurrency, tokens]
+  );
+
   const resolvedTokenNetId = useMemo(() => {
-    const defaultNet = activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet');
-    if (!activeAccount?.address) return defaultNet;
     const sym = selectedTokenSymbol.toUpperCase();
-    try {
-      const candidateNets = Array.from(
-        new Set([
-          defaultNet,
-          'base-mainnet',
-          'ethereum',
-          'bsc',
-          'solana',
-          'arbitrum',
-          'polygon',
-          ...Object.keys(getAllNetworks())
-        ])
-      );
-      if (typeof getAccountBalances === 'function') {
-        for (const net of candidateNets) {
-          const map = getAccountBalances(activeAccount.address, net);
-          const val = parseFloat(String(map?.[sym] ?? map?.[sym.toLowerCase()] ?? '0'));
-          if (Number.isFinite(val) && val > 0) return net;
-        }
-      }
-      const matchTok = (tokens || []).find(
-        t => t.symbol.toUpperCase() === sym && parseFloat(String(t.balance || '0').replace(/,/g, '')) > 0
-      );
-      if (matchTok?.networkId) return matchTok.networkId;
-    } catch {}
-    return defaultNet;
-  }, [activeAccount?.address, activeNetworkId, getAccountBalances, selectedTokenSymbol, tokens, idrBalanceVersion]);
+    const matchAsset = walletPortfolio.positiveAssets.find(a => a.symbol === sym);
+    if (matchAsset) return matchAsset.networkId;
+    if (walletPortfolio.positiveAssets.length > 0) return walletPortfolio.positiveAssets[0].networkId;
+    return activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet');
+  }, [activeNetworkId, selectedTokenSymbol, walletPortfolio.positiveAssets]);
 
-  // Safely retrieve REAL token balance directly connected to user wallet
+  // Universal Multi-Chain Wallet Balance in active betting currency
   const currentTokenBalance: number = useMemo(() => {
+    const sym = selectedTokenSymbol.toUpperCase();
+    if (sym === 'DEMO') return Math.max(0, demoBalanceIdr);
     if (!activeAccount) return 0;
+
+    if (isStdGameCurrency(sym)) {
+      return getAvailableBalanceInCurrency({
+        portfolio: walletPortfolio,
+        fundingSource,
+        betCurrency: sym as GameBetCurrency,
+        demoBalanceIdr,
+        idrPerUsd
+      });
+    }
+
+    // Native/custom Slot token (e.g. BROCK / ETH) — supports specific source OR combined multi-chain USD
+    const unitUsd = getSlotTokenUsdPrice(sym);
+    if (fundingSource && fundingSource !== 'ALL_NETWORKS') {
+      const picked = walletPortfolio.assets.find(a => a.key === fundingSource);
+      if (!picked) return 0;
+      if (picked.symbol === sym) return picked.amount;
+      return unitUsd > 0 ? picked.valueUsd / unitUsd : 0;
+    }
+
+    const directSum = walletPortfolio.assets
+      .filter(a => a.symbol === sym)
+      .reduce((acc, a) => acc + a.amount, 0);
+    if (directSum > 0 && unitUsd <= 0) return directSum;
+    return unitUsd > 0 ? walletPortfolio.totalUsd / unitUsd : directSum;
+  }, [
+    activeAccount,
+    demoBalanceIdr,
+    fundingSource,
+    getSlotTokenUsdPrice,
+    idrPerUsd,
+    isStdGameCurrency,
+    selectedTokenSymbol,
+    walletPortfolio
+  ]);
+
+  // Universal Money & Currency Formatter for Slot
+  const formatMoney = useCallback(
+    (amount: number, symbol: string = selectedTokenSymbol) => {
+      const upper = String(symbol || 'IDR').toUpperCase();
+      if (isStdGameCurrency(upper)) {
+        return formatGameMoneyWithUnit(amount, upper);
+      }
+      if (upper === 'ETH') {
+        return `${amount.toFixed(6)} ETH`;
+      }
+      return `${amount.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${upper}`;
+    },
+    [isStdGameCurrency, selectedTokenSymbol]
+  );
+
+  // Balance adjuster for bets & wins across ALL wallet networks
+  const adjustBalance = async (
+    symbol: string,
+    delta: number,
+    reason?: string,
+    preferredTarget?: AppliedAssetTarget | null
+  ): Promise<AppliedAssetTarget | null> => {
+    const upper = String(symbol || 'IDR').toUpperCase();
+    if (upper === 'DEMO') {
+      setDemoBalanceIdr(prev => Math.max(0, Math.round(prev + delta)));
+      return null;
+    }
+    if (!activeAccount) return null;
     try {
-      if (selectedTokenSymbol === 'IDR') {
-        // Clean up legacy mock balance key if present
-        try {
-          localStorage.removeItem(`rocky_slot_idr_balance_${activeAccount.address}`);
-        } catch {}
-
-        // 1. Check real IDR balance in wallet accounts storage
-        if (typeof getAccountBalances === 'function') {
-          const userBalances = getAccountBalances(activeAccount.address, resolvedTokenNetId);
-          const val = userBalances?.['IDR'] || userBalances?.['idr'];
-          const parsedVal = typeof val === 'number' ? val : parseFloat(String(val || '0'));
-          if (!isNaN(parsedVal) && parsedVal > 0) return parsedVal;
-        }
-
-        // 2. Check token in wallet tokens state
-        const idrToken = tokens?.find(t => t.symbol.toUpperCase() === 'IDR');
-        if (idrToken && idrToken.balance) {
-          const parsedIdrTok = parseFloat(String(idrToken.balance).replace(/,/g, ''));
-          if (!isNaN(parsedIdrTok) && parsedIdrTok > 0) return parsedIdrTok;
-        }
-
-        // 3. Check real converted portfolio balance from user wallet (USDT / ETH / other tokens)
-        if (totalPortfolioUsd && totalPortfolioUsd > 0) {
-          const convertedVal = typeof convertCurrency === 'function'
-            ? Math.floor(convertCurrency(totalPortfolioUsd))
-            : Math.floor(totalPortfolioUsd * 16350);
-          if (!isNaN(convertedVal) && convertedVal > 0) return convertedVal;
-        }
-
-        return 0; // Honest real wallet balance
+      if (isStdGameCurrency(upper)) {
+        const res = await applyMultiChainGameDelta({
+          address: activeAccount.address,
+          fundingSource: fundingSourceRef.current,
+          betCurrency: upper as GameBetCurrency,
+          deltaCurrencyAmount: delta,
+          idrPerUsd,
+          portfolio: walletPortfolioRef.current,
+          manualAdjustUserBalance,
+          refreshBalances,
+          note: reason || 'Slot Wager',
+          preferredCreditTarget: preferredTarget
+        });
+        setIdrBalanceVersion(v => v + 1);
+        return res.primaryTarget;
       }
 
-      if (typeof getTokenBalance === 'function') {
-        const bal = getTokenBalance(selectedTokenSymbol, resolvedTokenNetId, activeAccount.address);
-        if (typeof bal === 'number' && !isNaN(bal) && bal > 0) return bal;
-        const parsed = parseFloat(String(bal));
-        if (!isNaN(parsed) && parsed > 0) return parsed;
+      // Free spin BROCK reward or custom token wager
+      if (delta > 0 && upper === 'BROCK' && (!preferredTarget || preferredTarget.symbol === 'BROCK')) {
+        await manualAdjustUserBalance(
+          activeAccount.address,
+          preferredTarget?.networkId || resolvedTokenNetId,
+          'BROCK',
+          delta,
+          reason
+        );
+        if (typeof refreshBalances === 'function') refreshBalances();
+        setIdrBalanceVersion(v => v + 1);
+        return { networkId: preferredTarget?.networkId || resolvedTokenNetId, symbol: 'BROCK' };
       }
-      if (typeof getAccountBalances === 'function') {
-        const userBalances = getAccountBalances(activeAccount.address, resolvedTokenNetId);
-        const val = userBalances?.[selectedTokenSymbol] || userBalances?.[selectedTokenSymbol.toUpperCase()] || 0;
-        const parsedVal = typeof val === 'number' ? val : parseFloat(String(val));
-        return isNaN(parsedVal) ? 0 : parsedVal;
-      }
-    } catch {
-      return 0;
-    }
-    return 0;
-  }, [activeAccount, getTokenBalance, getAccountBalances, tokens, totalPortfolioUsd, convertCurrency, selectedTokenSymbol, resolvedTokenNetId, idrBalanceVersion]);
 
-  // Universal Money & Currency Formatter for Slot (IDR, USDT, BROCK, ETH)
-  const formatMoney = useCallback((amount: number, symbol: string = selectedTokenSymbol) => {
-    if (symbol === 'IDR') {
-      return `Rp ${Math.round(amount).toLocaleString('id-ID')}`;
-    }
-    if (symbol === 'USDT') {
-      return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    }
-    if (symbol === 'ETH') {
-      return `${amount.toFixed(6)} ETH`;
-    }
-    return `${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${symbol}`;
-  }, [selectedTokenSymbol]);
-
-  // Balance adjuster for bets & wins - directly adjusts REAL user wallet balance
-  const adjustBalance = async (symbol: string, delta: number, reason?: string) => {
-    if (!activeAccount) return;
-    try {
-      const netId = symbol.toUpperCase() === selectedTokenSymbol.toUpperCase()
-        ? resolvedTokenNetId
-        : (activeNetworkId === 'all' ? 'base-mainnet' : (activeNetworkId || 'base-mainnet'));
-      await manualAdjustUserBalance(
-        activeAccount.address,
-        netId,
-        symbol,
-        delta,
-        reason
-      );
-      if (typeof refreshBalances === 'function') {
-        refreshBalances();
+      const unitUsd = getSlotTokenUsdPrice(upper);
+      if (unitUsd > 0 && walletPortfolioRef.current.totalUsd > 0) {
+        const res = await applyMultiChainGameDelta({
+          address: activeAccount.address,
+          fundingSource: fundingSourceRef.current,
+          betCurrency: 'USD',
+          deltaCurrencyAmount: delta * unitUsd,
+          idrPerUsd,
+          portfolio: walletPortfolioRef.current,
+          manualAdjustUserBalance,
+          refreshBalances,
+          note: reason || `Slot ${upper}`,
+          preferredCreditTarget: preferredTarget
+        });
+        setIdrBalanceVersion(v => v + 1);
+        return res.primaryTarget;
       }
+
+      await manualAdjustUserBalance(activeAccount.address, resolvedTokenNetId, upper, delta, reason);
+      if (typeof refreshBalances === 'function') refreshBalances();
       setIdrBalanceVersion(v => v + 1);
+      return { networkId: resolvedTokenNetId, symbol: upper };
     } catch (e) {
       console.warn('Real balance adjustment error:', e);
+      return null;
     }
   };
 
@@ -748,61 +850,43 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     onClose();
   };
 
-  // Stepper for Bet amount (Min bet Rp 200 for IDR, 0.01$ for USDT)
+  // Stepper for Bet amount across all currencies
   const stepBet = (direction: 'up' | 'down') => {
     playSound('click');
-    if (selectedTokenSymbol === 'IDR') {
-      const steps = [
-        200, 400, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 5000,
-        7500, 10000, 15000, 20000, 25000, 50000, 75000, 100000, 200000, 500000, 1000000
-      ];
-      if (direction === 'up') {
-        const next = steps.find(s => s > baseBetAmount + 0.1);
-        setBaseBetAmount(next !== undefined ? next : 1000000);
-      } else {
-        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.1);
-        setBaseBetAmount(prev !== undefined ? prev : 200);
-      }
-    } else if (selectedTokenSymbol === 'USDT') {
-      const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
-      if (direction === 'up') {
-        const next = steps.find(s => s > baseBetAmount + 0.001);
-        setBaseBetAmount(next !== undefined ? next : 100);
-      } else {
-        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.001);
-        setBaseBetAmount(prev !== undefined ? prev : 0.01);
-      }
-    } else if (selectedTokenSymbol === 'ETH') {
-      const steps = [0.000005, 0.00001, 0.00002, 0.00005, 0.0001, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05];
-      if (direction === 'up') {
-        const next = steps.find(s => s > baseBetAmount + 0.0000001);
-        setBaseBetAmount(next !== undefined ? next : 0.05);
-      } else {
-        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.0000001);
-        setBaseBetAmount(prev !== undefined ? prev : 0.000005);
-      }
+    const upper = selectedTokenSymbol.toUpperCase();
+    const steps =
+      upper === 'IDR' || upper === 'DEMO'
+        ? [200, 400, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 75000, 100000, 200000, 500000, 1000000]
+        : upper === 'JPY'
+        ? [10, 20, 50, 100, 200, 500, 1000, 2500, 5000, 10000, 25000, 50000]
+        : upper === 'MYR'
+        ? [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 250, 500]
+        : upper === 'ETH'
+        ? [0.000005, 0.00001, 0.00002, 0.00005, 0.0001, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05]
+        : upper === 'BROCK'
+        ? [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]
+        : [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0];
+
+    const eps = upper === 'ETH' ? 0.0000001 : 0.001;
+    if (direction === 'up') {
+      const next = steps.find(s => s > baseBetAmount + eps);
+      setBaseBetAmount(next !== undefined ? next : steps[steps.length - 1]);
     } else {
-      // BROCK
-      const steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
-      if (direction === 'up') {
-        const next = steps.find(s => s > baseBetAmount + 0.1);
-        setBaseBetAmount(next !== undefined ? next : 10000);
-      } else {
-        const prev = [...steps].reverse().find(s => s < baseBetAmount - 0.1);
-        setBaseBetAmount(prev !== undefined ? prev : 1);
-      }
+      const prev = [...steps].reverse().find(s => s < baseBetAmount - eps);
+      setBaseBetAmount(prev !== undefined ? prev : steps[0]);
     }
   };
 
   // Quick Bet presets
-  const quickBetChips =
-    selectedTokenSymbol === 'IDR'
-      ? [200, 400, 1000, 2000, 5000, 10000, 50000, 100000]
-      : selectedTokenSymbol === 'USDT'
-      ? [0.01, 0.05, 0.1, 0.5, 1.0, 5.0]
-      : selectedTokenSymbol === 'ETH'
-      ? [0.000005, 0.00005, 0.0005, 0.001, 0.01]
-      : [1, 10, 50, 100, 500, 1000];
+  const quickBetChips = useMemo(() => {
+    const upper = selectedTokenSymbol.toUpperCase();
+    if (upper === 'IDR' || upper === 'DEMO') return [200, 400, 1000, 2000, 5000, 10000, 50000, 100000];
+    if (upper === 'JPY') return [10, 50, 100, 500, 1000, 5000];
+    if (upper === 'MYR') return [0.05, 0.25, 0.5, 1, 5, 25];
+    if (upper === 'ETH') return [0.000005, 0.00005, 0.0005, 0.001, 0.01];
+    if (upper === 'BROCK') return [1, 10, 50, 100, 500, 1000];
+    return [0.01, 0.05, 0.1, 0.5, 1.0, 5.0];
+  }, [selectedTokenSymbol]);
 
   /**
    * Execute single spin round with authentic Pragmatic Play falling tumble mechanics,
@@ -830,6 +914,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     const betCostToDeduct = isBonusBuy ? buyCost : inFreeSpinsRound ? 0 : effectiveBetAmount;
 
     // Quota & Balance Check
+    let stakedTarget: AppliedAssetTarget | null = null;
     if (isFree) {
       if (remainingFreeSpins <= 0) {
         showToast(
@@ -842,25 +927,26 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         return;
       }
     } else if (!inFreeSpinsRound) {
-      if (currentTokenBalance < betCostToDeduct) {
+      if (currentTokenBalance + 1e-9 < betCostToDeduct) {
         showToast(
           isId
-            ? `Saldo ${selectedTokenSymbol} tidak cukup! Diperlukan: ${formatMoney(betCostToDeduct)}`
-            : `Insufficient ${selectedTokenSymbol} balance! Required: ${formatMoney(betCostToDeduct)}`,
+            ? `Total saldo dompet (${selectedTokenSymbol}) tidak cukup! Diperlukan: ${formatMoney(betCostToDeduct)}`
+            : `Insufficient wallet balance (${selectedTokenSymbol})! Required: ${formatMoney(betCostToDeduct)}`,
           'error'
         );
         setAutoSpinsLeft(0);
         return;
       }
 
-      // Deduct bet amount
-      adjustBalance(
+      // Deduct bet amount across active wallet networks
+      stakedTarget = await adjustBalance(
         selectedTokenSymbol,
         -betCostToDeduct,
         isBonusBuy
           ? `Beli 15 Free Spins Gates of Rocky (${formatMoney(buyCost)})`
           : `Taruhan Gates of Rocky (${formatMoney(effectiveBetAmount)})`
       );
+      lastBetTargetRef.current = stakedTarget;
     }
 
     // Begin Spin
@@ -878,14 +964,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     playSound('spin');
 
     const spinActivityId = `slot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const tokenPriceUsd =
-      selectedTokenSymbol === 'IDR'
-        ? 1 / idrPerUsd
-        : selectedTokenSymbol === 'USDT'
-        ? 1
-        : selectedTokenSymbol === 'ETH'
-        ? 3000
-        : 0.05;
+    const tokenPriceUsd = getSlotTokenUsdPrice(selectedTokenSymbol);
 
     void pulseIndexService.reportGameActivity({
       userAddress: activeAccount.address,
@@ -1099,13 +1178,13 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       setRoundMultiplier(spinResult.multiplier);
 
       // Report settled slot spin to Admin live monitoring & per-user stats
-      const spinBetIdr = selectedTokenSymbol === 'IDR'
-        ? betCostToDeduct
+      const spinBetIdr = isStdGameCurrency(selectedTokenSymbol)
+        ? convertGameCurrencyToIdr(betCostToDeduct, selectedTokenSymbol, idrPerUsd)
         : betCostToDeduct * tokenPriceUsd * idrPerUsd;
       const payoutSym = isFree ? 'BROCK' : selectedTokenSymbol;
-      const payoutUnitUsd = payoutSym === 'IDR' ? 1 / idrPerUsd : payoutSym === 'USDT' ? 1 : payoutSym === 'ETH' ? 3000 : 0.05;
-      const spinPayoutIdr = payoutSym === 'IDR'
-        ? spinResult.payoutAmount
+      const payoutUnitUsd = getSlotTokenUsdPrice(payoutSym);
+      const spinPayoutIdr = isStdGameCurrency(payoutSym)
+        ? convertGameCurrencyToIdr(spinResult.payoutAmount, payoutSym, idrPerUsd)
         : spinResult.payoutAmount * payoutUnitUsd * idrPerUsd;
 
       void pulseIndexService
@@ -1123,7 +1202,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             payout: spinResult.payoutAmount,
             pnl: isFree ? spinResult.payoutAmount : spinResult.payoutAmount - betCostToDeduct,
             multiplier: spinResult.multiplier,
-            networkId: resolvedTokenNetId,
+            networkId: stakedTarget?.networkId || resolvedTokenNetId,
             timestamp: Date.now(),
             volumeIdr: Math.max(0, spinBetIdr),
             payoutIdr: Math.max(0, spinPayoutIdr)
@@ -1179,12 +1258,13 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
       if (spinResult.isWin && spinResult.payoutAmount > 0) {
         setRoundWinAmount(spinResult.payoutAmount);
         const rewardSymbol = isFree ? 'BROCK' : selectedTokenSymbol;
-        adjustBalance(
+        void adjustBalance(
           rewardSymbol,
           spinResult.payoutAmount,
           spinResult.isMaxWin
             ? `⚡ GATES OF ROCKY MAXWIN 10.000x (${formatMoney(spinResult.payoutAmount, rewardSymbol)})`
-            : `⚡ Gates of Rocky Win ${spinResult.multiplier}x (${formatMoney(spinResult.payoutAmount, rewardSymbol)})`
+            : `⚡ Gates of Rocky Win ${spinResult.multiplier}x (${formatMoney(spinResult.payoutAmount, rewardSymbol)})`,
+          isFree ? null : (stakedTarget || lastBetTargetRef.current)
         );
       }
 
@@ -1532,7 +1612,59 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
+              {/* Universal Multi-Chain Currency & Balance Selector */}
+              <GameCurrencySelector
+                accentTheme="amber"
+                currencyMode={(isStdGameCurrency(selectedTokenSymbol) ? selectedTokenSymbol : 'IDR') as GameBetCurrency}
+                fundingSource={fundingSource}
+                activeBalance={
+                  isStdGameCurrency(selectedTokenSymbol)
+                    ? currentTokenBalance
+                    : getAvailableBalanceInCurrency({
+                        portfolio: walletPortfolio,
+                        fundingSource,
+                        betCurrency: 'USD',
+                        demoBalanceIdr,
+                        idrPerUsd
+                      })
+                }
+                demoBalanceIdr={demoBalanceIdr}
+                portfolio={walletPortfolio}
+                idrPerUsd={idrPerUsd}
+                isId={isId}
+                isOpenMenu={showCurrencyMenu}
+                disabled={isSpinning || inFreeSpinsRound}
+                onToggleMenu={() => {
+                  playSound('click');
+                  setShowCurrencyMenu(v => !v);
+                }}
+                onCloseMenu={() => setShowCurrencyMenu(false)}
+                onSelectCurrency={nextCurr => {
+                  playSound('click');
+                  setSelectedTokenSymbol(nextCurr);
+                  setBaseBetAmount(getSlotDefaultBet(nextCurr));
+                  savePreferredGameCurrency(nextCurr);
+                }}
+                onSelectFundingSource={nextSrc => {
+                  playSound('click');
+                  setFundingSource(nextSrc);
+                  savePreferredFundingSource(nextSrc);
+                }}
+                onActionWalletButton={() => {
+                  playSound('click');
+                  if (selectedTokenSymbol === 'DEMO') {
+                    setDemoBalanceIdr(1_000_000);
+                    showToast(
+                      isId ? 'Saldo DEMO dikembalikan ke Rp 1.000.000' : 'Demo balance reset to Rp 1,000,000',
+                      'success'
+                    );
+                  } else {
+                    handleOpenDepositModal();
+                  }
+                }}
+              />
+
               {config.gameMode === 'hybrid' && !inFreeSpinsRound && (
                 <div className="hidden md:flex p-0.5 bg-[#0f172a] rounded-xl border border-[#1e293b] text-xs font-bold shrink-0">
                   <button
@@ -1951,12 +2083,16 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   : 'bg-[#10172a] text-slate-300 border-[#243048] hover:border-amber-400/50'
               }`}
             >
-              {selectedTokenSymbol === 'IDR'
+              {selectedTokenSymbol === 'IDR' || selectedTokenSymbol === 'DEMO'
                 ? chip >= 1000
                   ? `${chip / 1000}k`
                   : chip
-                : selectedTokenSymbol === 'USDT'
+                : selectedTokenSymbol === 'JPY'
+                ? `¥${chip}`
+                : selectedTokenSymbol === 'USDT' || selectedTokenSymbol === 'USD'
                 ? `$${chip.toFixed(2)}`
+                : isStdGameCurrency(selectedTokenSymbol)
+                ? `${getGameCurrencyMeta(selectedTokenSymbol).symbol}${chip}`
                 : chip}
             </button>
           ))}
@@ -1964,14 +2100,19 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             disabled={isSpinning || inFreeSpinsRound}
             onClick={() => {
               playSound('click');
+              const upper = selectedTokenSymbol.toUpperCase();
               const max =
-                selectedTokenSymbol === 'IDR'
+                upper === 'IDR' || upper === 'DEMO'
                   ? 1000000
-                  : selectedTokenSymbol === 'USDT'
-                  ? 100
-                  : selectedTokenSymbol === 'ETH'
+                  : upper === 'JPY'
+                  ? 50000
+                  : upper === 'MYR'
+                  ? 500
+                  : upper === 'ETH'
                   ? 0.05
-                  : 10000;
+                  : upper === 'BROCK'
+                  ? 10000
+                  : 100;
               setBaseBetAmount(max);
             }}
             className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 shrink-0 uppercase cursor-pointer"
@@ -1992,29 +2133,29 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <Menu className="w-4 h-4" />
             </button>
 
-            {/* Token Selector */}
+            {/* Quick Token / Currency Switcher */}
             {activeTab === 'wager' ? (
-              <div className="flex items-center gap-1 bg-[#070b14] p-1 rounded-xl border border-[#1e293b]">
-                {config.supportedTokens.map(sym => (
+              <div className="flex items-center gap-1 bg-[#070b14] p-1 rounded-xl border border-[#1e293b] overflow-x-auto no-scrollbar">
+                {Array.from(new Set([...config.supportedTokens, ...(selectedTokenSymbol && !config.supportedTokens.includes(selectedTokenSymbol) ? [selectedTokenSymbol] : [])])).map(sym => (
                   <button
                     key={sym}
                     disabled={isSpinning || inFreeSpinsRound}
                     onClick={() => {
                       playSound('click');
                       setSelectedTokenSymbol(sym);
-                      if (sym === 'IDR') setBaseBetAmount(200);
-                      else if (sym === 'BROCK') setBaseBetAmount(1);
-                      else if (sym === 'ETH') setBaseBetAmount(0.000005);
-                      else setBaseBetAmount(0.01);
+                      setBaseBetAmount(getSlotDefaultBet(sym));
+                      if (isStdGameCurrency(sym)) {
+                        savePreferredGameCurrency(sym as GameBetCurrency);
+                      }
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer flex items-center gap-1 ${
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
                       selectedTokenSymbol === sym
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50 shadow-sm'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
                     {sym === 'IDR' && <span>🇮🇩</span>}
-                    <span>{sym === 'IDR' ? 'IDR' : sym}</span>
+                    <span>{sym}</span>
                   </button>
                 ))}
               </div>
@@ -2030,10 +2171,14 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             <div>
               <div className="flex items-center justify-center gap-1">
                 <span className="text-[9px] text-slate-400 uppercase tracking-wider block">
-                  {selectedTokenSymbol === 'IDR' ? (isId ? 'SALDO ASLI' : 'REAL WALLET') : (isId ? 'KREDIT' : 'CREDIT')}
+                  {selectedTokenSymbol === 'DEMO'
+                    ? 'SALDO DEMO'
+                    : isId
+                    ? 'DOMPET MULTI-CHAIN'
+                    : 'MULTI-CHAIN WALLET'}
                 </span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" title="Saldo Dompet Asli" />
-                {selectedTokenSymbol === 'IDR' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" title="Saldo Dompet Multi-Jaringan" />
+                {selectedTokenSymbol !== 'DEMO' && (
                   <button
                     onClick={handleOpenDepositModal}
                     title={isId ? 'Isi Saldo QRIS / Deposit Dompet' : 'Deposit QRIS / Top Up'}
@@ -2525,16 +2670,20 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   />
                 </div>
 
-                {/* IDR Rupiah Real Balance Management */}
+                {/* Multi-Chain Real Balance Management */}
                 <div className="pt-2 border-t border-[#243048] space-y-2">
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-slate-200 font-bold block">🇮🇩 Saldo Asli Dompet (IDR)</span>
-                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-black border border-emerald-500/30">REAL WALLET</span>
+                        <span className="text-slate-200 font-bold block">
+                          {isId ? `Saldo Dompet (${selectedTokenSymbol})` : `Wallet Balance (${selectedTokenSymbol})`}
+                        </span>
+                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-black border border-emerald-500/30">
+                          MULTI-CHAIN
+                        </span>
                       </div>
                       <span className="text-[11px] text-emerald-400 font-mono font-bold block mt-0.5">
-                        {formatMoney(currentTokenBalance, 'IDR')}
+                        {formatMoney(currentTokenBalance, selectedTokenSymbol)} · Total ${walletPortfolio.totalUsd.toFixed(2)}
                       </span>
                     </div>
                     <button

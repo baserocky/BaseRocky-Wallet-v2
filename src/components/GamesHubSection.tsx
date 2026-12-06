@@ -176,7 +176,7 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
             {isId ? 'Zona Game' : 'Games Hub'}
           </h3>
           <span className="text-xs font-medium text-slate-400 tabular-nums whitespace-nowrap">
-            IDR · USDT · Demo
+            Multi-Chain · IDR · USDT · EUR · Demo
           </span>
         </div>
 

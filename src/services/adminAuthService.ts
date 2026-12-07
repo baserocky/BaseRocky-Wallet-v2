@@ -34,7 +34,8 @@ const DISALLOWED_NON_BACKEND_HOSTS = new Set([
   'www.facebook.com'
 ]);
 
-export function normalizeBackendBaseUrl(raw: string): string {
+export function normalizeBackendBaseUrl(raw: string, depth = 0): string {
+  if (depth > 3) return '';
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
   let candidate = trimmed;
@@ -46,6 +47,14 @@ export function normalizeBackendBaseUrl(raw: string): string {
     const parsed = new URL(candidate);
     if (parsed.username || parsed.password) return '';
     const host = parsed.hostname.toLowerCase();
+    // Unwrap Google redirect links (e.g. https://www.google.com/url?sa=E&q=https://ais-pre-...run.app)
+    if ((host === 'google.com' || host === 'www.google.com') && parsed.pathname === '/url') {
+      const target = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+      if (target) {
+        return normalizeBackendBaseUrl(target, depth + 1);
+      }
+      return '';
+    }
     if (DISALLOWED_NON_BACKEND_HOSTS.has(host)) return '';
     const isLocal = host === 'localhost' || host === '127.0.0.1';
     if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
@@ -215,17 +224,28 @@ export async function connectBackendServerUrl(rawUrl: string): Promise<{
     return {
       ok: false,
       normalized: '',
-      errorKind: 'invalid_url'
+      errorKind: 'invalid_url',
+      diagnosticHint: 'URL tidak valid. Salin URL langsung (misal https://ais-pre-....run.app), bukan link redirect google.com.'
     };
   }
   try {
-    const res = await fetch(`${normalized}/api/admin/auth/status?_t=${Date.now()}`, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      headers: { 'X-Requested-With': 'BaseRocky' }
-    });
-    const parsed = await parseApiJsonWithText(res, normalized);
+    const probe = async () => {
+      const res = await fetch(`${normalized}/api/admin/auth/status?_t=${Date.now()}`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'X-Requested-With': 'BaseRocky' }
+      });
+      const parsed = await parseApiJsonWithText(res, normalized);
+      return { res, parsed };
+    };
+
+    let { res, parsed } = await probe();
+    if ((!parsed.okJson || !res.ok) && parsed.kind === 'warmup') {
+      await new Promise((r) => setTimeout(r, 1500));
+      ({ res, parsed } = await probe());
+    }
+
     if (parsed.okJson && res.ok && typeof parsed.data?.configured === 'boolean') {
       setConfiguredBackendUrl(normalized);
       const next: AdminAuthStatus = {

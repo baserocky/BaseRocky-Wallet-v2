@@ -275,6 +275,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     try {
       const res = await connectBackendServerUrl(trimmed);
       if (res.ok) {
+        setQuickServerUrlInput(res.normalized);
         setBackendMissingWarning(false);
         await p2pService.syncWithServer(activeAccount?.address || activeAddress || '');
         showToast({
@@ -283,10 +284,20 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
           message: res.normalized
         });
       } else {
+        const msg =
+          res.errorKind === 'google_auth'
+            ? (isId
+                ? 'URL dilindungi login Google. Gunakan URL Shared App (ais-pre-...) yang sudah di-Share/Deploy publik.'
+                : 'URL requires Google login. Use your publicly Shared App (ais-pre-...) URL.')
+            : res.errorKind === 'spa_index'
+              ? (isId
+                  ? 'URL ini hanya hosting statis tanpa server Node.js BaseRocky.'
+                  : 'This URL only serves static files without the BaseRocky Node.js server.')
+              : res.diagnosticHint || 'Pastikan URL Server Node.js BaseRocky benar dan aktif.';
         showToast({
           type: 'error',
           title: isId ? 'Gagal Terhubung' : 'Connection Failed',
-          message: res.diagnosticHint || 'Pastikan URL Server Node.js BaseRocky benar dan aktif.'
+          message: msg
         });
       }
     } finally {

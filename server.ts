@@ -4052,9 +4052,16 @@ async function startServer() {
   }
 
   // In AI Studio development, dev server must run on port 3000 with Vite middlewares.
-  // In production (Cloud Run deployment), it listens on process.env.PORT (e.g. 8080) and serves static dist files.
+  // In production (Cloud Run / cPanel Node.js hosting), it listens on process.env.PORT and serves static dist files.
   const hasExplicitPortArg = portArgIndex !== -1 && Boolean(process.argv[portArgIndex + 1]);
-  const isProduction = process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
+  const hasExplicitHostArg = hostArgIndex !== -1 && Boolean(process.argv[hostArgIndex + 1]);
+  const isPassenger = Boolean(process.env.PASSENGER_APP_ENV || process.env.IN_PASSENGER || process.env.PASSENGER_BASE_URI);
+  const entryScript = path.basename(process.argv[1] || '').toLowerCase();
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start' ||
+    entryScript === 'server.cjs' ||
+    isPassenger;
   const envPort = process.env.PORT ? Number(process.env.PORT) : 0;
   const PORT = hasExplicitPortArg
     ? portFromArgs
@@ -12001,9 +12008,15 @@ async function startServer() {
     ]);
   }
 
-  app.listen(PORT, hostFromArgs, () => {
-    console.log(`BaseRocky Wallet server running on http://${hostFromArgs}:${PORT}`);
-  });
+  if (isPassenger && !hasExplicitHostArg) {
+    app.listen(PORT, () => {
+      console.log(`BaseRocky Wallet server running via Passenger on port ${PORT}`);
+    });
+  } else {
+    app.listen(PORT, hostFromArgs, () => {
+      console.log(`BaseRocky Wallet server running on http://${hostFromArgs}:${PORT}`);
+    });
+  }
 }
 
 startServer().catch((err) => {

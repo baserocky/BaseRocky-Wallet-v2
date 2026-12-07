@@ -1458,8 +1458,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 </div>
                 <p className="text-[11px] text-amber-200/85">
                   {isId
-                    ? 'Host aplikasi ini belum terhubung ke server API Rekber. Tempel URL server aktif Anda (misal https://...run.app) agar Toko & Room Rekber sinkron global.'
-                    : 'This origin has no Node.js backend API connected. Paste your active server URL so Marketplace & Rekber sync globally.'}
+                    ? 'Host aplikasi ini belum terhubung ke server API Rekber. Tempel URL Deploy Cloud Run / VPS aktif (tanpa awalan ais-pre-) agar Toko & Room Rekber sinkron global.'
+                    : 'This origin has no Node.js backend API connected. Paste your deployed Cloud Run / VPS server URL (without ais-pre-) so Marketplace & Rekber sync globally.'}
                 </p>
               </div>
             </div>
@@ -1468,7 +1468,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 type="url"
                 value={quickServerUrlInput}
                 onChange={(e) => setQuickServerUrlInput(e.target.value)}
-                placeholder="https://ais-pre-....run.app"
+                placeholder="https://baserocky-....run.app"
                 className="flex-1 bg-[#0b1017] border border-amber-500/30 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400"
               />
               <button

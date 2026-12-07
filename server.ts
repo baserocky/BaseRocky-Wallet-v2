@@ -4072,7 +4072,10 @@ async function startServer() {
     'ionic://localhost',
     'https://localhost',
     'http://localhost',
-    'http://127.0.0.1'
+    'http://127.0.0.1',
+    'https://appassets.androidplatform.net',
+    'https://gen-lang-client-0572903414.web.app',
+    'https://gen-lang-client-0572903414.firebaseapp.com'
   ]);
   const ENV_ALLOWED_ORIGINS = new Set(
     [

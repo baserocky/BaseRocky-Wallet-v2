@@ -267,11 +267,18 @@ export async function connectBackendServerUrl(rawUrl: string): Promise<{
       diagnosticHint: parsed.diagnostic || `HTTP ${res.status} @ ${normalized}`
     };
   } catch {
+    let isAiStudioPreviewProxy = false;
+    try {
+      const host = new URL(normalized).hostname.toLowerCase();
+      isAiStudioPreviewProxy = host.startsWith('ais-pre-') || host.startsWith('ais-dev-');
+    } catch {}
     return {
       ok: false,
       normalized,
-      errorKind: 'network',
-      diagnosticHint: `CORS / Network unreachable @ ${normalized}`
+      errorKind: isAiStudioPreviewProxy ? 'google_auth' : 'network',
+      diagnosticHint: isAiStudioPreviewProxy
+        ? 'URL ais-pre/ais-dev diblokir proxy cookie Google AI Studio jika diakses dari APK. Gunakan URL hasil Deploy Cloud Run (tanpa ais-pre-) atau buka langsung URL tersebut di browser HP.'
+        : `CORS / Network unreachable @ ${normalized}`
     };
   }
 }

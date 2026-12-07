@@ -9790,7 +9790,7 @@ async function startServer() {
         id: `msg-${Date.now()}-join`,
         senderAddress: 'system',
         senderName: 'Sistem Rekber BaseRocky',
-        text: `🤝 ${callerName} (${callerAddress.slice(0, 8)}...) telah bergabung ke Room Rekber menggunakan kode ${code}.`,
+        text: `${callerName} (${callerAddress.slice(0, 8)}...) telah bergabung ke Room Rekber menggunakan kode ${code}.`,
         timestamp: Date.now(),
         isSystem: true
       });
@@ -9856,7 +9856,7 @@ async function startServer() {
       id: `msg-${now}-lock`,
       senderAddress: 'system',
       senderName: 'Brankas Escrow BaseRocky',
-      text: `🔒 DANA TERKUNCI AMAN DI REKBER! Pembeli telah mengunci ${currency === 'IDR' ? `IDR ${lockAmount.toLocaleString('id-ID')}` : `${lockAmount} ${currency}`} ke brankas Escrow. Penjual silakan kirim akun / kerjakan jasa sekarang.`,
+      text: `DANA TERKUNCI AMAN DI REKBER! Pembeli telah mengunci ${currency === 'IDR' ? `IDR ${lockAmount.toLocaleString('id-ID')}` : `${lockAmount} ${currency}`} ke brankas Escrow. Penjual silakan kirim akun / kerjakan jasa sekarang.`,
       timestamp: now,
       isSystem: true
     });
@@ -9950,7 +9950,7 @@ async function startServer() {
       id: `msg-${now}-deliv`,
       senderAddress: 'system',
       senderName: 'Sistem Rekber BaseRocky',
-      text: `📦 PENJUAL TELAH MENGIRIM PESANAN! Pembeli silakan periksa data akun / hasil jasa / barang pada panel Pengiriman di room ini. Jika sudah sesuai, klik "Konfirmasi Terima & Cairkan Dana" agar dana Escrow dilepas ke Penjual.`,
+      text: `PENJUAL TELAH MENGIRIM PESANAN! Pembeli silakan periksa data akun / hasil jasa / barang pada panel Pengiriman di room ini. Jika sudah sesuai, klik "Konfirmasi Terima & Cairkan Dana" agar dana Escrow dilepas ke Penjual.`,
       timestamp: now,
       isSystem: true
     });
@@ -10025,7 +10025,7 @@ async function startServer() {
       senderAddress: 'system',
       senderName: 'Sistem Escrow',
       text: isUniversalRekber
-        ? `✅ REKBER SELESAI! Pembeli telah mengonfirmasi pesanan sesuai. Dana Escrow telah resmi DICAIRKAN ke Penjual (${order.sellerName}).`
+        ? `REKBER SELESAI! Pembeli telah mengonfirmasi pesanan sesuai. Dana Escrow telah resmi DICAIRKAN ke Penjual (${order.sellerName}).`
         : `Escrow DILEPASKAN! Aset kripto ${order.cryptoAmount} ${order.cryptoSymbol} telah berhasil ditransfer ke pembeli.`,
       timestamp: now,
       isSystem: true
@@ -10126,7 +10126,7 @@ async function startServer() {
       id: `msg-${Date.now()}-disp`,
       senderAddress: 'system',
       senderName: 'Sistem Mediasi Sengketa',
-      text: `⚠️ SENGKETA DIAJUKAN: "${order.disputeReason}". Dana/aset Escrow DIBEKUKAN sementara. Admin Mediasi BaseRocky akan meninjau bukti transaksi dan data pengiriman.`,
+      text: `SENGKETA DIAJUKAN: "${order.disputeReason}". Dana/aset Escrow DIBEKUKAN sementara. Admin Mediasi BaseRocky akan meninjau bukti transaksi dan data pengiriman.`,
       timestamp: Date.now(),
       isSystem: true
     });
@@ -10216,7 +10216,7 @@ async function startServer() {
         id: `msg-${now}-admin-rel`,
         senderAddress: 'admin',
         senderName: 'Admin Rekber BaseRocky',
-        text: `⚖️ KEPUTUSAN ADMIN: Dana/Aset Escrow resmi DILEPASKAN ke pihak penerima yang sah (${resolution === 'release_to_seller' ? order.sellerName : order.buyerName}). Catatan: ${notes || 'Bukti terverifikasi sah'}`,
+        text: `KEPUTUSAN ADMIN: Dana/Aset Escrow resmi DILEPASKAN ke pihak penerima yang sah (${resolution === 'release_to_seller' ? order.sellerName : order.buyerName}). Catatan: ${notes || 'Bukti terverifikasi sah'}`,
         timestamp: now,
         isSystem: true
       });
@@ -10237,7 +10237,7 @@ async function startServer() {
         id: `msg-${now}-admin-ref`,
         senderAddress: 'admin',
         senderName: 'Admin Rekber BaseRocky',
-        text: `⚖️ KEPUTUSAN ADMIN: Pesanan dibatalkan dan Dana Escrow DIKEMBALIKAN (Refund) ke Pembeli / Pemilik awal. Catatan: ${notes || 'Dana dikembalikan'}`,
+        text: `KEPUTUSAN ADMIN: Pesanan dibatalkan dan Dana Escrow DIKEMBALIKAN (Refund) ke Pembeli / Pemilik awal. Catatan: ${notes || 'Dana dikembalikan'}`,
         timestamp: now,
         isSystem: true
       });

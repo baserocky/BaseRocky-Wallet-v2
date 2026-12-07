@@ -862,7 +862,7 @@ class P2PService {
           id: `msg-${now}-init`,
           senderAddress: 'system',
           senderName: 'Sistem Rekber BaseRocky',
-          text: `🛡️ Room Rekber Khusus "${params.title.trim()}" dibuat! Kode Undangan Room: ${inviteCode}. Bagikan kode ini ke ${
+          text: `Room Rekber Khusus "${params.title.trim()}" dibuat! Kode Undangan Room: ${inviteCode}. Bagikan kode ini ke ${
             params.creatorRole === 'seller' ? 'Pembeli' : 'Penjual'
           } Anda agar mereka bisa masuk & melihat transaksi secara global dari HP mana pun.`,
           timestamp: now,

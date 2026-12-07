@@ -58,11 +58,17 @@ import {
   Briefcase,
   Gamepad2,
   Ticket,
-  Box,
   Coins,
   Handshake,
   Image as ImageIcon,
-  Eye
+  Eye,
+  Scale,
+  XCircle,
+  ShoppingCart,
+  Rocket,
+  Wrench,
+  Package,
+  Globe
 } from 'lucide-react';
 
 interface P2PTradingModalProps {
@@ -117,6 +123,78 @@ const saveMerchantNameForWallet = (address: string | undefined, name: string): v
   } catch {}
 };
 
+const stripLeadingEmojis = (raw: string): string =>
+  raw
+    .replace(/^[\s\uFE0F\u200D🛡️🤝🔒📦✅⚠️⚖️📎❌⏳🚀💼🛒🎮🛠️🎫📦🪙]+/gu, '')
+    .trim();
+
+const localizeSystemSender = (name: string, isId: boolean): string => {
+  if (isId) return name;
+  const n = (name || '').toLowerCase();
+  if (n.includes('brankas escrow')) return 'BaseRocky Escrow Vault';
+  if (n.includes('mediasi')) return 'Dispute Mediation System';
+  if (n.includes('admin rekber')) return 'BaseRocky Escrow Admin';
+  if (n.includes('sistem rekber')) return 'BaseRocky Escrow System';
+  if (n.includes('sistem escrow')) return 'Escrow System';
+  return name;
+};
+
+const localizeSystemText = (raw: string, isId: boolean): string => {
+  const clean = stripLeadingEmojis(raw || '');
+  if (isId) return clean;
+  if (clean.startsWith('Room Rekber Khusus "')) {
+    return clean
+      .replace(/^Room Rekber Khusus "/, 'Direct Escrow Room "')
+      .replace(/" dibuat! Kode Undangan Room:/, '" created! Room Invite Code:')
+      .replace(/Bagikan kode ini ke Pembeli Anda agar mereka bisa masuk & melihat transaksi secara global dari HP mana pun\.?/, 'Share this code with your Buyer so they can join and track the transaction globally from any device.')
+      .replace(/Bagikan kode ini ke Penjual Anda agar mereka bisa masuk & melihat transaksi secara global dari HP mana pun\.?/, 'Share this code with your Seller so they can join and track the transaction globally from any device.');
+  }
+  if (clean.includes('telah bergabung ke Room Rekber menggunakan kode')) {
+    return clean.replace('telah bergabung ke Room Rekber menggunakan kode', 'joined the Escrow Room using code');
+  }
+  if (clean.startsWith('DANA TERKUNCI AMAN DI REKBER!')) {
+    return clean
+      .replace('DANA TERKUNCI AMAN DI REKBER! Pembeli telah mengunci', 'FUNDS SECURELY LOCKED IN ESCROW! Buyer has locked')
+      .replace('ke brankas Escrow. Penjual silakan kirim akun / kerjakan jasa sekarang.', 'into the Escrow Vault. Seller may now deliver the account / service.');
+  }
+  if (clean.startsWith('PENJUAL TELAH MENGIRIM PESANAN!')) {
+    return 'SELLER HAS DELIVERED THE ORDER! Buyer, please inspect the account details / deliverables in the Delivery panel. Once verified, click "Confirm & Release Funds" to release Escrow to Seller.';
+  }
+  if (clean.startsWith('REKBER SELESAI!')) {
+    return clean
+      .replace('REKBER SELESAI! Pembeli telah mengonfirmasi pesanan sesuai. Dana Escrow telah resmi DICAIRKAN ke Penjual', 'ESCROW COMPLETED! Buyer confirmed delivery. Escrow funds have been RELEASED to Seller');
+  }
+  if (clean.startsWith('Escrow DILEPASKAN!')) {
+    return clean
+      .replace('Escrow DILEPASKAN! Aset kripto', 'ESCROW RELEASED! Crypto assets')
+      .replace('telah berhasil ditransfer ke pembeli.', 'have been transferred to the buyer.');
+  }
+  if (clean.startsWith('SENGKETA DIAJUKAN:')) {
+    return clean
+      .replace('SENGKETA DIAJUKAN:', 'DISPUTE OPENED:')
+      .replace('Dana/aset Escrow DIBEKUKAN sementara. Admin Mediasi BaseRocky akan meninjau bukti transaksi dan data pengiriman.', 'Escrow funds are temporarily FROZEN. BaseRocky Mediation Admin will review payment proofs and delivery logs.');
+  }
+  if (clean.startsWith('KEPUTUSAN ADMIN:')) {
+    return clean
+      .replace('KEPUTUSAN ADMIN: Dana/Aset Escrow resmi DILEPASKAN ke pihak penerima yang sah', 'ADMIN DECISION: Escrow funds/assets RELEASED to recipient')
+      .replace('KEPUTUSAN ADMIN: Pesanan dibatalkan dan Dana Escrow DIKEMBALIKAN (Refund) ke Pembeli / Pemilik awal.', 'ADMIN DECISION: Order cancelled and Escrow funds REFUNDED to Buyer.')
+      .replace('Catatan:', 'Notes:');
+  }
+  if (clean.startsWith('Pesanan dibatalkan (')) {
+    return clean
+      .replace('Pesanan dibatalkan (', 'Order cancelled (')
+      .replace('). Dana Escrow dikembalikan secara aman.', '). Escrow funds safely refunded.');
+  }
+  if (clean.startsWith('Room Rekber ')) {
+    return clean
+      .replace('Room Rekber ', 'Escrow Room ')
+      .replace(' aktif. Kode Undangan:', ' is active. Invite Code:')
+      .replace('Silakan Pembeli klik "Kunci Saldo Dompet ke Escrow" agar Penjual bisa memproses penyerahan akun/jasa dengan aman.', 'Buyer, please click "Lock Wallet Balance to Escrow" so the Seller can proceed safely.')
+      .replace('lalu unggah bukti bayar agar Penjual menyerahkan pesanan di room ini.', 'and upload payment proof so Seller can deliver in this room.');
+  }
+  return clean;
+};
+
 const CATEGORY_META: Record<
   RekberCategory,
   { idLabel: string; enLabel: string; badgeClass: string; icon: React.ReactNode }
@@ -131,7 +209,7 @@ const CATEGORY_META: Record<
     idLabel: 'Jasa & Keahlian',
     enLabel: 'Services & Freelance',
     badgeClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
-    icon: <Briefcase className="w-3 h-3" />
+    icon: <Wrench className="w-3 h-3" />
   },
   digital_goods: {
     idLabel: 'Produk Digital',
@@ -143,7 +221,7 @@ const CATEGORY_META: Record<
     idLabel: 'Barang & Toko',
     enLabel: 'Physical Goods',
     badgeClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35',
-    icon: <Box className="w-3 h-3" />
+    icon: <Package className="w-3 h-3" />
   },
   crypto: {
     idLabel: 'Kripto P2P',
@@ -378,6 +456,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
   // Active Order Detail & Chat Room
   const [selectedOrder, setSelectedOrder] = useState<P2POrder | null>(null);
+  const [roomMobileTab, setRoomMobileTab] = useState<'escrow' | 'chat'>('escrow');
   const [chatInputText, setChatInputText] = useState<string>('');
   const [isUploadingProof, setIsUploadingProof] = useState<boolean>(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -638,7 +717,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       setAdForm(prev => ({ ...prev, productImageUrl: compressed }));
       NativeBridge.hapticFeedback('light');
     } catch {
-      showToast({ type: 'error', title: 'Gagal Memproses Foto', message: 'Pilih gambar lain yang lebih kecil.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Memproses Foto' : 'Image Processing Failed',
+        message: isId ? 'Pilih gambar lain yang lebih kecil.' : 'Please choose a smaller image.'
+      });
     } finally {
       e.target.value = '';
     }
@@ -699,7 +782,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const handleConfirmOrder = async () => {
     if (!activeOfferForTrade || isSubmitting) return;
     if (!userAddress) {
-      showToast({ type: 'error', title: 'Dompet Belum Terhubung', message: 'Buka atau pilih dompet terlebih dahulu.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Dompet Belum Terhubung' : 'Wallet Not Connected',
+        message: isId ? 'Buka atau pilih dompet terlebih dahulu.' : 'Please unlock or select a wallet first.'
+      });
       return;
     }
 
@@ -716,16 +803,20 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       if (totalPrice < activeOfferForTrade.minLimitFiat) {
         showToast({
           type: 'error',
-          title: 'Batas Minimum',
-          message: `Minimal transaksi IDR ${activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')}`
+          title: isId ? 'Batas Minimum' : 'Minimum Limit',
+          message: isId
+            ? `Minimal transaksi IDR ${activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')}`
+            : `Minimum order is IDR ${activeOfferForTrade.minLimitFiat.toLocaleString('id-ID')}`
         });
         return;
       }
       if (totalPrice > activeOfferForTrade.maxLimitFiat) {
         showToast({
           type: 'error',
-          title: 'Batas Maksimum',
-          message: `Maksimal transaksi IDR ${activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}`
+          title: isId ? 'Batas Maksimum' : 'Maximum Limit',
+          message: isId
+            ? `Maksimal transaksi IDR ${activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}`
+            : `Maximum order is IDR ${activeOfferForTrade.maxLimitFiat.toLocaleString('id-ID')}`
         });
         return;
       }
@@ -767,6 +858,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
       setActiveOfferForTrade(null);
+      setRoomMobileTab('escrow');
       setSelectedOrder(order);
       setConfirmReleasePrompt(false);
       refreshOrders();
@@ -775,8 +867,10 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         {
           type: 'tx_incoming',
           category: 'tx',
-          title: `Room Rekber #${order.orderNumber}`,
-          body: `Transaksi "${order.orderTitle}" dibuat. Silakan lanjutkan penguncian dana di Escrow.`
+          title: `${isId ? 'Room Rekber' : 'Escrow Room'} #${order.orderNumber}`,
+          body: isId
+            ? `Transaksi "${order.orderTitle}" dibuat. Silakan lanjutkan penguncian dana di Escrow.`
+            : `Order "${order.orderTitle}" created. Proceed to lock funds in Escrow.`
         },
         settings?.notifications
       );
@@ -787,7 +881,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         message: `${order.orderNumber} (${order.customInviteCode})`
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Membuat Pesanan', message: err?.message || 'Terjadi kesalahan.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Membuat Pesanan' : 'Order Creation Failed',
+        message: err?.message || (isId ? 'Terjadi kesalahan.' : 'An unexpected error occurred.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -798,17 +896,29 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     e.preventDefault();
     if (isSubmitting) return;
     if (!userAddress) {
-      showToast({ type: 'error', title: 'Dompet Belum Terhubung', message: 'Pilih atau buat dompet dulu.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Dompet Belum Terhubung' : 'Wallet Not Connected',
+        message: isId ? 'Pilih atau buat dompet dulu.' : 'Please select or create a wallet first.'
+      });
       return;
     }
 
     const priceNum = parseFloat(rekberForm.priceAmount);
     if (!rekberForm.title.trim()) {
-      showToast({ type: 'error', title: 'Judul Wajib Diisi', message: 'Contoh: Jual Akun MLBB Mythic / Jasa Desain Logo.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Judul Wajib Diisi' : 'Title Required',
+        message: isId ? 'Contoh: Jual Akun MLBB Mythic / Jasa Desain Logo.' : 'Example: Sell Gaming Account / Logo Design Service.'
+      });
       return;
     }
     if (!Number.isFinite(priceNum) || priceNum <= 0) {
-      showToast({ type: 'error', title: 'Harga Tidak Valid', message: 'Masukkan nominal harga yang valid.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Harga Tidak Valid' : 'Invalid Price',
+        message: isId ? 'Masukkan nominal harga yang valid.' : 'Enter a valid price amount.'
+      });
       return;
     }
 
@@ -854,16 +964,21 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         deliverables: '',
         priceAmount: ''
       }));
+      setRoomMobileTab('escrow');
       setSelectedOrder(order);
       setActiveMainTab('my_orders');
       refreshOrders();
       showToast({
         type: 'success',
-        title: 'Room Rekber Aktif!',
-        message: `Bagikan Kode Undangan: ${order.customInviteCode}`
+        title: isId ? 'Room Rekber Aktif!' : 'Escrow Room Active!',
+        message: isId ? `Bagikan Kode Undangan: ${order.customInviteCode}` : `Share Invite Code: ${order.customInviteCode}`
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Membuat Rekber', message: err?.message || 'Periksa kembali formulir Anda.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Membuat Rekber' : 'Failed to Create Escrow',
+        message: err?.message || (isId ? 'Periksa kembali formulir Anda.' : 'Please review your form.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -874,11 +989,19 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     if (e) e.preventDefault();
     const code = joinCodeInput.trim().toUpperCase();
     if (!code) {
-      showToast({ type: 'error', title: 'Masukkan Kode Rekber', message: 'Contoh: RKB-A1B2C3' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Masukkan Kode Rekber' : 'Enter Escrow Code',
+        message: isId ? 'Contoh: RKB-A1B2C3' : 'Example: RKB-A1B2C3'
+      });
       return;
     }
     if (!userAddress) {
-      showToast({ type: 'error', title: 'Dompet Belum Terhubung', message: 'Aktifkan dompet Anda dulu.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Dompet Belum Terhubung' : 'Wallet Not Connected',
+        message: isId ? 'Aktifkan dompet Anda dulu.' : 'Please unlock your wallet first.'
+      });
       return;
     }
     try {
@@ -886,15 +1009,24 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       const order = await p2pService.joinRekberByCode(
         code,
         userAddress,
-        activeAccount?.name || merchantNameInput || 'Mitra BaseRocky'
+        activeAccount?.name || merchantNameInput || (isId ? 'Mitra BaseRocky' : 'BaseRocky Partner')
       );
       NativeBridge.hapticFeedback('success');
       setJoinCodeInput('');
+      setRoomMobileTab('escrow');
       setSelectedOrder(order);
       refreshOrders();
-      showToast({ type: 'success', title: 'Berhasil Masuk Room Rekber', message: `${order.orderNumber} (${order.orderTitle || ''})` });
+      showToast({
+        type: 'success',
+        title: isId ? 'Berhasil Masuk Room Rekber' : 'Joined Escrow Room',
+        message: `${order.orderNumber} (${order.orderTitle || ''})`
+      });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Kode Tidak Valid', message: err?.message || 'Room Rekber tidak ditemukan.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Kode Tidak Valid' : 'Invalid Code',
+        message: err?.message || (isId ? 'Room Rekber tidak ditemukan.' : 'Escrow room not found.')
+      });
     } finally {
       setIsJoiningCode(false);
     }
@@ -911,10 +1043,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     if (available < requiredAmount) {
       showToast({
         type: 'error',
-        title: `Saldo ${currency} Tidak Cukup`,
-        message: `Butuh ${currency === 'IDR' ? `IDR ${requiredAmount.toLocaleString('id-ID')}` : `${requiredAmount} USDT`}. Saldo Anda: ${
-          currency === 'IDR' ? `IDR ${Math.floor(available).toLocaleString('id-ID')}` : `${available.toFixed(4)} USDT`
-        }. Silakan Deposit atau gunakan Transfer Manual.`
+        title: isId ? `Saldo ${currency} Tidak Cukup` : `Insufficient ${currency} Balance`,
+        message: isId
+          ? `Butuh ${currency === 'IDR' ? `IDR ${requiredAmount.toLocaleString('id-ID')}` : `${requiredAmount} USDT`}. Saldo Anda: ${
+              currency === 'IDR' ? `IDR ${Math.floor(available).toLocaleString('id-ID')}` : `${available.toFixed(4)} USDT`
+            }. Silakan Deposit atau gunakan Transfer Manual.`
+          : `Requires ${currency === 'IDR' ? `IDR ${requiredAmount.toLocaleString('id-ID')}` : `${requiredAmount} USDT`}. Your balance: ${
+              currency === 'IDR' ? `IDR ${Math.floor(available).toLocaleString('id-ID')}` : `${available.toFixed(4)} USDT`
+            }. Deposit funds or use Manual Transfer.`
       });
       return;
     }
@@ -932,11 +1068,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       refreshOrders();
       showToast({
         type: 'success',
-        title: 'Dana Terkunci di Rekber!',
-        message: `${currency === 'IDR' ? `IDR ${requiredAmount.toLocaleString('id-ID')}` : `${requiredAmount} USDT`} diamankan di Brankas Escrow.`
+        title: isId ? 'Dana Terkunci di Rekber!' : 'Funds Locked in Escrow!',
+        message: isId
+          ? `${currency === 'IDR' ? `IDR ${requiredAmount.toLocaleString('id-ID')}` : `${requiredAmount} USDT`} diamankan di Brankas Escrow.`
+          : `${currency === 'IDR' ? `IDR ${requiredAmount.toLocaleString('id-ID')}` : `${requiredAmount} USDT`} secured in the Escrow Vault.`
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Mengunci Escrow', message: err?.message || 'Terjadi kesalahan.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Mengunci Escrow' : 'Escrow Lock Failed',
+        message: err?.message || (isId ? 'Terjadi kesalahan.' : 'An unexpected error occurred.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -957,7 +1099,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         message: isId ? 'Menunggu penjual memproses/mengirim pesanan.' : 'Awaiting seller delivery/release.'
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Konfirmasi', message: err?.message || 'Gagal mengubah status.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Konfirmasi' : 'Confirmation Failed',
+        message: err?.message || (isId ? 'Gagal mengubah status.' : 'Failed to update status.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -969,9 +1115,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     try {
       setIsUploadingProof(true);
       const compressed = await compressImageFile(file, 800, 800, 0.75);
-      await handleMarkAsPaid(compressed, 'Bukti transfer diunggah.');
+      await handleMarkAsPaid(compressed, isId ? 'Bukti transfer diunggah.' : 'Transfer proof uploaded.');
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Unggah Bukti', message: err?.message || 'Gagal memproses gambar.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Unggah Bukti' : 'Proof Upload Failed',
+        message: err?.message || (isId ? 'Gagal memproses gambar.' : 'Failed to process image.')
+      });
     } finally {
       setIsUploadingProof(false);
       e.target.value = '';
@@ -985,7 +1135,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       const compressed = await compressImageFile(file, 800, 800, 0.72);
       setDeliveryProofImageUrl(compressed);
     } catch {
-      showToast({ type: 'error', title: 'Gagal Memproses Foto', message: 'Pilih foto lain.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Memproses Foto' : 'Image Processing Failed',
+        message: isId ? 'Pilih foto lain.' : 'Please choose another image.'
+      });
     } finally {
       e.target.value = '';
     }
@@ -997,8 +1151,10 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     if (!deliveryPayloadInput.trim() && !deliveryProofImageUrl) {
       showToast({
         type: 'error',
-        title: 'Data Pengiriman Kosong',
-        message: 'Isi data akun (email/password/link/resi) atau unggah bukti pengerjaan jasa.'
+        title: isId ? 'Data Pengiriman Kosong' : 'Empty Delivery Data',
+        message: isId
+          ? 'Isi data akun (email/password/link/resi) atau unggah bukti pengerjaan jasa.'
+          : 'Enter account details (email/password/link/tracking) or upload proof of completion.'
       });
       return;
     }
@@ -1017,11 +1173,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       refreshOrders();
       showToast({
         type: 'success',
-        title: 'Pesanan Dikirim ke Pembeli!',
-        message: 'Menunggu Pembeli memeriksa & mengonfirmasi pencairan dana Escrow.'
+        title: isId ? 'Pesanan Dikirim ke Pembeli!' : 'Order Delivered to Buyer!',
+        message: isId
+          ? 'Menunggu Pembeli memeriksa & mengonfirmasi pencairan dana Escrow.'
+          : 'Awaiting Buyer inspection and Escrow fund release.'
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Mengirim Data', message: err?.message || 'Terjadi kesalahan.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Mengirim Data' : 'Delivery Failed',
+        message: err?.message || (isId ? 'Terjadi kesalahan.' : 'An error occurred.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -1043,19 +1205,25 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         {
           type: 'reward',
           category: 'reward',
-          title: `Escrow Cair #${updated.orderNumber}`,
-          body: `Transaksi Rekber selesai! Dana telah resmi dilepaskan dari Escrow.`
+          title: `${isId ? 'Escrow Cair' : 'Escrow Released'} #${updated.orderNumber}`,
+          body: isId
+            ? 'Transaksi Rekber selesai! Dana telah resmi dilepaskan dari Escrow.'
+            : 'Escrow order completed! Funds have been officially released.'
         },
         settings?.notifications
       );
 
       showToast({
         type: 'success',
-        title: 'Dana Escrow Berhasil Dilepaskan!',
-        message: 'Transaksi Rekber selesai dengan aman.'
+        title: isId ? 'Dana Escrow Berhasil Dilepaskan!' : 'Escrow Funds Released!',
+        message: isId ? 'Transaksi Rekber selesai dengan aman.' : 'Escrow transaction completed safely.'
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Melepaskan Escrow', message: err?.message || 'Terjadi kesalahan sistem.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Melepaskan Escrow' : 'Release Failed',
+        message: err?.message || (isId ? 'Terjadi kesalahan sistem.' : 'System error occurred.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -1073,7 +1241,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
       const updated = await p2pService.cancelOrder(
         selectedOrder.id,
-        cancelReasonInput || 'Dibatalkan oleh pengguna',
+        cancelReasonInput || (isId ? 'Dibatalkan oleh pengguna' : 'Cancelled by user'),
         userAddress
       );
 
@@ -1092,11 +1260,21 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       refreshOrders();
       showToast({
         type: 'info',
-        title: 'Pesanan Dibatalkan',
-        message: wasLocked ? 'Dana di brankas Escrow telah dikembalikan (Refund) ke dompet pembeli.' : 'Pesanan berhasil dibatalkan.'
+        title: isId ? 'Pesanan Dibatalkan' : 'Order Cancelled',
+        message: wasLocked
+          ? isId
+            ? 'Dana di brankas Escrow telah dikembalikan (Refund) ke dompet pembeli.'
+            : 'Locked funds in the Escrow Vault have been refunded to the buyer wallet.'
+          : isId
+          ? 'Pesanan berhasil dibatalkan.'
+          : 'Order cancelled successfully.'
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Membatalkan', message: err?.message || 'Gagal membatalkan pesanan.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Membatalkan' : 'Cancellation Failed',
+        message: err?.message || (isId ? 'Gagal membatalkan pesanan.' : 'Failed to cancel order.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -1106,7 +1284,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   const handleConfirmDispute = async () => {
     if (!selectedOrder || isSubmitting) return;
     if (!disputeReasonInput.trim()) {
-      showToast({ type: 'error', title: 'Alasan Wajib Diisi', message: 'Tuliskan kendala yang Anda alami.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Alasan Wajib Diisi' : 'Reason Required',
+        message: isId ? 'Tuliskan kendala yang Anda alami.' : 'Describe the issue you encountered.'
+      });
       return;
     }
     try {
@@ -1119,11 +1301,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       refreshOrders();
       showToast({
         type: 'warning',
-        title: 'Sengketa Diajukan ke Admin Rekber',
-        message: 'Dana dibekukan sementara. Tim Mediasi akan memeriksa chat, bukti bayar & pengiriman.'
+        title: isId ? 'Sengketa Diajukan ke Admin Rekber' : 'Dispute Submitted to Escrow Admin',
+        message: isId
+          ? 'Dana dibekukan sementara. Tim Mediasi akan memeriksa chat, bukti bayar & pengiriman.'
+          : 'Escrow funds are frozen. Mediation team will review chat, payment proof & delivery logs.'
       });
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Gagal Mengajukan Sengketa', message: err?.message || 'Terjadi kesalahan.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Mengajukan Sengketa' : 'Failed to Submit Dispute',
+        message: err?.message || (isId ? 'Terjadi kesalahan.' : 'An error occurred.')
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -1139,7 +1327,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     await p2pService.sendChatMessage(
       selectedOrder.id,
       userAddress || '0xUser',
-      activeAccount?.name || merchantNameInput || 'Saya',
+      activeAccount?.name || merchantNameInput || (isId ? 'Saya' : 'Me'),
       text
     );
     const updated = p2pService.getOrderById(selectedOrder.id);
@@ -1154,14 +1342,18 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       await p2pService.sendChatMessage(
         selectedOrder.id,
         userAddress || '0xUser',
-        activeAccount?.name || merchantNameInput || 'Saya',
-        '📎 Lampiran foto/screenshot',
+        activeAccount?.name || merchantNameInput || (isId ? 'Saya' : 'Me'),
+        isId ? 'Lampiran foto/screenshot' : 'Photo/screenshot attachment',
         compressed
       );
       const updated = p2pService.getOrderById(selectedOrder.id);
       if (updated) setSelectedOrder(updated);
     } catch {
-      showToast({ type: 'error', title: 'Gagal Mengirim Foto', message: 'Ukuran foto terlalu besar.' });
+      showToast({
+        type: 'error',
+        title: isId ? 'Gagal Mengirim Foto' : 'Failed to Send Image',
+        message: isId ? 'Ukuran foto terlalu besar.' : 'Image file size is too large.'
+      });
     } finally {
       e.target.value = '';
     }
@@ -1317,7 +1509,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in select-none">
-      <div className="relative w-full max-w-2xl max-h-[93vh] bg-[#0c1017] border border-[#1e2736] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100">
+      <div className="relative w-full max-w-3xl h-[92vh] sm:h-[90vh] max-h-[94vh] bg-[#0c1017] border border-[#1e2736] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100">
         {/* Top Header */}
         <div className="p-3.5 sm:p-4 border-b border-[#1c2432] bg-[#0f141d]/95 flex items-center justify-between shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1327,11 +1519,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <h2 className="text-sm sm:text-base font-black text-white tracking-wide truncate">
-                  {isId ? 'BaseRocky Rekber & P2P' : 'BaseRocky Rekber & P2P'}
+                  {isId ? 'BaseRocky Rekber & P2P' : 'BaseRocky Escrow & P2P'}
                 </h2>
-                <span className="flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>{isId ? 'Global Escrow' : 'Global Escrow'}</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 shrink-0">
+                  <Globe className="w-3 h-3" />
+                  <span>{isId ? 'Escrow Global' : 'Global Escrow'}</span>
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 truncate">
@@ -1500,7 +1692,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   setNotifPermState(perm === 'granted' ? 'granted' : 'granted');
                   NativeBridge.setForceNotificationsEnabled(true);
                   NativeBridge.playNotificationSound('success');
-                  showToast({ type: 'success', title: 'Notifikasi Rekber Aktif', message: 'Alert transaksi siap.' });
+                  showToast({
+                    type: 'success',
+                    title: isId ? 'Notifikasi Rekber Aktif' : 'Escrow Notifications Enabled',
+                    message: isId ? 'Alert transaksi siap.' : 'Transaction alerts are ready.'
+                  });
                 }}
                 className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-[10px] cursor-pointer"
               >
@@ -1555,25 +1751,26 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
               {(
                 [
-                  { id: 'ALL', label: isId ? 'Semua Global' : 'All Global' },
-                  { id: 'account', label: isId ? '🎮 Akun & Game' : '🎮 Accounts' },
-                  { id: 'service', label: isId ? '🛠️ Jasa / Toko' : '🛠️ Services' },
-                  { id: 'digital_goods', label: isId ? '🎫 Produk Digital' : '🎫 Digital' },
-                  { id: 'physical_goods', label: isId ? '📦 Barang' : '📦 Goods' },
-                  { id: 'crypto', label: isId ? '🪙 Kripto P2P' : '🪙 Crypto' }
+                  { id: 'ALL', label: isId ? 'Semua Global' : 'All Global', icon: <Globe className="w-3.5 h-3.5" /> },
+                  { id: 'account', label: isId ? 'Akun & Game' : 'Accounts', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+                  { id: 'service', label: isId ? 'Jasa / Toko' : 'Services', icon: <Wrench className="w-3.5 h-3.5" /> },
+                  { id: 'digital_goods', label: isId ? 'Produk Digital' : 'Digital', icon: <Ticket className="w-3.5 h-3.5" /> },
+                  { id: 'physical_goods', label: isId ? 'Barang' : 'Goods', icon: <Package className="w-3.5 h-3.5" /> },
+                  { id: 'crypto', label: isId ? 'Kripto P2P' : 'Crypto', icon: <Coins className="w-3.5 h-3.5" /> }
                 ] as const
               ).map(cat => (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setSelectedCategoryFilter(cat.id as 'ALL' | RekberCategory)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all shrink-0 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all shrink-0 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
                     selectedCategoryFilter === cat.id
                       ? 'bg-white text-black font-black shadow-sm'
                       : 'bg-[#151c27] text-slate-300 hover:text-white border border-[#212c3d]'
                   }`}
                 >
-                  {cat.label}
+                  {cat.icon}
+                  <span>{cat.label}</span>
                 </button>
               ))}
             </div>
@@ -1590,7 +1787,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         tradeType === 'buy' ? 'bg-emerald-500 text-black' : 'text-slate-400'
                       }`}
                     >
-                      Beli Kripto
+                      {isId ? 'Beli Kripto' : 'Buy Crypto'}
                     </button>
                     <button
                       type="button"
@@ -1599,7 +1796,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         tradeType === 'sell' ? 'bg-rose-500 text-white' : 'text-slate-400'
                       }`}
                     >
-                      Jual Kripto
+                      {isId ? 'Jual Kripto' : 'Sell Crypto'}
                     </button>
                   </div>
                   {['ALL', 'USDT', 'BROCK', 'ETH', 'BTC'].map(asset => (
@@ -1613,7 +1810,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           : 'bg-[#151c27] text-slate-400 border border-[#212c3d]'
                       }`}
                     >
-                      {asset === 'ALL' ? 'Semua Koin' : asset}
+                      {asset === 'ALL' ? (isId ? 'Semua Koin' : 'All Coins') : asset}
                     </button>
                   ))}
                 </div>
@@ -1632,13 +1829,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 className="bg-[#151c27] border border-[#212c3d] text-[11px] font-semibold rounded-xl px-2.5 py-1.5 text-slate-200 outline-none focus:border-[#00f0ff]"
               >
                 <option value="ALL">{isId ? 'Semua Pembayaran' : 'All Payments'}</option>
-                <option value="wallet_escrow">Brankas Dompet (Escrow Instan)</option>
+                <option value="wallet_escrow">{isId ? 'Brankas Dompet (Escrow Instan)' : 'Wallet Vault (Instant Escrow)'}</option>
                 <option value="BCA">Bank BCA</option>
                 <option value="Mandiri">Bank Mandiri</option>
                 <option value="BRI">Bank BRI</option>
                 <option value="DANA">DANA</option>
                 <option value="GoPay">GoPay</option>
-                <option value="QRIS">QRIS Instan</option>
+                <option value="QRIS">{isId ? 'QRIS Instan' : 'Instant QRIS'}</option>
               </select>
             </div>
 
@@ -1654,22 +1851,24 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
                   {isId
                     ? 'Anda bisa membuka Toko / Jasa / Jual Akun agar terlihat di seluruh HP pengguna, atau buat Room Rekber 1-on-1 dengan Seller/Buyer pilihan Anda!'
-                    : 'Open your own global Store/Service listing or create a direct 1-on-1 Rekber room!'}
+                    : 'Open your own global Store/Service listing or create a direct 1-on-1 Escrow room!'}
                 </p>
                 <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
                   <button
                     type="button"
                     onClick={() => setActiveMainTab('create_ad')}
-                    className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-xs font-black text-black rounded-xl transition-all cursor-pointer"
+                    className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-xs font-black text-black rounded-xl transition-all cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    + Buka Toko / Jasa
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isId ? 'Buka Toko / Jasa' : 'Open Store / Service'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveMainTab('custom_rekber')}
-                    className="px-4 py-2 bg-[#1a2434] hover:bg-[#233045] text-xs font-bold text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl transition-all cursor-pointer"
+                    className="px-4 py-2 bg-[#1a2434] hover:bg-[#233045] text-xs font-bold text-[#00f0ff] border border-[#00f0ff]/30 rounded-xl transition-all cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    🤝 Buat Rekber Khusus
+                    <Handshake className="w-3.5 h-3.5" />
+                    <span>{isId ? 'Buat Rekber Khusus' : 'Create Direct Escrow'}</span>
                   </button>
                   {(selectedCategoryFilter !== 'ALL' || selectedMethodFilter !== 'ALL' || searchQuery) && (
                     <button
@@ -1682,7 +1881,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       }}
                       className="px-3 py-2 bg-[#151c27] text-xs font-bold text-slate-300 rounded-xl cursor-pointer"
                     >
-                      Reset Filter
+                      {isId ? 'Reset Filter' : 'Reset Filters'}
                     </button>
                   )}
                 </div>
@@ -1733,18 +1932,27 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                               </h4>
                             ) : (
                               <div className="text-xs font-black text-emerald-400 mt-0.5">
-                                {offer.type === 'sell' ? 'Jual' : 'Beli'} {offer.cryptoSymbol} ({offer.availableAmount.toLocaleString('id-ID')})
+                                {offer.type === 'sell' ? (isId ? 'Jual' : 'Sell') : isId ? 'Beli' : 'Buy'} {offer.cryptoSymbol} ({offer.availableAmount.toLocaleString('id-ID')})
                               </div>
                             )}
 
                             <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
-                              <span>{offer.creatorOrdersCompleted || 0} transaksi</span>
-                              <span>•</span>
-                              <span className="text-emerald-400 font-bold">{offer.creatorCompletionRate || 100}% sukses</span>
+                              <span>
+                                {offer.creatorOrdersCompleted || 0} {isId ? 'transaksi' : 'orders'}
+                              </span>
+                              <span>·</span>
+                              <span className="text-emerald-400 font-bold">
+                                {offer.creatorCompletionRate || 100}% {isId ? 'sukses' : 'success'}
+                              </span>
                               {offer.warrantyHours ? (
                                 <>
-                                  <span>•</span>
-                                  <span className="text-cyan-300 font-bold">🛡️ Garansi {offer.warrantyHours}j</span>
+                                  <span>·</span>
+                                  <span className="text-cyan-300 font-bold inline-flex items-center gap-1">
+                                    <ShieldCheck className="w-3 h-3" />
+                                    <span>
+                                      {isId ? `Garansi ${offer.warrantyHours}j` : `${offer.warrantyHours}h Warranty`}
+                                    </span>
+                                  </span>
                                 </>
                               ) : null}
                             </div>
@@ -1753,7 +1961,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                         <div className="text-right shrink-0">
                           <div className="text-[10px] text-slate-400">
-                            {isUniversal ? `Per ${offer.unitLabel || 'Unit'}` : 'Harga/Unit'}
+                            {isUniversal
+                              ? `${isId ? 'Per' : 'Per'} ${offer.unitLabel || 'Unit'}`
+                              : isId
+                              ? 'Harga/Unit'
+                              : 'Price/Unit'}
                           </div>
                           <div className="text-sm sm:text-base font-black text-white font-mono">
                             {offer.escrowAsset === 'USDT'
@@ -1770,7 +1982,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           {offer.deliverables && (
                             <p className="text-cyan-300/90 font-semibold flex items-center gap-1">
                               <PackageCheck className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">Yang didapat: {offer.deliverables}</span>
+                              <span className="truncate">
+                                {isId ? 'Yang didapat:' : 'Deliverables:'} {offer.deliverables}
+                              </span>
                             </p>
                           )}
                         </div>
@@ -1779,13 +1993,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       {!isUniversal && (
                         <div className="grid grid-cols-2 gap-2 text-xs bg-[#0b0f16]/60 p-2.5 rounded-xl border border-[#1b2330]">
                           <div>
-                            <span className="text-[10px] text-slate-400 block">Tersedia:</span>
+                            <span className="text-[10px] text-slate-400 block">{isId ? 'Tersedia:' : 'Available:'}</span>
                             <span className="font-bold text-slate-200 font-mono">
                               {offer.availableAmount.toLocaleString('id-ID')} {offer.cryptoSymbol}
                             </span>
                           </div>
                           <div>
-                            <span className="text-[10px] text-slate-400 block">Batas Order:</span>
+                            <span className="text-[10px] text-slate-400 block">{isId ? 'Batas Order:' : 'Order Limits:'}</span>
                             <span className="font-bold text-slate-200 font-mono">
                               IDR {offer.minLimitFiat.toLocaleString('id-ID')} - {offer.maxLimitFiat.toLocaleString('id-ID')}
                             </span>
@@ -1799,7 +2013,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           {(offer.settlementMode === 'wallet_escrow' || offer.settlementMode === 'both' || isUniversal) && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                               <Lock className="w-2.5 h-2.5" />
-                              <span>Dompet Escrow</span>
+                              <span>{isId ? 'Dompet Escrow' : 'Wallet Escrow'}</span>
                             </span>
                           )}
                           {(offer.paymentMethods || []).map(pm => (
@@ -1826,11 +2040,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                               onClick={() => {
                                 p2pService.deleteOffer(offer.id, userAddress);
                                 loadData();
-                                showToast({ type: 'info', title: 'Iklan Dihapus', message: 'Toko/penawaran dinonaktifkan.' });
+                                showToast({
+                                  type: 'info',
+                                  title: isId ? 'Iklan Dihapus' : 'Listing Removed',
+                                  message: isId ? 'Toko/penawaran dinonaktifkan.' : 'Your listing has been deactivated.'
+                                });
                               }}
                               className="px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 rounded-xl text-xs font-bold transition-all cursor-pointer"
                             >
-                              Hapus Iklan
+                              {isId ? 'Hapus Iklan' : 'Delete Listing'}
                             </button>
                           ) : (
                             <button
@@ -1848,7 +2066,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                                   ? isId
                                     ? 'Beli via Rekber'
                                     : 'Buy via Escrow'
-                                  : `${offer.type === 'sell' ? 'Beli' : 'Jual'} ${offer.cryptoSymbol}`}
+                                  : `${offer.type === 'sell' ? (isId ? 'Beli' : 'Buy') : isId ? 'Jual' : 'Sell'} ${offer.cryptoSymbol}`}
                               </span>
                               <ChevronRight className="w-3.5 h-3.5" />
                             </button>
@@ -1870,7 +2088,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             <div className="p-4 bg-gradient-to-r from-[#11222d] to-[#111926] border border-[#00f0ff]/30 rounded-2xl space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-black text-white">
                 <KeyRound className="w-4 h-4 text-[#00f0ff]" />
-                <span>{isId ? 'Gabung Room Rekber Pakai Kode Undangan' : 'Join Rekber Room via Code'}</span>
+                <span>{isId ? 'Gabung Room Rekber Pakai Kode Undangan' : 'Join Escrow Room via Invite Code'}</span>
               </div>
               <p className="text-[11px] text-slate-300">
                 {isId
@@ -1882,7 +2100,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   type="text"
                   value={joinCodeInput}
                   onChange={e => setJoinCodeInput(e.target.value)}
-                  placeholder="Contoh: RKB-8F42A1"
+                  placeholder={isId ? 'Contoh: RKB-8F42A1' : 'Example: RKB-8F42A1'}
                   className="flex-1 bg-[#0b1018] border border-[#243247] rounded-xl px-3 py-2.5 text-xs font-mono uppercase text-white outline-none focus:border-[#00f0ff]"
                 />
                 <button
@@ -1890,29 +2108,29 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   disabled={isJoiningCode}
                   className="px-4 py-2.5 bg-[#00f0ff] hover:bg-cyan-300 text-black font-black text-xs rounded-xl transition-all cursor-pointer shrink-0"
                 >
-                  {isJoiningCode ? 'Memuat...' : 'Masuk Room'}
+                  {isJoiningCode ? (isId ? 'Memuat...' : 'Loading...') : isId ? 'Masuk Room' : 'Join Room'}
                 </button>
               </form>
             </div>
 
             {/* Create Direct 1-on-1 Rekber Deal */}
             <form onSubmit={handleCreateDirectRekber} className="p-4 bg-[#121924] border border-[#1e2838] rounded-2xl space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Handshake className="w-4 h-4 text-emerald-400" />
-                  <h3 className="text-sm font-black text-white">
-                    {isId ? 'Buat Transaksi Rekber Baru (Seller ↔ Buyer)' : 'Create 1-on-1 Custom Rekber Deal'}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Handshake className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-black text-white truncate">
+                    {isId ? 'Buat Transaksi Rekber Baru (Seller / Buyer)' : 'Create 1-on-1 Direct Escrow Deal'}
                   </h3>
                 </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                  Biaya {p2pService.getRekberFeePercent()}%
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                  {isId ? `Biaya ${p2pService.getRekberFeePercent()}%` : `Fee ${p2pService.getRekberFeePercent()}%`}
                 </span>
               </div>
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {isId
                   ? 'Amankan jual-beli akun game, akun sosmed, jasa freelance, atau barang apapun dengan lawan transaksi pilihan Anda. Dana ditahan di Brankas Escrow hingga pembeli mengonfirmasi akun/hasil sudah sesuai.'
-                  : 'Secure account trades, freelance work, or custom deals with any Seller or Buyer.'}
+                  : 'Protect game account trades, freelance services, or physical goods with any counterparty. Funds are held safely in Escrow until the buyer confirms delivery.'}
               </p>
 
               {/* My Role */}
@@ -1920,78 +2138,84 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setRekberForm(p => ({ ...p, creatorRole: 'seller' }))}
-                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     rekberForm.creatorRole === 'seller'
                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
                       : 'bg-[#151c27] text-slate-400 border-[#212c3d]'
                   }`}
                 >
-                  💼 Saya Penjual (Jual Akun/Jasa)
+                  <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{isId ? 'Saya Penjual (Jual)' : "I'm Seller"}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setRekberForm(p => ({ ...p, creatorRole: 'buyer' }))}
-                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                     rekberForm.creatorRole === 'buyer'
                       ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
                       : 'bg-[#151c27] text-slate-400 border-[#212c3d]'
                   }`}
                 >
-                  🛒 Saya Pembeli (Beli Akun/Jasa)
+                  <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{isId ? 'Saya Pembeli (Beli)' : "I'm Buyer"}</span>
                 </button>
               </div>
 
               {/* Category & Title */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-bold text-slate-300 block mb-1">Kategori Transaksi</label>
+                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                    {isId ? 'Kategori Transaksi' : 'Deal Category'}
+                  </label>
                   <select
                     value={rekberForm.category}
                     onChange={e => setRekberForm(p => ({ ...p, category: e.target.value as RekberCategory }))}
                     className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#00f0ff]"
                   >
-                    <option value="account">🎮 Akun Game / Sosmed / Email</option>
-                    <option value="service">🛠️ Jasa Desain / Coding / Joki</option>
-                    <option value="digital_goods">🎫 Produk Digital / Voucher</option>
-                    <option value="physical_goods">📦 Barang Fisik / Elektronik</option>
-                    <option value="custom_rekber">🤝 Transaksi Rekber Lainnya</option>
+                    <option value="account">{isId ? 'Akun Game / Sosmed / Email' : 'Game / Social / Email Account'}</option>
+                    <option value="service">{isId ? 'Jasa Desain / Coding / Joki' : 'Freelance / Design / Coding Service'}</option>
+                    <option value="digital_goods">{isId ? 'Produk Digital / Voucher' : 'Digital Goods / Vouchers'}</option>
+                    <option value="physical_goods">{isId ? 'Barang Fisik / Elektronik' : 'Physical Goods / Electronics'}</option>
+                    <option value="custom_rekber">{isId ? 'Transaksi Rekber Lainnya' : 'Other Direct Escrow Deal'}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                    Wallet Lawan Transaksi (Opsional)
+                    {isId ? 'Wallet Lawan Transaksi (Opsional)' : 'Counterparty Wallet (Optional)'}
                   </label>
                   <input
                     type="text"
                     value={rekberForm.counterpartyAddress}
                     onChange={e => setRekberForm(p => ({ ...p, counterpartyAddress: e.target.value }))}
-                    placeholder="Kosongkan untuk pakai Kode Undangan"
+                    placeholder={isId ? 'Kosongkan untuk pakai Kode Undangan' : 'Leave blank to use Invite Code'}
                     className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-[#00f0ff]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-slate-300 block mb-1">Judul Item / Akun / Jasa *</label>
+                <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                  {isId ? 'Judul Item / Akun / Jasa *' : 'Item / Account / Service Title *'}
+                </label>
                 <input
                   type="text"
                   value={rekberForm.title}
                   onChange={e => setRekberForm(p => ({ ...p, title: e.target.value }))}
-                  placeholder="Contoh: Akun MLBB Glory 90 Skin Collector / Jasa Buat Bot Trading"
+                  placeholder={isId ? 'Contoh: Akun MLBB Glory 90 Skin Collector / Jasa Buat Bot Trading' : 'Example: Gaming Account / Web Development Service'}
                   className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
                 />
               </div>
 
               <div>
                 <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                  Data yang Diserahkan & Syarat Garansi
+                  {isId ? 'Data yang Diserahkan & Syarat Garansi' : 'Deliverables & Warranty Terms'}
                 </label>
                 <input
                   type="text"
                   value={rekberForm.deliverables}
                   onChange={e => setRekberForm(p => ({ ...p, deliverables: e.target.value }))}
-                  placeholder="Misal: Email utama + Password + Lepas All Bind, garansi anti-hackback 24 jam"
+                  placeholder={isId ? 'Misal: Email utama + Password + Lepas All Bind, garansi 24 jam' : 'e.g., Full credentials + recovery email, 24h warranty'}
                   className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
                 />
               </div>
@@ -1999,7 +2223,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               {/* Price, Currency, Warranty */}
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="col-span-1">
-                  <label className="text-[10px] font-bold text-slate-400 block mb-1">Mata Uang</label>
+                  <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                    {isId ? 'Mata Uang' : 'Currency'}
+                  </label>
                   <select
                     value={rekberForm.currency}
                     onChange={e => setRekberForm(p => ({ ...p, currency: e.target.value as 'IDR' | 'USDT' }))}
@@ -2010,7 +2236,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   </select>
                 </div>
                 <div className="col-span-1">
-                  <label className="text-[10px] font-bold text-slate-400 block mb-1">Harga Deal *</label>
+                  <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                    {isId ? 'Harga Deal *' : 'Deal Price *'}
+                  </label>
                   <input
                     type="number"
                     value={rekberForm.priceAmount}
@@ -2020,7 +2248,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   />
                 </div>
                 <div className="col-span-1">
-                  <label className="text-[10px] font-bold text-slate-400 block mb-1">Masa Cek (Jam)</label>
+                  <label className="text-[10px] font-bold text-slate-400 block mb-1">
+                    {isId ? 'Masa Cek (Jam)' : 'Check Window (Hrs)'}
+                  </label>
                   <input
                     type="number"
                     value={rekberForm.warrantyHours}
@@ -2033,7 +2263,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
               {/* Settlement Method */}
               <div>
-                <label className="text-[11px] font-bold text-slate-300 block mb-1.5">Metode Penguncian Dana Escrow</label>
+                <label className="text-[11px] font-bold text-slate-300 block mb-1.5">
+                  {isId ? 'Metode Penguncian Dana Escrow' : 'Escrow Funding Method'}
+                </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -2046,9 +2278,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   >
                     <div className="font-black flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Saldo Dompet BaseRocky</span>
+                      <span>{isId ? 'Saldo Dompet BaseRocky' : 'BaseRocky Wallet Balance'}</span>
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">Otomatis kunci & cairkan saldo IDR/USDT</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      {isId ? 'Otomatis kunci & cairkan saldo IDR/USDT' : 'Auto-lock & release IDR/USDT balance'}
+                    </div>
                   </button>
                   <button
                     type="button"
@@ -2061,9 +2295,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   >
                     <div className="font-black flex items-center gap-1.5">
                       <Building className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Transfer Bank / QRIS</span>
+                      <span>{isId ? 'Transfer Bank / QRIS' : 'Bank Transfer / QRIS'}</span>
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">Unggah bukti transfer & mediasi admin</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">
+                      {isId ? 'Unggah bukti transfer & mediasi admin' : 'Upload transfer proof with admin mediation'}
+                    </div>
                   </button>
                 </div>
               </div>
@@ -2074,7 +2310,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 className="w-full py-3 bg-gradient-to-r from-emerald-500 to-cyan-400 hover:from-emerald-400 hover:to-cyan-300 text-black font-black text-xs rounded-xl transition-all shadow-lg active:scale-95 cursor-pointer flex items-center justify-center gap-2"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{isSubmitting ? 'Membuat Room...' : 'Buat Room Rekber & Dapatkan Kode'}</span>
+                <span>
+                  {isSubmitting
+                    ? isId
+                      ? 'Membuat Room...'
+                      : 'Creating Room...'
+                    : isId
+                    ? 'Buat Room Rekber & Dapatkan Kode'
+                    : 'Create Escrow Room & Get Invite Code'}
+                </span>
               </button>
             </form>
           </div>
@@ -2085,17 +2329,23 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             <div className="flex items-center justify-between pb-1">
               <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                {isId ? 'Riwayat Transaksi & Room Rekber Anda' : 'Your Rekber & P2P Orders'}
+                {isId ? 'Riwayat Transaksi & Room Rekber Anda' : 'Your Escrow & P2P Orders'}
               </h3>
-              <span className="text-xs text-slate-500">{orders.length} transaksi</span>
+              <span className="text-xs text-slate-500">
+                {orders.length} {isId ? 'transaksi' : 'orders'}
+              </span>
             </div>
 
             {orders.length === 0 ? (
               <div className="text-center py-14 px-4 bg-[#111722] rounded-2xl border border-dashed border-[#232f42] space-y-2.5">
                 <Clock className="w-8 h-8 text-slate-500 mx-auto" />
-                <h4 className="text-sm font-bold text-white">Belum Ada Transaksi Rekber</h4>
+                <h4 className="text-sm font-bold text-white">
+                  {isId ? 'Belum Ada Transaksi Rekber' : 'No Escrow Orders Yet'}
+                </h4>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Pilih produk/jasa di Etalase Global atau buat Transaksi Rekber Khusus 1-on-1 untuk bertransaksi dengan perlindungan Escrow.
+                  {isId
+                    ? 'Pilih produk/jasa di Etalase Global atau buat Transaksi Rekber Khusus 1-on-1 untuk bertransaksi dengan perlindungan Escrow.'
+                    : 'Pick a listing in the Marketplace or create a 1-on-1 Direct Escrow deal to trade safely.'}
                 </p>
               </div>
             ) : (
@@ -2104,18 +2354,37 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 const cat = ord.listingCategory || 'crypto';
                 const catMeta = CATEGORY_META[cat] || CATEGORY_META.crypto;
                 const statusMap: Record<string, { cls: string; lbl: string }> = {
-                  completed: { cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30', lbl: 'Selesai & Cair' },
-                  pending_payment: { cls: 'bg-amber-500/10 text-amber-300 border-amber-500/30', lbl: 'Menunggu Dana' },
+                  completed: {
+                    cls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+                    lbl: isId ? 'Selesai & Cair' : 'Completed & Released'
+                  },
+                  pending_payment: {
+                    cls: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
+                    lbl: isId ? 'Menunggu Dana' : 'Awaiting Funds'
+                  },
                   paid_pending_release: {
                     cls: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30',
-                    lbl: cat === 'crypto' ? 'Menunggu Lepas Kripto' : 'Dana Aman (Tunggu Kirim)'
+                    lbl:
+                      cat === 'crypto'
+                        ? isId
+                          ? 'Menunggu Lepas Kripto'
+                          : 'Awaiting Crypto Release'
+                        : isId
+                        ? 'Dana Aman (Tunggu Kirim)'
+                        : 'Funded (Awaiting Delivery)'
                   },
                   delivered_pending_inspection: {
                     cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40',
-                    lbl: 'Dikirim • Pembeli Cek'
+                    lbl: isId ? 'Dikirim · Pembeli Cek' : 'Delivered · Inspecting'
                   },
-                  disputed: { cls: 'bg-purple-500/10 text-purple-300 border-purple-500/30', lbl: 'Mediasi Admin' },
-                  cancelled: { cls: 'bg-rose-500/10 text-rose-400 border-rose-500/30', lbl: 'Dibatalkan' }
+                  disputed: {
+                    cls: 'bg-purple-500/10 text-purple-300 border-purple-500/30',
+                    lbl: isId ? 'Mediasi Admin' : 'Under Mediation'
+                  },
+                  cancelled: {
+                    cls: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
+                    lbl: isId ? 'Dibatalkan' : 'Cancelled'
+                  }
                 };
                 const st = statusMap[ord.status] || statusMap.pending_payment;
 
@@ -2124,14 +2393,16 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     key={ord.id}
                     onClick={() => {
                       setSelectedOrder(ord);
+                      setRoomMobileTab('escrow');
                       setConfirmReleasePrompt(false);
                     }}
                     className="p-3.5 bg-[#121924] hover:bg-[#16202e] border border-[#1e2838] hover:border-[#2b394f] rounded-2xl transition-all cursor-pointer space-y-2 shadow-sm"
                   >
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className={`text-[9px] font-black px-2 py-0.5 rounded-full border ${catMeta.badgeClass}`}>
-                          {catMeta.idLabel}
+                        <span className={`inline-flex items-center gap-1 text-[9px] font-black px-2 py-0.5 rounded-full border ${catMeta.badgeClass}`}>
+                          {catMeta.icon}
+                          <span>{isId ? catMeta.idLabel : catMeta.enLabel}</span>
                         </span>
                         <span className="text-xs font-mono font-bold text-white">{ord.orderNumber}</span>
                         {ord.customInviteCode && (
@@ -2146,11 +2417,12 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
                         <div className="font-bold text-white truncate">
-                          {ord.orderTitle || `${ord.takerType === 'buy' ? 'Beli' : 'Jual'} ${ord.cryptoSymbol}`}
+                          {ord.orderTitle || `${ord.takerType === 'buy' ? (isId ? 'Beli' : 'Buy') : isId ? 'Jual' : 'Sell'} ${ord.cryptoSymbol}`}
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          Peran Anda: <strong className="text-slate-200">{isBuyer ? 'Pembeli' : 'Penjual'}</strong> • Mitra:{' '}
-                          {isBuyer ? ord.sellerName : ord.buyerName}
+                          {isId ? 'Peran Anda:' : 'Your Role:'}{' '}
+                          <strong className="text-slate-200">{isBuyer ? (isId ? 'Pembeli' : 'Buyer') : isId ? 'Penjual' : 'Seller'}</strong> ·{' '}
+                          {isId ? 'Mitra:' : 'Partner:'} {isBuyer ? ord.sellerName : ord.buyerName}
                         </div>
                       </div>
                       <div className="text-right shrink-0">
@@ -2174,9 +2446,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl flex items-center gap-2.5 text-xs text-emerald-200">
               <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
-                <span className="font-extrabold text-white block">Etalase Toko & Jasa Global BaseRocky</span>
+                <span className="font-extrabold text-white block">
+                  {isId ? 'Etalase Toko & Jasa Global BaseRocky' : 'BaseRocky Global Store & Services Marketplace'}
+                </span>
                 <span className="text-[11px] text-emerald-200/85">
-                  Semua toko, akun, jasa, dan produk digital yang Anda posting otomatis terlihat secara global di seluruh HP pengguna BaseRocky.
+                  {isId
+                    ? 'Semua toko, akun, jasa, dan produk digital yang Anda posting otomatis terlihat secara global di seluruh HP pengguna BaseRocky.'
+                    : 'Every store, account, service, or digital item you post syncs globally across all BaseRocky user devices.'}
                 </span>
               </div>
             </div>
@@ -2185,9 +2461,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               <div className="p-3.5 bg-amber-500/10 border border-amber-500/40 rounded-2xl flex items-start gap-2.5 text-xs text-amber-200">
                 <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-black text-white block">Khusus Kategori Kripto P2P Memerlukan Whitelist</span>
+                  <span className="font-black text-white block">
+                    {isId ? 'Khusus Kategori Kripto P2P Memerlukan Whitelist' : 'Crypto P2P Category Requires Whitelist'}
+                  </span>
                   <span className="text-[11px] text-amber-200/80">
-                    Admin mengaktifkan whitelist untuk iklan penukaran Kripto. Anda tetap bebas memilih kategori <strong>Akun & Game</strong>, <strong>Jasa</strong>, <strong>Produk Digital</strong>, atau <strong>Barang</strong> di bawah!
+                    {isId
+                      ? 'Admin mengaktifkan whitelist untuk iklan penukaran Kripto. Anda tetap bebas memilih kategori Akun & Game, Jasa, Produk Digital, atau Barang di bawah!'
+                      : 'Admin enabled whitelist for Crypto exchange ads. You can still freely publish Accounts, Services, Digital Goods, or Physical Goods below!'}
                   </span>
                 </div>
               </div>
@@ -2196,28 +2476,31 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
             <div className="bg-[#121924] p-4 rounded-2xl border border-[#1e2838] space-y-3.5">
               {/* Category Selector */}
               <div>
-                <label className="text-[11px] font-bold text-slate-300 block mb-1.5">Pilih Kategori Toko / Penawaran</label>
+                <label className="text-[11px] font-bold text-slate-300 block mb-1.5">
+                  {isId ? 'Pilih Kategori Toko / Penawaran' : 'Select Store / Listing Category'}
+                </label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'account', label: '🎮 Akun & Game', unit: 'Akun' },
-                      { id: 'service', label: '🛠️ Jasa / Skill', unit: 'Paket Jasa' },
-                      { id: 'digital_goods', label: '🎫 Produk Digital', unit: 'Voucher/File' },
-                      { id: 'physical_goods', label: '📦 Barang / Toko', unit: 'Unit' },
-                      { id: 'crypto', label: '🪙 Kripto P2P', unit: 'USDT' }
+                      { id: 'account', label: isId ? 'Akun & Game' : 'Accounts & Gaming', unit: isId ? 'Akun' : 'Account', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+                      { id: 'service', label: isId ? 'Jasa / Skill' : 'Services / Skill', unit: isId ? 'Paket Jasa' : 'Service Pack', icon: <Wrench className="w-3.5 h-3.5" /> },
+                      { id: 'digital_goods', label: isId ? 'Produk Digital' : 'Digital Goods', unit: isId ? 'Voucher/File' : 'Voucher/File', icon: <Ticket className="w-3.5 h-3.5" /> },
+                      { id: 'physical_goods', label: isId ? 'Barang / Toko' : 'Physical Goods', unit: 'Unit', icon: <Package className="w-3.5 h-3.5" /> },
+                      { id: 'crypto', label: isId ? 'Kripto P2P' : 'Crypto P2P', unit: 'USDT', icon: <Coins className="w-3.5 h-3.5" /> }
                     ] as const
                   ).map(c => (
                     <button
                       key={c.id}
                       type="button"
                       onClick={() => setAdForm(prev => ({ ...prev, listingCategory: c.id, unitLabel: c.unit }))}
-                      className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                      className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                         adForm.listingCategory === c.id
                           ? 'bg-[#00f0ff]/20 text-[#00f0ff] border-[#00f0ff]/60'
                           : 'bg-[#151c27] text-slate-300 border-[#212c3d] hover:text-white'
                       }`}
                     >
-                      {c.label}
+                      {c.icon}
+                      <span className="truncate">{c.label}</span>
                     </button>
                   ))}
                 </div>
@@ -2226,13 +2509,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               {/* Store Name */}
               <div>
                 <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                  Nama Toko / Merchant Anda (Terlihat di Seluruh HP Pengguna)
+                  {isId ? 'Nama Toko / Merchant Anda (Terlihat Global)' : 'Your Store / Merchant Name (Visible Globally)'}
                 </label>
                 <input
                   type="text"
                   value={merchantNameInput}
                   onChange={e => setMerchantNameInput(e.target.value)}
-                  placeholder="Contoh: Sultan Account Store / Jasa Coding Pro"
+                  placeholder={isId ? 'Contoh: Sultan Account Store / Jasa Coding Pro' : 'Example: Pro Digital Store / Dev Studio'}
                   className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#00f0ff]"
                 />
               </div>
@@ -2249,7 +2532,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           : 'bg-[#151c27] text-slate-400 border-[#212c3d]'
                       }`}
                     >
-                      Saya Jual Kripto
+                      {isId ? 'Saya Jual Kripto' : 'I Sell Crypto'}
                     </button>
                     <button
                       type="button"
@@ -2260,13 +2543,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           : 'bg-[#151c27] text-slate-400 border-[#212c3d]'
                       }`}
                     >
-                      Saya Beli Kripto
+                      {isId ? 'Saya Beli Kripto' : 'I Buy Crypto'}
                     </button>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-300 block mb-1">Aset Kripto</label>
+                      <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                        {isId ? 'Aset Kripto' : 'Crypto Asset'}
+                      </label>
                       <select
                         value={adForm.cryptoAsset}
                         onChange={e => setAdForm(prev => ({ ...prev, cryptoAsset: e.target.value }))}
@@ -2279,7 +2564,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="text-[11px] font-bold text-slate-300 block mb-1">Harga/Unit (IDR)</label>
+                      <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                        {isId ? 'Harga/Unit (IDR)' : 'Price/Unit (IDR)'}
+                      </label>
                       <input
                         type="number"
                         value={adForm.pricePerUnit}
@@ -2291,7 +2578,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                   <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="text-[10px] font-bold text-slate-400 block mb-1">Stok Koin</label>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">{isId ? 'Stok Koin' : 'Supply'}</label>
                       <input
                         type="number"
                         value={adForm.availableAmount}
@@ -2324,44 +2611,46 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   {/* Universal Store / Service / Account Fields */}
                   <div>
                     <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                      Judul Akun / Jasa / Produk *
+                      {isId ? 'Judul Akun / Jasa / Produk *' : 'Account / Service / Product Title *'}
                     </label>
                     <input
                       type="text"
                       value={adForm.title}
                       onChange={e => setAdForm(prev => ({ ...prev, title: e.target.value }))}
-                      placeholder="Contoh: Jual Akun Free Fire Old Sultan / Jasa Edit Video Reels"
+                      placeholder={isId ? 'Contoh: Jual Akun Free Fire Old Sultan / Jasa Edit Video Reels' : 'Example: Verified Game Account / Custom Video Editing'}
                       className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-bold text-white outline-none focus:border-[#00f0ff]"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold text-slate-300 block mb-1">Deskripsi Lengkap</label>
+                    <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                      {isId ? 'Deskripsi Lengkap' : 'Full Description'}
+                    </label>
                     <textarea
                       rows={2}
                       value={adForm.description}
                       onChange={e => setAdForm(prev => ({ ...prev, description: e.target.value }))}
-                      placeholder="Jelaskan spesifikasi akun, keunggulan jasa, waktu pengerjaan, dll..."
+                      placeholder={isId ? 'Jelaskan spesifikasi akun, keunggulan jasa, waktu pengerjaan, dll...' : 'Describe item specs, delivery SLA, or service scope...'}
                       className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl p-2.5 text-xs text-white outline-none focus:border-[#00f0ff]"
                     />
                   </div>
 
                   <div>
                     <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                      Yang Akan Diterima Pembeli (Deliverables)
+                      {isId ? 'Yang Akan Diterima Pembeli (Deliverables)' : 'Deliverables (What Buyer Receives)'}
                     </label>
                     <input
                       type="text"
                       value={adForm.deliverables}
                       onChange={e => setAdForm(prev => ({ ...prev, deliverables: e.target.value }))}
-                      placeholder="Contoh: Email + Password + Data Pemulihan Penuh / Source Code"
+                      placeholder={isId ? 'Contoh: Email + Password + Data Pemulihan Penuh / Source Code' : 'Example: Full email + password + recovery data / source code'}
                       className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>
-                      <label className="text-[10px] font-bold text-slate-400 block mb-1">Mata Uang Harga</label>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">{isId ? 'Mata Uang Harga' : 'Currency'}</label>
                       <select
                         value={adForm.escrowAsset}
                         onChange={e => setAdForm(prev => ({ ...prev, escrowAsset: e.target.value as 'IDR' | 'USDT' }))}
@@ -2372,7 +2661,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold text-slate-400 block mb-1">Harga</label>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">{isId ? 'Harga' : 'Price'}</label>
                       <input
                         type="number"
                         value={adForm.pricePerUnit}
@@ -2381,7 +2670,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold text-slate-400 block mb-1">Stok Tersedia</label>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">{isId ? 'Stok Tersedia' : 'Stock'}</label>
                       <input
                         type="number"
                         value={adForm.availableAmount}
@@ -2390,7 +2679,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-bold text-slate-400 block mb-1">Garansi (Jam)</label>
+                      <label className="text-[10px] font-bold text-slate-400 block mb-1">{isId ? 'Garansi (Jam)' : 'Warranty (Hrs)'}</label>
                       <input
                         type="number"
                         value={adForm.warrantyHours}
@@ -2415,41 +2704,63 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         </div>
                       )}
                       <div className="text-[11px] truncate">
-                        <span className="font-bold text-white block">Foto Etalase / Screenshot Akun (Opsional)</span>
-                        <span className="text-slate-400 text-[10px]">Terlihat oleh seluruh pengguna</span>
+                        <span className="font-bold text-white block">
+                          {isId ? 'Foto Etalase / Screenshot Akun (Opsional)' : 'Store Thumbnail / Screenshot (Optional)'}
+                        </span>
+                        <span className="text-slate-400 text-[10px]">
+                          {isId ? 'Terlihat oleh seluruh pengguna' : 'Visible to all marketplace users'}
+                        </span>
                       </div>
                     </div>
                     <label className="px-3 py-1.5 rounded-lg bg-[#1c2738] hover:bg-[#25344a] text-cyan-300 text-xs font-bold cursor-pointer shrink-0">
-                      <span>{adForm.productImageUrl ? 'Ganti Foto' : 'Unggah Foto'}</span>
+                      <span>
+                        {adForm.productImageUrl
+                          ? isId
+                            ? 'Ganti Foto'
+                            : 'Change Photo'
+                          : isId
+                          ? 'Unggah Foto'
+                          : 'Upload Photo'}
+                      </span>
                       <input type="file" accept="image/*" onChange={handleProductImageUpload} className="hidden" />
                     </label>
                   </div>
 
                   {/* Settlement mode choice */}
                   <div>
-                    <label className="text-[11px] font-bold text-slate-300 block mb-1">Metode Pembayaran yang Diterima</label>
+                    <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                      {isId ? 'Metode Pembayaran yang Diterima' : 'Accepted Payment Methods'}
+                    </label>
                     <select
                       value={adForm.settlementMode}
                       onChange={e => setAdForm(prev => ({ ...prev, settlementMode: e.target.value as RekberSettlementOption }))}
                       className="w-full bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs font-bold text-white"
                     >
-                      <option value="both">Saldo Dompet Escrow + Transfer Bank / QRIS (Disarankan)</option>
-                      <option value="wallet_escrow">Khusus Saldo Dompet Escrow (Otomatis Cair ke Dompet)</option>
-                      <option value="manual_transfer">Khusus Transfer Bank / E-Wallet / QRIS Manual</option>
+                      <option value="both">
+                        {isId ? 'Saldo Dompet Escrow + Transfer Bank / QRIS (Disarankan)' : 'Wallet Escrow Balance + Bank / QRIS (Recommended)'}
+                      </option>
+                      <option value="wallet_escrow">
+                        {isId ? 'Khusus Saldo Dompet Escrow (Otomatis Cair ke Dompet)' : 'Wallet Escrow Balance Only (Auto Settlement)'}
+                      </option>
+                      <option value="manual_transfer">
+                        {isId ? 'Khusus Transfer Bank / E-Wallet / QRIS Manual' : 'Manual Bank Transfer / E-Wallet / QRIS Only'}
+                      </option>
                     </select>
                   </div>
                 </>
               )}
 
-              {/* Bank & E-Wallet Builder (Shown unless strictly wallet_escrow only) */}
+              {/* Bank & E-Wallet Builder */}
               {(adForm.listingCategory === 'crypto' || adForm.settlementMode !== 'wallet_escrow') && (
                 <div className="p-3.5 bg-[#0f1520] border border-[#1e293b] rounded-2xl space-y-2.5">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
                       <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Rekening Bank / E-Wallet Penjual</span>
+                      <span>{isId ? 'Rekening Bank / E-Wallet Penjual' : 'Seller Bank / E-Wallet Accounts'}</span>
                     </label>
-                    <span className="text-[10px] text-cyan-400 font-bold">{adForm.paymentMethods.length} Metode</span>
+                    <span className="text-[10px] text-cyan-400 font-bold">
+                      {adForm.paymentMethods.length} {isId ? 'Metode' : 'Methods'}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#161f2e] rounded-xl">
@@ -2463,7 +2774,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         pmMethodType === 'bank_transfer' ? 'bg-amber-500 text-black' : 'text-slate-400'
                       }`}
                     >
-                      Bank
+                      {isId ? 'Bank' : 'Bank'}
                     </button>
                     <button
                       type="button"
@@ -2505,7 +2816,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           <option value="BNI">BNI</option>
                           <option value="Seabank">SeaBank</option>
                           <option value="Jago">Bank Jago</option>
-                          <option value="LAINNYA">Lainnya</option>
+                          <option value="LAINNYA">{isId ? 'Lainnya' : 'Other'}</option>
                         </>
                       ) : pmMethodType === 'e_wallet' ? (
                         <>
@@ -2522,14 +2833,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                       type="text"
                       value={pmAccountNumber}
                       onChange={e => setPmAccountNumber(e.target.value)}
-                      placeholder="No. Rekening / HP"
+                      placeholder={isId ? 'No. Rekening / HP' : 'Account / Phone No.'}
                       className="bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs font-mono text-white"
                     />
                     <input
                       type="text"
                       value={pmAccountHolder}
                       onChange={e => setPmAccountHolder(e.target.value)}
-                      placeholder="Atas Nama"
+                      placeholder={isId ? 'Atas Nama' : 'Account Holder'}
                       className="bg-[#151c27] border border-[#212c3d] rounded-xl px-2.5 py-2 text-xs text-white"
                     />
                   </div>
@@ -2537,9 +2848,10 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   <button
                     type="button"
                     onClick={handleAddPaymentMethod}
-                    className="w-full py-2 bg-[#1c2738] hover:bg-[#25344a] text-cyan-300 rounded-xl text-xs font-bold cursor-pointer"
+                    className="w-full py-2 bg-[#1c2738] hover:bg-[#25344a] text-cyan-300 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
                   >
-                    + Tambahkan Rekening Ini
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isId ? 'Tambahkan Rekening Ini' : 'Add Payment Account'}</span>
                   </button>
 
                   {adForm.paymentMethods.length > 0 && (
@@ -2550,7 +2862,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           className="p-2 rounded-xl bg-[#141c28] border border-[#212d3e] flex items-center justify-between text-xs"
                         >
                           <span>
-                            <strong>{pm.name}</strong> • <span className="font-mono text-cyan-300">{pm.accountNumber}</span> ({pm.accountHolder})
+                            <strong>{pm.name}</strong> · <span className="font-mono text-cyan-300">{pm.accountNumber}</span> ({pm.accountHolder})
                           </span>
                           <button
                             type="button"
@@ -2569,9 +2881,18 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               <button
                 type="submit"
                 disabled={isSubmitting || (adForm.listingCategory === 'crypto' && p2pWhitelistOnly && !isCurrentWalletWhitelisted)}
-                className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black font-black text-xs rounded-xl transition-all shadow-lg active:scale-95 cursor-pointer disabled:opacity-50"
+                className="w-full py-3.5 bg-gradient-to-r from-[#00f0ff] to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black font-black text-xs rounded-xl transition-all shadow-lg active:scale-95 cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-2"
               >
-                {isSubmitting ? 'Mempublikasikan ke Server Global...' : '🚀 Publikasikan ke Seluruh HP Pengguna'}
+                <Rocket className="w-4 h-4" />
+                <span>
+                  {isSubmitting
+                    ? isId
+                      ? 'Mempublikasikan ke Server Global...'
+                      : 'Publishing Globally...'
+                    : isId
+                    ? 'Publikasikan ke Seluruh HP Pengguna'
+                    : 'Publish Globally Across All Devices'}
+                </span>
               </button>
             </div>
           </form>
@@ -2585,7 +2906,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-400">
-                      {(activeOfferForTrade.listingCategory || 'crypto') !== 'crypto' ? 'REKBER ESCROW' : 'P2P CRYPTO'}
+                      {(activeOfferForTrade.listingCategory || 'crypto') !== 'crypto'
+                        ? isId
+                          ? 'REKBER ESCROW'
+                          : 'ESCROW DEAL'
+                        : 'P2P CRYPTO'}
                     </span>
                     <span className="text-xs text-slate-300 font-bold truncate">
                       {activeOfferForTrade.storeName || activeOfferForTrade.creatorName}
@@ -2603,7 +2928,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               {(activeOfferForTrade.listingCategory || 'crypto') !== 'crypto' ? (
                 <>
                   <div className="flex items-center justify-between bg-[#151d2a] p-3 rounded-xl border border-[#222e42] text-xs">
-                    <span className="text-slate-400">Jumlah Order ({activeOfferForTrade.unitLabel || 'Unit'}):</span>
+                    <span className="text-slate-400">
+                      {isId ? 'Jumlah Order' : 'Order Qty'} ({activeOfferForTrade.unitLabel || 'Unit'}):
+                    </span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -2626,7 +2953,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between bg-[#151d2a] p-3 rounded-xl border border-[#222e42] text-xs">
-                    <span className="text-slate-400">Total Escrow:</span>
+                    <span className="text-slate-400">{isId ? 'Total Escrow:' : 'Escrow Total:'}</span>
                     <span className="font-mono font-black text-emerald-400 text-sm">
                       {activeOfferForTrade.escrowAsset === 'USDT'
                         ? `${(activeOfferForTrade.pricePerUnit * checkoutQty).toLocaleString('en-US')} USDT`
@@ -2635,7 +2962,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-bold text-slate-300 block mb-1.5">Pilih Metode Escrow:</label>
+                    <label className="text-[11px] font-bold text-slate-300 block mb-1.5">
+                      {isId ? 'Pilih Metode Escrow:' : 'Choose Escrow Method:'}
+                    </label>
                     <div className="grid grid-cols-1 gap-2">
                       {(activeOfferForTrade.settlementMode === 'wallet_escrow' ||
                         activeOfferForTrade.settlementMode === 'both' ||
@@ -2649,17 +2978,24 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                               : 'bg-[#151d2a] border-[#222e42] text-slate-300'
                           }`}
                         >
-                          <div className="font-black flex items-center justify-between">
-                            <span>🔒 Saldo Dompet BaseRocky ({activeOfferForTrade.escrowAsset || 'IDR'})</span>
-                            <span className="text-[10px] text-emerald-300 font-mono">
-                              Saldo:{' '}
+                          <div className="font-black flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <span>
+                                {isId ? 'Saldo Dompet BaseRocky' : 'BaseRocky Wallet'} ({activeOfferForTrade.escrowAsset || 'IDR'})
+                              </span>
+                            </span>
+                            <span className="text-[10px] text-emerald-300 font-mono shrink-0">
+                              {isId ? 'Saldo:' : 'Bal:'}{' '}
                               {activeOfferForTrade.escrowAsset === 'USDT'
                                 ? `${walletBalances.usdt.toFixed(2)} USDT`
                                 : `IDR ${Math.floor(walletBalances.idr).toLocaleString('id-ID')}`}
                             </span>
                           </div>
-                          <p className="text-[10px] text-slate-400 mt-0.5">
-                            Dana dikunci di brankas server & otomatis cair ke Penjual setelah Anda konfirmasi item diterima.
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            {isId
+                              ? 'Dana dikunci di brankas server & otomatis cair ke Penjual setelah Anda konfirmasi item diterima.'
+                              : 'Funds lock securely in server Escrow and release to Seller only after you confirm delivery.'}
                           </p>
                         </button>
                       )}
@@ -2676,9 +3012,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                               : 'bg-[#151d2a] border-[#222e42] text-slate-300'
                           }`}
                         >
-                          <div className="font-black">🏦 Transfer Bank / E-Wallet / QRIS</div>
-                          <p className="text-[10px] text-slate-400 mt-0.5">
-                            Transfer manual + unggah bukti dengan mediasi Rekber BaseRocky.
+                          <div className="font-black flex items-center gap-1.5">
+                            <Building className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>{isId ? 'Transfer Bank / E-Wallet / QRIS' : 'Bank Transfer / E-Wallet / QRIS'}</span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            {isId
+                              ? 'Transfer manual + unggah bukti dengan mediasi Rekber BaseRocky.'
+                              : 'Manual transfer + proof upload backed by BaseRocky Mediation.'}
                           </p>
                         </button>
                       )}
@@ -2706,13 +3047,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                   <div>
                     <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                      Catatan untuk Penjual (Opsional)
+                      {isId ? 'Catatan untuk Penjual (Opsional)' : 'Note for Seller (Optional)'}
                     </label>
                     <input
                       type="text"
                       value={checkoutNote}
                       onChange={e => setCheckoutNote(e.target.value)}
-                      placeholder="Misal: Email penerima / target ID akun / permintaan khusus"
+                      placeholder={isId ? 'Misal: Email penerima / target ID akun / permintaan khusus' : 'e.g., Recipient email / target ID / special request'}
                       className="w-full bg-[#151d2a] border border-[#222e42] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
                     />
                   </div>
@@ -2721,14 +3062,16 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 <>
                   {/* Crypto P2P Inputs */}
                   <div className="flex items-center justify-between bg-[#151d2a] p-3 rounded-xl border border-[#222e42] text-xs">
-                    <span className="text-slate-400">Harga Kesepakatan:</span>
+                    <span className="text-slate-400">{isId ? 'Harga Kesepakatan:' : 'Deal Price:'}</span>
                     <span className="font-mono font-black text-white">
                       IDR {activeOfferForTrade.pricePerUnit.toLocaleString('id-ID')} / {activeOfferForTrade.cryptoSymbol}
                     </span>
                   </div>
                   <div className="space-y-2.5">
                     <div>
-                      <label className="text-[11px] font-bold text-slate-300 block mb-1">Jumlah Rupiah:</label>
+                      <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                        {isId ? 'Jumlah Rupiah (IDR):' : 'Fiat Amount (IDR):'}
+                      </label>
                       <input
                         type="text"
                         value={tradeFiatInput}
@@ -2738,7 +3081,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     </div>
                     <div>
                       <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                        Jumlah {activeOfferForTrade.cryptoSymbol}:
+                        {isId ? 'Jumlah' : 'Amount'} {activeOfferForTrade.cryptoSymbol}:
                       </label>
                       <input
                         type="text"
@@ -2758,7 +3101,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                 className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl transition-all shadow-lg active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
-                <span>{isSubmitting ? 'Membuat Room...' : 'Buka Room Rekber & Lanjut Pembayaran'}</span>
+                <span>
+                  {isSubmitting
+                    ? isId
+                      ? 'Membuat Room...'
+                      : 'Opening Room...'
+                    : isId
+                    ? 'Buka Room Rekber & Lanjut Pembayaran'
+                    : 'Open Escrow Room & Continue'}
+                </span>
               </button>
             </div>
           </div>
@@ -2768,7 +3119,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         {selectedOrder && (
           <div className="absolute inset-0 z-30 bg-[#090d14] flex flex-col animate-fade-in">
             {/* Room Header */}
-            <div className="p-3 sm:p-4 bg-[#0e131d] border-b border-[#1b2535] flex items-center justify-between gap-2 shrink-0">
+            <div className="px-3 py-2.5 sm:px-4 sm:py-3 bg-[#0e131d] border-b border-[#1b2535] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -2776,7 +3127,8 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     setSelectedOrder(null);
                     setConfirmReleasePrompt(false);
                   }}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-[#192230] cursor-pointer"
+                  title={isId ? 'Kembali' : 'Back'}
+                  className="p-2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-300 hover:text-white rounded-xl hover:bg-[#192230] cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
@@ -2786,15 +3138,20 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     {selectedOrder.customInviteCode && (
                       <button
                         type="button"
-                        onClick={() => handleCopy(selectedOrder.customInviteCode || '', 'Kode Rekber')}
-                        className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 flex items-center gap-1 cursor-pointer"
+                        onClick={() =>
+                          handleCopy(
+                            selectedOrder.customInviteCode || '',
+                            isId ? 'Kode Rekber' : 'Escrow Code'
+                          )
+                        }
+                        className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 flex items-center gap-1 cursor-pointer shrink-0"
                       >
                         <span>{selectedOrder.customInviteCode}</span>
                         <Copy className="w-2.5 h-2.5" />
                       </button>
                     )}
                   </div>
-                  <div className="text-[10px] text-slate-400 truncate">
+                  <div className="text-[11px] text-slate-400 truncate mt-0.5">
                     {selectedOrder.orderTitle || `${selectedOrder.cryptoAmount} ${selectedOrder.cryptoSymbol}`} •{' '}
                     <strong className="text-emerald-400">
                       {selectedOrder.escrowCurrency === 'USDT'
@@ -2806,13 +3163,35 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center bg-[#141c28] border border-[#233144] rounded-xl p-0.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => toggleLanguage('id')}
+                    className={`px-1.5 py-0.5 rounded-lg transition-all cursor-pointer ${
+                      modalLang === 'id' ? 'bg-[#00f0ff] text-black font-extrabold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleLanguage('en')}
+                    className={`px-1.5 py-0.5 rounded-lg transition-all cursor-pointer ${
+                      modalLang === 'en' ? 'bg-[#00f0ff] text-black font-extrabold' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                </div>
+
                 {selectedOrder.status !== 'completed' && selectedOrder.status !== 'cancelled' && (
                   <button
                     type="button"
                     onClick={() => setShowDisputeModal(true)}
-                    className="px-2.5 py-1.5 text-[10px] font-bold text-purple-300 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 rounded-lg cursor-pointer"
+                    className="px-2.5 py-1.5 text-[10px] font-bold text-purple-300 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 rounded-lg cursor-pointer inline-flex items-center gap-1"
                   >
-                    Sengketa
+                    <Scale className="w-3 h-3" />
+                    <span>{isId ? 'Sengketa' : 'Dispute'}</span>
                   </button>
                 )}
                 <button
@@ -2821,35 +3200,85 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     setSelectedOrder(null);
                     setConfirmReleasePrompt(false);
                   }}
-                  className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                  title={isId ? 'Tutup Room' : 'Close Room'}
+                  className="p-2 text-slate-400 hover:text-white hover:bg-[#192230] rounded-xl cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
+            {/* Mobile View Switcher (Escrow vs Chat) */}
+            <div className="px-3 py-2 bg-[#0b1018] border-b border-[#182231] grid grid-cols-2 gap-2 shrink-0 md:hidden">
+              <button
+                type="button"
+                onClick={() => setRoomMobileTab('escrow')}
+                className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  roomMobileTab === 'escrow'
+                    ? 'bg-emerald-500 text-black shadow-md shadow-emerald-500/20'
+                    : 'bg-[#131a24] text-slate-300 border border-[#202a3a]'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{isId ? 'Escrow & Detail' : 'Escrow & Details'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoomMobileTab('chat')}
+                className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  roomMobileTab === 'chat'
+                    ? 'bg-[#00f0ff] text-black shadow-md shadow-[#00f0ff]/20'
+                    : 'bg-[#131a24] text-slate-300 border border-[#202a3a]'
+                }`}
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>{isId ? 'Obrolan Live' : 'Live Chat'}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                    roomMobileTab === 'chat' ? 'bg-black/20 text-black' : 'bg-[#00f0ff]/15 text-[#00f0ff]'
+                  }`}
+                >
+                  {(selectedOrder.messages || []).length}
+                </span>
+              </button>
+            </div>
+
             {/* Split Content */}
-            <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
               {/* Left: Escrow Controls, Delivery & Details */}
-              <div className="w-full md:w-1/2 p-3.5 overflow-y-auto space-y-3 border-b md:border-b-0 md:border-r border-[#192333] bg-[#0c1017]">
+              <div
+                className={`${
+                  roomMobileTab === 'escrow' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'
+                } md:flex md:flex-col md:w-1/2 p-3.5 overflow-y-auto space-y-3 border-b md:border-b-0 md:border-r border-[#192333] bg-[#0c1017]`}
+              >
                 {/* 4-Step Rekber Progress Stepper */}
-                <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-2.5">
-                  <div className="grid grid-cols-4 gap-1 text-center text-[9px] font-bold">
+                <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-2.5 shrink-0">
+                  <div className="grid grid-cols-4 gap-1 text-center text-[10px] font-bold">
                     {[
-                      { k: '1', label: 'Buat Deal', done: true },
+                      { k: '1', label: isId ? 'Buat Deal' : 'Deal Created', done: true },
                       {
                         k: '2',
-                        label: 'Dana Escrow',
+                        label: isId ? 'Dana Escrow' : 'Escrow Funded',
                         done: ['paid_pending_release', 'delivered_pending_inspection', 'completed'].includes(
                           selectedOrder.status
                         )
                       },
                       {
                         k: '3',
-                        label: isSelectedOrderUniversal ? 'Kirim Item' : 'Verifikasi',
+                        label: isSelectedOrderUniversal
+                          ? isId
+                            ? 'Kirim Item'
+                            : 'Deliver Item'
+                          : isId
+                          ? 'Verifikasi'
+                          : 'Verify',
                         done: ['delivered_pending_inspection', 'completed'].includes(selectedOrder.status)
                       },
-                      { k: '4', label: 'Cair & Selesai', done: selectedOrder.status === 'completed' }
+                      {
+                        k: '4',
+                        label: isId ? 'Cair & Selesai' : 'Released',
+                        done: selectedOrder.status === 'completed'
+                      }
                     ].map(step => (
                       <div key={step.k} className="space-y-1">
                         <div
@@ -2857,49 +3286,67 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                             step.done ? 'bg-emerald-500 text-black' : 'bg-[#1a2433] text-slate-500'
                           }`}
                         >
-                          {step.done ? '✓' : step.k}
+                          {step.done ? <Check className="w-3 h-3 stroke-[3]" /> : step.k}
                         </div>
-                        <div className={step.done ? 'text-emerald-300' : 'text-slate-500'}>{step.label}</div>
+                        <div className={step.done ? 'text-emerald-300 leading-tight' : 'text-slate-500 leading-tight'}>
+                          {step.label}
+                        </div>
                       </div>
                     ))}
                   </div>
 
                   {selectedOrder.status === 'disputed' && (
-                    <div className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/35 text-xs text-purple-200">
-                      ⚖️ <strong>Sedang Mediasi Admin:</strong> {selectedOrder.disputeReason}
+                    <div className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/35 text-xs text-purple-200 flex items-start gap-2">
+                      <Scale className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>{isId ? 'Sedang Mediasi Admin:' : 'Admin Mediation Active:'}</strong>{' '}
+                        {selectedOrder.disputeReason}
+                      </div>
                     </div>
                   )}
 
                   {selectedOrder.status === 'cancelled' && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-                      ❌ Pesanan dibatalkan. Dana Escrow telah dikembalikan (Refund).
+                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
+                      <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <span>
+                        {isId
+                          ? 'Pesanan dibatalkan. Dana Escrow telah dikembalikan (Refund).'
+                          : 'Order cancelled. Escrow funds have been refunded.'}
+                      </span>
                     </div>
                   )}
 
                   {selectedOrder.status === 'completed' && (
-                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
-                      ✅ Transaksi Rekber SELESAI! Dana Escrow telah resmi dicairkan ke pihak penerima.
+                    <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>
+                        {isId
+                          ? 'Transaksi Rekber SELESAI! Dana Escrow telah resmi dicairkan ke pihak penerima.'
+                          : 'Escrow transaction COMPLETED! Funds have been officially released to the recipient.'}
+                      </span>
                     </div>
                   )}
                 </div>
 
                 {/* Participants & Deliverables Info */}
-                <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Pembeli:</span>
-                    <span className="font-bold text-white">
-                      {selectedOrder.buyerName} {isViewerBuyer ? '(Anda)' : ''}
+                <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5 text-xs shrink-0">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-400">{isId ? 'Pembeli:' : 'Buyer:'}</span>
+                    <span className="font-bold text-white text-right">
+                      {selectedOrder.buyerName} {isViewerBuyer ? (isId ? '(Anda)' : '(You)') : ''}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Penjual:</span>
-                    <span className="font-bold text-white">
-                      {selectedOrder.sellerName} {isViewerSeller ? '(Anda)' : ''}
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-400">{isId ? 'Penjual:' : 'Seller:'}</span>
+                    <span className="font-bold text-white text-right">
+                      {selectedOrder.sellerName} {isViewerSeller ? (isId ? '(Anda)' : '(You)') : ''}
                     </span>
                   </div>
                   {selectedOrder.deliverables && (
-                    <div className="pt-1 border-t border-[#1c2636] text-[11px] text-cyan-300">
-                      <span className="text-slate-400 block text-[10px]">Kesepakatan Penyerahan:</span>
+                    <div className="pt-1.5 border-t border-[#1c2636] text-[11px] text-cyan-300">
+                      <span className="text-slate-400 block text-[10px]">
+                        {isId ? 'Kesepakatan Penyerahan:' : 'Agreed Deliverables:'}
+                      </span>
                       {selectedOrder.deliverables}
                     </div>
                   )}
@@ -2907,25 +3354,32 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                 {/* Bank Details if manual transfer */}
                 {selectedOrder.settlementMode !== 'wallet_escrow' && (
-                  <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5 text-xs">
-                    <div className="text-[10px] font-black text-slate-400 uppercase">Rekening Tujuan Transfer</div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Bank / E-Wallet</span>
+                  <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5 text-xs shrink-0">
+                    <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
+                      {isId ? 'Rekening Tujuan Transfer' : 'Destination Transfer Account'}
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">{isId ? 'Bank / E-Wallet' : 'Bank / E-Wallet'}</span>
                       <span className="font-bold text-white">{selectedOrder.selectedPaymentMethod.name}</span>
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-slate-400">Nomor Rekening</span>
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-slate-400">{isId ? 'Nomor Rekening' : 'Account Number'}</span>
                       <button
                         type="button"
-                        onClick={() => handleCopy(selectedOrder.selectedPaymentMethod.accountNumber, 'No. Rekening')}
+                        onClick={() =>
+                          handleCopy(
+                            selectedOrder.selectedPaymentMethod.accountNumber,
+                            isId ? 'No. Rekening' : 'Account No.'
+                          )
+                        }
                         className="font-mono font-bold text-[#00f0ff] flex items-center gap-1 cursor-pointer"
                       >
                         <span>{selectedOrder.selectedPaymentMethod.accountNumber}</span>
                         <Copy className="w-3 h-3" />
                       </button>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Atas Nama</span>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">{isId ? 'Atas Nama' : 'Account Holder'}</span>
                       <span className="font-bold text-white">{selectedOrder.selectedPaymentMethod.accountHolder}</span>
                     </div>
                   </div>
@@ -2933,20 +3387,27 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                 {/* DELIVERED ACCOUNT / ITEM BOX (Visible after Seller delivers) */}
                 {(selectedOrder.deliveryPayloadText || selectedOrder.deliveryProofImageUrl) && (
-                  <div className="p-3.5 bg-indigo-950/35 border border-indigo-500/40 rounded-2xl space-y-2">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3.5 bg-indigo-950/35 border border-indigo-500/40 rounded-2xl space-y-2 shrink-0">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-black text-indigo-300 flex items-center gap-1.5">
-                        <PackageCheck className="w-4 h-4" />
-                        <span>Data Akun / Hasil Pengiriman Penjual</span>
+                        <PackageCheck className="w-4 h-4 shrink-0" />
+                        <span>
+                          {isId ? 'Data Akun / Hasil Pengiriman Penjual' : 'Delivered Account / Service Details'}
+                        </span>
                       </span>
                       {selectedOrder.deliveryPayloadText && (
                         <button
                           type="button"
-                          onClick={() => handleCopy(selectedOrder.deliveryPayloadText || '', 'Data Pengiriman')}
-                          className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 flex items-center gap-1 cursor-pointer"
+                          onClick={() =>
+                            handleCopy(
+                              selectedOrder.deliveryPayloadText || '',
+                              isId ? 'Data Pengiriman' : 'Delivery Data'
+                            )
+                          }
+                          className="text-[10px] font-bold px-2 py-1 rounded-lg bg-indigo-500/20 text-indigo-200 flex items-center gap-1 cursor-pointer shrink-0"
                         >
                           <Copy className="w-3 h-3" />
-                          <span>Salin</span>
+                          <span>{isId ? 'Salin' : 'Copy'}</span>
                         </button>
                       )}
                     </div>
@@ -2958,7 +3419,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     {selectedOrder.deliveryProofImageUrl && (
                       <img
                         src={selectedOrder.deliveryProofImageUrl}
-                        alt="Bukti Pengiriman"
+                        alt={isId ? 'Bukti Pengiriman' : 'Delivery Proof'}
                         className="w-full max-h-44 object-contain rounded-xl border border-[#212c3d]"
                       />
                     )}
@@ -2967,18 +3428,20 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
                 {/* Payment Proof Preview */}
                 {selectedOrder.paymentProofImageUrl && (
-                  <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5">
-                    <span className="text-[11px] font-bold text-slate-300 block">Bukti Transfer Pembeli:</span>
+                  <div className="p-3 bg-[#121924] rounded-2xl border border-[#1e2839] space-y-1.5 shrink-0">
+                    <span className="text-[11px] font-bold text-slate-300 block">
+                      {isId ? 'Bukti Transfer Pembeli:' : 'Buyer Transfer Proof:'}
+                    </span>
                     <img
                       src={selectedOrder.paymentProofImageUrl}
-                      alt="Bukti Transfer"
+                      alt={isId ? 'Bukti Transfer' : 'Transfer Proof'}
                       className="w-full max-h-40 object-contain rounded-xl border border-[#212c3d]"
                     />
                   </div>
                 )}
 
                 {/* ROLE-BASED ACTION CONTROLS */}
-                <div className="space-y-2 pt-1">
+                <div className="space-y-2 pt-1 pb-2 shrink-0">
                   {/* STEP 1: PENDING PAYMENT */}
                   {selectedOrder.status === 'pending_payment' && (
                     <>
@@ -2989,13 +3452,15 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                               type="button"
                               disabled={isSubmitting}
                               onClick={handleLockWalletEscrow}
-                              className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl shadow-lg cursor-pointer flex items-center justify-center gap-2"
+                              className="w-full min-h-[44px] py-3 px-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl shadow-lg cursor-pointer flex items-center justify-center gap-2"
                             >
-                              <Lock className="w-4 h-4" />
+                              <Lock className="w-4 h-4 shrink-0" />
                               <span>
                                 {isSubmitting
-                                  ? 'Mengunci Saldo...'
-                                  : `Bayar & Kunci di Escrow (${
+                                  ? isId
+                                    ? 'Mengunci Saldo...'
+                                    : 'Locking Funds...'
+                                  : `${isId ? 'Bayar & Kunci di Escrow' : 'Pay & Lock in Escrow'} (${
                                       selectedOrder.escrowCurrency === 'USDT'
                                         ? `${selectedOrder.cryptoAmount} USDT`
                                         : `IDR ${selectedOrder.fiatAmount.toLocaleString('id-ID')}`
@@ -3004,9 +3469,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                             </button>
                           ) : (
                             <>
-                              <label className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer">
-                                <Upload className="w-4 h-4" />
-                                <span>{isUploadingProof ? 'Mengunggah...' : 'Saya Sudah Bayar & Unggah Bukti'}</span>
+                              <label className="w-full min-h-[44px] py-3 px-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl flex items-center justify-center gap-2 cursor-pointer">
+                                <Upload className="w-4 h-4 shrink-0" />
+                                <span>
+                                  {isUploadingProof
+                                    ? isId
+                                      ? 'Mengunggah...'
+                                      : 'Uploading...'
+                                    : isId
+                                    ? 'Saya Sudah Bayar & Unggah Bukti'
+                                    : 'Paid & Upload Transfer Proof'}
+                                </span>
                                 <input
                                   type="file"
                                   accept="image/*"
@@ -3017,17 +3490,35 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                               </label>
                               <button
                                 type="button"
-                                onClick={() => handleMarkAsPaid(undefined, 'Pembeli menandai transfer manual.')}
-                                className="w-full py-2 bg-[#17202c] hover:bg-[#202c3d] text-slate-300 text-xs font-bold rounded-xl cursor-pointer"
+                                onClick={() =>
+                                  handleMarkAsPaid(
+                                    undefined,
+                                    isId ? 'Pembeli menandai transfer manual.' : 'Buyer marked manual transfer as paid.'
+                                  )
+                                }
+                                className="w-full min-h-[40px] py-2 bg-[#17202c] hover:bg-[#202c3d] text-slate-300 text-xs font-bold rounded-xl cursor-pointer"
                               >
-                                Konfirmasi Bayar Tanpa Foto
+                                {isId ? 'Konfirmasi Bayar Tanpa Foto' : 'Confirm Paid Without Image'}
                               </button>
                             </>
                           )}
                         </>
                       ) : (
-                        <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-xl text-xs text-amber-200">
-                          ⏳ Menunggu Pembeli mengunci dana ke Brankas Escrow / mengirim pembayaran. Jangan serahkan akun sebelum status berubah menjadi <strong>Dana Aman di Escrow</strong>!
+                        <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-xl text-xs text-amber-200 flex items-start gap-2">
+                          <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            {isId ? (
+                              <>
+                                Menunggu Pembeli mengunci dana ke Brankas Escrow / mengirim pembayaran. Jangan serahkan
+                                akun sebelum status berubah menjadi <strong>Dana Aman di Escrow</strong>!
+                              </>
+                            ) : (
+                              <>
+                                Waiting for Buyer to lock funds in the Escrow Vault or send payment. Do not hand over
+                                account/goods until status turns into <strong>Escrow Secured</strong>!
+                              </>
+                            )}
+                          </span>
                         </div>
                       )}
 
@@ -3036,7 +3527,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         onClick={() => setShowCancelModal(true)}
                         className="w-full py-2 text-rose-400 text-xs font-bold hover:underline cursor-pointer"
                       >
-                        Batalkan Transaksi Rekber
+                        {isId ? 'Batalkan Transaksi Rekber' : 'Cancel Escrow Order'}
                       </button>
                     </>
                   )}
@@ -3048,36 +3539,75 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         isViewerSeller ? (
                           <div className="p-3.5 bg-[#121b28] border border-cyan-500/40 rounded-2xl space-y-2.5">
                             <div className="text-xs font-black text-cyan-300 flex items-center gap-1.5">
-                              <PackageCheck className="w-4 h-4" />
-                              <span>Dana Pembeli Aman di Escrow! Serahkan Akun / Hasil Jasa Sekarang:</span>
+                              <PackageCheck className="w-4 h-4 shrink-0" />
+                              <span>
+                                {isId
+                                  ? 'Dana Pembeli Aman di Escrow! Serahkan Akun / Hasil Jasa Sekarang:'
+                                  : 'Buyer Funds Secured in Escrow! Deliver Account / Service Now:'}
+                              </span>
                             </div>
                             <textarea
                               rows={3}
                               value={deliveryPayloadInput}
                               onChange={e => setDeliveryPayloadInput(e.target.value)}
-                              placeholder="Tulis detail akun (Email / Password / Link File / Resi Pengiriman)..."
+                              placeholder={
+                                isId
+                                  ? 'Tulis detail akun (Email / Password / Link File / Resi Pengiriman)...'
+                                  : 'Enter account details (Email / Password / File Link / Tracking No.)...'
+                              }
                               className="w-full bg-[#0a0f18] border border-[#223044] rounded-xl p-2.5 text-xs text-white outline-none focus:border-cyan-400 font-mono"
                             />
-                            <div className="flex items-center justify-between gap-2">
-                              <label className="px-3 py-1.5 rounded-lg bg-[#1a2536] text-xs font-bold text-slate-200 cursor-pointer flex items-center gap-1.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <label className="px-3 py-2 rounded-lg bg-[#1a2536] text-xs font-bold text-slate-200 cursor-pointer flex items-center gap-1.5">
                                 <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
-                                <span>{deliveryProofImageUrl ? 'Foto Terlampir ✓' : 'Lampiri Screenshot'}</span>
+                                <span>
+                                  {deliveryProofImageUrl
+                                    ? isId
+                                      ? 'Foto Terlampir'
+                                      : 'Image Attached'
+                                    : isId
+                                    ? 'Lampiri Screenshot'
+                                    : 'Attach Screenshot'}
+                                </span>
+                                {deliveryProofImageUrl && <Check className="w-3.5 h-3.5 text-emerald-400" />}
                                 <input type="file" accept="image/*" onChange={handleDeliveryProofUpload} className="hidden" />
                               </label>
                               <button
                                 type="button"
                                 disabled={isSubmitting}
                                 onClick={handleSubmitDelivery}
-                                className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-emerald-400 text-black font-black text-xs rounded-xl cursor-pointer"
+                                className="px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-emerald-400 text-black font-black text-xs rounded-xl cursor-pointer inline-flex items-center gap-1.5"
                               >
-                                {isSubmitting ? 'Mengirim...' : 'Kirim ke Pembeli'}
+                                <Send className="w-3.5 h-3.5" />
+                                <span>
+                                  {isSubmitting
+                                    ? isId
+                                      ? 'Mengirim...'
+                                      : 'Sending...'
+                                    : isId
+                                    ? 'Kirim ke Pembeli'
+                                    : 'Deliver to Buyer'}
+                                </span>
                               </button>
                             </div>
                           </div>
                         ) : (
                           <div className="p-3 bg-cyan-500/10 border border-cyan-500/30 rounded-xl text-xs text-cyan-200 space-y-2">
-                            <div>
-                              🔒 <strong>Dana Aman Terkunci di Escrow!</strong> Penjual sedang memproses penyerahan akun / jasa Anda.
+                            <div className="flex items-start gap-2">
+                              <Lock className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                              <span>
+                                {isId ? (
+                                  <>
+                                    <strong>Dana Aman Terkunci di Escrow!</strong> Penjual sedang memproses penyerahan
+                                    akun / jasa Anda.
+                                  </>
+                                ) : (
+                                  <>
+                                    <strong>Funds Securely Locked in Escrow!</strong> Seller is preparing your account
+                                    or service delivery.
+                                  </>
+                                )}
+                              </span>
                             </div>
                             {selectedOrder.buyerAddress.toLowerCase() === currentCleanAddress && (
                               <button
@@ -3085,7 +3615,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                                 onClick={() => setShowCancelModal(true)}
                                 className="text-[11px] text-rose-300 underline cursor-pointer"
                               >
-                                Batalkan & Refund (Jika penjual belum mengirim)
+                                {isId
+                                  ? 'Batalkan & Refund (Jika penjual belum mengirim)'
+                                  : 'Cancel & Refund (If seller has not delivered yet)'}
                               </button>
                             )}
                           </div>
@@ -3095,38 +3627,45 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmReleasePrompt(true)}
-                            className="w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black text-xs rounded-xl cursor-pointer flex items-center justify-center gap-2"
+                            className="w-full min-h-[44px] py-3 bg-gradient-to-r from-cyan-500 to-blue-500 text-black font-black text-xs rounded-xl cursor-pointer flex items-center justify-center gap-2"
                           >
                             <CheckCircle2 className="w-4 h-4" />
-                            <span>Lepaskan Kripto (Release Escrow)</span>
+                            <span>{isId ? 'Lepaskan Kripto (Release Escrow)' : 'Release Crypto (Escrow)'}</span>
                           </button>
                         ) : (
                           <div className="p-3 bg-cyan-950/50 border border-cyan-500/40 rounded-xl space-y-2">
                             <p className="text-xs text-cyan-200 font-bold">
-                              Pastikan uang Rupiah sudah benar-benar masuk ke rekening Anda sebelum melepaskan kripto.
+                              {isId
+                                ? 'Pastikan uang Rupiah sudah benar-benar masuk ke rekening Anda sebelum melepaskan kripto.'
+                                : 'Make sure the fiat payment has settled in your bank account before releasing crypto.'}
                             </p>
                             <div className="flex gap-2">
                               <button
                                 type="button"
                                 onClick={() => setConfirmReleasePrompt(false)}
-                                className="flex-1 py-2 bg-slate-800 text-xs font-bold rounded-lg cursor-pointer"
+                                className="flex-1 py-2.5 bg-slate-800 text-xs font-bold rounded-lg cursor-pointer"
                               >
-                                Batal
+                                {isId ? 'Batal' : 'Cancel'}
                               </button>
                               <button
                                 type="button"
                                 disabled={isSubmitting}
                                 onClick={handleReleaseEscrow}
-                                className="flex-1 py-2 bg-emerald-500 text-black text-xs font-black rounded-lg cursor-pointer"
+                                className="flex-1 py-2.5 bg-emerald-500 text-black text-xs font-black rounded-lg cursor-pointer"
                               >
-                                Ya, Lepas Kripto
+                                {isId ? 'Ya, Lepas Kripto' : 'Yes, Release Crypto'}
                               </button>
                             </div>
                           </div>
                         )
                       ) : (
-                        <div className="p-3 bg-cyan-500/10 border border-cyan-500/25 rounded-xl text-xs text-cyan-200">
-                          ⏳ Pembayaran dikirim. Menunggu Penjual memverifikasi mutasi dan melepaskan kripto.
+                        <div className="p-3 bg-cyan-500/10 border border-cyan-500/25 rounded-xl text-xs text-cyan-200 flex items-start gap-2">
+                          <Clock className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+                          <span>
+                            {isId
+                              ? 'Pembayaran dikirim. Menunggu Penjual memverifikasi mutasi dan melepaskan kripto.'
+                              : 'Payment sent. Waiting for Seller to verify receipt and release crypto.'}
+                          </span>
                         </div>
                       )}
                     </>
@@ -3141,39 +3680,56 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmReleasePrompt(true)}
-                              className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl shadow-lg cursor-pointer flex items-center justify-center gap-2"
+                              className="w-full min-h-[44px] py-3 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-black font-black text-xs rounded-xl shadow-lg cursor-pointer flex items-center justify-center gap-2"
                             >
-                              <CheckCircle2 className="w-4 h-4" />
-                              <span>Konfirmasi Akun/Jasa Sesuai & Cairkan Dana</span>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>
+                                {isId
+                                  ? 'Konfirmasi Akun/Jasa Sesuai & Cairkan Dana'
+                                  : 'Confirm Delivery & Release Escrow Funds'}
+                              </span>
                             </button>
                             <button
                               type="button"
                               onClick={() => setShowDisputeModal(true)}
-                              className="w-full py-2 bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/35 text-xs font-bold rounded-xl cursor-pointer"
+                              className="w-full min-h-[40px] py-2 bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/35 text-xs font-bold rounded-xl cursor-pointer inline-flex items-center justify-center gap-1.5"
                             >
-                              ⚠️ Akun / Barang Bermasalah? Ajukan Sengketa
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>
+                                {isId
+                                  ? 'Akun / Barang Bermasalah? Ajukan Sengketa'
+                                  : 'Issue with Item/Account? Open Dispute'}
+                              </span>
                             </button>
                           </div>
                         ) : (
                           <div className="p-3 bg-emerald-950/50 border border-emerald-500/40 rounded-xl space-y-2">
                             <p className="text-xs text-emerald-200 font-bold">
-                              Pastikan Anda sudah mengganti password/mengamankan akun atau mengecek hasil jasa. Dana akan langsung dikirim ke Penjual!
+                              {isId
+                                ? 'Pastikan Anda sudah mengganti password/mengamankan akun atau mengecek hasil jasa. Dana akan langsung dikirim ke Penjual!'
+                                : 'Make sure you have secured the account credentials or verified the work. Escrow funds will be released immediately to Seller!'}
                             </p>
                             <div className="flex gap-2">
                               <button
                                 type="button"
                                 onClick={() => setConfirmReleasePrompt(false)}
-                                className="flex-1 py-2 bg-slate-800 text-xs font-bold rounded-lg cursor-pointer"
+                                className="flex-1 py-2.5 bg-slate-800 text-xs font-bold rounded-lg cursor-pointer"
                               >
-                                Cek Lagi
+                                {isId ? 'Cek Lagi' : 'Inspect Again'}
                               </button>
                               <button
                                 type="button"
                                 disabled={isSubmitting}
                                 onClick={handleReleaseEscrow}
-                                className="flex-1 py-2 bg-emerald-500 text-black text-xs font-black rounded-lg cursor-pointer"
+                                className="flex-1 py-2.5 bg-emerald-500 text-black text-xs font-black rounded-lg cursor-pointer"
                               >
-                                {isSubmitting ? 'Mencairkan...' : 'Ya, Cairkan Dana'}
+                                {isSubmitting
+                                  ? isId
+                                    ? 'Mencairkan...'
+                                    : 'Releasing...'
+                                  : isId
+                                  ? 'Ya, Cairkan Dana'
+                                  : 'Yes, Release Funds'}
                               </button>
                             </div>
                           </div>
@@ -3182,7 +3738,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                         <div className="p-3 bg-indigo-500/15 border border-indigo-500/30 rounded-xl text-xs text-indigo-200 flex items-center gap-2">
                           <Eye className="w-4 h-4 shrink-0" />
                           <span>
-                            Data sudah terkirim! Menunggu Pembeli melakukan pengecekan & mengonfirmasi pencairan dana Escrow ke dompet Anda.
+                            {isId
+                              ? 'Data sudah terkirim! Menunggu Pembeli melakukan pengecekan & mengonfirmasi pencairan dana Escrow ke dompet Anda.'
+                              : 'Delivery submitted! Waiting for Buyer inspection to release Escrow funds to your wallet.'}
                           </span>
                         </div>
                       )}
@@ -3192,26 +3750,36 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               </div>
 
               {/* Right: Live Chat Room */}
-              <div className="w-full md:w-1/2 flex flex-col bg-[#090d14] h-72 md:h-auto">
-                <div className="px-4 py-2.5 bg-[#0e131d] border-b border-[#18212e] text-xs font-bold text-slate-300 flex items-center justify-between">
+              <div
+                className={`${
+                  roomMobileTab === 'chat' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'
+                } md:flex md:flex-col md:w-1/2 bg-[#090d14]`}
+              >
+                <div className="px-4 py-2.5 bg-[#0e131d] border-b border-[#18212e] text-xs font-bold text-slate-300 flex items-center justify-between shrink-0">
                   <div className="flex items-center gap-2">
                     <MessageCircle className="w-3.5 h-3.5 text-[#00f0ff]" />
-                    <span>Obrolan Live Rekber</span>
+                    <span>{isId ? 'Obrolan Live Rekber' : 'Live Escrow Chat'}</span>
                   </div>
-                  <span className="text-[10px] text-emerald-400 font-bold">● Sync Real-Time</span>
+                  <span className="text-[10px] text-emerald-400 font-bold inline-flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{isId ? 'Sync Real-Time' : 'Real-Time Sync'}</span>
+                  </span>
                 </div>
 
-                <div className="flex-1 p-3.5 overflow-y-auto space-y-2.5 text-xs">
+                <div className="flex-1 min-h-0 p-3.5 overflow-y-auto space-y-2.5 text-xs">
                   {(selectedOrder.messages || []).map(msg => {
                     const isMe = msg.senderAddress.toLowerCase() === currentCleanAddress;
                     if (msg.isSystem) {
                       return (
                         <div
                           key={msg.id}
-                          className="p-2.5 bg-[#121a26] border border-[#1e293b] rounded-xl text-slate-300 text-[11px] leading-relaxed"
+                          className="p-3 bg-[#121a26] border border-[#1e293b] rounded-xl text-slate-300 text-[11px] leading-relaxed"
                         >
-                          <span className="font-bold text-[#00f0ff] block mb-0.5">🛡️ {msg.senderName}</span>
-                          <p>{msg.text}</p>
+                          <span className="font-bold text-[#00f0ff] flex items-center gap-1.5 mb-1">
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>{localizeSystemSender(msg.senderName, isId)}</span>
+                          </span>
+                          <p className="text-slate-200">{localizeSystemText(msg.text, isId)}</p>
                         </div>
                       );
                     }
@@ -3229,7 +3797,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                           {msg.proofImageUrl && (
                             <img
                               src={msg.proofImageUrl}
-                              alt="Lampiran"
+                              alt={isId ? 'Lampiran' : 'Attachment'}
                               className="mt-1.5 rounded-lg max-h-36 object-contain"
                             />
                           )}
@@ -3240,8 +3808,14 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   <div ref={chatEndRef} />
                 </div>
 
-                <form onSubmit={handleSendMessage} className="p-2.5 bg-[#0e131d] border-t border-[#18212e] flex items-center gap-2">
-                  <label className="p-2 bg-[#151c27] hover:bg-[#1e2838] text-slate-300 rounded-xl cursor-pointer shrink-0">
+                <form
+                  onSubmit={handleSendMessage}
+                  className="p-2.5 bg-[#0e131d] border-t border-[#18212e] flex items-center gap-2 shrink-0"
+                >
+                  <label
+                    title={isId ? 'Lampirkan Gambar' : 'Attach Image'}
+                    className="p-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center bg-[#151c27] hover:bg-[#1e2838] text-slate-300 rounded-xl cursor-pointer shrink-0"
+                  >
                     <ImageIcon className="w-4 h-4" />
                     <input type="file" accept="image/*" onChange={handleChatImageUpload} className="hidden" />
                   </label>
@@ -3249,12 +3823,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                     type="text"
                     value={chatInputText}
                     onChange={e => setChatInputText(e.target.value)}
-                    placeholder="Tulis pesan ke lawan transaksi..."
-                    className="flex-1 bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
+                    placeholder={isId ? 'Tulis pesan ke lawan transaksi...' : 'Write a message to counterparty...'}
+                    className="flex-1 min-h-[40px] bg-[#151c27] border border-[#212c3d] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#00f0ff]"
                   />
                   <button
                     type="submit"
-                    className="p-2 bg-[#00f0ff] hover:bg-cyan-400 text-black rounded-xl font-bold transition-all shrink-0 cursor-pointer"
+                    title={isId ? 'Kirim' : 'Send'}
+                    className="p-2.5 min-h-[40px] min-w-[40px] flex items-center justify-center bg-[#00f0ff] hover:bg-cyan-400 text-black rounded-xl font-bold transition-all shrink-0 cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -3268,32 +3843,37 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         {showCancelModal && (
           <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
             <div className="w-full max-w-sm bg-[#121824] border border-[#212c3d] rounded-2xl p-4 space-y-3">
-              <h4 className="text-sm font-black text-white">Batalkan Transaksi Rekber?</h4>
+              <div className="flex items-center gap-2 text-rose-400 font-black text-sm">
+                <XCircle className="w-4 h-4 shrink-0" />
+                <h4>{isId ? 'Batalkan Transaksi Rekber?' : 'Cancel Escrow Order?'}</h4>
+              </div>
               <p className="text-xs text-slate-400">
-                Jika saldo dompet sudah terkunci di Escrow, dana akan langsung di-refund ke pembeli.
+                {isId
+                  ? 'Jika saldo dompet sudah terkunci di Escrow, dana akan langsung di-refund ke pembeli.'
+                  : 'If wallet balance is already locked in Escrow, funds will be automatically refunded to the buyer.'}
               </p>
               <input
                 type="text"
                 value={cancelReasonInput}
                 onChange={e => setCancelReasonInput(e.target.value)}
-                placeholder="Alasan pembatalan (opsional)..."
+                placeholder={isId ? 'Alasan pembatalan (opsional)...' : 'Cancellation reason (optional)...'}
                 className="w-full bg-[#16202e] border border-[#232f42] rounded-xl p-2.5 text-xs text-white outline-none"
               />
               <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowCancelModal(false)}
-                  className="flex-1 py-2 bg-[#1a2332] text-xs font-bold text-slate-300 rounded-xl cursor-pointer"
+                  className="flex-1 py-2.5 bg-[#1a2332] text-xs font-bold text-slate-300 rounded-xl cursor-pointer"
                 >
-                  Kembali
+                  {isId ? 'Kembali' : 'Back'}
                 </button>
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleConfirmCancelOrder}
-                  className="flex-1 py-2 bg-rose-500 hover:bg-rose-400 text-xs font-black text-white rounded-xl cursor-pointer"
+                  className="flex-1 py-2.5 bg-rose-500 hover:bg-rose-400 text-xs font-black text-white rounded-xl cursor-pointer"
                 >
-                  Ya, Batalkan
+                  {isId ? 'Ya, Batalkan' : 'Yes, Cancel'}
                 </button>
               </div>
             </div>
@@ -3305,34 +3885,40 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
           <div className="absolute inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
             <div className="w-full max-w-sm bg-[#121824] border border-[#212c3d] rounded-2xl p-4 space-y-3">
               <div className="flex items-center gap-2 text-purple-400 font-black text-sm">
-                <AlertTriangle className="w-4 h-4" />
-                <span>Ajukan Mediasi Sengketa Rekber</span>
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{isId ? 'Ajukan Mediasi Sengketa Rekber' : 'Open Escrow Dispute Mediation'}</span>
               </div>
               <p className="text-xs text-slate-400">
-                Dana Escrow akan dibekukan. Admin Mediasi BaseRocky akan memeriksa chat, bukti transfer, & data akun yang dikirim.
+                {isId
+                  ? 'Dana Escrow akan dibekukan. Admin Mediasi BaseRocky akan memeriksa chat, bukti transfer, & data akun yang dikirim.'
+                  : 'Escrow funds will be frozen. BaseRocky Mediation Admin will inspect chat logs, transfer proofs & delivery details.'}
               </p>
               <textarea
                 rows={3}
                 value={disputeReasonInput}
                 onChange={e => setDisputeReasonInput(e.target.value)}
-                placeholder="Contoh: Password akun salah / jasa belum selesai / dana belum cair..."
+                placeholder={
+                  isId
+                    ? 'Contoh: Password akun salah / jasa belum selesai / dana belum cair...'
+                    : 'Example: Invalid credentials / incomplete service / funds not released...'
+                }
                 className="w-full bg-[#16202e] border border-[#232f42] rounded-xl p-2.5 text-xs text-white outline-none focus:border-purple-400"
               />
               <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowDisputeModal(false)}
-                  className="flex-1 py-2 bg-[#1a2332] text-xs font-bold text-slate-300 rounded-xl cursor-pointer"
+                  className="flex-1 py-2.5 bg-[#1a2332] text-xs font-bold text-slate-300 rounded-xl cursor-pointer"
                 >
-                  Batal
+                  {isId ? 'Batal' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleConfirmDispute}
-                  className="flex-1 py-2 bg-purple-600 hover:bg-purple-500 text-xs font-black text-white rounded-xl cursor-pointer"
+                  className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-500 text-xs font-black text-white rounded-xl cursor-pointer"
                 >
-                  Kirim ke Admin
+                  {isId ? 'Kirim ke Admin' : 'Submit to Admin'}
                 </button>
               </div>
             </div>

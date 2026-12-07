@@ -167,6 +167,14 @@ class P2PService {
           this.orders = parsedOrders;
         }
       }
+
+      const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
+      if (rawFeatures) {
+        const parsedFeatures = JSON.parse(rawFeatures);
+        if (typeof parsedFeatures?.rekberFeePercent === 'number' && Number.isFinite(parsedFeatures.rekberFeePercent)) {
+          this.rekberFeePercent = Math.max(0, Math.min(10, parsedFeatures.rekberFeePercent));
+        }
+      }
     } catch {
       this.offers = [];
       this.orders = [];
@@ -218,6 +226,32 @@ class P2PService {
     }
   }
 
+  private isRecentLocalAdminConfigEdit(): boolean {
+    try {
+      const ts = Number(localStorage.getItem('baserocky_dev_control_local_timestamp_v1') || 0);
+      return ts > 0 && Date.now() - ts < 120000;
+    } catch {
+      return false;
+    }
+  }
+
+  private applyRekberFeeFromServer(rawFee: number): void {
+    const cleanFee = Math.max(0, Math.min(10, Number(rawFee) || 0));
+    if (this.isRecentLocalAdminConfigEdit()) return;
+    this.rekberFeePercent = cleanFee;
+    try {
+      const rawFeatures = localStorage.getItem('baserocky_system_features_v1');
+      const features: any = rawFeatures ? JSON.parse(rawFeatures) : {};
+      if (features.rekberFeePercent !== cleanFee) {
+        features.rekberFeePercent = cleanFee;
+        localStorage.setItem('baserocky_system_features_v1', JSON.stringify(features));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
+        }
+      }
+    } catch {}
+  }
+
   private applyVerifiedMerchantsUpdate(merchants: any[]) {
     if (!Array.isArray(merchants)) return;
     try {
@@ -229,7 +263,9 @@ class P2PService {
       currentMerchants.forEach(m => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
       merchants.forEach((m: any) => merchantMap.set((m.walletAddress || '').toLowerCase().trim(), m));
       features.p2pVerifiedMerchants = Array.from(merchantMap.values());
-      features.rekberFeePercent = this.rekberFeePercent;
+      if (!this.isRecentLocalAdminConfigEdit() && (this.rekberFeePercent > 0 || features.rekberFeePercent === undefined)) {
+        features.rekberFeePercent = this.rekberFeePercent;
+      }
       localStorage.setItem('baserocky_system_features_v1', JSON.stringify(features));
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('system-features-updated', { detail: features }));
@@ -267,6 +303,11 @@ class P2PService {
     return this.rekberFeePercent;
   }
 
+  public setRekberFeePercent(fee: number): void {
+    const clean = Math.max(0, Math.min(10, Math.round((Number(fee) || 0) * 100) / 100));
+    this.rekberFeePercent = clean;
+  }
+
   // Real-time SSE subscription so all stores/services & Rekber orders update instantly across phones
   public startRealtimeSync(userAddress?: string): void {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
@@ -285,7 +326,7 @@ class P2PService {
         try {
           const data = JSON.parse(rawData);
           if (typeof data.rekberFeePercent === 'number') {
-            this.rekberFeePercent = data.rekberFeePercent;
+            this.applyRekberFeeFromServer(data.rekberFeePercent);
           }
           if (Array.isArray(data.offers)) {
             this.offers = data.offers.filter((o: any) => !isSimulatedP2POffer(o));
@@ -361,7 +402,7 @@ class P2PService {
       );
       if (data) {
         if (typeof data.rekberFeePercent === 'number') {
-          this.rekberFeePercent = data.rekberFeePercent;
+          this.applyRekberFeeFromServer(data.rekberFeePercent);
         }
 
         // 1. Server offers are global across all user devices

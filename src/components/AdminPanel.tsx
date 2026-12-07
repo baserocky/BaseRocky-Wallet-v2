@@ -458,7 +458,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isPurgingSimulation, setIsPurgingSimulation] = useState<boolean>(false);
   const [activeMarketOffers, setActiveMarketOffers] = useState<P2POffer[]>([]);
   const [rekberOrders, setRekberOrders] = useState<P2POrder[]>([]);
-  const [rekberFeeInput, setRekberFeeInput] = useState<string>(() => String(settings.systemFeatures?.rekberFeePercent ?? 0));
+  const [rekberFeeInput, setRekberFeeInput] = useState<string>(() => String(featureFlags.rekberFeePercent ?? 0));
   const [isSavingRekberFee, setIsSavingRekberFee] = useState<boolean>(false);
   const [resolvingOrderId, setResolvingOrderId] = useState<string | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
@@ -475,8 +475,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         ...prev,
         ...settings.systemFeatures
       }));
+      if (typeof settings.systemFeatures.rekberFeePercent === 'number' && !isSavingRekberFee) {
+        setRekberFeeInput(String(settings.systemFeatures.rekberFeePercent));
+      }
     }
-  }, [settings.systemFeatures, isSavingFeatures]);
+  }, [settings.systemFeatures, isSavingFeatures, isSavingRekberFee]);
 
   const handleSaveFeatureFlags = async () => {
     NativeBridge.hapticFeedback('success');
@@ -702,6 +705,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       return;
     }
     setIsSavingRekberFee(true);
+    const nowTs = Date.now();
+    lastUserToggleTimeRef.current = nowTs;
+    try {
+      localStorage.setItem('baserocky_dev_control_local_timestamp_v1', String(nowTs));
+    } catch {}
     try {
       const res = await adminFetch('/api/admin/p2p/fee', {
         method: 'POST',
@@ -713,16 +721,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         throw new Error(data?.error || 'Gagal menyimpan biaya Rekber');
       }
       const savedFee = Number(data.rekberFeePercent ?? parsed);
+      p2pService.setRekberFeePercent(savedFee);
       const updated: SystemFeatureFlags = {
         ...featureFlags,
         rekberFeePercent: savedFee
       };
+      setRekberFeeInput(String(savedFee));
       setFeatureFlags(updated);
       updateSettings({ systemFeatures: updated });
       try {
         localStorage.setItem('baserocky_system_features_v1', JSON.stringify(updated));
         window.dispatchEvent(new CustomEvent('system-features-updated', { detail: updated }));
       } catch {}
+
+      // Persist to Firestore / atomic sync layer as well so Firestore snapshots never revert it back to 0
+      try {
+        if (atomicController) {
+          await atomicController.updateFeaturesAtomic(updated);
+        } else {
+          await atomicUpdateFeatureFlags(updated);
+        }
+      } catch {}
+
       showToast({
         type: 'success',
         title: 'Biaya Rekber Diperbarui',
@@ -4788,6 +4808,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       Otomatis dipotong saat dana Escrow dicairkan ke penjual (0% = Gratis, maks 10%). Saat ini: <strong className="text-emerald-400">{featureFlags.rekberFeePercent ?? 0}%</strong>
+                    </p>
+                    <p className="text-[10px] text-cyan-300/80 mt-1 font-mono">
+                      Dompet Penerima Fee Escrow: {settings.protocolFee?.feeRecipientAddress || '0xd6192B52cFdFD3774027f88F2dd6a729800bB435'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

@@ -9823,11 +9823,22 @@ async function startServer() {
       return res.status(400).json({ success: false, error: 'Nominal escrow tidak valid' });
     }
 
-    // Deduct from serverAccountBalances if tracked on server
-    const serverBal = getServerWalletBalance(callerAddress, networkId, currency);
+    // Deduct from serverAccountBalances if tracked on server (check target network first, then fallback across networks)
+    let effectiveNet = networkId;
+    let serverBal = getServerWalletBalance(callerAddress, effectiveNet, currency);
+    if (serverBal < lockAmount) {
+      for (const netCandidate of ['base-mainnet', 'ethereum', 'bsc', 'arbitrum', 'polygon', 'solana']) {
+        const candBal = getServerWalletBalance(callerAddress, netCandidate, currency);
+        if (candBal >= lockAmount) {
+          effectiveNet = netCandidate;
+          serverBal = candBal;
+          break;
+        }
+      }
+    }
     let balanceUpdated: any = null;
     if (serverBal >= lockAmount) {
-      balanceUpdated = adjustServerWalletBalance(callerAddress, networkId, currency, -lockAmount);
+      balanceUpdated = adjustServerWalletBalance(callerAddress, effectiveNet, currency, -lockAmount);
     }
 
     const now = Date.now();
@@ -9835,7 +9846,7 @@ async function startServer() {
     order.escrowCurrency = currency;
     order.walletEscrowLocked = true;
     order.walletEscrowAmount = lockAmount;
-    order.walletEscrowNetworkId = networkId;
+    order.walletEscrowNetworkId = effectiveNet;
     order.status = 'paid_pending_release';
     order.escrowStatus = 'locked';
     order.paidAt = now;

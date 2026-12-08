@@ -277,7 +277,13 @@ const WalletAppContent: React.FC = () => {
           <HomeView
             onOpenTrade={() => handleTabChange('trade')}
             onOpenDeposit={() => setShowDepositModal(true)}
+            onOpenSend={() => handleOpenSend()}
             onOpenQRPay={() => setShowScanModal(true)}
+            onOpenBuyCard={() => {
+              setBuyDefaultMethod('card');
+              setShowBuyModal(true);
+            }}
+            onOpenAccountModal={() => setShowAccountModal(true)}
             onOpenRewards={() => setShowReferralCenterModal(true)}
             onOpenDApps={handleOpenDApps}
             onOpenPresale={handleOpenPresale}

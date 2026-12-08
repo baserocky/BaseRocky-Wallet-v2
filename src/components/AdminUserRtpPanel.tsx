@@ -909,6 +909,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                             ? `PLINKO ${player.activeBet.indexLabel || ''}`
                             : player.activeBet.gameType === 'limbo'
                             ? `LIMBO ${player.activeBet.indexLabel || ''}`
+                            : player.activeBet.gameType === 'chicken'
+                            ? `CHICKEN ${player.activeBet.indexLabel || ''}`
                             : `PULSE INDEX ${player.activeBet.indexLabel || ''}`}
                         </span>
                         {player.activeBet.direction && (
@@ -1353,6 +1355,8 @@ export const AdminUserRtpPanel: React.FC<AdminUserRtpPanelProps> = ({ gameFocus 
                                     ? 'PLINKO'
                                     : round.gameType === 'limbo'
                                     ? 'LIMBO'
+                                    : round.gameType === 'chicken'
+                                    ? 'CHICKEN'
                                     : 'PULSE'}
                                 </span>
                                 {round.direction && (

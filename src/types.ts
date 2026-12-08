@@ -1266,7 +1266,7 @@ export interface PlayerGameStats {
 
 export interface PlayerActiveBetInfo {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken';
   direction?: 'up' | 'down';
   indexLabel?: string;
   tokenSymbol?: string;
@@ -1285,7 +1285,7 @@ export interface PlayerActiveBetInfo {
 
 export interface PlayerRecentRoundLog {
   id: string;
-  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo';
+  gameType: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken';
   direction?: 'up' | 'down';
   indexLabel?: string;
   currency: string;
@@ -1306,8 +1306,8 @@ export interface LivePlayerActivityRecord {
   userAddress?: string;
   status: 'playing' | 'idle' | 'offline';
   isOnline?: boolean;
-  lastGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | null;
-  currentGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | null;
+  lastGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' | null;
+  currentGame?: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' | null;
   lastSeenAt: number;
   activeBet: PlayerActiveBetInfo | null;
   stats: PlayerGameStats;

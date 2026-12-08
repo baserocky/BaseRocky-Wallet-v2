@@ -6576,7 +6576,7 @@ async function startServer() {
     }
     const key = cleanAddr.toLowerCase();
     const now = Date.now();
-    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' =
+    const normalizedGame: 'pulse_index' | 'slot_machine' | 'keno' | 'plinko' | 'limbo' | 'chicken' =
       gameType === 'slot_machine'
         ? 'slot_machine'
         : gameType === 'keno'
@@ -6585,6 +6585,8 @@ async function startServer() {
         ? 'plinko'
         : gameType === 'limbo'
         ? 'limbo'
+        : gameType === 'chicken'
+        ? 'chicken'
         : 'pulse_index';
 
     const existing = serverPlayerActivities[key] || {
@@ -6621,6 +6623,8 @@ async function startServer() {
             ? 'plinko'
             : activeBet.gameType === 'limbo'
             ? 'limbo'
+            : activeBet.gameType === 'chicken'
+            ? 'chicken'
             : 'pulse_index',
         updatedAt: now
       };
@@ -6666,6 +6670,8 @@ async function startServer() {
               ? 'plinko'
               : settledRound.gameType === 'limbo'
               ? 'limbo'
+              : settledRound.gameType === 'chicken'
+              ? 'chicken'
               : 'pulse_index',
           direction: settledRound.direction,
           outcome: settledRound.outcome || (isWin ? 'win' : 'loss'),

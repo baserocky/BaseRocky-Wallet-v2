@@ -17,11 +17,14 @@ import {
   formatKenoMultiplier
 } from '../services/kenoService';
 import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
+import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
+import { StakeWagerInput } from './StakeWagerInput';
 import {
   AppliedAssetTarget,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatBetEquivalentPreview,
   formatGameBalanceText,
@@ -54,7 +57,7 @@ import {
   BarChart3
 } from 'lucide-react';
 
-export type ArcadeGameTarget = 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo';
+export type ArcadeGameTarget = 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo' | 'chicken';
 
 interface KenoGameModalProps {
   isOpen: boolean;
@@ -224,6 +227,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
   // History & Fairness Drawer
   const [activeInfoTab, setActiveInfoTab] = useState<'none' | 'history' | 'fairness' | 'stats'>('none');
+  const [statsResetAt, setStatsResetAt] = useState<number>(0);
   const [history, setHistory] = useState<KenoRoundRecord[]>(() => kenoService.loadHistory());
   const [seeds, setSeeds] = useState<KenoFairSeeds>(() => kenoService.loadSeeds());
   const [customClientSeed, setCustomClientSeed] = useState<string>(seeds.clientSeed);
@@ -765,17 +769,26 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
     }
   };
 
-  // Session summary stats
+  // Session summary stats in active display currency
   const sessionStats = useMemo(() => {
-    const total = history.length;
-    const wins = history.filter(r => r.pnl > 0).length;
-    const bestMult = history.reduce((m, r) => Math.max(m, r.multiplier), 0);
-    const netIdr = history.reduce(
-      (acc, r) => acc + convertGameCurrencyToIdr(r.pnl, r.currency, idrPerUsd),
-      0
-    );
-    return { total, wins, winRate: total > 0 ? Math.round((wins / total) * 100) : 0, bestMult, netIdr };
-  }, [history, idrPerUsd]);
+    const filtered = statsResetAt > 0 ? history.filter(r => r.timestamp >= statsResetAt) : history;
+    let profit = 0;
+    let wagered = 0;
+    let wins = 0;
+    let losses = 0;
+    let bestMult = 0;
+    for (const r of filtered) {
+      wagered += convertBetweenGameCurrencies(r.betAmount, r.currency, currencyMode, idrPerUsd);
+      profit += convertBetweenGameCurrencies(r.pnl, r.currency, currencyMode, idrPerUsd);
+      if (r.pnl > 0) {
+        wins += 1;
+        if (r.multiplier > bestMult) bestMult = r.multiplier;
+      } else {
+        losses += 1;
+      }
+    }
+    return { profit, wagered, wins, losses, bestMult };
+  }, [currencyMode, history, idrPerUsd, statsResetAt]);
 
   if (!isOpen) return null;
 
@@ -801,7 +814,8 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                       { id: 'pulse', label: 'Pulse' },
                       { id: 'keno', label: 'Keno' },
                       { id: 'plinko', label: 'Plinko' },
-                      { id: 'limbo', label: 'Limbo' }
+                      { id: 'limbo', label: 'Limbo' },
+                      { id: 'chicken', label: 'Chicken' }
                     ] as const
                   ).map(item => (
                     <button
@@ -909,14 +923,15 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
         {/* Mobile Game Switcher Strip */}
         {onSwitchGame && (
-          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-5 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
+          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-6 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
             {(
               [
                 { id: 'slot', label: 'Slot' },
                 { id: 'pulse', label: 'Pulse' },
                 { id: 'keno', label: 'Keno' },
                 { id: 'plinko', label: 'Plinko' },
-                { id: 'limbo', label: 'Limbo' }
+                { id: 'limbo', label: 'Limbo' },
+                { id: 'chicken', label: 'Chicken' }
               ] as const
             ).map(item => (
               <button
@@ -1149,54 +1164,17 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             )}
 
             {/* 2. Bet Amount Input ("Jumlah Taruhan" + USDT equivalent + ½ / 2×) */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-300">
-                  {isId ? 'Jumlah Taruhan' : 'Bet Amount'}
-                </span>
-                <span className="font-mono tabular-nums text-slate-400">
-                  {equivalentDisplay}
-                </span>
-              </div>
-
-              <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl overflow-hidden">
-                <div className="flex items-center gap-2 flex-1 min-w-0 px-3 py-2.5">
-                  <span className="text-xs font-extrabold text-slate-400 shrink-0">
-                    {currencyMode === 'DEMO' ? 'IDR' : currencyMode}
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    disabled={isDrawing || isAutoRunning}
-                    value={betInput}
-                    onChange={e => setBetInput(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
-                  />
-                  <CurrencyBadgeIcon code={currencyMode} size={20} />
-                </div>
-
-                <div className="flex items-stretch border-l border-[#2a4254] bg-[#243948] shrink-0">
-                  <button
-                    type="button"
-                    disabled={isDrawing || isAutoRunning}
-                    onClick={() => adjustBet('half')}
-                    className="px-3.5 min-h-[44px] text-xs font-extrabold text-slate-100 hover:bg-[#2f495c] transition-colors cursor-pointer"
-                  >
-                    ½
-                  </button>
-                  <div className="w-px bg-[#162734]" />
-                  <button
-                    type="button"
-                    disabled={isDrawing || isAutoRunning}
-                    onClick={() => adjustBet('double')}
-                    className="px-3.5 min-h-[44px] text-xs font-extrabold text-slate-100 hover:bg-[#2f495c] transition-colors cursor-pointer"
-                  >
-                    2×
-                  </button>
-                </div>
-              </div>
-            </div>
+            <StakeWagerInput
+              label={isId ? 'Jumlah Taruhan' : 'Bet Amount'}
+              value={betInput}
+              onChange={setBetInput}
+              currency={currencyMode}
+              idrPerUsd={idrPerUsd}
+              rightSubLabel={equivalentDisplay}
+              disabled={isDrawing || isAutoRunning}
+              onHalf={() => adjustBet('half')}
+              onDouble={() => adjustBet('double')}
+            />
 
             {/* 3. Auto Pick ("Pilih Acak") & Clear ("Hapus") */}
             <div className="grid grid-cols-2 gap-2">
@@ -1547,45 +1525,17 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
           {activeInfoTab !== 'none' && (
             <div className="lg:col-span-12 bg-[#0f212e] border border-[#1d3444] rounded-2xl p-4 space-y-3">
               {activeInfoTab === 'stats' && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Total Putaran' : 'Total Rounds'}
-                    </div>
-                    <div className="text-base font-extrabold text-white font-mono tabular-nums mt-0.5">
-                      {sessionStats.total}
-                    </div>
-                  </div>
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Rasio Menang' : 'Win Rate'}
-                    </div>
-                    <div className="text-base font-extrabold text-[#00e701] font-mono tabular-nums mt-0.5">
-                      {sessionStats.winRate}%
-                    </div>
-                  </div>
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Pengali Tertinggi' : 'Best Multiplier'}
-                    </div>
-                    <div className="text-base font-extrabold text-amber-300 font-mono tabular-nums mt-0.5">
-                      {formatKenoMultiplier(sessionStats.bestMult)}
-                    </div>
-                  </div>
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Net PnL (Est. IDR)' : 'Net PnL (Est. IDR)'}
-                    </div>
-                    <div
-                      className={`text-base font-extrabold font-mono tabular-nums mt-0.5 ${
-                        sessionStats.netIdr >= 0 ? 'text-[#00e701]' : 'text-rose-400'
-                      }`}
-                    >
-                      {sessionStats.netIdr >= 0 ? '+' : ''}
-                      Rp {Math.round(sessionStats.netIdr).toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                </div>
+                <StakeLiveStatsPanel
+                  isId={isId}
+                  currency={currencyMode}
+                  profitAmount={sessionStats.profit}
+                  totalWageredAmount={sessionStats.wagered}
+                  wins={sessionStats.wins}
+                  losses={sessionStats.losses}
+                  bestMultiplier={sessionStats.bestMult}
+                  bestMultiplierLabel={isId ? 'Pengali Tertinggi' : 'Best Multiplier'}
+                  onResetStats={() => setStatsResetAt(Date.now())}
+                />
               )}
 
               {activeInfoTab === 'history' && (

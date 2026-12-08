@@ -16,11 +16,14 @@ import {
 } from '../services/limboService';
 import { ArcadeGameTarget } from './KenoGameModal';
 import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
+import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
+import { StakeWagerInput } from './StakeWagerInput';
 import {
   AppliedAssetTarget,
   WalletFundingSource,
   applyMultiChainGameDelta,
   collectAllWalletGameAssets,
+  convertBetweenGameCurrencies,
   convertGameCurrencyToIdr,
   formatBetEquivalentPreview,
   formatGameBalanceText,
@@ -253,6 +256,7 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
 
   // Footer info drawer (Stats / History / Fairness)
   const [activeInfoTab, setActiveInfoTab] = useState<'none' | 'history' | 'fairness' | 'stats'>('none');
+  const [statsResetAt, setStatsResetAt] = useState<number>(0);
   const [history, setHistory] = useState<LimboRoundRecord[]>(() => limboService.loadHistory());
   const [seeds, setSeeds] = useState<LimboFairSeeds>(() => limboService.loadSeeds());
   const [customClientSeed, setCustomClientSeed] = useState<string>(seeds.clientSeed);
@@ -821,21 +825,24 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
   };
 
   const sessionStats = useMemo(() => {
-    const total = history.length;
-    const wins = history.filter(r => r.isWin).length;
-    const bestMult = history.reduce((m, r) => (r.isWin ? Math.max(m, r.targetMultiplier) : m), 0);
-    const netIdr = history.reduce(
-      (acc, r) => acc + convertGameCurrencyToIdr(r.pnl, r.currency, idrPerUsd),
-      0
-    );
-    return {
-      total,
-      wins,
-      winRate: total > 0 ? Math.round((wins / total) * 100) : 0,
-      bestMult,
-      netIdr
-    };
-  }, [history, idrPerUsd]);
+    const filtered = statsResetAt > 0 ? history.filter(r => r.timestamp >= statsResetAt) : history;
+    let profit = 0;
+    let wagered = 0;
+    let wins = 0;
+    let losses = 0;
+    let bestMult = 0;
+    for (const r of filtered) {
+      wagered += convertBetweenGameCurrencies(r.betAmount, r.currency, currencyMode, idrPerUsd);
+      profit += convertBetweenGameCurrencies(r.pnl, r.currency, currencyMode, idrPerUsd);
+      if (r.isWin) {
+        wins += 1;
+        if (r.targetMultiplier > bestMult) bestMult = r.targetMultiplier;
+      } else {
+        losses += 1;
+      }
+    }
+    return { profit, wagered, wins, losses, bestMult };
+  }, [currencyMode, history, idrPerUsd, statsResetAt]);
 
   if (!isOpen) return null;
 
@@ -869,7 +876,8 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
                       { id: 'pulse', label: 'Pulse' },
                       { id: 'keno', label: 'Keno' },
                       { id: 'plinko', label: 'Plinko' },
-                      { id: 'limbo', label: 'Limbo' }
+                      { id: 'limbo', label: 'Limbo' },
+                      { id: 'chicken', label: 'Chicken' }
                     ] as const
                   ).map(item => (
                     <button
@@ -978,14 +986,15 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
 
         {/* Mobile 5-Game Switcher Strip */}
         {onSwitchGame && (
-          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-5 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
+          <div className="sm:hidden max-w-5xl mx-auto mt-2 grid grid-cols-6 gap-1 bg-[#091620] p-1 rounded-xl border border-[#1a2f3e]">
             {(
               [
                 { id: 'slot', label: 'Slot' },
                 { id: 'pulse', label: 'Pulse' },
                 { id: 'keno', label: 'Keno' },
                 { id: 'plinko', label: 'Plinko' },
-                { id: 'limbo', label: 'Limbo' }
+                { id: 'limbo', label: 'Limbo' },
+                { id: 'chicken', label: 'Chicken' }
               ] as const
             ).map(item => (
               <button
@@ -1209,54 +1218,17 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
             )}
 
             {/* 2. Bet Amount Input ("Jumlah Taruhan" + USDT equivalent + ½ / 2×) */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-300">
-                  {isId ? 'Jumlah Taruhan' : 'Bet Amount'}
-                </span>
-                <span className="font-mono tabular-nums text-slate-400">
-                  {equivalentDisplay}
-                </span>
-              </div>
-
-              <div className="flex items-center bg-[#0f212e] border border-[#2a4254] rounded-xl overflow-hidden">
-                <div className="flex items-center gap-2 flex-1 min-w-0 px-3 py-2.5">
-                  <span className="text-xs font-extrabold text-slate-400 shrink-0">
-                    {currencyMode === 'DEMO' ? 'IDR' : currencyMode}
-                  </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    disabled={isAutoRunning || isRolling}
-                    value={betInput}
-                    onChange={e => setBetInput(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full bg-transparent text-sm font-extrabold text-white font-mono tabular-nums focus:outline-none min-w-0"
-                  />
-                  <CurrencyBadgeIcon code={currencyMode} size={20} />
-                </div>
-
-                <div className="flex items-stretch border-l border-[#2a4254] bg-[#243948] shrink-0">
-                  <button
-                    type="button"
-                    disabled={isAutoRunning || isRolling}
-                    onClick={() => adjustBet('half')}
-                    className="px-3.5 min-h-[44px] text-xs font-extrabold text-slate-100 hover:bg-[#2f495c] transition-colors cursor-pointer"
-                  >
-                    ½
-                  </button>
-                  <div className="w-px bg-[#162734]" />
-                  <button
-                    type="button"
-                    disabled={isAutoRunning || isRolling}
-                    onClick={() => adjustBet('double')}
-                    className="px-3.5 min-h-[44px] text-xs font-extrabold text-slate-100 hover:bg-[#2f495c] transition-colors cursor-pointer"
-                  >
-                    2×
-                  </button>
-                </div>
-              </div>
-            </div>
+            <StakeWagerInput
+              label={isId ? 'Jumlah Taruhan' : 'Bet Amount'}
+              value={betInput}
+              onChange={setBetInput}
+              currency={currencyMode}
+              idrPerUsd={idrPerUsd}
+              rightSubLabel={equivalentDisplay}
+              disabled={isAutoRunning || isRolling}
+              onHalf={() => adjustBet('half')}
+              onDouble={() => adjustBet('double')}
+            />
 
             {/* 3. Instant Mode Switch Row (Matches Screenshot layout cleanly) */}
             <div className="flex items-center justify-between py-0.5">
@@ -1587,45 +1559,17 @@ export const LimboGameModal: React.FC<LimboGameModalProps> = ({
           {activeInfoTab !== 'none' && (
             <div className="lg:col-span-12 bg-[#0f212e] border border-[#1d3444] rounded-2xl p-4 space-y-3">
               {activeInfoTab === 'stats' && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Total Taruhan' : 'Total Rolls'}
-                    </div>
-                    <div className="text-base font-extrabold text-white font-mono tabular-nums mt-0.5">
-                      {sessionStats.total}
-                    </div>
-                  </div>
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Win Rate' : 'Win Rate'}
-                    </div>
-                    <div className="text-base font-extrabold text-[#00e701] font-mono tabular-nums mt-0.5">
-                      {sessionStats.winRate}%
-                    </div>
-                  </div>
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      {isId ? 'Target Hit Tertinggi' : 'Best Target Hit'}
-                    </div>
-                    <div className="text-base font-extrabold text-amber-300 font-mono tabular-nums mt-0.5">
-                      {formatLimboMultiplier(sessionStats.bestMult)}
-                    </div>
-                  </div>
-                  <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-3">
-                    <div className="text-[10px] text-slate-400 uppercase font-bold">
-                      Net PnL (Est. IDR)
-                    </div>
-                    <div
-                      className={`text-base font-extrabold font-mono tabular-nums mt-0.5 ${
-                        sessionStats.netIdr >= 0 ? 'text-[#00e701]' : 'text-rose-400'
-                      }`}
-                    >
-                      {sessionStats.netIdr >= 0 ? '+' : ''}
-                      Rp {Math.round(sessionStats.netIdr).toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                </div>
+                <StakeLiveStatsPanel
+                  isId={isId}
+                  currency={currencyMode}
+                  profitAmount={sessionStats.profit}
+                  totalWageredAmount={sessionStats.wagered}
+                  wins={sessionStats.wins}
+                  losses={sessionStats.losses}
+                  bestMultiplier={sessionStats.bestMult}
+                  bestMultiplierLabel={isId ? 'Target Hit Tertinggi' : 'Best Target Hit'}
+                  onResetStats={() => setStatsResetAt(Date.now())}
+                />
               )}
 
               {activeInfoTab === 'history' && (

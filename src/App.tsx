@@ -38,6 +38,7 @@ import { PulseIndexGameModal } from './components/PulseIndexGameModal';
 import { KenoGameModal, ArcadeGameTarget } from './components/KenoGameModal';
 import { PlinkoGameModal } from './components/PlinkoGameModal';
 import { LimboGameModal } from './components/LimboGameModal';
+import { ChickenGameModal } from './components/ChickenGameModal';
 import { AddFuturesPairModal } from './components/AddFuturesPairModal';
 import { AlphaSignalAlert } from './components/AlphaSignalAlert';
 import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartModal';
@@ -101,6 +102,7 @@ const WalletAppContent: React.FC = () => {
   const [showKenoModal, setShowKenoModal] = useState<boolean>(false);
   const [showPlinkoModal, setShowPlinkoModal] = useState<boolean>(false);
   const [showLimboModal, setShowLimboModal] = useState<boolean>(false);
+  const [showChickenModal, setShowChickenModal] = useState<boolean>(false);
   const [showEarnModal, setShowEarnModal] = useState<boolean>(false);
   const [showLoanModal, setShowLoanModal] = useState<boolean>(false);
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
@@ -167,6 +169,11 @@ const WalletAppContent: React.FC = () => {
     setShowLimboModal(true);
   };
 
+  const handleOpenChicken = () => {
+    NativeBridge.hapticFeedback('medium');
+    setShowChickenModal(true);
+  };
+
   const handleSwitchGame = (target: ArcadeGameTarget) => {
     NativeBridge.hapticFeedback('medium');
     setShowSlotModal(target === 'slot');
@@ -174,6 +181,7 @@ const WalletAppContent: React.FC = () => {
     setShowKenoModal(target === 'keno');
     setShowPlinkoModal(target === 'plinko');
     setShowLimboModal(target === 'limbo');
+    setShowChickenModal(target === 'chicken');
   };
 
   const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
@@ -288,6 +296,7 @@ const WalletAppContent: React.FC = () => {
             onOpenKeno={handleOpenKeno}
             onOpenPlinko={handleOpenPlinko}
             onOpenLimbo={handleOpenLimbo}
+            onOpenChicken={handleOpenChicken}
             onOpenEarn={() => {
               NativeBridge.hapticFeedback('medium');
               setShowEarnModal(true);
@@ -685,6 +694,16 @@ const WalletAppContent: React.FC = () => {
         <LimboGameModal
           isOpen={showLimboModal}
           onClose={() => setShowLimboModal(false)}
+          onOpenDeposit={() => setShowDepositModal(true)}
+          onSwitchGame={handleSwitchGame}
+        />
+      )}
+
+      {/* Stake-Style Chicken Crossing Game Modal */}
+      {showChickenModal && (
+        <ChickenGameModal
+          isOpen={showChickenModal}
+          onClose={() => setShowChickenModal(false)}
           onOpenDeposit={() => setShowDepositModal(true)}
           onSwitchGame={handleSwitchGame}
         />

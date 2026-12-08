@@ -82,7 +82,7 @@ interface SlotMachineModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenDeposit?: () => void;
-  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo') => void;
+  onSwitchGame?: (game: 'slot' | 'pulse' | 'keno' | 'plinko' | 'limbo' | 'chicken') => void;
 }
 
 // Realistic Casino Engine Loading Sequence
@@ -1597,7 +1597,8 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                           { id: 'pulse', label: 'Pulse' },
                           { id: 'keno', label: 'Keno' },
                           { id: 'plinko', label: 'Plinko' },
-                          { id: 'limbo', label: 'Limbo' }
+                          { id: 'limbo', label: 'Limbo' },
+                          { id: 'chicken', label: 'Chicken' }
                         ] as const
                       ).map(item => (
                         <button
@@ -1732,14 +1733,15 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             </div>
           </div>
           {onSwitchGame && !isSpinning && !inFreeSpinsRound && (
-            <div className="sm:hidden grid grid-cols-5 gap-1 bg-[#0b1120] p-1 rounded-xl border border-[#243048]">
+            <div className="sm:hidden grid grid-cols-6 gap-1 bg-[#0b1120] p-1 rounded-xl border border-[#243048]">
               {(
                 [
                   { id: 'slot', label: 'Slot' },
                   { id: 'pulse', label: 'Pulse' },
                   { id: 'keno', label: 'Keno' },
                   { id: 'plinko', label: 'Plinko' },
-                  { id: 'limbo', label: 'Limbo' }
+                  { id: 'limbo', label: 'Limbo' },
+                  { id: 'chicken', label: 'Chicken' }
                 ] as const
               ).map(item => (
                 <button

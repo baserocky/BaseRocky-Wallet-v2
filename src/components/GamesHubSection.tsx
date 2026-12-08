@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { NativeBridge } from '../services/nativeBridge';
-import { ChevronDown, CircleDot, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
+import { ChevronDown, CircleDot, Footprints, Grid3X3, Rocket, Sparkles, TrendingUp } from 'lucide-react';
 import slotCoverImg from '../assets/images/stake_poster_slot_1796388596280.jpg';
 import pulseCoverImg from '../assets/images/stake_poster_pulse_1796388595006.jpg';
 import kenoCoverImg from '../assets/images/stake_poster_keno_1796388595008.jpg';
 import plinkoCoverImg from '../assets/images/stake_poster_plinko_1796388594204.jpg';
 import limboCoverImg from '../assets/images/stake_poster_limbo_1796388594388.jpg';
+import chickenCoverImg from '../assets/images/stake_poster_chicken_1796723342590.jpg';
 
 interface GamesHubSectionProps {
   isId: boolean;
@@ -15,13 +16,14 @@ interface GamesHubSectionProps {
   onOpenKeno?: () => void;
   onOpenPlinko?: () => void;
   onOpenLimbo?: () => void;
+  onOpenChicken?: () => void;
 }
 
 type HubCategoryFilter = 'all' | 'instant' | 'multiplier';
 type HubSortOption = 'popular' | 'max_win' | 'az';
 
 interface HubGameEntry {
-  id: 'slot' | 'limbo' | 'pulse' | 'keno' | 'plinko';
+  id: 'slot' | 'limbo' | 'pulse' | 'keno' | 'plinko' | 'chicken';
   posterTitle: string;
   publisherLabel: string;
   category: 'instant' | 'multiplier';
@@ -43,7 +45,8 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
   onOpenPulseGame,
   onOpenKeno,
   onOpenPlinko,
-  onOpenLimbo
+  onOpenLimbo,
+  onOpenChicken
 }) => {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [categoryFilter, setCategoryFilter] = useState<HubCategoryFilter>('all');
@@ -124,13 +127,28 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
       bottomScrimClass: 'from-[#6b0c28]/95 via-[#9f1239]/55 to-transparent',
       icon: Sparkles,
       onClick: onOpenSlot
+    },
+    {
+      id: 'chicken',
+      posterTitle: 'CHICKEN',
+      publisherLabel: 'ROCKY ORIGINALS',
+      category: 'instant',
+      popularityRank: 2,
+      maxMultiplierVal: 123_450,
+      maxWinLabel: isId ? '123.450×' : '123,450×',
+      coverSrc: chickenCoverImg,
+      coverAlt: 'Chicken Rocky Originals',
+      fallbackGradient: 'from-[#10b981] via-[#059669] to-[#064e3b]',
+      bottomScrimClass: 'from-[#042f21] via-[#064e3b]/95 via-60% to-transparent',
+      icon: Footprints,
+      onClick: onOpenChicken
     }
   ];
 
   const availableGames = useMemo(
     () => gameEntries.filter(g => typeof g.onClick === 'function'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isId, onOpenSlot, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo]
+    [isId, onOpenSlot, onOpenPulseGame, onOpenKeno, onOpenPlinko, onOpenLimbo, onOpenChicken]
   );
 
   const visibleGames = useMemo(() => {
@@ -254,7 +272,9 @@ export const GamesHubSection: React.FC<GamesHubSectionProps> = ({
                 {/* Color-matched lower scrim ensuring high-contrast white poster text */}
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t ${game.bottomScrimClass} pointer-events-none`}
+                  className={`absolute inset-x-0 bottom-0 ${
+                    game.id === 'chicken' ? 'h-[54%]' : 'h-[48%]'
+                  } bg-gradient-to-t ${game.bottomScrimClass} pointer-events-none`}
                 />
 
                 {/* Bold Condensed Stake-Style Poster Title & Originals Subline */}

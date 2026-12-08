@@ -19,6 +19,7 @@ import {
 } from '../types';
 import { pulseIndexService, USER_RTP_OVERRIDES_UPDATED_EVENT } from '../services/pulseIndexService';
 import { GameCurrencySelector } from './GameCurrencySelector';
+import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
   AppliedAssetTarget,
   GAME_CURRENCY_LIST,
@@ -75,7 +76,8 @@ import {
   Wifi,
   LogOut,
   Sparkles,
-  Award
+  Award,
+  ReceiptText
 } from 'lucide-react';
 
 interface SlotMachineModalProps {
@@ -348,6 +350,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
   const [showProvablyFair, setShowProvablyFair] = useState<boolean>(false);
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [historyList, setHistoryList] = useState<SlotSpinResult[]>([]);
+  const [selectedReceipt, setSelectedReceipt] = useState<SlotSpinResult | null>(null);
   const [showExitConfirmModal, setShowExitConfirmModal] = useState<boolean>(false);
 
   // Sound Engine
@@ -2737,25 +2740,37 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="text-slate-500 text-center py-2">Belum ada riwayat putaran</div>
             ) : (
               <div className="space-y-1.5">
-                {historyList.slice(0, 8).map((h, idx) => (
-                  <div
+                {historyList.slice(0, 20).map((h, idx) => (
+                  <button
                     key={h.id || (h as any).spinId || idx}
-                    className="flex items-center justify-between p-1.5 rounded-lg bg-[#131b2e]"
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('light');
+                      setSelectedReceipt(h);
+                    }}
+                    className="w-full text-left flex items-center justify-between p-2 rounded-lg bg-[#131b2e] hover:bg-[#19243d] border border-transparent hover:border-purple-500/40 cursor-pointer transition-colors"
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span className={h.isWin ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
-                        {h.isWin ? `WIN ${h.multiplier}x` : 'LOSS'}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                          h.isWin
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-[#e9113c]/15 text-[#ff5c7c]'
+                        }`}
+                      >
+                        {h.isWin ? `${Number(h.multiplier || 0).toFixed(2)}×` : '0.00×'}
                       </span>
-                      <span className="text-slate-400">
-                        Taruhan: {formatMoney(h.betAmount, h.tokenSymbol)}
+                      <span className="text-slate-400 truncate">
+                        {isId ? 'Taruhan' : 'Bet'}: {formatMoney(h.betAmount, h.tokenSymbol)}
                       </span>
                     </div>
-                    <div className="text-right">
-                      <span className="font-bold text-white">
-                        +{formatMoney(h.payoutAmount, h.tokenSymbol)}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`font-bold ${h.isWin ? 'text-emerald-400' : 'text-slate-300'}`}>
+                        {h.isWin ? `+${formatMoney(h.payoutAmount, h.tokenSymbol)}` : formatMoney(0, h.tokenSymbol)}
                       </span>
+                      <ReceiptText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -2844,6 +2859,35 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           tokenSymbol={selectedTokenSymbol}
           isId={isId}
           onClose={() => setCelebrationData(prev => ({ ...prev, isOpen: false }))}
+        />
+
+        <GameBetReceiptModal
+          receipt={
+            selectedReceipt
+              ? {
+                  id: selectedReceipt.id || `slot_${selectedReceipt.timestamp}`,
+                  gameType: 'slot',
+                  gameTitle: 'Slot 6×5',
+                  playerName: activeAccount?.name || 'Player',
+                  timestamp: selectedReceipt.timestamp,
+                  betAmount: selectedReceipt.betAmount,
+                  multiplier: selectedReceipt.isWin ? selectedReceipt.multiplier : 0,
+                  payoutAmount: selectedReceipt.isWin ? selectedReceipt.payoutAmount : 0,
+                  currency: selectedReceipt.tokenSymbol,
+                  isWin: selectedReceipt.isWin,
+                  subtitle: selectedReceipt.isFreeSpin
+                    ? isId
+                      ? 'Putaran Gratis (Free Spin)'
+                      : 'Free Spin Round'
+                    : isId
+                    ? 'Putaran Reguler 6×5'
+                    : 'Regular 6×5 Spin',
+                  formatMoney
+                }
+              : null
+          }
+          isId={isId}
+          onClose={() => setSelectedReceipt(null)}
         />
       </div>
     </div>

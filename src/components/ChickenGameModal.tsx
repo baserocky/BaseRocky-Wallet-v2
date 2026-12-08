@@ -20,6 +20,7 @@ import { ArcadeGameTarget } from './KenoGameModal';
 import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
 import { StakeLiveStatsPanel } from './StakeLiveStatsPanel';
 import { StakeWagerInput } from './StakeWagerInput';
+import { GameBetReceiptModal } from './GameBetReceiptModal';
 import {
   AppliedAssetTarget,
   WalletFundingSource,
@@ -53,7 +54,8 @@ import {
   BarChart3,
   ChevronDown,
   Footprints,
-  Coins
+  Coins,
+  ReceiptText
 } from 'lucide-react';
 
 interface ChickenGameModalProps {
@@ -285,6 +287,7 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
   const [statsResetAt, setStatsResetAt] = useState<number>(0);
   const [activeInfoTab, setActiveInfoTab] = useState<'none' | 'history' | 'fairness'>('none');
   const [lastRound, setLastRound] = useState<ChickenRoundRecord | null>(null);
+  const [selectedReceipt, setSelectedReceipt] = useState<ChickenRoundRecord | null>(null);
   const [history, setHistory] = useState<ChickenRoundRecord[]>(() => chickenService.loadHistory());
   const [seeds, setSeeds] = useState<ChickenFairSeeds>(() => chickenService.loadSeeds());
   const [customClientSeed, setCustomClientSeed] = useState<string>(seeds.clientSeed);
@@ -2780,16 +2783,21 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
                   ) : (
                     <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
                       {history.slice(0, 30).map(r => (
-                        <div
+                        <button
                           key={r.id}
-                          className="flex items-center justify-between bg-[#0b161f] border border-[#1a2f3e] rounded-xl px-3 py-2 text-xs font-mono tabular-nums"
+                          type="button"
+                          onClick={() => {
+                            NativeBridge.hapticFeedback('light');
+                            setSelectedReceipt(r);
+                          }}
+                          className="w-full text-left flex items-center justify-between bg-[#0b161f] hover:bg-[#10212f] border border-[#1a2f3e] hover:border-[#2c4f66] rounded-xl px-3 py-2 text-xs font-mono tabular-nums cursor-pointer transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span
-                              className={`px-2 py-0.5 rounded font-extrabold text-[11px] ${
+                              className={`px-2 py-0.5 rounded font-extrabold text-[11px] shrink-0 ${
                                 r.isWin
                                   ? 'bg-[#00e701]/15 text-[#00e701]'
-                                  : 'bg-[#1b2e3d] text-slate-400'
+                                  : 'bg-[#e9113c]/15 text-[#ff5c7c]'
                               }`}
                             >
                               {r.isWin ? formatChickenMultiplier(r.multiplier) : '0.00×'}
@@ -2804,20 +2812,23 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
                             </div>
                           </div>
 
-                          <div className="text-right shrink-0">
-                            <div
-                              className={`font-extrabold ${
-                                r.isWin ? 'text-[#00e701]' : 'text-rose-400'
-                              }`}
-                            >
-                              {r.pnl >= 0 ? '+' : ''}
-                              {formatGameMoneyWithUnit(r.pnl, r.currency)}
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right">
+                              <div
+                                className={`font-extrabold ${
+                                  r.isWin ? 'text-[#00e701]' : 'text-rose-400'
+                                }`}
+                              >
+                                {r.pnl >= 0 ? '+' : ''}
+                                {formatGameMoneyWithUnit(r.pnl, r.currency)}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                Bet {formatGameMoneyWithUnit(r.betAmount, r.currency)}
+                              </div>
                             </div>
-                            <div className="text-[10px] text-slate-500">
-                              Bet {formatGameMoneyWithUnit(r.betAmount, r.currency)}
-                            </div>
+                            <ReceiptText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                           </div>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -2909,6 +2920,33 @@ export const ChickenGameModal: React.FC<ChickenGameModalProps> = ({
           )}
         </div>
       </main>
+
+      <GameBetReceiptModal
+        receipt={
+          selectedReceipt
+            ? {
+                id: selectedReceipt.id,
+                gameType: 'chicken',
+                gameTitle: 'Chicken',
+                playerName: activeAccount?.name || 'Player',
+                timestamp: selectedReceipt.timestamp,
+                betAmount: selectedReceipt.betAmount,
+                multiplier: selectedReceipt.isWin ? selectedReceipt.multiplier : 0,
+                payoutAmount: selectedReceipt.isWin ? selectedReceipt.payout : 0,
+                currency: selectedReceipt.currency,
+                isWin: selectedReceipt.isWin,
+                subtitle: `${
+                  isId
+                    ? getChickenDifficultyMeta(selectedReceipt.difficulty).labelId
+                    : getChickenDifficultyMeta(selectedReceipt.difficulty).labelEn
+                } · ${isId ? 'Langkah' : 'Step'} ${selectedReceipt.stepsCompleted}/${selectedReceipt.maxSteps}`,
+                formatMoney: formatGameMoneyWithUnit
+              }
+            : null
+        }
+        isId={isId}
+        onClose={() => setSelectedReceipt(null)}
+      />
     </div>
   );
 };

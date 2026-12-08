@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import { PulseIndexConfig, UserGameRtpOverride, PlayerGameStats, PlayerActiveBetInfo } from '../types';
 import { CurrencyBadgeIcon, GameCurrencySelector } from './GameCurrencySelector';
+import { GameBetReceiptModal } from './GameBetReceiptModal';
+import { ReceiptText } from 'lucide-react';
 import {
   AppliedAssetTarget,
   GAME_CURRENCY_LIST,
@@ -293,6 +295,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
   ]);
 
   // Persisted round history
+  const [selectedReceipt, setSelectedReceipt] = useState<SettledRoundRecord | null>(null);
   const [roundHistory, setRoundHistory] = useState<SettledRoundRecord[]>(() => {
     try {
       const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
@@ -1834,9 +1837,14 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
               ) : (
                 <div className="space-y-2 max-h-[420px] overflow-y-auto">
                   {roundHistory.map(item => (
-                    <div
+                    <button
                       key={item.id}
-                      className="p-3 rounded-xl bg-[#091418] border border-[#162c35] flex items-center justify-between gap-2"
+                      type="button"
+                      onClick={() => {
+                        NativeBridge.hapticFeedback('light');
+                        setSelectedReceipt(item);
+                      }}
+                      className="w-full text-left p-3 rounded-xl bg-[#091418] hover:bg-[#0e2026] border border-[#162c35] hover:border-[#2a5464] flex items-center justify-between gap-2 cursor-pointer transition-colors"
                     >
                       <div className="space-y-0.5 min-w-0">
                         <div className="flex items-center gap-2 text-xs font-extrabold">
@@ -1852,16 +1860,19 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className={`text-xs font-extrabold ${item.pnl >= 0 ? 'text-[#1ee088]' : 'text-[#ff4d70]'}`}>
-                          {item.pnl >= 0 ? '+' : ''}
-                          {formatMoneyWithUnit(item.pnl, item.currency)}
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right font-mono tabular-nums">
+                          <div className={`text-xs font-extrabold ${item.pnl >= 0 ? 'text-[#1ee088]' : 'text-[#ff4d70]'}`}>
+                            {item.pnl >= 0 ? '+' : ''}
+                            {formatMoneyWithUnit(item.pnl, item.currency)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {item.outcome === 'bust' ? 'BUST (-100%)' : `${item.roePct >= 0 ? '+' : ''}${item.roePct.toFixed(2)}%`}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-400">
-                          {item.outcome === 'bust' ? 'BUST (-100%)' : `${item.roePct >= 0 ? '+' : ''}${item.roePct.toFixed(2)}%`}
-                        </div>
+                        <ReceiptText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -2123,6 +2134,39 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
           })}
         </div>
       </nav>
+
+      <GameBetReceiptModal
+        receipt={
+          selectedReceipt
+            ? {
+                id: selectedReceipt.id,
+                gameType: 'pulse',
+                gameTitle: 'Pulse Index',
+                playerName: activeAccount?.name || 'Player',
+                timestamp: selectedReceipt.timestamp,
+                betAmount: selectedReceipt.betAmount,
+                multiplier:
+                  selectedReceipt.betAmount > 0 && selectedReceipt.payout > 0
+                    ? selectedReceipt.payout / selectedReceipt.betAmount
+                    : 0,
+                payoutAmount: selectedReceipt.payout,
+                currency: selectedReceipt.currency,
+                isWin: selectedReceipt.pnl > 0,
+                subtitle: `${selectedReceipt.direction === 'up' ? '↑ UP' : '↓ DOWN'} · ${selectedReceipt.indexLabel}`,
+                extraMeta: [
+                  { label: 'Leverage', value: `${selectedReceipt.leverage}×` },
+                  {
+                    label: isId ? 'Harga' : 'Price',
+                    value: `${selectedReceipt.entryPrice.toFixed(2)} → ${selectedReceipt.exitPrice.toFixed(2)}`
+                  }
+                ],
+                formatMoney: formatMoneyWithUnit
+              }
+            : null
+        }
+        isId={isId}
+        onClose={() => setSelectedReceipt(null)}
+      />
     </div>
   );
 };

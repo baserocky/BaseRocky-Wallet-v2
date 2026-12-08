@@ -318,11 +318,6 @@ const WalletAppContent: React.FC = () => {
           <DiscoverView
             onOpenFutures={handleOpenFutures}
             onOpenDApps={handleOpenDApps}
-            onOpenWeb3Connect={() => setShowWeb3ConnectModal(true)}
-            onOpenTradingBot={(tab) => {
-              setBotInitialTab(tab || 'memecoin');
-              setShowTradingBotModal(true);
-            }}
             onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
           />
         )}

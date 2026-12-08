@@ -147,6 +147,16 @@ function trimArrayInlineImagesIfOversized<T extends Record<string, any>>(arr: T[
   }
 }
 
+let lastAtomicSaveError: string | null = null;
+
+export function getLastAtomicSaveError(): string | null {
+  return lastAtomicSaveError;
+}
+
+function setLastAtomicSaveError(msg: string | null): void {
+  lastAtomicSaveError = msg;
+}
+
 /**
  * Notify Express backend (primary authoritative persistence + immediate Firestore sync)
  * and broadcast locally. Returns detailed server + Firestore sync status.
@@ -154,10 +164,11 @@ function trimArrayInlineImagesIfOversized<T extends Record<string, any>>(arr: T[
 async function syncServerAndLocalDetailed(
   patch: Partial<GlobalDeveloperControlPayload> & Record<string, any>,
   nowTs: number
-): Promise<{ ok: boolean; firestoreSynced: boolean; authDenied?: boolean; data?: any }> {
+): Promise<{ ok: boolean; firestoreSynced: boolean; authDenied?: boolean; data?: any; errorDetail?: string }> {
   let serverSaved = false;
   let firestoreSynced = false;
   let authDenied = false;
+  let errorDetail: string | undefined;
   let responseData: any = null;
   try {
     const cleanPatch = stripUndefinedDeep(patch);
@@ -174,11 +185,13 @@ async function syncServerAndLocalDetailed(
     const res = await adminFetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...cleanPatch, updatedAt: nowTs }),
-      keepalive: true
+      body: JSON.stringify({ ...cleanPatch, updatedAt: nowTs })
     });
     if (res.status === 401 || res.status === 403) {
       authDenied = true;
+      errorDetail = res.status === 401
+        ? 'Sesi Admin server berakhir (HTTP 401). Silakan masuk ulang PIN Developer.'
+        : 'Akses ditolak server (HTTP 403).';
     } else {
       const parsedJson = await parseValidApiJson(res);
       if (parsedJson) {
@@ -192,10 +205,14 @@ async function syncServerAndLocalDetailed(
         firestoreSynced = responseData?.firestoreSynced !== false;
         syncMergedConfigArraysToLocal(responseData, Number(ackTs) || nowTs);
         markServerSyncAcknowledged(ackTs);
+      } else {
+        errorDetail = `Respons server tidak valid (HTTP ${res.status}).`;
       }
     }
-  } catch {}
-  return { ok: serverSaved, firestoreSynced, authDenied, data: responseData };
+  } catch (err: any) {
+    errorDetail = err?.message || 'Gagal terhubung ke server backend.';
+  }
+  return { ok: serverSaved, firestoreSynced, authDenied, data: responseData, errorDetail };
 }
 
 async function syncServerAndLocal(
@@ -336,15 +353,20 @@ export async function atomicSaveMarketPriceControl(payload: {
   let authDenied = false;
   let effectivePairs = cleanPayload.customFuturesPairs;
   let effectiveTokens = cleanPayload.customTokens;
+  setLastAtomicSaveError(null);
   try {
     const res = await adminFetch('/api/admin/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-      keepalive: true
+      body: JSON.stringify(requestBody)
     });
     if (res.status === 401 || res.status === 403) {
       authDenied = true;
+      setLastAtomicSaveError(
+        res.status === 401
+          ? 'Sesi Admin server berakhir (HTTP 401). Tutup panel dan login ulang Sandi Pengembang.'
+          : 'Akses ditolak server (HTTP 403). Periksa asal/origin koneksi server.'
+      );
     } else {
       const resJson = await parseValidApiJson(res);
       if (resJson) {
@@ -363,15 +385,24 @@ export async function atomicSaveMarketPriceControl(payload: {
         }
         syncMergedConfigArraysToLocal(resJson, Number(ackTs) || nowTs);
         markServerSyncAcknowledged(ackTs);
+      } else {
+        setLastAtomicSaveError(`Server mengembalikan respons tidak valid (HTTP ${res.status}).`);
       }
     }
-  } catch {}
+  } catch (err: any) {
+    setLastAtomicSaveError(
+      err?.message && err.message !== 'Failed to fetch'
+        ? `Gagal menghubungi server: ${err.message}`
+        : 'Gagal menghubungi server backend (/api/admin/config). Periksa koneksi internet atau URL server.'
+    );
+  }
 
-  if (authDenied) {
+  const canWriteCloudDirect = canAttemptDirectFirestoreWrite(db);
+  if (authDenied && !canWriteCloudDirect) {
     return false;
   }
 
-  if ((serverSaved && firestoreSynced) || !canAttemptDirectFirestoreWrite(db)) {
+  if ((serverSaved && firestoreSynced) || !canWriteCloudDirect) {
     return serverSaved;
   }
 
@@ -724,8 +755,7 @@ export async function atomicAddCustomFuturesPair(
     const res = await adminFetch('/api/admin/futures-pairs/upsert', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pair: cleanPair }),
-      keepalive: true
+      body: JSON.stringify({ pair: cleanPair })
     });
     if (res.status === 401 || res.status === 403) {
       authDenied = true;
@@ -859,8 +889,7 @@ export async function atomicDeleteCustomFuturesPair(
     const delRes = await adminFetch('/api/futures/delete-pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbol: cleanSym }),
-      keepalive: true
+      body: JSON.stringify({ symbol: cleanSym })
     });
     if (delRes.status === 401 || delRes.status === 403) {
       authDenied = true;
@@ -1295,8 +1324,7 @@ export async function atomicAddCustomToken(token: Token): Promise<Token[]> {
     const res = await adminFetch('/api/custom-tokens', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cleanToken),
-      keepalive: true
+      body: JSON.stringify(cleanToken)
     });
     if (res.status === 401 || res.status === 403) {
       authDenied = true;
@@ -1641,8 +1669,7 @@ export async function atomicUpdatePriceOverrides(
     const res = await adminFetch('/api/prices/overrides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: normalized, replaceAll }),
-      keepalive: true
+      body: JSON.stringify({ overrides: normalized, replaceAll })
     });
     if (res.status === 401 || res.status === 403) {
       authDenied = true;

@@ -34,7 +34,12 @@ import {
   normalizeStockMarketConfig,
   syncStocksFromMarketApi
 } from '../services/stockMarketService';
-import { atomicUpdateFeatureFlags, atomicUpdateStockMarketConfig, atomicSaveMarketPriceControl } from '../services/adminFirestoreAtomicService';
+import {
+  atomicUpdateFeatureFlags,
+  atomicUpdateStockMarketConfig,
+  atomicSaveMarketPriceControl,
+  getLastAtomicSaveError
+} from '../services/adminFirestoreAtomicService';
 import { getCustomPriceOverrides } from '../services/liveMarket';
 import { compressImageFile } from '../services/imageCompressor';
 import { NativeBridge } from '../services/nativeBridge';
@@ -138,7 +143,9 @@ export const AdminStockMarketTab: React.FC<AdminStockMarketTabProps> = ({ onToas
         priceOverrides: getCustomPriceOverrides()
       });
       if (!saved) {
-        throw new Error('Server belum mengonfirmasi penyimpanan konfigurasi saham.');
+        throw new Error(
+          getLastAtomicSaveError() || 'Server belum mengonfirmasi penyimpanan konfigurasi saham.'
+        );
       }
       await atomicUpdateFeatureFlags({ stocksEnabled: normalized.enabled });
       setStocks([...getAllStocksForAdmin()]);

@@ -63,7 +63,8 @@ import {
   atomicUpdateFuturesConfig,
   atomicUpdateFuturesMarketConfig,
   atomicUpdatePriceOverrides,
-  atomicSaveMarketPriceControl
+  atomicSaveMarketPriceControl,
+  getLastAtomicSaveError
 } from '../services/adminFirestoreAtomicService';
 
 const parseLocaleNumber = (raw: string | number | null | undefined): number => {
@@ -262,7 +263,9 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
         ...(pairsModified ? { customFuturesPairs: getCustomFuturesPairs() } : {})
       });
       if (!saved) {
-        throw new Error('Server belum mengonfirmasi penyimpanan konfigurasi futures.');
+        throw new Error(
+          getLastAtomicSaveError() || 'Server belum mengonfirmasi penyimpanan konfigurasi futures.'
+        );
       }
       setPairs([...getAllFuturesPairs(true)]);
       setSavedFeedback(true);

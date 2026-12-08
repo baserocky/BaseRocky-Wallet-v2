@@ -140,15 +140,28 @@ export function resolveApiUrl(pathOrUrl: string): string {
   return `${base}/${s}`;
 }
 
+// Chromium/WebView hard-rejects fetch(..., { keepalive: true }) whenever body > 64 KiB
+// or concurrent keepalive buffers saturate. Guard all interactive API requests against this.
+function sanitizeFetchInit(init: RequestInit = {}): RequestInit {
+  if (!init.keepalive) return init;
+  const body = init.body;
+  if (typeof body !== 'string' || body.length > 24_000) {
+    const { keepalive: _drop, ...rest } = init;
+    return rest;
+  }
+  return init;
+}
+
 export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const safeInit = sanitizeFetchInit(init);
   const resolvedInput = typeof input === 'string' ? resolveApiUrl(input) : input;
-  const headers = new Headers(init.headers);
+  const headers = new Headers(safeInit.headers);
   if (!headers.has('X-Requested-With')) {
     headers.set('X-Requested-With', 'BaseRocky');
   }
   return fetch(resolvedInput, {
-    ...init,
-    credentials: init.credentials || 'include',
+    ...safeInit,
+    credentials: safeInit.credentials || 'include',
     headers
   });
 }
@@ -425,10 +438,11 @@ export function getAdminRequestHeaders(extraHeaders?: HeadersInit): Headers {
 }
 
 export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const safeInit = sanitizeFetchInit(init);
   const resolvedInput = typeof input === 'string' ? resolveApiUrl(input) : input;
-  const headers = getAdminRequestHeaders(init.headers);
+  const headers = getAdminRequestHeaders(safeInit.headers);
   const res = await fetch(resolvedInput, {
-    ...init,
+    ...safeInit,
     credentials: 'include',
     headers
   });

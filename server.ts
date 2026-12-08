@@ -396,6 +396,7 @@ const INITIAL_SEED_WITHDRAWALS: ServerWithdrawalOrder[] = [
 let serverWithdrawalOrders: ServerWithdrawalOrder[] = [...INITIAL_SEED_WITHDRAWALS];
 
 let serverAdminPasscodeHash: string | null = null;
+const serverAdminSessions = new Map<string, { role: string; createdAt: number; expiresAt: number }>();
 
 let serverConfig = {
   systemFeatures: {
@@ -3769,6 +3770,23 @@ function loadDatabase() {
         if (typeof parsed.adminAuth?.passcodeHash === 'string' && parsed.adminAuth.passcodeHash.startsWith('scrypt:')) {
           serverAdminPasscodeHash = parsed.adminAuth.passcodeHash;
         }
+        if (Array.isArray(parsed.adminAuth?.sessions)) {
+          const curNow = Date.now();
+          parsed.adminAuth.sessions.forEach((s: any) => {
+            if (
+              s &&
+              typeof s.tokenHash === 'string' &&
+              /^[a-f0-9]{64}$/i.test(s.tokenHash) &&
+              Number(s.expiresAt) > curNow
+            ) {
+              serverAdminSessions.set(s.tokenHash, {
+                role: typeof s.role === 'string' ? s.role : 'master_developer',
+                createdAt: Number(s.createdAt) || curNow,
+                expiresAt: Number(s.expiresAt)
+              });
+            }
+          });
+        }
         if (parsed.playerActivities && typeof parsed.playerActivities === 'object') {
           serverPlayerActivities = parsed.playerActivities;
         }
@@ -3947,7 +3965,16 @@ function saveDatabase(syncToCloud = true, immediateCloud = false) {
       loanConfig: serverConfig.loanConfig,
       supportConfig: serverConfig.supportConfig,
       adminAuth: {
-        passcodeHash: serverAdminPasscodeHash
+        passcodeHash: serverAdminPasscodeHash,
+        sessions: Array.from(serverAdminSessions.entries())
+          .filter(([, s]) => s.expiresAt > now)
+          .slice(-50)
+          .map(([tokenHash, s]) => ({
+            tokenHash,
+            role: s.role,
+            createdAt: s.createdAt,
+            expiresAt: s.expiresAt
+          }))
       },
       savedAt: serverConfig.updatedAt
     };
@@ -4380,7 +4407,6 @@ async function startServer() {
   const ADMIN_COOKIE_NAME = 'br_admin_session';
   const ADMIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
   const TRIVIAL_ADMIN_PASSCODES = new Set(['888888', '999999', '123456', '000000', '111111', '654321']);
-  const serverAdminSessions = new Map<string, { role: string; createdAt: number; expiresAt: number }>();
   const adminAuthRateLimits = new Map<string, { failures: number; windowStart: number; lockedUntil: number }>();
 
   const hashPasscodeScrypt = (passcode: string): string => {
@@ -4499,11 +4525,12 @@ async function startServer() {
       createdAt: now,
       expiresAt
     });
-    if (serverAdminSessions.size > 100) {
+    if (serverAdminSessions.size > 50) {
       for (const [k, s] of serverAdminSessions.entries()) {
         if (s.expiresAt <= now) serverAdminSessions.delete(k);
       }
     }
+    saveDatabase(false, false);
     res.setHeader('Set-Cookie', buildAdminSessionCookie(req, rawToken, Math.floor(ADMIN_SESSION_TTL_MS / 1000)));
     return { token: rawToken, expiresAt };
   };
@@ -4751,6 +4778,7 @@ async function startServer() {
     const rawToken = extractAdminSessionRawToken(req);
     if (rawToken) {
       serverAdminSessions.delete(hashSessionToken(rawToken));
+      saveDatabase(false, false);
     }
     res.setHeader('Set-Cookie', buildAdminSessionCookie(req, '', 0));
     return res.json({ success: true });

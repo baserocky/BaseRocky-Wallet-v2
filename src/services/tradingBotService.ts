@@ -171,8 +171,7 @@ export function saveCustomFuturesPairs(
           customFuturesPairs: cleanPairs,
           ...(options?.replaceAll ? { customFuturesPairsReplaceAll: true } : {}),
           updatedAt: ts
-        }),
-        keepalive: true
+        })
       }).catch(() => {});
     }
 
@@ -295,8 +294,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         adminFetch('/api/admin/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ customFuturesPairs: merged, updatedAt: pushTs }),
-          keepalive: true
+          body: JSON.stringify({ customFuturesPairs: merged, updatedAt: pushTs })
         }).catch(() => {});
         broadcastDeveloperControlGlobally({ customFuturesPairs: merged }).catch(() => {});
       }

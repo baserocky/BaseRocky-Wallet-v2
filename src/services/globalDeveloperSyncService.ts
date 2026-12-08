@@ -2262,8 +2262,7 @@ export const broadcastDeveloperControlGlobally = async (
           const primarySavePromise = fastFetch('/api/admin/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: jsonPayload,
-            keepalive: true
+            body: jsonPayload
           }).then(async (res) => {
             if (res && (res.status === 401 || res.status === 403)) {
               authDenied = true;
@@ -2301,8 +2300,7 @@ export const broadcastDeveloperControlGlobally = async (
                 body: JSON.stringify({
                   campaigns: fullPayload.presaleCampaigns,
                   activeCampaignId: payload.activeCampaignId
-                }),
-                keepalive: true
+                })
               })
             );
           }

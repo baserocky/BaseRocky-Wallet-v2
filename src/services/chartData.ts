@@ -169,15 +169,21 @@ function readIsPairAdminControlled(sym: string): boolean {
   return false;
 }
 
-function readPairGlobalSourceMeta(sym: string): { globalSource?: string; globalSymbol?: string } {
+function readPairGlobalSourceMeta(sym: string): {
+  globalSource?: string;
+  globalSymbol?: string;
+  networkId?: string;
+  contractAddress?: string;
+} {
   if (typeof window === 'undefined') return {};
   try {
+    let ovMeta: { globalSource?: string; globalSymbol?: string } = {};
     const rawCfg = localStorage.getItem('baserocky_futures_market_admin_config_v1');
     if (rawCfg) {
       const parsedCfg = JSON.parse(rawCfg);
       const ov = parsedCfg?.overrides?.[sym];
       if (ov?.globalSource || ov?.globalSymbol) {
-        return { globalSource: ov.globalSource, globalSymbol: ov.globalSymbol };
+        ovMeta = { globalSource: ov.globalSource, globalSymbol: ov.globalSymbol };
       }
     }
     const rawPairs = localStorage.getItem('baserocky_custom_futures_pairs_v1');
@@ -188,10 +194,16 @@ function readPairGlobalSourceMeta(sym: string): { globalSource?: string; globalS
           (p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === sym
         );
         if (match) {
-          return { globalSource: match.globalSource, globalSymbol: match.globalSymbol };
+          return {
+            globalSource: ovMeta.globalSource || match.globalSource,
+            globalSymbol: ovMeta.globalSymbol || match.globalSymbol,
+            networkId: match.networkId,
+            contractAddress: match.contractAddress
+          };
         }
       }
     }
+    return ovMeta;
   } catch {}
   return {};
 }
@@ -985,11 +997,69 @@ export async function fetchTokenKlineDataWithMeta(
     throw new DOMException('Aborted', 'AbortError');
   }
 
+  // Try CoinGecko OHLC first when globalSource is explicitly coingecko
+  if (marketType !== 'stock' && !useStockBackend && effectiveSource === 'coingecko' && !isSubMinuteTf) {
+    const cgIdMapEarly: Record<string, string> = {
+      BGB: 'bitget-token', MNT: 'mantle', FTM: 'fantom', DAI: 'dai', CAKE: 'pancakeswap-token',
+      FET: 'fetch-ai', RENDER: 'render-token', WLD: 'worldcoin-wld', PYTH: 'pyth-network',
+      ENA: 'ethena', PENDLE: 'pendle', ONDO: 'ondo-finance', TAO: 'bittensor', STX: 'blockstack',
+      IMX: 'immutable-x', GRT: 'the-graph', LDO: 'lido-dao', CRV: 'curve-dao-token',
+      SNX: 'havven', COMP: 'compound-governance-token', SUSHI: 'sushi', STRK: 'starknet',
+      ZK: 'zksync', EIGEN: 'eigenlayer', DYDX: 'dydx-chain', GMX: 'gmx', KAS: 'kaspa',
+      XLM: 'stellar', ALGO: 'algorand', FIL: 'filecoin', HBAR: 'hedera-hashgraph',
+      BCH: 'bitcoin-cash', ICP: 'internet-computer', ETC: 'ethereum-classic', HYPE: 'hyperliquid',
+      XMR: 'monero', XAUT: 'tether-gold', OKB: 'okb', CRO: 'crypto-com-chain'
+    };
+    const cgId = (pairGlobalMeta.globalSource === 'coingecko' && pairGlobalMeta.globalSymbol)
+      ? pairGlobalMeta.globalSymbol.toLowerCase().trim()
+      : cgIdMapEarly[sym];
+    if (cgId) {
+      try {
+        const cgDays = tfDurationMs >= 86_400_000 ? 30 : tfDurationMs >= 4 * 3600_000 ? 7 : 1;
+        const cgRes = await fetch(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(cgId)}/ohlc?vs_currency=usd&days=${cgDays}`, {
+          signal: abortSignal
+        });
+        if (cgRes.ok) {
+          const rawOhlc = await cgRes.json();
+          if (Array.isArray(rawOhlc) && rawOhlc.length >= 12) {
+            let cgCandles = normalizeAndSortCandles(
+              rawOhlc.map((row: any) => ({
+                time: Number(row[0]),
+                open: Number(row[1]),
+                high: Number(row[2]),
+                low: Number(row[3]),
+                close: Number(row[4]),
+                volume: Math.max(100, Math.round(Math.abs(Number(row[4]) - Number(row[1])) / Math.max(Number(row[1]), 1e-9) * 500000))
+              }))
+            ).slice(-targetCount);
+            const tailClose = cgCandles[cgCandles.length - 1]?.close || 0;
+            const estDiff = estPrice > 0 && tailClose > 0 ? Math.abs(tailClose - estPrice) / Math.max(estPrice, tailClose) : 0;
+            if (cgCandles.length >= 12 && estDiff <= 0.15) {
+              cgCandles = snapLastCandleToEstimate(cgCandles, estPrice);
+              return {
+                candles: enrichWithIndicators(cgCandles),
+                isRealMarketSeries: true,
+                source: 'coingecko'
+              };
+            }
+          }
+        }
+      } catch {
+        if (abortSignal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+      }
+    }
+  }
+
   // Try live GeckoTerminal Pool OHLCV for DEX / Memecoin / Futures tokens (auto-resolving pool via DexScreener when needed)
-  if (marketType !== 'stock' && !useStockBackend && !useBinanceCrypto && pairGlobalMeta.globalSource !== 'coingecko') {
+  const effectiveContractForDex = hasValidContract
+    ? contractAddress
+    : (pairGlobalMeta.contractAddress && pairGlobalMeta.contractAddress.trim().length >= 20 ? pairGlobalMeta.contractAddress.trim() : undefined);
+  if (marketType !== 'stock' && !useStockBackend && !useBinanceCrypto) {
     try {
       let resolvedPairAddress = pairAddress || '';
-      let resolvedNetworkId = networkId || '';
+      let resolvedNetworkId = networkId || pairGlobalMeta.networkId || '';
 
       if (!resolvedPairAddress || !resolvedNetworkId) {
         const cached = getCachedPrice(sym);
@@ -1002,7 +1072,7 @@ export async function fetchTokenKlineDataWithMeta(
       if (!resolvedPairAddress || !resolvedNetworkId) {
         const { findDexPair } = await import('./dexTradesService');
         const discovered = await findDexPair({
-          contractAddress: hasValidContract ? contractAddress : undefined,
+          contractAddress: effectiveContractForDex,
           symbol: sym,
           networkId: resolvedNetworkId || undefined
         });

@@ -58,6 +58,9 @@ export function mapToGeckoTerminalNetwork(rawNetwork: string): string {
   if (low.includes('polygon') || low.includes('matic') || low === 'pol') return 'polygon_pos';
   if (low.includes('avalanche') || low.includes('avax')) return 'avax';
   if (low.includes('optimism') || low === 'op') return 'optimism';
+  if (low === 'sui' || low === 'sui-network') return 'sui-network';
+  if (low === 'ton' || low === 'the-open-network') return 'ton';
+  if (low === 'tron' || low === 'trx') return 'tron';
   if (low.includes('eth') || low.includes('ethereum')) return 'eth';
   return low;
 }
@@ -194,14 +197,14 @@ export async function findDexPair(target: {
 
     const supportedDexChains = new Set([
       'solana', 'base', 'eth', 'bsc', 'arbitrum', 'optimism',
-      'polygon_pos', 'avax', 'ton', 'robinhood', 'sui', 'linea', 'scroll', 'fantom'
+      'polygon_pos', 'avax', 'ton', 'robinhood', 'sui-network', 'sui', 'tron', 'linea', 'scroll', 'fantom'
     ]);
-    const filteredPairs = pairs.filter(p => {
+    const filterPairs = (restrictChain: boolean) => pairs.filter(p => {
       if (!p || !p.pairAddress || !(parseFloat(p.priceUsd || '0') > 0)) return false;
       const baseSym = (p.baseToken?.symbol || '').toUpperCase().trim();
       const baseAddr = (p.baseToken?.address || '').toLowerCase().trim();
       const pNet = mapToGeckoTerminalNetwork(p.chainId || '');
-      const chainAllowed = targetNetSlug ? pNet === targetNetSlug : supportedDexChains.has(pNet);
+      const chainAllowed = restrictChain && targetNetSlug ? pNet === targetNetSlug : supportedDexChains.has(pNet);
       if (!chainAllowed) return false;
       if (targetContract) {
         return baseAddr === targetContract;
@@ -211,6 +214,11 @@ export async function findDexPair(target: {
       }
       return false;
     });
+    let filteredPairs = filterPairs(true);
+    // If an explicit contract address was saved with a mismatched networkId, recover using its true on-chain pool
+    if (filteredPairs.length === 0 && targetContract) {
+      filteredPairs = filterPairs(false);
+    }
 
     if (filteredPairs.length === 0) return null;
 

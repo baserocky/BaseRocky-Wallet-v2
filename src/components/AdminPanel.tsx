@@ -20,12 +20,16 @@ import {
 } from '../services/stockMarketService';
 import {
   ExchangeTokenLookupCandidate,
+  LISTING_NETWORK_OPTIONS,
   buildUpdatedFuturesPairMetadataConfig,
   buildUpdatedFuturesPairModeConfig,
   getAssetVerificationBadgeBySymbol,
   getFuturesGlobalFeedLabel,
   getFuturesMarketAdminConfig,
+  getListingNetworkLabel,
+  inferQuickNetworkFromInput,
   lookupExchangeToken,
+  normalizeListingNetworkId,
   resolveFuturesPairMode,
   syncFuturesGlobalMarketNow
 } from '../services/futuresMarketControlService';
@@ -1145,10 +1149,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [tokenFormAlsoListFutures, setTokenFormAlsoListFutures] = useState<boolean>(true);
   const [isLookingUpCustomToken, setIsLookingUpCustomToken] = useState<boolean>(false);
   const [customTokenLookupCandidates, setCustomTokenLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
+  const [tokenFormNetworkAutoMode, setTokenFormNetworkAutoMode] = useState<boolean>(true);
+  const [isAutoDetectingTokenNet, setIsAutoDetectingTokenNet] = useState<boolean>(false);
+  const tokenAutoLookupKeyRef = useRef<string>('');
   const [listingLookupQuery, setListingLookupQuery] = useState<string>('');
   const [isLookingUpListing, setIsLookingUpListing] = useState<boolean>(false);
   const [listingLookupCandidates, setListingLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
   const [listingLookupMsg, setListingLookupMsg] = useState<string | null>(null);
+  const [listingNetworkAutoMode, setListingNetworkAutoMode] = useState<boolean>(true);
+  const [isAutoDetectingListingNet, setIsAutoDetectingListingNet] = useState<boolean>(false);
+  const listingAutoLookupKeyRef = useRef<string>('');
   
   // Custom Tokens Panel State (ensures tokens always appear in Developer Control)
   const [panelCustomTokens, setPanelCustomTokens] = useState<Token[]>(() => {
@@ -1360,6 +1370,141 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     };
   }, []);
 
+  useEffect(() => {
+    if (!isListingFormOpen) {
+      setListingNetworkAutoMode(true);
+      setIsAutoDetectingListingNet(false);
+      listingAutoLookupKeyRef.current = '';
+      return;
+    }
+    if (!listingNetworkAutoMode) return;
+
+    const quickNet = inferQuickNetworkFromInput(listingForm.baseSymbol, listingForm.contractAddress);
+    if (quickNet && quickNet !== listingForm.networkId) {
+      setListingForm((prev) => ({ ...prev, networkId: quickNet }));
+    }
+
+    const contractClean = String(listingForm.contractAddress || '').trim();
+    const symClean = String(listingForm.baseSymbol || '').trim().toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '');
+    const looksLikeContract =
+      (contractClean.startsWith('0x') && contractClean.length >= 24) ||
+      (!contractClean.includes(' ') && contractClean.length >= 28);
+    const autoQuery = looksLikeContract ? contractClean : (symClean.length >= 2 && symClean.length <= 12 ? symClean : '');
+    if (!autoQuery || listingAutoLookupKeyRef.current === autoQuery) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      listingAutoLookupKeyRef.current = autoQuery;
+      setIsAutoDetectingListingNet(true);
+      try {
+        const res = await lookupExchangeToken(autoQuery, undefined);
+        if (cancelled) return;
+        if (res.success && res.bestMatch) {
+          const best = res.bestMatch;
+          const detectedNet =
+            normalizeListingNetworkId(best.networkId) ||
+            inferQuickNetworkFromInput(best.symbol, best.contractAddress) ||
+            '';
+          const resolvedContract = String(best.contractAddress || (looksLikeContract ? contractClean : '')).trim();
+          if (resolvedContract.length >= 24) {
+            listingAutoLookupKeyRef.current = resolvedContract;
+          } else if (best.symbol) {
+            listingAutoLookupKeyRef.current = best.symbol.toUpperCase();
+          }
+          setListingLookupCandidates(res.candidates);
+          setListingForm((prev) => ({
+            ...prev,
+            symbol: prev.symbol.trim() ? prev.symbol : best.pairSymbol,
+            baseSymbol: prev.baseSymbol.trim() || best.symbol,
+            name: prev.name.trim() ? prev.name : best.name,
+            initialPriceUsd: best.priceUsd,
+            networkId: detectedNet || prev.networkId,
+            contractAddress: prev.contractAddress?.trim() || resolvedContract,
+            maxLeverage: best.maxLeverage || prev.maxLeverage,
+            volume24hUsd: best.volume24hUsd || prev.volume24hUsd,
+            logoUrl: prev.logoUrl?.startsWith('data:') ? prev.logoUrl : (best.logoUrl || prev.logoUrl),
+            globalSource: best.globalSource,
+            globalSymbol: best.globalSymbol || best.symbol
+          }));
+          setListingLookupMsg(
+            `✓ Auto-deteksi ${getListingNetworkLabel(detectedNet || best.networkId)} · ${best.symbol} ($${best.priceUsd})`
+          );
+        }
+      } catch {
+        // Silent background fallback
+      } finally {
+        if (!cancelled) setIsAutoDetectingListingNet(false);
+      }
+    }, 550);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isListingFormOpen, listingNetworkAutoMode, listingForm.baseSymbol, listingForm.contractAddress]);
+
+  useEffect(() => {
+    if (!tokenFormNetworkAutoMode) return;
+    const quickNet = inferQuickNetworkFromInput(tokenFormSymbol, tokenFormAddress);
+    if (quickNet && quickNet !== tokenFormNetwork) {
+      setTokenFormNetwork(quickNet as NetworkId);
+    }
+
+    const contractClean = tokenFormAddress.trim();
+    const symClean = tokenFormSymbol.trim().toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '');
+    const looksLikeContract =
+      (contractClean.startsWith('0x') && contractClean.length >= 24) ||
+      (!contractClean.includes(' ') && contractClean.length >= 28 && !contractClean.startsWith('exchange:') && !contractClean.startsWith('custom:'));
+    const autoQuery = looksLikeContract ? contractClean : (symClean.length >= 2 && symClean.length <= 12 ? symClean : '');
+    if (!autoQuery || tokenAutoLookupKeyRef.current === autoQuery) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      tokenAutoLookupKeyRef.current = autoQuery;
+      setIsAutoDetectingTokenNet(true);
+      try {
+        const res = await lookupExchangeToken(autoQuery, undefined);
+        if (cancelled) return;
+        if (res.success && res.bestMatch) {
+          const best = res.bestMatch;
+          const detectedNet =
+            normalizeListingNetworkId(best.networkId) ||
+            inferQuickNetworkFromInput(best.symbol, best.contractAddress) ||
+            '';
+          const resolvedContract = String(best.contractAddress || (looksLikeContract ? contractClean : '')).trim();
+          if (resolvedContract.length >= 24) {
+            tokenAutoLookupKeyRef.current = resolvedContract;
+          } else if (best.symbol) {
+            tokenAutoLookupKeyRef.current = best.symbol.toUpperCase();
+          }
+          setCustomTokenLookupCandidates(res.candidates);
+          if (!tokenFormSymbol.trim()) setTokenFormSymbol(best.symbol);
+          if (!tokenFormName.trim()) setTokenFormName(best.name.replace(/\s+Perpetual$/i, '').trim() || best.symbol);
+          setTokenFormPriceUsd(best.priceUsd);
+          setTokenFormChange24h(Number(best.change24h || 0));
+          setTokenFormDecimals(best.decimals || 18);
+          if (detectedNet) setTokenFormNetwork(detectedNet as NetworkId);
+          if (!tokenFormAddress.trim() && resolvedContract) setTokenFormAddress(resolvedContract);
+          if (best.logoUrl && !tokenFormLogoUrl.startsWith('data:')) setTokenFormLogoUrl(best.logoUrl);
+          setTokenScanResult(
+            `✓ Auto-deteksi ${getListingNetworkLabel(detectedNet || best.networkId)}: ${best.name} (${best.symbol}) · Harga $${best.priceUsd}`
+          );
+        }
+      } catch {
+        // Silent background fallback
+      } finally {
+        if (!cancelled) setIsAutoDetectingTokenNet(false);
+      }
+    }, 550);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tokenFormNetworkAutoMode, tokenFormSymbol, tokenFormAddress]);
+
   const handleSaveBotDevFee = () => {
     NativeBridge.hapticFeedback('success');
     const updated: BotDevFeeConfig = {
@@ -1385,25 +1530,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   ];
 
   const applyListingLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
+    const resolvedNet =
+      normalizeListingNetworkId(cand.networkId) ||
+      inferQuickNetworkFromInput(cand.symbol, cand.contractAddress) ||
+      'ethereum';
+    const resolvedContract = String(cand.contractAddress || '').trim();
+    listingAutoLookupKeyRef.current = resolvedContract.length >= 24
+      ? resolvedContract
+      : String(cand.symbol || '').trim().toUpperCase();
     setListingForm(prev => ({
       ...prev,
       symbol: cand.pairSymbol,
       baseSymbol: cand.symbol,
       name: cand.name,
       initialPriceUsd: cand.priceUsd,
-      networkId: cand.networkId || prev.networkId,
-      contractAddress: cand.contractAddress || '',
+      networkId: resolvedNet,
+      contractAddress: resolvedContract,
       maxLeverage: cand.maxLeverage || prev.maxLeverage,
       volume24hUsd: cand.volume24hUsd || '$1.5M',
-      logoUrl: cand.logoUrl || prev.logoUrl,
+      logoUrl: prev.logoUrl?.startsWith('data:') ? prev.logoUrl : (cand.logoUrl || prev.logoUrl),
       globalSource: cand.globalSource,
       globalSymbol: cand.globalSymbol || cand.symbol
     }));
-    setListingLookupMsg(`✓ Terisi dari ${cand.sourceLabel}: ${cand.symbol} ($${cand.priceUsd}) · Tetap Kontrol Admin`);
+    setListingLookupMsg(`✓ Terisi dari ${cand.sourceLabel} (${getListingNetworkLabel(resolvedNet)}): ${cand.symbol} ($${cand.priceUsd}) · Tetap Kontrol Admin`);
   };
 
   const handleLookupListingExchange = async (overrideQuery?: string) => {
-    const q = (overrideQuery ?? (listingLookupQuery.trim() || listingForm.baseSymbol)).trim();
+    const q = (overrideQuery ?? (listingLookupQuery.trim() || String(listingForm.contractAddress || '').trim() || listingForm.baseSymbol)).trim();
     if (!q) {
       showToast?.('Masukkan simbol atau contract token (misal: UNI, AAVE, LINK).', 'error');
       return;
@@ -1411,12 +1564,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setIsLookingUpListing(true);
     setListingLookupMsg(null);
     try {
-      const res = await lookupExchangeToken(q, listingForm.networkId);
+      const res = await lookupExchangeToken(q, listingNetworkAutoMode ? undefined : listingForm.networkId);
       if (res.success && res.bestMatch) {
         setListingLookupCandidates(res.candidates);
         applyListingLookupCandidate(res.bestMatch);
         NativeBridge.hapticFeedback('success');
-        showToast?.(`Data ${res.bestMatch.symbol} berhasil dibaca otomatis dari bursa!`, 'success');
+        showToast?.(`Data ${res.bestMatch.symbol} (${getListingNetworkLabel(res.bestMatch.networkId)}) berhasil dibaca otomatis dari bursa!`, 'success');
       } else {
         setListingLookupCandidates([]);
         setListingLookupMsg(`✗ ${res.error || 'Token tidak ditemukan di bursa global.'}`);
@@ -1457,6 +1610,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       ...listingForm,
       symbol: cleanSymbol,
       baseSymbol: cleanBase,
+      networkId: normalizeListingNetworkId(listingForm.networkId) || 'solana',
       name: listingForm.name.trim() || `${cleanBase} Perpetual`,
     };
     if (cleanLogoUrl) {
@@ -1507,6 +1661,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setListingLookupQuery('');
     setListingLookupCandidates([]);
     setListingLookupMsg(null);
+    setListingNetworkAutoMode(true);
+    listingAutoLookupKeyRef.current = '';
     setListingForm({
       symbol: '',
       baseSymbol: '',
@@ -2909,27 +3065,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   };
 
   const applyCustomTokenLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
-    const allowedNetSet = new Set(['ethereum', 'bsc', 'base-mainnet', 'solana', 'morph', 'avalanche', 'polygon', 'arbitrum', 'optimism']);
-    const resolvedNet = allowedNetSet.has(cand.networkId) ? (cand.networkId as NetworkId) : tokenFormNetwork;
+    const allowedNetSet = new Set(['ethereum', 'bsc', 'base-mainnet', 'solana', 'morph', 'avalanche', 'polygon', 'arbitrum', 'optimism', 'sui', 'ton', 'tron', 'bitcoin']);
+    const normalizedNet = normalizeListingNetworkId(cand.networkId);
+    const resolvedNet = allowedNetSet.has(normalizedNet) ? (normalizedNet as NetworkId) : tokenFormNetwork;
+    const resolvedContract = String(cand.contractAddress || '').trim();
+    tokenAutoLookupKeyRef.current = resolvedContract.length >= 24
+      ? resolvedContract
+      : String(cand.symbol || '').trim().toUpperCase();
     setTokenFormSymbol(cand.symbol);
     setTokenFormName(cand.name.replace(/\s+Perpetual$/i, '').trim() || cand.symbol);
     setTokenFormPriceUsd(cand.priceUsd);
     setTokenFormChange24h(Number(cand.change24h || 0));
     setTokenFormDecimals(cand.decimals || 18);
     setTokenFormNetwork(resolvedNet);
-    if (cand.contractAddress) {
-      setTokenFormAddress(cand.contractAddress);
+    if (resolvedContract) {
+      setTokenFormAddress(resolvedContract);
     } else if (!tokenFormAddress.trim()) {
       setTokenFormAddress(`exchange:${cand.symbol.toLowerCase()}`);
     }
-    if (cand.logoUrl) {
+    if (cand.logoUrl && !tokenFormLogoUrl.startsWith('data:')) {
       setTokenFormLogoUrl(cand.logoUrl);
     }
-    setTokenScanResult(`✓ Terbaca dari ${cand.sourceLabel}: ${cand.name} (${cand.symbol}) · Harga $${cand.priceUsd} (${cand.change24h >= 0 ? '+' : ''}${cand.change24h}%)`);
+    setTokenScanResult(`✓ Terbaca dari ${cand.sourceLabel} (${getListingNetworkLabel(resolvedNet)}): ${cand.name} (${cand.symbol}) · Harga $${cand.priceUsd} (${cand.change24h >= 0 ? '+' : ''}${cand.change24h}%)`);
   };
 
   const handleLookupCustomTokenExchange = async (overrideQuery?: string) => {
-    const q = (overrideQuery ?? tokenFormSymbol ?? tokenFormAddress).trim();
+    const q = (overrideQuery ?? (tokenFormSymbol.trim() || tokenFormAddress)).trim();
     if (!q) {
       showToast({
         type: 'error',
@@ -2941,7 +3102,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     setIsLookingUpCustomToken(true);
     setTokenScanResult(null);
     try {
-      const res = await lookupExchangeToken(q, tokenFormNetwork);
+      const res = await lookupExchangeToken(q, tokenFormNetworkAutoMode ? undefined : tokenFormNetwork);
       if (res.success && res.bestMatch) {
         setCustomTokenLookupCandidates(res.candidates);
         applyCustomTokenLookupCandidate(res.bestMatch);
@@ -2949,7 +3110,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         showToast({
           type: 'success',
           title: `Data Bursa ${res.bestMatch.symbol} Ditemukan!`,
-          message: `Simbol, Nama, Logo & Harga ($${res.bestMatch.priceUsd}) terisi otomatis.`
+          message: `Jaringan ${getListingNetworkLabel(res.bestMatch.networkId)}, Simbol, Nama, Logo & Harga ($${res.bestMatch.priceUsd}) terisi otomatis.`
         });
       } else {
         setCustomTokenLookupCandidates([]);
@@ -8078,17 +8239,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="space-y-1">
-                        <label className="text-xs text-slate-300 font-semibold">Jaringan Blockchain</label>
+                        <label className="text-xs text-slate-300 font-semibold flex items-center justify-between gap-1.5">
+                          <span>Jaringan Blockchain</span>
+                          {listingNetworkAutoMode ? (
+                            <span className="text-[10px] font-bold text-[#00f0ff] flex items-center gap-1">
+                              {isAutoDetectingListingNet && <RefreshCw className="w-2.5 h-2.5 animate-spin" />}
+                              <span>{isAutoDetectingListingNet ? 'Deteksi...' : 'Auto'}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setListingNetworkAutoMode(true);
+                                listingAutoLookupKeyRef.current = '';
+                              }}
+                              className="text-[10px] font-bold text-amber-300 hover:text-[#00f0ff] underline"
+                            >
+                              Manual · Reset Auto
+                            </button>
+                          )}
+                        </label>
                         <select
-                          value={listingForm.networkId}
-                          onChange={e => setListingForm({ ...listingForm, networkId: e.target.value })}
+                          value={normalizeListingNetworkId(listingForm.networkId) || 'solana'}
+                          onChange={e => {
+                            setListingNetworkAutoMode(false);
+                            setListingForm({ ...listingForm, networkId: e.target.value });
+                          }}
                           className="w-full bg-[#141b26] border border-[#212c3d] rounded-lg py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                         >
-                          <option value="solana">Solana Mainnet</option>
-                          <option value="base-mainnet">Base Mainnet</option>
-                          <option value="bsc-mainnet">BNB Smart Chain</option>
-                          <option value="ethereum">Ethereum Mainnet</option>
-                          <option value="arbitrum">Arbitrum One</option>
+                          {LISTING_NETWORK_OPTIONS.map((net) => (
+                            <option key={net.id} value={net.id}>
+                              {net.label}
+                            </option>
+                          ))}
                         </select>
                       </div>
 
@@ -10953,12 +11136,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {/* Network Selector */}
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                        Pilih Jaringan / Blockchain *
+                      <label className="block text-[11px] font-semibold text-slate-300 mb-1 flex items-center justify-between gap-1.5">
+                        <span>Pilih Jaringan / Blockchain *</span>
+                        {tokenFormNetworkAutoMode ? (
+                          <span className="text-[10px] font-bold text-[#00f0ff] flex items-center gap-1">
+                            {isAutoDetectingTokenNet && <RefreshCw className="w-2.5 h-2.5 animate-spin" />}
+                            <span>{isAutoDetectingTokenNet ? 'Deteksi...' : 'Auto'}</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTokenFormNetworkAutoMode(true);
+                              tokenAutoLookupKeyRef.current = '';
+                            }}
+                            className="text-[10px] font-bold text-amber-300 hover:text-[#00f0ff] underline"
+                          >
+                            Manual · Reset Auto
+                          </button>
+                        )}
                       </label>
                       <select
                         value={tokenFormNetwork}
-                        onChange={e => setTokenFormNetwork(e.target.value as NetworkId)}
+                        onChange={e => {
+                          setTokenFormNetworkAutoMode(false);
+                          setTokenFormNetwork(e.target.value as NetworkId);
+                        }}
                         className="w-full bg-[#0d121a] border border-[#212c3d] rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-[#00f0ff]"
                       >
                         <option value="ethereum">Ethereum Mainnet (ETH)</option>
@@ -10970,6 +11173,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                         <option value="polygon">Polygon PoS (POL/MATIC)</option>
                         <option value="arbitrum">Arbitrum One</option>
                         <option value="optimism">Optimism Mainnet</option>
+                        <option value="sui">Sui Network</option>
+                        <option value="ton">TON Network</option>
+                        <option value="tron">TRON (TRC-20)</option>
+                        <option value="bitcoin">Bitcoin Network</option>
                         {customNetworks.map(cn => (
                           <option key={cn.id} value={cn.id}>
                             {cn.name} ({cn.currencySymbol}) [Custom]

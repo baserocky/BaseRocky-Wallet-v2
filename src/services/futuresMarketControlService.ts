@@ -257,33 +257,78 @@ export interface ExchangeTokenLookupCandidate {
   sourceLabel: string;
 }
 
-const CLIENT_COINGECKO_ID_MAP: Record<string, { id: string; name: string; net?: string }> = {
-  BTC: { id: 'bitcoin', name: 'Bitcoin', net: 'bitcoin' },
-  ETH: { id: 'ethereum', name: 'Ethereum', net: 'ethereum' },
-  SOL: { id: 'solana', name: 'Solana', net: 'solana' },
-  BNB: { id: 'binancecoin', name: 'BNB', net: 'bsc' },
+export interface ListingNetworkOption {
+  id: string;
+  label: string;
+  shortLabel: string;
+}
+
+export const LISTING_NETWORK_OPTIONS: ListingNetworkOption[] = [
+  { id: 'solana', label: 'Solana (SPL)', shortLabel: 'Solana' },
+  { id: 'base-mainnet', label: 'Base Mainnet (ETH)', shortLabel: 'Base' },
+  { id: 'ethereum', label: 'Ethereum (ERC-20)', shortLabel: 'Ethereum' },
+  { id: 'bsc', label: 'BNB Smart Chain (BEP-20)', shortLabel: 'BSC' },
+  { id: 'arbitrum', label: 'Arbitrum One', shortLabel: 'Arbitrum' },
+  { id: 'polygon', label: 'Polygon PoS', shortLabel: 'Polygon' },
+  { id: 'optimism', label: 'Optimism (OP Mainnet)', shortLabel: 'Optimism' },
+  { id: 'avalanche', label: 'Avalanche C-Chain', shortLabel: 'Avalanche' },
+  { id: 'sui', label: 'Sui Network', shortLabel: 'Sui' },
+  { id: 'ton', label: 'TON Network', shortLabel: 'TON' },
+  { id: 'tron', label: 'TRON (TRC-20)', shortLabel: 'TRON' },
+  { id: 'bitcoin', label: 'Bitcoin Network', shortLabel: 'Bitcoin' }
+];
+
+export function normalizeListingNetworkId(raw?: string): string {
+  const low = String(raw || '').toLowerCase().trim();
+  if (!low) return '';
+  if (low === 'solana' || low === 'sol') return 'solana';
+  if (low === 'base' || low === 'base-mainnet') return 'base-mainnet';
+  if (low === 'bsc' || low === 'bsc-mainnet' || low === 'bnb' || low === 'binance' || low === 'binance-smart-chain') return 'bsc';
+  if (low === 'ethereum' || low === 'eth' || low === 'mainnet') return 'ethereum';
+  if (low === 'arbitrum' || low === 'arbitrum-one' || low === 'arb') return 'arbitrum';
+  if (low === 'polygon' || low === 'polygon-pos' || low === 'matic' || low === 'pol') return 'polygon';
+  if (low === 'optimism' || low === 'optimistic-ethereum' || low === 'op') return 'optimism';
+  if (low === 'avalanche' || low === 'avax' || low === 'avalanche-c-chain') return 'avalanche';
+  if (low === 'sui' || low === 'sui-network') return 'sui';
+  if (low === 'ton' || low === 'the-open-network') return 'ton';
+  if (low === 'tron' || low === 'trx') return 'tron';
+  if (low === 'bitcoin' || low === 'btc') return 'bitcoin';
+  return low;
+}
+
+export function getListingNetworkLabel(raw?: string): string {
+  const norm = normalizeListingNetworkId(raw);
+  const found = LISTING_NETWORK_OPTIONS.find(o => o.id === norm);
+  return found ? found.label : (raw ? raw.toUpperCase() : 'Auto');
+}
+
+const CLIENT_COINGECKO_ID_MAP: Record<string, { id: string; name: string; net?: string; native?: boolean }> = {
+  BTC: { id: 'bitcoin', name: 'Bitcoin', net: 'bitcoin', native: true },
+  ETH: { id: 'ethereum', name: 'Ethereum', net: 'ethereum', native: true },
+  SOL: { id: 'solana', name: 'Solana', net: 'solana', native: true },
+  BNB: { id: 'binancecoin', name: 'BNB', net: 'bsc', native: true },
   UNI: { id: 'uniswap', name: 'Uniswap', net: 'ethereum' },
   AAVE: { id: 'aave', name: 'Aave', net: 'ethereum' },
   LINK: { id: 'chainlink', name: 'Chainlink', net: 'ethereum' },
   MKR: { id: 'maker', name: 'Maker', net: 'ethereum' },
   INJ: { id: 'injective-protocol', name: 'Injective', net: 'ethereum' },
-  SUI: { id: 'sui', name: 'Sui', net: 'sui' },
-  AVAX: { id: 'avalanche-2', name: 'Avalanche', net: 'avalanche' },
-  ARB: { id: 'arbitrum', name: 'Arbitrum', net: 'arbitrum' },
-  OP: { id: 'optimism', name: 'Optimism', net: 'optimism' },
-  MATIC: { id: 'matic-network', name: 'Polygon', net: 'polygon' },
-  POL: { id: 'polygon-ecosystem-token', name: 'Polygon', net: 'polygon' },
+  SUI: { id: 'sui', name: 'Sui', net: 'sui', native: true },
+  AVAX: { id: 'avalanche-2', name: 'Avalanche', net: 'avalanche', native: true },
+  ARB: { id: 'arbitrum', name: 'Arbitrum', net: 'arbitrum', native: true },
+  OP: { id: 'optimism', name: 'Optimism', net: 'optimism', native: true },
+  MATIC: { id: 'matic-network', name: 'Polygon', net: 'polygon', native: true },
+  POL: { id: 'polygon-ecosystem-token', name: 'Polygon', net: 'polygon', native: true },
   DOGE: { id: 'dogecoin', name: 'Dogecoin', net: 'bsc' },
   PEPE: { id: 'pepe', name: 'Pepe', net: 'ethereum' },
   SHIB: { id: 'shiba-inu', name: 'Shiba Inu', net: 'ethereum' },
   BONK: { id: 'bonk', name: 'Bonk', net: 'solana' },
   WIF: { id: 'dogwifcoin', name: 'dogwifhat', net: 'solana' },
   FLOKI: { id: 'floki', name: 'FLOKI', net: 'ethereum' },
-  TON: { id: 'the-open-network', name: 'Toncoin', net: 'ton' },
+  TON: { id: 'the-open-network', name: 'Toncoin', net: 'ton', native: true },
   NEAR: { id: 'near', name: 'NEAR Protocol', net: 'ethereum' },
   ADA: { id: 'cardano', name: 'Cardano', net: 'bsc' },
   XRP: { id: 'ripple', name: 'XRP', net: 'bsc' },
-  TRX: { id: 'tron', name: 'TRON', net: 'tron' },
+  TRX: { id: 'tron', name: 'TRON', net: 'tron', native: true },
   LTC: { id: 'litecoin', name: 'Litecoin', net: 'bsc' },
   DOT: { id: 'polkadot', name: 'Polkadot', net: 'ethereum' },
   ZEC: { id: 'zcash', name: 'Zcash', net: 'bsc' },
@@ -317,12 +362,52 @@ const CLIENT_COINGECKO_ID_MAP: Record<string, { id: string; name: string; net?: 
   VET: { id: 'vechain', name: 'VeChain', net: 'bsc' },
   ALGO: { id: 'algorand', name: 'Algorand', net: 'ethereum' },
   HBAR: { id: 'hedera-hashgraph', name: 'Hedera', net: 'ethereum' },
-  TRUMP: { id: 'official-trump', name: 'OFFICIAL TRUMP', net: 'solana' }
+  TRUMP: { id: 'official-trump', name: 'OFFICIAL TRUMP', net: 'solana' },
+  PENGU: { id: 'pudgy-penguins', name: 'Pudgy Penguins', net: 'solana' },
+  BRETT: { id: 'based-brett', name: 'Brett', net: 'base-mainnet' },
+  AERO: { id: 'aerodrome-finance', name: 'Aerodrome Finance', net: 'base-mainnet' },
+  VIRTUAL: { id: 'virtual-protocol', name: 'Virtuals Protocol', net: 'base-mainnet' },
+  DEGEN: { id: 'degen-base', name: 'Degen', net: 'base-mainnet' },
+  TOSHI: { id: 'toshi', name: 'Toshi', net: 'base-mainnet' },
+  BGB: { id: 'bitget-token', name: 'Bitget Token', net: 'ethereum' },
+  MNT: { id: 'mantle', name: 'Mantle', net: 'ethereum' },
+  OKB: { id: 'okb', name: 'OKB', net: 'ethereum' },
+  XMR: { id: 'monero', name: 'Monero', net: 'bitcoin' }
 };
+
+export function inferQuickNetworkFromInput(symbolOrPair: string, contractAddress?: string): string | null {
+  const addr = String(contractAddress || '').trim();
+  if (addr) {
+    if (addr.includes('::') || (/^0x[a-fA-F0-9]{64}$/.test(addr))) {
+      return 'sui';
+    }
+    if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(addr)) {
+      return 'tron';
+    }
+    if (!addr.startsWith('0x') && /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(addr)) {
+      return 'solana';
+    }
+    if (/^(EQ|UQ)[A-Za-z0-9_-]{46}$/.test(addr)) {
+      return 'ton';
+    }
+  }
+  const cleanSym = String(symbolOrPair || '')
+    .toUpperCase()
+    .replace('/USDT', '')
+    .replace('/USD', '')
+    .replace(/[^A-Z0-9._-]/g, '')
+    .trim();
+  const baseSym = cleanSym.endsWith('USDT') && cleanSym.length > 5 ? cleanSym.slice(0, -4) : cleanSym;
+  if (baseSym && CLIENT_COINGECKO_ID_MAP[baseSym]?.net) {
+    return CLIENT_COINGECKO_ID_MAP[baseSym].net!;
+  }
+  return null;
+}
 
 const CLIENT_DEX_SLUG_TO_NET: Record<string, string> = {
   solana: 'solana',
   ethereum: 'ethereum',
+  eth: 'ethereum',
   base: 'base-mainnet',
   bsc: 'bsc',
   arbitrum: 'arbitrum',
@@ -330,7 +415,8 @@ const CLIENT_DEX_SLUG_TO_NET: Record<string, string> = {
   optimism: 'optimism',
   avalanche: 'avalanche',
   ton: 'ton',
-  sui: 'sui'
+  sui: 'sui',
+  tron: 'tron'
 };
 
 const CLIENT_CG_PLAT_TO_NET: Record<string, string> = {
@@ -341,7 +427,11 @@ const CLIENT_CG_PLAT_TO_NET: Record<string, string> = {
   'arbitrum-one': 'arbitrum',
   'polygon-pos': 'polygon',
   'optimistic-ethereum': 'optimism',
-  avalanche: 'avalanche'
+  avalanche: 'avalanche',
+  sui: 'sui',
+  'the-open-network': 'ton',
+  tron: 'tron',
+  bitcoin: 'bitcoin'
 };
 
 function formatCompactUsdClient(vol: number): string {
@@ -356,6 +446,7 @@ async function lookupExchangeTokenClientFallback(
   rawQuery: string,
   networkHint?: string
 ): Promise<ExchangeTokenLookupCandidate[]> {
+  const cleanHint = normalizeListingNetworkId(networkHint);
   const looksLikeContract =
     (rawQuery.startsWith('0x') && rawQuery.length >= 24) ||
     (!rawQuery.includes(' ') && rawQuery.length >= 28 && !rawQuery.includes('/'));
@@ -416,7 +507,7 @@ async function lookupExchangeTokenClientFallback(
       }
     })(),
 
-    // 2. CoinGecko (direct known ID in parallel + search)
+    // 2. CoinGecko (direct known ID in parallel + search + detail for primary match)
     (async () => {
       if (looksLikeContract) return;
       const directDetailPromise = knownCg
@@ -449,29 +540,40 @@ async function lookupExchangeTokenClientFallback(
       if (detailRes) cgTopCoin = detailRes;
       if (Array.isArray(directMkt) && directMkt.length > 0) cgList = directMkt;
 
-      if (cgList.length === 0 && matchedCoins.length > 0) {
-        const sortedExact = matchedCoins
-          .filter((c: any) => String(c?.symbol || '').toUpperCase().trim() === baseSymbolGuess)
-          .sort((a: any, b: any) => (Number(a?.market_cap_rank || 999999) - Number(b?.market_cap_rank || 999999)));
-        const topIds = Array.from(
-          new Set([
-            ...sortedExact.slice(0, 4).map((c: any) => c.id),
-            ...matchedCoins.slice(0, 3).map((c: any) => c.id)
-          ].filter(Boolean))
-        ).slice(0, 5);
-        if (topIds.length > 0) {
-          try {
-            const mr = await fetch(
+      const sortedExact = matchedCoins
+        .filter((c: any) => String(c?.symbol || '').toUpperCase().trim() === baseSymbolGuess)
+        .sort((a: any, b: any) => (Number(a?.market_cap_rank || 999999) - Number(b?.market_cap_rank || 999999)));
+      const primaryId = knownCg?.id || sortedExact[0]?.id || matchedCoins[0]?.id;
+
+      const topIds = Array.from(
+        new Set([
+          primaryId,
+          ...sortedExact.slice(0, 4).map((c: any) => c.id),
+          ...matchedCoins.slice(0, 3).map((c: any) => c.id)
+        ].filter(Boolean))
+      ).slice(0, 5);
+
+      await Promise.all([
+        (cgList.length === 0 && topIds.length > 0)
+          ? fetch(
               `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${encodeURIComponent(topIds.join(','))}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`,
               { signal: AbortSignal.timeout(4500) }
-            );
-            if (mr.ok) {
-              const md = await mr.json();
-              if (Array.isArray(md)) cgList = md;
-            }
-          } catch {}
-        }
-      }
+            ).then(async (mr) => {
+              if (mr.ok) {
+                const md = await mr.json();
+                if (Array.isArray(md)) cgList = md;
+              }
+            }).catch(() => {})
+          : Promise.resolve(),
+        (!cgTopCoin && primaryId)
+          ? fetch(
+              `https://api.coingecko.com/api/v3/coins/${encodeURIComponent(primaryId)}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false`,
+              { signal: AbortSignal.timeout(4500) }
+            ).then(async (dr) => {
+              if (dr.ok) cgTopCoin = await dr.json();
+            }).catch(() => {})
+          : Promise.resolve()
+      ]);
     })(),
 
     // 3. DexScreener
@@ -489,11 +591,56 @@ async function lookupExchangeTokenClientFallback(
     })()
   ]);
 
-  const extractPlatform = (platforms: Record<string, string> | undefined): { networkId: string; contractAddress?: string } => {
+  const sortedDexPairs = Array.isArray(dexPairs)
+    ? [...dexPairs]
+        .filter((p: any) => p && parseFloat(p?.priceUsd || '0') > 0 && p?.baseToken?.symbol)
+        .sort((a: any, b: any) => {
+          const cleanLow = rawQuery.toLowerCase();
+          const aExact = looksLikeContract
+            ? (String(a.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
+            : (String(a.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
+          const bExact = looksLikeContract
+            ? (String(b.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
+            : (String(b.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
+          if (aExact !== bExact) return bExact - aExact;
+          return Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0);
+        })
+    : [];
+
+  const exactDexTop = sortedDexPairs.find(
+    (p: any) => String(p?.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess
+  );
+
+  const extractPlatform = (
+    platforms: Record<string, string> | undefined,
+    assetPlatformId?: string | null,
+    symUpper?: string
+  ): { networkId: string; contractAddress?: string } => {
+    const cleanSym = (symUpper || baseSymbolGuess || '').toUpperCase().trim();
+    const knownMeta = CLIENT_COINGECKO_ID_MAP[cleanSym];
+
+    // 1. Native Layer-1 coin (BTC, ETH, SOL, BNB, AVAX, SUI, TON, TRX, etc.) unless caller strictly requested a bridged network hint
+    if (knownMeta?.native && knownMeta.net && !cleanHint) {
+      return { networkId: knownMeta.net };
+    }
+
+    // 2. CoinGecko's official home chain (`asset_platform_id`) when no explicit manual network hint is forced
+    const homePlatKey = String(assetPlatformId || '').toLowerCase().trim();
+    const homeNet = homePlatKey ? CLIENT_CG_PLAT_TO_NET[homePlatKey] : undefined;
+    if (homeNet && !cleanHint) {
+      const homeAddr = platforms && typeof platforms === 'object' ? platforms[homePlatKey] : undefined;
+      return {
+        networkId: homeNet,
+        ...(typeof homeAddr === 'string' && homeAddr.trim().length >= 20 ? { contractAddress: homeAddr.trim() } : {})
+      };
+    }
+
     if (platforms && typeof platforms === 'object') {
       const pref = [
-        ...(networkHint ? [networkHint] : []),
-        'ethereum', 'base-mainnet', 'arbitrum', 'bsc', 'polygon', 'optimism', 'solana', 'avalanche'
+        ...(cleanHint ? [cleanHint] : []),
+        ...(homeNet ? [homeNet] : []),
+        ...(knownMeta?.net ? [knownMeta.net] : []),
+        'ethereum', 'base-mainnet', 'arbitrum', 'bsc', 'polygon', 'optimism', 'solana', 'avalanche', 'sui', 'ton', 'tron'
       ];
       for (const net of pref) {
         for (const [k, addr] of Object.entries(platforms)) {
@@ -508,7 +655,19 @@ async function lookupExchangeTokenClientFallback(
         }
       }
     }
-    return { networkId: knownCg?.net || networkHint || 'ethereum' };
+
+    if (cleanHint) return { networkId: cleanHint };
+    if (knownMeta?.net) return { networkId: knownMeta.net };
+    if (exactDexTop) {
+      const dexNet = CLIENT_DEX_SLUG_TO_NET[String(exactDexTop.chainId || '').toLowerCase()];
+      if (dexNet) {
+        return {
+          networkId: dexNet,
+          ...(exactDexTop.baseToken?.address ? { contractAddress: String(exactDexTop.baseToken.address).trim() } : {})
+        };
+      }
+    }
+    return { networkId: 'ethereum' };
   };
 
   const topCgMarket = cgList.find((c: any) => String(c?.symbol || '').toUpperCase() === baseSymbolGuess) || cgList[0];
@@ -526,7 +685,11 @@ async function lookupExchangeTokenClientFallback(
       cgTopCoin?.image?.small ||
       topCgMarket?.image ||
       `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/128/color/${symUpper.toLowerCase()}.png`;
-    const { networkId: platNet, contractAddress: platAddr } = extractPlatform(cgTopCoin?.platforms);
+    const { networkId: platNet, contractAddress: platAddr } = extractPlatform(
+      cgTopCoin?.platforms,
+      cgTopCoin?.asset_platform_id,
+      symUpper
+    );
     const effPrice = binanceResult?.priceUsd || cgPrice || 0;
     if (effPrice > 0) {
       const effVol = binanceResult?.volumeRawUsd || cgVol || 1500000;
@@ -544,7 +707,7 @@ async function lookupExchangeTokenClientFallback(
         ...(cgMcap > 0 ? { marketCapUsd: Math.round(cgMcap) } : {}),
         networkId: platNet,
         ...(platAddr ? { contractAddress: platAddr } : {}),
-        decimals: platNet === 'solana' ? 9 : 18,
+        decimals: platNet === 'solana' || platNet === 'sui' || platNet === 'ton' ? 9 : 18,
         maxLeverage: binanceResult ? 50 : 20,
         globalSource: binanceResult ? 'binance' : 'coingecko',
         globalSymbol: binanceResult ? binanceResult.ticker : String(cgTopCoin?.id || topCgMarket?.id || knownCg?.id || symUpper.toLowerCase()),
@@ -560,6 +723,13 @@ async function lookupExchangeTokenClientFallback(
     const p = Number(c?.current_price || 0);
     if (!s || p <= 0) return;
     if (candidates.some(x => x.symbol === s && x.globalSource !== 'dexscreener')) return;
+    const inferredNet =
+      cleanHint ||
+      CLIENT_COINGECKO_ID_MAP[s]?.net ||
+      (exactDexTop && String(exactDexTop.baseToken?.symbol || '').toUpperCase() === s
+        ? CLIENT_DEX_SLUG_TO_NET[String(exactDexTop.chainId || '').toLowerCase()]
+        : undefined) ||
+      'ethereum';
     candidates.push({
       symbol: s,
       pairSymbol: `${s}/USDT`,
@@ -570,8 +740,8 @@ async function lookupExchangeTokenClientFallback(
       volumeRawUsd: Math.round(Number(c.total_volume || 0) || 1000000),
       volume24hUsd: formatCompactUsdClient(Number(c.total_volume || 0) || 1000000),
       marketCapUsd: Number(c.market_cap || 0) > 0 ? Math.round(Number(c.market_cap)) : undefined,
-      networkId: networkHint || 'ethereum',
-      decimals: 18,
+      networkId: inferredNet,
+      decimals: inferredNet === 'solana' || inferredNet === 'sui' ? 9 : 18,
       maxLeverage: 20,
       globalSource: 'coingecko',
       globalSymbol: String(c.id || s.toLowerCase()),
@@ -579,58 +749,44 @@ async function lookupExchangeTokenClientFallback(
     });
   });
 
-  if (Array.isArray(dexPairs) && dexPairs.length > 0) {
-    const cleanLow = rawQuery.toLowerCase();
-    dexPairs
-      .filter((p: any) => p && parseFloat(p?.priceUsd || '0') > 0 && p?.baseToken?.symbol)
-      .sort((a: any, b: any) => {
-        const aExact = looksLikeContract
-          ? (String(a.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
-          : (String(a.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
-        const bExact = looksLikeContract
-          ? (String(b.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
-          : (String(b.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
-        if (aExact !== bExact) return bExact - aExact;
-        return Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0);
-      })
-      .slice(0, 4)
-      .forEach((p: any) => {
-        const s = String(p.baseToken.symbol || '').toUpperCase().trim();
-        const addr = String(p.baseToken.address || '').trim();
-        const price = parseFloat(p.priceUsd);
-        const chg = parseFloat(p.priceChange?.h24 || '0') || 0;
-        const vol = parseFloat(p.volume?.h24 || '0') || 0;
-        const liq = parseFloat(p.liquidity?.usd || '0') || 0;
-        const mcap = parseFloat(p.marketCap ?? p.fdv ?? '0') || 0;
-        const net = CLIENT_DEX_SLUG_TO_NET[String(p.chainId || '').toLowerCase()] || networkHint || 'ethereum';
-        if (!s || price <= 0) return;
-        const duplicate = candidates.some(
-          x =>
-            x.symbol === s &&
-            ((addr && x.contractAddress?.toLowerCase() === addr.toLowerCase()) ||
-              (!looksLikeContract && x.globalSource === 'binance'))
-        );
-        if (duplicate) return;
-        candidates.push({
-          symbol: s,
-          pairSymbol: `${s}/USDT`,
-          name: `${p.baseToken?.name || s} Perpetual`,
-          logoUrl: p?.info?.imageUrl || undefined,
-          priceUsd: price,
-          change24h: Number(chg.toFixed(2)),
-          volumeRawUsd: vol > 0 ? Math.round(vol) : undefined,
-          volume24hUsd: vol > 0 ? formatCompactUsdClient(vol) : '$500K',
-          ...(mcap > 0 ? { marketCapUsd: Math.round(mcap) } : {}),
-          ...(liq > 0 ? { liquidityUsd: Math.round(liq) } : {}),
-          networkId: net,
-          ...(addr ? { contractAddress: addr } : {}),
-          decimals: net === 'solana' ? 6 : 18,
-          maxLeverage: liq > 500_000 ? 50 : 20,
-          globalSource: 'dexscreener',
-          globalSymbol: addr || s,
-          sourceLabel: `DexScreener (${String(p.chainId || 'DEX').toUpperCase()})`
-        });
+  if (sortedDexPairs.length > 0) {
+    sortedDexPairs.slice(0, 4).forEach((p: any) => {
+      const s = String(p.baseToken.symbol || '').toUpperCase().trim();
+      const addr = String(p.baseToken.address || '').trim();
+      const price = parseFloat(p.priceUsd);
+      const chg = parseFloat(p.priceChange?.h24 || '0') || 0;
+      const vol = parseFloat(p.volume?.h24 || '0') || 0;
+      const liq = parseFloat(p.liquidity?.usd || '0') || 0;
+      const mcap = parseFloat(p.marketCap ?? p.fdv ?? '0') || 0;
+      const net = CLIENT_DEX_SLUG_TO_NET[String(p.chainId || '').toLowerCase()] || cleanHint || 'ethereum';
+      if (!s || price <= 0) return;
+      const duplicate = candidates.some(
+        x =>
+          x.symbol === s &&
+          ((addr && x.contractAddress?.toLowerCase() === addr.toLowerCase()) ||
+            (!looksLikeContract && x.globalSource === 'binance'))
+      );
+      if (duplicate) return;
+      candidates.push({
+        symbol: s,
+        pairSymbol: `${s}/USDT`,
+        name: `${p.baseToken?.name || s} Perpetual`,
+        logoUrl: p?.info?.imageUrl || undefined,
+        priceUsd: price,
+        change24h: Number(chg.toFixed(2)),
+        volumeRawUsd: vol > 0 ? Math.round(vol) : undefined,
+        volume24hUsd: vol > 0 ? formatCompactUsdClient(vol) : '$500K',
+        ...(mcap > 0 ? { marketCapUsd: Math.round(mcap) } : {}),
+        ...(liq > 0 ? { liquidityUsd: Math.round(liq) } : {}),
+        networkId: net,
+        ...(addr ? { contractAddress: addr } : {}),
+        decimals: net === 'solana' ? 6 : 18,
+        maxLeverage: liq > 500_000 ? 50 : 20,
+        globalSource: 'dexscreener',
+        globalSymbol: addr || s,
+        sourceLabel: `DexScreener (${String(p.chainId || 'DEX').toUpperCase()})`
       });
+    });
   }
 
   return candidates.slice(0, 6);
@@ -645,10 +801,16 @@ export async function lookupExchangeToken(
     return { success: false, query: '', bestMatch: null, candidates: [], error: 'Masukkan simbol atau alamat kontrak token.' };
   }
 
+  const normalizedHint = normalizeListingNetworkId(networkId);
   const params = new URLSearchParams({ q: cleanQ });
-  if (networkId && networkId.trim()) {
-    params.set('networkId', networkId.trim());
+  if (normalizedHint) {
+    params.set('networkId', normalizedHint);
   }
+
+  const sanitizeCandidate = (c: ExchangeTokenLookupCandidate): ExchangeTokenLookupCandidate => ({
+    ...c,
+    networkId: normalizeListingNetworkId(c.networkId) || 'ethereum'
+  });
 
   let serverFailed = false;
   let serverError: string | undefined;
@@ -660,11 +822,12 @@ export async function lookupExchangeToken(
     const contentType = res.headers.get('content-type') || '';
     const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
     if (res.ok && data?.success && data.bestMatch) {
+      const list = (Array.isArray(data.candidates) ? data.candidates : [data.bestMatch]).map(sanitizeCandidate);
       return {
         success: true,
         query: cleanQ,
-        bestMatch: data.bestMatch,
-        candidates: Array.isArray(data.candidates) ? data.candidates : [data.bestMatch]
+        bestMatch: sanitizeCandidate(data.bestMatch),
+        candidates: list
       };
     }
     if (res.ok && data?.success && !data.bestMatch) {
@@ -679,7 +842,7 @@ export async function lookupExchangeToken(
 
   if (serverFailed) {
     try {
-      const clientCandidates = await lookupExchangeTokenClientFallback(cleanQ, networkId);
+      const clientCandidates = (await lookupExchangeTokenClientFallback(cleanQ, normalizedHint || undefined)).map(sanitizeCandidate);
       if (clientCandidates.length > 0) {
         return {
           success: true,

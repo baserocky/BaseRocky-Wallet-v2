@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   X,
   PlusCircle,
@@ -22,7 +22,14 @@ import { NetworkId } from '../types';
 import { addCustomFuturesPair, getCustomFuturesPairs } from '../services/tradingBotService';
 import { atomicAddCustomFuturesPair } from '../services/adminFirestoreAtomicService';
 import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
-import { ExchangeTokenLookupCandidate, lookupExchangeToken } from '../services/futuresMarketControlService';
+import {
+  ExchangeTokenLookupCandidate,
+  LISTING_NETWORK_OPTIONS,
+  getListingNetworkLabel,
+  inferQuickNetworkFromInput,
+  lookupExchangeToken,
+  normalizeListingNetworkId
+} from '../services/futuresMarketControlService';
 import { useWallet } from '../context/WalletContext';
 import { CryptoIcon } from './CryptoIcon';
 
@@ -58,6 +65,85 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const [lookupQuery, setLookupQuery] = useState('');
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupCandidates, setLookupCandidates] = useState<ExchangeTokenLookupCandidate[]>([]);
+  const [networkAutoMode, setNetworkAutoMode] = useState<boolean>(true);
+  const [isAutoDetectingNetwork, setIsAutoDetectingNetwork] = useState<boolean>(false);
+  const lastAutoLookupKeyRef = useRef<string>('');
+
+  const networkSelectOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    LISTING_NETWORK_OPTIONS.forEach((opt) => map.set(opt.id, opt.label));
+    Object.entries(SUPPORTED_NETWORKS).forEach(([id, net]) => {
+      if (!map.has(id)) {
+        map.set(id, `${net.name} (${net.currencySymbol})`);
+      }
+    });
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setNetworkAutoMode(true);
+      setIsAutoDetectingNetwork(false);
+      lastAutoLookupKeyRef.current = '';
+      return;
+    }
+    if (!networkAutoMode) return;
+
+    const quickNet = inferQuickNetworkFromInput(symbol, contractAddress);
+    if (quickNet && quickNet !== networkId) {
+      setNetworkId(quickNet as NetworkId);
+    }
+
+    const contractClean = contractAddress.trim();
+    const symClean = symbol.trim().toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9._-]/g, '');
+    const looksLikeContract =
+      (contractClean.startsWith('0x') && contractClean.length >= 24) ||
+      (!contractClean.includes(' ') && contractClean.length >= 28);
+    const autoQuery = looksLikeContract ? contractClean : (symClean.length >= 2 && symClean.length <= 12 ? symClean : '');
+    if (!autoQuery || lastAutoLookupKeyRef.current === autoQuery) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      lastAutoLookupKeyRef.current = autoQuery;
+      setIsAutoDetectingNetwork(true);
+      try {
+        const res = await lookupExchangeToken(autoQuery, undefined);
+        if (cancelled) return;
+        if (res.success && res.bestMatch) {
+          const best = res.bestMatch;
+          const detectedNet =
+            normalizeListingNetworkId(best.networkId) ||
+            inferQuickNetworkFromInput(best.symbol, best.contractAddress) ||
+            '';
+          const resolvedContract = best.contractAddress || (looksLikeContract ? contractClean : '');
+          if (resolvedContract.length >= 24) {
+            lastAutoLookupKeyRef.current = resolvedContract;
+          } else if (best.symbol) {
+            lastAutoLookupKeyRef.current = best.symbol.toUpperCase();
+          }
+          setLookupCandidates(res.candidates);
+          if (!symbol.trim()) setSymbol(best.symbol);
+          if (!name.trim()) setName(best.name);
+          setInitialPrice(String(best.priceUsd));
+          if (detectedNet) setNetworkId(detectedNet as NetworkId);
+          if (!contractAddress.trim() && best.contractAddress) setContractAddress(best.contractAddress);
+          setMaxLeverage(best.maxLeverage || 50);
+          setVolume24h(best.volume24hUsd || '$1.5M');
+          if (best.logoUrl && !logoUrl.startsWith('data:')) setLogoUrl(best.logoUrl);
+        }
+      } catch {
+        // Silent background fallback
+      } finally {
+        if (!cancelled) setIsAutoDetectingNetwork(false);
+      }
+    }, 550);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, networkAutoMode, symbol, contractAddress]);
 
   if (!isOpen) return null;
 
@@ -66,34 +152,42 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   const network = SUPPORTED_NETWORKS[networkId];
 
   const applyLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
+    const resolvedNet =
+      normalizeListingNetworkId(cand.networkId) ||
+      inferQuickNetworkFromInput(cand.symbol, cand.contractAddress) ||
+      '';
+    const resolvedContract = String(cand.contractAddress || '').trim();
+    lastAutoLookupKeyRef.current = resolvedContract.length >= 24
+      ? resolvedContract
+      : String(cand.symbol || '').trim().toUpperCase();
     setSymbol(cand.symbol);
     setName(cand.name);
     setInitialPrice(String(cand.priceUsd));
-    if (cand.networkId && SUPPORTED_NETWORKS[cand.networkId as NetworkId]) {
-      setNetworkId(cand.networkId as NetworkId);
+    if (resolvedNet) {
+      setNetworkId(resolvedNet as NetworkId);
     }
-    setContractAddress(cand.contractAddress || '');
+    setContractAddress(resolvedContract);
     setMaxLeverage(cand.maxLeverage || 50);
     setVolume24h(cand.volume24hUsd || '$1.5M');
-    if (cand.logoUrl) setLogoUrl(cand.logoUrl);
+    if (cand.logoUrl && !logoUrl.startsWith('data:')) setLogoUrl(cand.logoUrl);
   };
 
   const handleLookupExchange = async () => {
-    const q = (lookupQuery || symbol).trim();
+    const q = (lookupQuery || contractAddress || symbol).trim();
     if (!q) {
       showToast({ type: 'error', title: 'Masukkan Simbol Token', message: 'Contoh: UNI, AAVE, LINK, BONK, atau 0x...' });
       return;
     }
     setIsLookingUp(true);
     try {
-      const res = await lookupExchangeToken(q, networkId);
+      const res = await lookupExchangeToken(q, networkAutoMode ? undefined : networkId);
       if (res.success && res.bestMatch) {
         setLookupCandidates(res.candidates);
         applyLookupCandidate(res.bestMatch);
         showToast({
           type: 'success',
           title: `Data Bursa ${res.bestMatch.symbol} Dimuat`,
-          message: `Harga $${res.bestMatch.priceUsd}, logo & detail terisi otomatis (tetap Kontrol Admin).`
+          message: `Jaringan ${getListingNetworkLabel(res.bestMatch.networkId)}, harga $${res.bestMatch.priceUsd}, logo & detail terisi otomatis (tetap Kontrol Admin).`
         });
       } else {
         setLookupCandidates([]);
@@ -107,6 +201,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   };
 
   const handleQuickPreset = (presetSymbol: string, presetName: string, presetPrice: string, net: NetworkId, lev: number, presetLogo?: string) => {
+    lastAutoLookupKeyRef.current = presetSymbol.toUpperCase();
     setSymbol(presetSymbol);
     setName(presetName);
     setInitialPrice(presetPrice);
@@ -153,7 +248,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         symbol: pairSymbol,
         baseSymbol: cleanBase,
         name: name.trim() || `${cleanBase} Perpetual`,
-        networkId,
+        networkId: (normalizeListingNetworkId(networkId) || 'base-mainnet') as NetworkId,
         maxLeverage,
         fundingRate: parseFloat(fundingRate) || 0.00015,
         initialPriceUsd: priceNum,
@@ -343,18 +438,39 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
 
           {/* Network Selection */}
           <div>
-            <label className="text-xs font-semibold text-neutral-300 mb-1 block flex items-center justify-between">
+            <label className="text-xs font-semibold text-neutral-300 mb-1 block flex items-center justify-between gap-2">
               <span>Jaringan Asal Token</span>
-              <span className="text-[10px] text-neutral-400">{network?.name}</span>
+              <span className="flex items-center gap-2">
+                {networkAutoMode ? (
+                  <span className="text-[10px] font-bold text-[#00f0ff] flex items-center gap-1">
+                    {isAutoDetectingNetwork && <RefreshCw className="w-2.5 h-2.5 animate-spin" />}
+                    <span>{isAutoDetectingNetwork ? 'Deteksi...' : `Auto · ${getListingNetworkLabel(networkId)}`}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNetworkAutoMode(true);
+                      lastAutoLookupKeyRef.current = '';
+                    }}
+                    className="text-[10px] font-bold text-amber-300 hover:text-[#00f0ff] underline"
+                  >
+                    Manual · Reset Auto
+                  </button>
+                )}
+              </span>
             </label>
             <select
-              value={networkId}
-              onChange={e => setNetworkId(e.target.value as NetworkId)}
+              value={normalizeListingNetworkId(networkId) || networkId}
+              onChange={e => {
+                setNetworkAutoMode(false);
+                setNetworkId(e.target.value as NetworkId);
+              }}
               className="w-full px-3.5 py-2.5 bg-[#141922] border border-neutral-800 rounded-xl text-sm text-white focus:outline-none focus:border-[#00f0ff]"
             >
-              {Object.entries(SUPPORTED_NETWORKS).map(([id, net]) => (
-                <option key={id} value={id} className="bg-[#141922] text-white">
-                  {net.name} ({net.currencySymbol})
+              {networkSelectOptions.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#141922] text-white">
+                  {opt.label}
                 </option>
               ))}
             </select>

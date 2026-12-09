@@ -10712,7 +10712,11 @@ async function startServer() {
     PENGU: 'pudgy-penguins',
     TRUMP: 'official-trump',
     VIRTUAL: 'virtual-protocol',
-    AERO: 'aerodrome-finance'
+    AERO: 'aerodrome-finance',
+    DEGEN: 'degen-base',
+    TOSHI: 'toshi',
+    OKB: 'okb',
+    CRO: 'crypto-com-chain'
   };
   const COINGECKO_PLATFORM_TO_NET: Record<string, string> = {
     'ethereum': 'ethereum',
@@ -10723,9 +10727,68 @@ async function startServer() {
     'optimistic-ethereum': 'optimism',
     'avalanche': 'avalanche',
     'solana': 'solana',
+    'sui': 'sui',
+    'the-open-network': 'ton',
+    'tron': 'tron',
+    'bitcoin': 'bitcoin',
     'fantom': 'fantom',
     'linea': 'linea',
     'scroll': 'scroll'
+  };
+  const SERVER_KNOWN_CHAIN_BY_SYMBOL: Record<string, { net: string; native?: boolean }> = {
+    BTC: { net: 'bitcoin', native: true },
+    ETH: { net: 'ethereum', native: true },
+    SOL: { net: 'solana', native: true },
+    BNB: { net: 'bsc', native: true },
+    AVAX: { net: 'avalanche', native: true },
+    ARB: { net: 'arbitrum', native: true },
+    OP: { net: 'optimism', native: true },
+    POL: { net: 'polygon', native: true },
+    MATIC: { net: 'polygon', native: true },
+    SUI: { net: 'sui', native: true },
+    TON: { net: 'ton', native: true },
+    TRX: { net: 'tron', native: true },
+    UNI: { net: 'ethereum' },
+    AAVE: { net: 'ethereum' },
+    LINK: { net: 'ethereum' },
+    PEPE: { net: 'ethereum' },
+    SHIB: { net: 'ethereum' },
+    ONDO: { net: 'ethereum' },
+    ENA: { net: 'ethereum' },
+    CAKE: { net: 'bsc' },
+    BONK: { net: 'solana' },
+    WIF: { net: 'solana' },
+    JUP: { net: 'solana' },
+    PYTH: { net: 'solana' },
+    RENDER: { net: 'solana' },
+    TRUMP: { net: 'solana' },
+    PENGU: { net: 'solana' },
+    BRETT: { net: 'base-mainnet' },
+    AERO: { net: 'base-mainnet' },
+    VIRTUAL: { net: 'base-mainnet' },
+    DEGEN: { net: 'base-mainnet' },
+    TOSHI: { net: 'base-mainnet' },
+    GMX: { net: 'arbitrum' },
+    PENDLE: { net: 'arbitrum' },
+    HYPE: { net: 'arbitrum' },
+    WLD: { net: 'optimism' }
+  };
+  const normalizeServerNetworkId = (networkId?: string): string => {
+    const low = String(networkId || '').toLowerCase().trim();
+    if (!low) return '';
+    if (low === 'sol' || low === 'solana') return 'solana';
+    if (low === 'base' || low === 'base-mainnet') return 'base-mainnet';
+    if (low === 'bsc' || low === 'bsc-mainnet' || low === 'bnb' || low === 'binance' || low === 'binance-smart-chain') return 'bsc';
+    if (low === 'eth' || low === 'ethereum' || low === 'mainnet') return 'ethereum';
+    if (low === 'arb' || low === 'arbitrum' || low === 'arbitrum-one') return 'arbitrum';
+    if (low === 'pol' || low === 'matic' || low === 'polygon' || low === 'polygon-pos') return 'polygon';
+    if (low === 'op' || low === 'optimism' || low === 'optimistic-ethereum') return 'optimism';
+    if (low === 'avax' || low === 'avalanche') return 'avalanche';
+    if (low === 'sui' || low === 'sui-network') return 'sui';
+    if (low === 'ton' || low === 'the-open-network') return 'ton';
+    if (low === 'trx' || low === 'tron') return 'tron';
+    if (low === 'btc' || low === 'bitcoin') return 'bitcoin';
+    return low;
   };
   const isValidServerContract = (addr?: string): boolean => {
     const clean = String(addr || '').trim();
@@ -10741,8 +10804,10 @@ async function startServer() {
     if (net.includes('arb')) return 'arbitrum';
     if (net.includes('pol') || net.includes('matic')) return 'polygon';
     if (net.includes('op') || net.includes('opt')) return 'optimism';
-    if (net.includes('avax')) return 'avalanche';
+    if (net.includes('avax') || net.includes('avalanche')) return 'avalanche';
+    if (net.includes('sui')) return 'sui';
     if (net.includes('ton')) return 'ton';
+    if (net.includes('tron')) return 'tron';
     if (net.includes('linea')) return 'linea';
     if (net.includes('scroll')) return 'scroll';
     if (net.includes('ftm') || net.includes('fantom')) return 'fantom';
@@ -10758,6 +10823,9 @@ async function startServer() {
     if (c === 'polygon' || c === 'matic') return 'polygon';
     if (c === 'optimism') return 'optimism';
     if (c === 'avalanche' || c === 'avax') return 'avalanche';
+    if (c === 'sui') return 'sui';
+    if (c === 'ton') return 'ton';
+    if (c === 'tron') return 'tron';
     if (c === 'linea') return 'linea';
     if (c === 'scroll') return 'scroll';
     if (c === 'fantom') return 'fantom';
@@ -10901,22 +10969,27 @@ async function startServer() {
     const dexTargets: Array<{ baseSymbol: string; address?: string; query?: string; networkId?: string }> = [];
     const cgTargets: Array<{ baseSymbol: string; cgId: string }> = [];
 
-    const SUPPORTED_DEX_CHAINS = new Set(['solana', 'base', 'ethereum', 'bsc', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ton']);
+    const SUPPORTED_DEX_CHAINS = new Set(['solana', 'base', 'ethereum', 'bsc', 'arbitrum', 'optimism', 'polygon', 'avalanche', 'ton', 'sui', 'tron']);
     const pickBestDexPair = (pairs: any[], baseSymUpper: string, targetAddr?: string, targetNetId?: string) => {
       const addrLow = (targetAddr || '').toLowerCase().trim();
       const targetNetSlug = mapNetToDexSlug(targetNetId);
-      const validPairs = pairs.filter((p: any) => {
+      const filterPairs = (restrictChain: boolean) => pairs.filter((p: any) => {
         if (!p || !p.pairAddress || !(parseFloat(p?.priceUsd || '0') > 0)) return false;
         const pBase = String(p?.baseToken?.symbol || '').toUpperCase().trim();
         const pAddr = String(p?.baseToken?.address || '').toLowerCase().trim();
         const pChain = String(p?.chainId || '').toLowerCase();
-        const chainAllowed = targetNetSlug ? pChain === targetNetSlug : SUPPORTED_DEX_CHAINS.has(pChain);
+        const chainAllowed = restrictChain && targetNetSlug ? pChain === targetNetSlug : SUPPORTED_DEX_CHAINS.has(pChain);
         if (!chainAllowed) return false;
         if (addrLow) {
           return pAddr === addrLow;
         }
         return pBase === baseSymUpper;
       });
+      let validPairs = filterPairs(true);
+      // If contract address is exact but saved networkId didn't match, allow matching contract on real deployed chain
+      if (validPairs.length === 0 && addrLow) {
+        validPairs = filterPairs(false);
+      }
       if (validPairs.length === 0) return null;
 
       const scored = validPairs
@@ -11659,28 +11732,82 @@ async function startServer() {
         })()
       ]);
 
-      // Helper to resolve best chain/contract from CoinGecko platforms object
-      const extractPlatformContract = (platforms: Record<string, string> | undefined): { networkId: string; contractAddress?: string } => {
-        if (!platforms || typeof platforms !== 'object') {
-          return { networkId: networkHint || 'ethereum' };
+      const cleanHint = normalizeServerNetworkId(networkHint);
+      const cleanLow = rawQuery.toLowerCase();
+      const rankedDex = Array.isArray(dexPairs) && dexPairs.length > 0
+        ? dexPairs
+            .filter((p: any) => p && parseFloat(p?.priceUsd || '0') > 0 && p?.baseToken?.symbol)
+            .sort((a: any, b: any) => {
+              const aExact = looksLikeContract
+                ? (String(a.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
+                : (String(a.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
+              const bExact = looksLikeContract
+                ? (String(b.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
+                : (String(b.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
+              if (aExact !== bExact) return bExact - aExact;
+              return Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0);
+            })
+        : [];
+      const exactDexTop = rankedDex.find(
+        (p: any) => String(p?.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess
+      );
+
+      // Helper to resolve authentic primary chain & contract from native chain, CoinGecko asset_platform_id, platforms, or DEX
+      const extractPlatformContract = (
+        platforms: Record<string, string> | undefined,
+        assetPlatformId?: string | null,
+        symUpper?: string
+      ): { networkId: string; contractAddress?: string } => {
+        const cleanSym = (symUpper || baseSymbolGuess || '').toUpperCase().trim();
+        const knownMeta = SERVER_KNOWN_CHAIN_BY_SYMBOL[cleanSym];
+
+        if (knownMeta?.native && knownMeta.net && !cleanHint) {
+          return { networkId: knownMeta.net };
         }
-        const preferredOrder = [
-          ...(networkHint ? [networkHint] : []),
-          'ethereum', 'base-mainnet', 'arbitrum', 'bsc', 'polygon', 'optimism', 'solana', 'avalanche'
-        ];
-        for (const prefNet of preferredOrder) {
+
+        const homePlatKey = String(assetPlatformId || '').toLowerCase().trim();
+        const homeNet = homePlatKey ? COINGECKO_PLATFORM_TO_NET[homePlatKey] : undefined;
+        if (homeNet && !cleanHint) {
+          const homeAddr = platforms && typeof platforms === 'object' ? platforms[homePlatKey] : undefined;
+          return {
+            networkId: homeNet,
+            ...(typeof homeAddr === 'string' && homeAddr.trim().length >= 20 ? { contractAddress: homeAddr.trim() } : {})
+          };
+        }
+
+        if (platforms && typeof platforms === 'object') {
+          const preferredOrder = [
+            ...(cleanHint ? [cleanHint] : []),
+            ...(homeNet ? [homeNet] : []),
+            ...(knownMeta?.net ? [knownMeta.net] : []),
+            'ethereum', 'base-mainnet', 'arbitrum', 'bsc', 'polygon', 'optimism', 'solana', 'avalanche', 'sui', 'ton', 'tron'
+          ];
+          for (const prefNet of preferredOrder) {
+            for (const [cgPlat, addr] of Object.entries(platforms)) {
+              if (COINGECKO_PLATFORM_TO_NET[cgPlat] === prefNet && typeof addr === 'string' && addr.trim().length >= 20) {
+                return { networkId: prefNet, contractAddress: addr.trim() };
+              }
+            }
+          }
           for (const [cgPlat, addr] of Object.entries(platforms)) {
-            if (COINGECKO_PLATFORM_TO_NET[cgPlat] === prefNet && typeof addr === 'string' && addr.trim().length >= 20) {
-              return { networkId: prefNet, contractAddress: addr.trim() };
+            if (COINGECKO_PLATFORM_TO_NET[cgPlat] && typeof addr === 'string' && addr.trim().length >= 20) {
+              return { networkId: COINGECKO_PLATFORM_TO_NET[cgPlat], contractAddress: addr.trim() };
             }
           }
         }
-        for (const [cgPlat, addr] of Object.entries(platforms)) {
-          if (COINGECKO_PLATFORM_TO_NET[cgPlat] && typeof addr === 'string' && addr.trim().length >= 20) {
-            return { networkId: COINGECKO_PLATFORM_TO_NET[cgPlat], contractAddress: addr.trim() };
+
+        if (cleanHint) return { networkId: cleanHint };
+        if (knownMeta?.net) return { networkId: knownMeta.net };
+        if (exactDexTop) {
+          const dexNet = mapDexSlugToNet(exactDexTop.chainId);
+          if (dexNet) {
+            return {
+              networkId: dexNet,
+              ...(exactDexTop.baseToken?.address ? { contractAddress: String(exactDexTop.baseToken.address).trim() } : {})
+            };
           }
         }
-        return { networkId: networkHint || 'ethereum' };
+        return { networkId: 'ethereum' };
       };
 
       const topCgMarket = cgList.find((c: any) => String(c?.symbol || '').toUpperCase() === baseSymbolGuess) || cgList[0];
@@ -11701,7 +11828,11 @@ async function startServer() {
           cgTopCoin?.image?.small ||
           topCgMarket?.image ||
           `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/128/color/${symUpper.toLowerCase()}.png`;
-        const { networkId: platNet, contractAddress: platAddr } = extractPlatformContract(cgTopCoin?.platforms);
+        const { networkId: platNet, contractAddress: platAddr } = extractPlatformContract(
+          cgTopCoin?.platforms,
+          cgTopCoin?.asset_platform_id,
+          symUpper
+        );
 
         const effPrice = binanceResult?.priceUsd || cgMarketPrice || 0;
         if (effPrice > 0) {
@@ -11720,7 +11851,7 @@ async function startServer() {
             ...(cgMcap > 0 ? { marketCapUsd: Math.round(cgMcap) } : {}),
             networkId: platNet,
             ...(platAddr ? { contractAddress: platAddr } : {}),
-            decimals: platNet === 'solana' ? 9 : 18,
+            decimals: platNet === 'solana' || platNet === 'sui' || platNet === 'ton' ? 9 : 18,
             maxLeverage: binanceResult ? 50 : 20,
             globalSource: binanceResult ? 'binance' : 'coingecko',
             globalSymbol: binanceResult ? binanceResult.ticker : String(cgTopCoin?.id || topCgMarket?.id || symUpper.toLowerCase()),
@@ -11741,7 +11872,7 @@ async function startServer() {
           change24h: yahooResult.change24h,
           volumeRawUsd: yahooResult.volumeRawUsd || 10000000,
           volume24hUsd: formatCompactVolumeUsd(yahooResult.volumeRawUsd || 10000000),
-          networkId: networkHint || 'base-mainnet',
+          networkId: cleanHint || 'base-mainnet',
           decimals: 18,
           maxLeverage: 50,
           globalSource: 'yahoo',
@@ -11757,6 +11888,13 @@ async function startServer() {
         if (!s || p <= 0) return;
         const alreadyExactSame = candidates.some(x => x.symbol === s && x.globalSource !== 'dexscreener');
         if (alreadyExactSame) return;
+        const inferredNet =
+          cleanHint ||
+          SERVER_KNOWN_CHAIN_BY_SYMBOL[s]?.net ||
+          (exactDexTop && String(exactDexTop.baseToken?.symbol || '').toUpperCase() === s
+            ? mapDexSlugToNet(exactDexTop.chainId)
+            : undefined) ||
+          'ethereum';
         candidates.push({
           symbol: s,
           pairSymbol: `${s}/USDT`,
@@ -11767,8 +11905,8 @@ async function startServer() {
           volumeRawUsd: Math.round(Number(c.total_volume || 0) || 1000000),
           volume24hUsd: formatCompactVolumeUsd(Number(c.total_volume || 0) || 1000000),
           marketCapUsd: Number(c.market_cap || 0) > 0 ? Math.round(Number(c.market_cap)) : undefined,
-          networkId: networkHint || 'ethereum',
-          decimals: 18,
+          networkId: inferredNet,
+          decimals: inferredNet === 'solana' || inferredNet === 'sui' ? 9 : 18,
           maxLeverage: 20,
           globalSource: 'coingecko',
           globalSymbol: String(c.id || s.toLowerCase()),
@@ -11777,23 +11915,8 @@ async function startServer() {
       });
 
       // Rank & include top DexScreener matches
-      if (Array.isArray(dexPairs) && dexPairs.length > 0) {
-        const cleanLow = rawQuery.toLowerCase();
-        const rankedDex = dexPairs
-          .filter((p: any) => p && parseFloat(p?.priceUsd || '0') > 0 && p?.baseToken?.symbol)
-          .sort((a: any, b: any) => {
-            const aExact = looksLikeContract
-              ? (String(a.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
-              : (String(a.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
-            const bExact = looksLikeContract
-              ? (String(b.baseToken?.address || '').toLowerCase() === cleanLow ? 1 : 0)
-              : (String(b.baseToken?.symbol || '').toUpperCase().trim() === baseSymbolGuess ? 1 : 0);
-            if (aExact !== bExact) return bExact - aExact;
-            return Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0);
-          })
-          .slice(0, 4);
-
-        rankedDex.forEach((p: any) => {
+      if (rankedDex.length > 0) {
+        rankedDex.slice(0, 4).forEach((p: any) => {
           const s = String(p.baseToken.symbol || '').toUpperCase().trim();
           const addr = String(p.baseToken.address || '').trim();
           const price = parseFloat(p.priceUsd);

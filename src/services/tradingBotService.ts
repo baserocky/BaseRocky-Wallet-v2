@@ -335,6 +335,11 @@ export function addCustomFuturesPair(
     ? Boolean(input.isPriceLocked)
     : (input.priceMovementMode ? input.priceMovementMode === 'locked' : true);
 
+  const normNetwork =
+    String(input.networkId || '').toLowerCase().trim() === 'bsc-mainnet'
+      ? 'bsc'
+      : String(input.networkId || 'solana').trim();
+
   const rawPair: FuturesMarketPair = {
     symbol: cleanSymbol,
     baseSymbol: cleanBase,
@@ -346,7 +351,7 @@ export function addCustomFuturesPair(
     pricePrecision: input.pricePrecision ?? (input.initialPriceUsd < 0.01 ? 7 : 4),
     isPopular: true,
     verificationBadge: input.verificationBadge || 'blue',
-    networkId: input.networkId,
+    networkId: normNetwork,
     isCustom: true,
     createdAt: nowTs,
     isPriceLocked: isLockedInitial,
@@ -398,7 +403,8 @@ export function addCustomFuturesPair(
       baseSymbol: cleanBase,
       globalSource: newPair.globalSource || 'auto',
       globalSymbol: newPair.globalSymbol || '',
-      contractAddress: newPair.contractAddress || ''
+      contractAddress: newPair.contractAddress || '',
+      networkId: newPair.networkId || ''
     }]);
   }
 

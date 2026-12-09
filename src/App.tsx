@@ -53,6 +53,8 @@ import { BaseRockyLogo } from './components/BaseRockyLogo';
 import { BitgetLoadingScreen } from './components/BitgetLoadingScreen';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { testConnection as testFirestoreConnection } from './services/firebaseClient';
+import { isAdminSessionActiveSync } from './services/adminAuthService';
+import { isAuthorizedDeveloperWallet } from './services/developerAuth';
 import {
   Compass,
   TrendingUp,
@@ -64,8 +66,11 @@ import {
 type NavTab = 'home' | 'markets' | 'trade' | 'pay' | 'wallet';
 
 const WalletAppContent: React.FC = () => {
-  const { isInitialized, isLocked, encryptedVault, settings, t } = useWallet();
+  const { isInitialized, isLocked, encryptedVault, settings, activeAccount, t } = useWallet();
   const { navigate } = useAppRouter();
+  const isAdminListingAllowed =
+    isAdminSessionActiveSync() ||
+    (isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress) && !settings.hideDeveloperMode);
 
   const [activeTab, setActiveTab] = useState<NavTab>('wallet');
   const [showProfileDrawer, setShowProfileDrawer] = useState<boolean>(false);
@@ -292,7 +297,6 @@ const WalletAppContent: React.FC = () => {
               setBotInitialTab(tab || 'memecoin');
               setShowTradingBotModal(true);
             }}
-            onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
             onOpenP2P={() => {
               setP2pInitialTab('buy');
               setShowP2PModal(true);
@@ -318,7 +322,6 @@ const WalletAppContent: React.FC = () => {
           <DiscoverView
             onOpenFutures={handleOpenFutures}
             onOpenDApps={handleOpenDApps}
-            onOpenAddFuturesPair={() => setShowAddFuturesPairModal(true)}
           />
         )}
 
@@ -608,13 +611,14 @@ const WalletAppContent: React.FC = () => {
           isOpen={showTradingBotModal}
           onClose={() => setShowTradingBotModal(false)}
           initialTab={botInitialTab}
-          onOpenListingModal={() => setShowAddFuturesPairModal(true)}
+          isDeveloper={isAdminListingAllowed}
+          onOpenListingModal={isAdminListingAllowed ? () => setShowAddFuturesPairModal(true) : undefined}
           onOpenFomoChart={handleOpenFomoChart}
         />
       )}
 
-      {/* Add Custom Futures Market Listing Modal */}
-      {showAddFuturesPairModal && (
+      {/* Add Custom Futures Market Listing Modal (Admin Only) */}
+      {showAddFuturesPairModal && isAdminListingAllowed && (
         <AddFuturesPairModal
           isOpen={showAddFuturesPairModal}
           onClose={() => setShowAddFuturesPairModal(false)}

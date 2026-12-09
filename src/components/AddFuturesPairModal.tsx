@@ -32,6 +32,8 @@ import {
 } from '../services/futuresMarketControlService';
 import { useWallet } from '../context/WalletContext';
 import { CryptoIcon } from './CryptoIcon';
+import { isAdminSessionActiveSync } from '../services/adminAuthService';
+import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 
 interface AddFuturesPairModalProps {
   isOpen: boolean;
@@ -44,7 +46,10 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
   onClose,
   onPairAdded
 }) => {
-  const { currentNetworkId, showToast } = useWallet();
+  const { currentNetworkId, showToast, activeAccount, settings } = useWallet();
+  const isAdminAuthorized =
+    isAdminSessionActiveSync() ||
+    (isAuthorizedDeveloperWallet(activeAccount?.address, settings?.protocolFee?.feeRecipientAddress) && !settings?.hideDeveloperMode);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [symbol, setSymbol] = useState('');
@@ -145,7 +150,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
     };
   }, [isOpen, networkAutoMode, symbol, contractAddress]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !isAdminAuthorized) return null;
 
   const cleanBase = symbol.trim().toUpperCase().replace('/USDT', '');
   const pairSymbol = cleanBase ? `${cleanBase}/USDT` : 'TOKEN/USDT';

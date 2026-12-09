@@ -64,6 +64,8 @@ import { getActiveAlertsCount, PRICE_ALERTS_UPDATED_EVENT } from '../services/pr
 import { getStockBySymbol } from '../services/stockMarketService';
 import { AssetVerifiedBadge } from './AssetVerifiedBadge';
 import { getFuturesMarketAdminConfig, resolveAssetVerificationBadge, resolveFuturesPairMode } from '../services/futuresMarketControlService';
+import { isAdminSessionActiveSync } from '../services/adminAuthService';
+import { isAuthorizedDeveloperWallet } from '../services/developerAuth';
 
 const parseNumericSupply = (supplyStr?: string): number => {
   if (!supplyStr) return 0;
@@ -264,6 +266,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     demoFuturesBalance,
     resetDemoFuturesBalance
   } = useWallet();
+
+  const isAdminListingAllowed =
+    isAdminSessionActiveSync() ||
+    (isAuthorizedDeveloperWallet(activeAccount?.address, settings?.protocolFee?.feeRecipientAddress) && !settings?.hideDeveloperMode);
 
   // Language synchronization (ID / EN)
   const [modalLang, setModalLang] = useState<Language>(() => getStoredAppLanguage());
@@ -3248,21 +3254,24 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           </div>
         )}
 
-        {/* Add Futures Pair Modal */}
-        <AddFuturesPairModal
-          isOpen={isAddPairModalOpen}
-          onClose={() => setIsAddPairModalOpen(false)}
-          onPairAdded={(newSym) => {
-            setSelectedPairSymbol(newSym);
-          }}
-        />
+        {/* Add Futures Pair Modal (Admin Only) */}
+        {isAdminListingAllowed && (
+          <AddFuturesPairModal
+            isOpen={isAddPairModalOpen}
+            onClose={() => setIsAddPairModalOpen(false)}
+            onPairAdded={(newSym) => {
+              setSelectedPairSymbol(newSym);
+            }}
+          />
+        )}
 
         {/* Trading Bot & Market Maker Modal */}
         <TradingBotModal
           isOpen={isBotModalOpen}
           onClose={() => setIsBotModalOpen(false)}
           initialTab={botModalTab}
-          onOpenListingModal={() => setIsAddPairModalOpen(true)}
+          isDeveloper={isAdminListingAllowed}
+          onOpenListingModal={isAdminListingAllowed ? () => setIsAddPairModalOpen(true) : undefined}
         />
 
         {/* Chart Timeframe Settings Bottomsheet Modal ("Pengaturan waktu") */}

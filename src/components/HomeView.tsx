@@ -20,7 +20,6 @@ import {
   Gift,
   Grid3X3,
   Landmark,
-  Plus,
   Rocket,
   Scan,
   Sparkles,
@@ -41,7 +40,6 @@ interface HomeViewProps {
   onOpenPresale?: (tab?: 'presale' | 'airdrop' | 'monitor') => void;
   onOpenFutures?: (pairSymbol?: string) => void;
   onOpenTradingBot?: (tab?: 'memecoin' | 'chart_bot') => void;
-  onOpenAddFuturesPair?: () => void;
   onOpenP2P?: () => void;
   onOpenSlot?: () => void;
   onOpenPulseGame?: () => void;
@@ -75,7 +73,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenPresale,
   onOpenFutures,
   onOpenTradingBot,
-  onOpenAddFuturesPair,
   onOpenP2P,
   onOpenSlot,
   onOpenPulseGame,
@@ -892,24 +889,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   Swap
                 </span>
               </button>
-
-              {onOpenAddFuturesPair && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreSheet(false);
-                    onOpenAddFuturesPair();
-                  }}
-                  className="flex flex-col items-center gap-2 text-center cursor-pointer active:scale-95 transition-transform"
-                >
-                  <div className="w-12 h-12 rounded-full bg-[#1b2028] hover:bg-[#252c37] flex items-center justify-center text-slate-200">
-                    <Plus className="w-5 h-5" />
-                  </div>
-                  <span className="text-[11px] font-medium text-slate-200 leading-tight">
-                    {isId ? 'Tambah Pair' : 'Add Pair'}
-                  </span>
-                </button>
-              )}
             </div>
 
             {/* Zona Game Quick Shortcuts */}

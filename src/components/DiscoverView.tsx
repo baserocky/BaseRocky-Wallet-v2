@@ -38,7 +38,6 @@ import { LivePriceFlash } from './LivePriceFlash';
 interface DiscoverViewProps {
   onOpenFutures?: (pairSymbol?: string) => void;
   onOpenDApps?: () => void;
-  onOpenAddFuturesPair?: () => void;
 }
 
 type MarketCategoryTab = 'crypto' | 'stocks' | 'perps' | 'trending';

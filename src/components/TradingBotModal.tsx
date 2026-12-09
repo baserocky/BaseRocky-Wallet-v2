@@ -102,7 +102,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   const isId = language === 'id' || settings?.language === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
-  const isDev = isDeveloper || isAuthorizedDeveloperWallet(activeAccount?.address);
+  const isDev =
+    isDeveloper ||
+    isAdminSessionActiveSync() ||
+    (isAuthorizedDeveloperWallet(activeAccount?.address, settings?.protocolFee?.feeRecipientAddress) && !settings?.hideDeveloperMode);
 
   // Live on-chain balance state for Bot Modal Header & Tabs
   const activeCurrencySym = React.useMemo(() => {

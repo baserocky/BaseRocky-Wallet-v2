@@ -2606,7 +2606,46 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const isOlder = incomingPairsTs > 0 && localPairsTs > 0 && incomingPairsTs < localPairsTs;
             const shouldAllow = !isStaleUnstamped && !isOlder && (latest.customFuturesPairs.length > 0 || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
             if (shouldAllow) {
-              const deleted = getDeletedFuturesPairSymbols();
+              let deleted = getDeletedFuturesPairSymbols();
+              let deletedChanged = false;
+              const incDeleted = (latest as any).deletedFuturesPairSymbols;
+              if (Array.isArray(incDeleted)) {
+                let localDeletedTs = 0;
+                try { localDeletedTs = Number(localStorage.getItem('baserocky_deleted_futures_pairs_ts_v1') || 0); } catch {}
+                const normDel = new Set<string>();
+                incDeleted.forEach((s: string) => {
+                  const clean = String(s || '').toUpperCase().trim();
+                  if (!clean) return;
+                  const base = clean.replace('/USDT', '');
+                  normDel.add(clean);
+                  normDel.add(base);
+                  normDel.add(`${base}/USDT`);
+                });
+                if (incomingPairsTs > 0 && incomingPairsTs > localDeletedTs) {
+                  const prevStr = Array.from(deleted).sort().join(',');
+                  const nextStr = Array.from(normDel).sort().join(',');
+                  if (prevStr !== nextStr) deletedChanged = true;
+                  deleted = normDel;
+                  try {
+                    const arr = Array.from(deleted);
+                    localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(arr));
+                    localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(incomingPairsTs));
+                    void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
+                  } catch {}
+                } else if (normDel.size > 0) {
+                  const before = deleted.size;
+                  normDel.forEach((s) => deleted.add(s));
+                  if (deleted.size !== before) {
+                    deletedChanged = true;
+                    try {
+                      const arr = Array.from(deleted);
+                      localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(arr));
+                      void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
+                    } catch {}
+                  }
+                }
+              }
+
               const isDeleted = (p: any) => {
                 const sym = String(p?.symbol || '').toUpperCase().trim();
                 const base = String(p?.baseSymbol || '').toUpperCase().trim();
@@ -2634,12 +2673,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               });
               const merged = Array.from(pairMap.values()).sort((a: any, b: any) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
               const nextJson = JSON.stringify(merged);
-              if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
+              const pairsChanged = nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1');
+              if (pairsChanged) {
                 localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
                 localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-                if (!preservedLocal && incomingPairsTs > 0) {
-                  setLocalFuturesPairsTimestamp(incomingPairsTs);
-                }
+                void persistAuxDataToDurableStore('customFuturesPairs', merged);
+              }
+              if (!preservedLocal && incomingPairsTs > localPairsTs) {
+                setLocalFuturesPairsTimestamp(incomingPairsTs);
+              }
+              if (pairsChanged || deletedChanged) {
                 window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
               }
             }
@@ -2835,7 +2878,45 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     const isOlder = incomingPairsTs > 0 && localPairsTs > 0 && incomingPairsTs < localPairsTs;
                     const shouldAllow = !isStaleUnstamped && !isOlder && (data.customFuturesPairs.length > 0 || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
                     if (shouldAllow) {
-                      const deleted = getDeletedFuturesPairSymbols();
+                      let deleted = getDeletedFuturesPairSymbols();
+                      let deletedChanged = false;
+                      if (Array.isArray(data.deletedFuturesPairSymbols)) {
+                        let localDeletedTs = 0;
+                        try { localDeletedTs = Number(localStorage.getItem('baserocky_deleted_futures_pairs_ts_v1') || 0); } catch {}
+                        const normDel = new Set<string>();
+                        data.deletedFuturesPairSymbols.forEach((s: string) => {
+                          const clean = String(s || '').toUpperCase().trim();
+                          if (!clean) return;
+                          const base = clean.replace('/USDT', '');
+                          normDel.add(clean);
+                          normDel.add(base);
+                          normDel.add(`${base}/USDT`);
+                        });
+                        if (incomingPairsTs > 0 && incomingPairsTs > localDeletedTs) {
+                          const prevStr = Array.from(deleted).sort().join(',');
+                          const nextStr = Array.from(normDel).sort().join(',');
+                          if (prevStr !== nextStr) deletedChanged = true;
+                          deleted = normDel;
+                          try {
+                            const arr = Array.from(deleted);
+                            localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(arr));
+                            localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(incomingPairsTs));
+                            void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
+                          } catch {}
+                        } else if (normDel.size > 0) {
+                          const before = deleted.size;
+                          normDel.forEach((s) => deleted.add(s));
+                          if (deleted.size !== before) {
+                            deletedChanged = true;
+                            try {
+                              const arr = Array.from(deleted);
+                              localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(arr));
+                              void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
+                            } catch {}
+                          }
+                        }
+                      }
+
                       const isDeleted = (p: any) => {
                         const sym = String(p?.symbol || '').toUpperCase().trim();
                         const base = String(p?.baseSymbol || '').toUpperCase().trim();
@@ -2863,12 +2944,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                       });
                       const merged = Array.from(pairMap.values()).sort((a: any, b: any) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
                       const nextJson = JSON.stringify(merged);
-                      if (nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1')) {
+                      const pairsChanged = nextJson !== localStorage.getItem('baserocky_custom_futures_pairs_v1');
+                      if (pairsChanged) {
                         localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
                         localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
-                        if (!preservedLocal && incomingPairsTs > 0) {
-                          setLocalFuturesPairsTimestamp(incomingPairsTs);
-                        }
+                        void persistAuxDataToDurableStore('customFuturesPairs', merged);
+                      }
+                      if (!preservedLocal && incomingPairsTs > localPairsTs) {
+                        setLocalFuturesPairsTimestamp(incomingPairsTs);
+                      }
+                      if (pairsChanged || deletedChanged) {
                         window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
                       }
                     }

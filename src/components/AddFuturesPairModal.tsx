@@ -19,9 +19,14 @@ import {
 } from 'lucide-react';
 import { SUPPORTED_NETWORKS } from '../services/networks';
 import { NetworkId } from '../types';
-import { addCustomFuturesPair, getCustomFuturesPairs } from '../services/tradingBotService';
-import { atomicAddCustomFuturesPair } from '../services/adminFirestoreAtomicService';
-import { broadcastDeveloperControlGlobally } from '../services/globalDeveloperSyncService';
+import {
+  addCustomFuturesPair,
+  getCustomFuturesPairs,
+  getDeletedFuturesPairSymbols,
+  saveCustomFuturesPairs,
+  saveDeletedFuturesPairSymbols
+} from '../services/tradingBotService';
+import { atomicAddCustomFuturesPair, getLastAtomicSaveError } from '../services/adminFirestoreAtomicService';
 import {
   ExchangeTokenLookupCandidate,
   LISTING_NETWORK_OPTIONS,
@@ -244,6 +249,8 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
     }
 
     setIsSubmitting(true);
+    const prevCustomPairs = getCustomFuturesPairs();
+    const prevDeleted = getDeletedFuturesPairSymbols();
     try {
       const cleanContract = contractAddress.trim();
       const cleanLogo = logoUrl.trim();
@@ -268,12 +275,7 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         ...(cleanCreatorWallet ? { creatorWalletAddress: cleanCreatorWallet } : {})
       }, { skipFirestoreBroadcast: true, skipServerPost: true });
 
-      try {
-        await atomicAddCustomFuturesPair(added);
-      } catch (err) {
-        console.warn('[AddFuturesPairModal] Atomic add fallback:', err);
-        await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
-      }
+      await atomicAddCustomFuturesPair(added);
 
       showToast({
         type: 'success',
@@ -285,9 +287,15 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
         onPairAdded(added.symbol);
       }
       onClose();
-    } catch (err) {
+    } catch (err: any) {
+      saveDeletedFuturesPairSymbols(prevDeleted);
+      saveCustomFuturesPairs(prevCustomPairs, { skipFirestoreBroadcast: true, skipServerPost: true });
       console.error(err);
-      showToast({ type: 'error', title: 'Gagal Listing', message: 'Terjadi kesalahan saat menambahkan pair futures.' });
+      showToast({
+        type: 'error',
+        title: 'Gagal Listing',
+        message: err?.message || getLastAtomicSaveError() || 'Terjadi kesalahan saat menyimpan pair futures ke server.'
+      });
     } finally {
       setIsSubmitting(false);
     }

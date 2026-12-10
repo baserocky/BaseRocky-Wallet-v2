@@ -98,12 +98,31 @@ function stripUndefinedDeep<T>(input: T): T {
   return input;
 }
 
+function readLocalDeletedFuturesPairsList(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem('baserocky_deleted_futures_pairs_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return Array.from(new Set(parsed.map((s: any) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+      }
+    }
+  } catch {}
+  return [];
+}
+
 function syncMergedConfigArraysToLocal(data: any, ts: number): void {
   if (!data || typeof data !== 'object' || typeof window === 'undefined') return;
   try {
-    if (Array.isArray(data.deletedFuturesPairSymbols)) {
-      localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(data.deletedFuturesPairSymbols));
-      void persistAuxDataToDurableStore('deletedFuturesPairs', data.deletedFuturesPairSymbols);
+    const incomingDel = Array.isArray(data.deletedFuturesPairSymbols)
+      ? data.deletedFuturesPairSymbols
+      : (Array.isArray(data.deletedSymbols) ? data.deletedSymbols : null);
+    if (Array.isArray(incomingDel)) {
+      const cleanDel = Array.from(new Set(incomingDel.map((s: any) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+      localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(cleanDel));
+      localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(ts));
+      void persistAuxDataToDurableStore('deletedFuturesPairs', cleanDel);
     }
     const mergedPairs = Array.isArray(data.customFuturesPairs)
       ? data.customFuturesPairs
@@ -116,6 +135,8 @@ function syncMergedConfigArraysToLocal(data: any, ts: number): void {
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(ts));
       void persistAuxDataToDurableStore('customFuturesPairs', cleanPairs);
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: cleanPairs }));
+    } else if (Array.isArray(incomingDel)) {
+      window.dispatchEvent(new CustomEvent('futures-pairs-updated'));
     }
     const mergedTokens = Array.isArray(data.customTokens)
       ? data.customTokens
@@ -441,9 +462,10 @@ export async function atomicSaveMarketPriceControl(payload: {
     if (Array.isArray(safePairs)) {
       activePath = 'system_config/futures_pairs';
       hasDomainWrites = true;
+      const localDelSyms = readLocalDeletedFuturesPairsList();
       batch.set(
         doc(db, 'system_config', 'futures_pairs'),
-        stripUndefinedDeep({ pairs: safePairs, updatedAt: nowTs })
+        stripUndefinedDeep({ pairs: safePairs, deletedSymbols: localDelSyms, updatedAt: nowTs })
       );
     }
     if (Array.isArray(safeTokens)) {
@@ -459,13 +481,14 @@ export async function atomicSaveMarketPriceControl(payload: {
     }
 
     // Update & scrub legacy forbidden keys on developer_control outside the primary domain batch
+    const localDelForDev = Array.isArray(safePairs) ? readLocalDeletedFuturesPairsList() : undefined;
     await safeSyncCleanDeveloperControlDoc(
       db,
       stripUndefinedDeep({
         ...(normalizedOverrides ? { priceOverrides: normalizedOverrides } : {}),
         ...(cleanPayload.futuresMarketConfig ? { futuresMarketConfig: cleanPayload.futuresMarketConfig } : {}),
         ...(cleanPayload.stockMarketConfig ? { stockMarketConfig: cleanPayload.stockMarketConfig } : {}),
-        ...(Array.isArray(safePairs) ? { customFuturesPairs: safePairs } : {}),
+        ...(Array.isArray(safePairs) ? { customFuturesPairs: safePairs, deletedFuturesPairSymbols: localDelForDev } : {}),
         ...(Array.isArray(safeTokens) ? { customTokens: safeTokens } : {}),
         sectionTimestamps,
         updatedAt: nowTs
@@ -751,6 +774,8 @@ export async function atomicAddCustomFuturesPair(
   let serverSaved = false;
   let firestoreSynced = false;
   let authDenied = false;
+  let serverErrMsg = '';
+  setLastAtomicSaveError(null);
   try {
     const res = await adminFetch('/api/admin/futures-pairs/upsert', {
       method: 'POST',
@@ -759,6 +784,10 @@ export async function atomicAddCustomFuturesPair(
     });
     if (res.status === 401 || res.status === 403) {
       authDenied = true;
+      serverErrMsg = res.status === 401
+        ? 'Sesi Admin server berakhir (HTTP 401). Tutup panel dan login ulang Sandi Pengembang.'
+        : 'Akses ditolak server (HTTP 403).';
+      setLastAtomicSaveError(serverErrMsg);
     } else {
       const resJson = await parseValidApiJson(res);
       if (resJson) {
@@ -772,26 +801,46 @@ export async function atomicAddCustomFuturesPair(
           syncMergedConfigArraysToLocal(resJson, Number(resJson?.updatedAt) || nowTs);
         }
         markServerSyncAcknowledged(resJson?.updatedAt || nowTs);
+      } else {
+        serverErrMsg = `Server gagal menyimpan pair (HTTP ${res.status}).`;
+        setLastAtomicSaveError(serverErrMsg);
       }
     }
-  } catch {}
+  } catch (e: any) {
+    serverErrMsg = e?.message || 'Gagal menghubungi server backend (/api/admin/futures-pairs/upsert).';
+    setLastAtomicSaveError(serverErrMsg);
+  }
 
-  if ((serverSaved && firestoreSynced) || authDenied || !canAttemptDirectFirestoreWrite(db)) {
+  const canWriteCloud = canAttemptDirectFirestoreWrite(db);
+  if (serverSaved && (firestoreSynced || !canWriteCloud)) {
     return nextLocalPairs;
   }
 
-  try {
-    const pairsRef = doc(db, 'system_config', 'futures_pairs');
+  if (!serverSaved && !canWriteCloud) {
+    throw new Error(serverErrMsg || 'Gagal menyimpan pair baru ke server. Pastikan sesi Admin aktif.');
+  }
 
-    const resultPairs = await runTransaction(db, async (tx) => {
+  try {
+    const pairsRef = doc(db!, 'system_config', 'futures_pairs');
+    const cleanPairBase = cleanPairSym.replace('/USDT', '');
+    const dropDeleted = new Set([cleanPairSym, cleanPairBase, `${cleanPairBase}/USDT`]);
+
+    const txOut = await runTransaction(db!, async (tx) => {
       const snap = await tx.get(pairsRef);
       let currentPairs: FuturesMarketPair[] = [];
+      let currentDeleted: string[] = readLocalDeletedFuturesPairsList();
 
       if (snap.exists()) {
         const d = snap.data();
         if (Array.isArray(d.pairs)) currentPairs = d.pairs;
+        if (Array.isArray(d.deletedSymbols)) {
+          currentDeleted = Array.from(
+            new Set([...currentDeleted, ...d.deletedSymbols.map((s: any) => String(s || '').toUpperCase().trim())].filter(Boolean))
+          );
+        }
       }
 
+      const nextDeleted = currentDeleted.filter((s) => !dropDeleted.has(String(s || '').toUpperCase().trim()));
       const map = new Map<string, FuturesMarketPair>();
       currentPairs.forEach(p => {
         const cleaned = stripUndefinedDeep(p);
@@ -811,15 +860,16 @@ export async function atomicAddCustomFuturesPair(
       filtered.unshift(cleanPair);
       const cleanResult = trimArrayInlineImagesIfOversized(stripUndefinedDeep(filtered));
 
-      tx.set(pairsRef, { pairs: cleanResult, updatedAt: nowTs });
+      tx.set(pairsRef, { pairs: cleanResult, deletedSymbols: nextDeleted, updatedAt: nowTs });
 
-      return cleanResult;
+      return { pairs: cleanResult, deletedSymbols: nextDeleted };
     });
 
     await safeSyncCleanDeveloperControlDoc(
-      db,
+      db!,
       {
-        customFuturesPairs: resultPairs,
+        customFuturesPairs: txOut.pairs,
+        deletedFuturesPairSymbols: txOut.deletedSymbols,
         sectionTimestamps: { customFuturesPairs: nowTs },
         updatedAt: nowTs
       },
@@ -828,19 +878,16 @@ export async function atomicAddCustomFuturesPair(
       if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
     });
 
-    try {
-      const json = JSON.stringify(resultPairs);
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
-      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
-      void persistAuxDataToDurableStore('customFuturesPairs', resultPairs);
-      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
-    } catch {}
-    return resultPairs;
+    syncMergedConfigArraysToLocal(
+      { customFuturesPairs: txOut.pairs, deletedFuturesPairSymbols: txOut.deletedSymbols },
+      nowTs
+    );
+    return txOut.pairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return nextLocalPairs;
+      if (serverSaved) return nextLocalPairs;
+      throw new Error(serverErrMsg || 'Kuota tulis Firestore habis & server tidak merespons.');
     }
     if (serverSaved) return nextLocalPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -873,7 +920,15 @@ export async function atomicDeleteCustomFuturesPair(
   } catch {}
   let nextLocalPairs = stripUndefinedDeep(current.filter(p => !matchesTarget(p)));
 
+  const updatedDeletedList = Array.from(
+    new Set([...readLocalDeletedFuturesPairsList(), cleanSym, withoutUsdt, withUsdt].filter(Boolean))
+  );
+
   try {
+    localStorage.setItem('baserocky_deleted_futures_pairs_v1', JSON.stringify(updatedDeletedList));
+    localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(nowTs));
+    void persistAuxDataToDurableStore('deletedFuturesPairs', updatedDeletedList);
+
     const json = JSON.stringify(nextLocalPairs);
     localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
     localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
@@ -885,6 +940,8 @@ export async function atomicDeleteCustomFuturesPair(
   let serverSaved = false;
   let firestoreSynced = false;
   let authDenied = false;
+  let serverErrMsg = '';
+  setLastAtomicSaveError(null);
   try {
     const delRes = await adminFetch('/api/futures/delete-pair', {
       method: 'POST',
@@ -893,6 +950,10 @@ export async function atomicDeleteCustomFuturesPair(
     });
     if (delRes.status === 401 || delRes.status === 403) {
       authDenied = true;
+      serverErrMsg = delRes.status === 401
+        ? 'Sesi Admin server berakhir (HTTP 401). Tutup panel dan login ulang Sandi Pengembang.'
+        : 'Akses ditolak server (HTTP 403).';
+      setLastAtomicSaveError(serverErrMsg);
     } else {
       const delJson = await parseValidApiJson(delRes);
       if (delJson) {
@@ -903,47 +964,85 @@ export async function atomicDeleteCustomFuturesPair(
         }
         syncMergedConfigArraysToLocal(delJson, Number(delJson?.updatedAt) || nowTs);
         markServerSyncAcknowledged(delJson?.updatedAt || nowTs);
+      } else {
+        serverErrMsg = `Server gagal menghapus pair (HTTP ${delRes.status}).`;
+        setLastAtomicSaveError(serverErrMsg);
       }
     }
-  } catch {}
+  } catch (e: any) {
+    serverErrMsg = e?.message || 'Gagal menghubungi server backend (/api/futures/delete-pair).';
+    setLastAtomicSaveError(serverErrMsg);
+  }
 
   if (!serverSaved && !authDenied) {
     const fallback = await syncServerAndLocalDetailed(
-      { customFuturesPairs: nextLocalPairs, customFuturesPairsReplaceAll: true },
+      {
+        customFuturesPairs: nextLocalPairs,
+        customFuturesPairsReplaceAll: true,
+        deletedFuturesPairSymbols: updatedDeletedList
+      },
       nowTs
     );
     serverSaved = fallback.ok;
     firestoreSynced = fallback.firestoreSynced;
-    if (fallback.authDenied) authDenied = true;
+    if (fallback.authDenied) {
+      authDenied = true;
+    }
+    if (!serverSaved && fallback.errorDetail) {
+      serverErrMsg = fallback.errorDetail;
+      setLastAtomicSaveError(serverErrMsg);
+    }
   }
 
-  if ((serverSaved && firestoreSynced) || authDenied || !canAttemptDirectFirestoreWrite(db)) {
+  const canWriteCloud = canAttemptDirectFirestoreWrite(db);
+  if (serverSaved && (firestoreSynced || !canWriteCloud)) {
     return nextLocalPairs;
   }
 
-  try {
-    const pairsRef = doc(db, 'system_config', 'futures_pairs');
+  if (!serverSaved && !canWriteCloud) {
+    throw new Error(serverErrMsg || 'Gagal menghapus pair secara permanen di server. Pastikan sesi Admin aktif.');
+  }
 
-    const resultPairs = await runTransaction(db, async (tx) => {
+  try {
+    const pairsRef = doc(db!, 'system_config', 'futures_pairs');
+
+    const txOut = await runTransaction(db!, async (tx) => {
       const snap = await tx.get(pairsRef);
       let currentPairs: FuturesMarketPair[] = [];
+      let currentDeleted: string[] = [...updatedDeletedList];
 
       if (snap.exists()) {
         const d = snap.data();
         if (Array.isArray(d.pairs)) currentPairs = d.pairs;
+        if (Array.isArray(d.deletedSymbols)) {
+          currentDeleted = Array.from(
+            new Set([...currentDeleted, ...d.deletedSymbols.map((s: any) => String(s || '').toUpperCase().trim())].filter(Boolean))
+          );
+        }
       }
 
-      const filtered = trimArrayInlineImagesIfOversized(stripUndefinedDeep(currentPairs.filter(p => !matchesTarget(p))));
+      const deletedSet = new Set(currentDeleted);
+      const filtered = trimArrayInlineImagesIfOversized(
+        stripUndefinedDeep(
+          currentPairs.filter((p) => {
+            if (matchesTarget(p)) return false;
+            const sym = (p?.symbol || '').toUpperCase().trim();
+            const base = (p?.baseSymbol || '').toUpperCase().trim();
+            return !deletedSet.has(sym) && !deletedSet.has(base) && !deletedSet.has(`${base}/USDT`);
+          })
+        )
+      );
 
-      tx.set(pairsRef, { pairs: filtered, updatedAt: nowTs });
+      tx.set(pairsRef, { pairs: filtered, deletedSymbols: currentDeleted, updatedAt: nowTs });
 
-      return filtered;
+      return { pairs: filtered, deletedSymbols: currentDeleted };
     });
 
     await safeSyncCleanDeveloperControlDoc(
-      db,
+      db!,
       {
-        customFuturesPairs: resultPairs,
+        customFuturesPairs: txOut.pairs,
+        deletedFuturesPairSymbols: txOut.deletedSymbols,
         sectionTimestamps: { customFuturesPairs: nowTs },
         updatedAt: nowTs
       },
@@ -952,21 +1051,122 @@ export async function atomicDeleteCustomFuturesPair(
       if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
     });
 
-    try {
-      const json = JSON.stringify(resultPairs);
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, json);
-      localStorage.setItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY, json);
-      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
-      void persistAuxDataToDurableStore('customFuturesPairs', resultPairs);
-      window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: resultPairs }));
-    } catch {}
+    syncMergedConfigArraysToLocal(
+      { customFuturesPairs: txOut.pairs, deletedFuturesPairSymbols: txOut.deletedSymbols },
+      nowTs
+    );
+    return txOut.pairs;
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      markFirestoreQuotaExhausted();
+      if (serverSaved) return nextLocalPairs;
+      throw new Error(serverErrMsg || 'Kuota tulis Firestore habis & server tidak merespons.');
+    }
+    if (serverSaved) return nextLocalPairs;
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * 5B. ATOMIC RESTORE DEFAULT FUTURES PAIRS
+ */
+export async function atomicRestoreDefaultFuturesPairs(): Promise<FuturesMarketPair[]> {
+  const db = getAdminFirestoreDb();
+  const nowTs = Date.now();
+  const path = 'system_config/futures_pairs';
+
+  let currentPairs: FuturesMarketPair[] = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem(STORAGE_FUTURES_PAIRS_LOCAL_KEY);
+    if (raw) currentPairs = JSON.parse(raw);
+  } catch {}
+
+  try {
+    localStorage.removeItem('baserocky_deleted_futures_pairs_v1');
+    localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(nowTs));
+    localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(nowTs));
+    void persistAuxDataToDurableStore('deletedFuturesPairs', []);
+    window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: currentPairs }));
+  } catch {}
+
+  let serverSaved = false;
+  let firestoreSynced = false;
+  let serverErrMsg = '';
+  setLastAtomicSaveError(null);
+  try {
+    const res = await adminFetch('/api/admin/futures-pairs/restore-defaults', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    if (res.status === 401 || res.status === 403) {
+      serverErrMsg = res.status === 401
+        ? 'Sesi Admin server berakhir (HTTP 401). Tutup panel dan login ulang Sandi Pengembang.'
+        : 'Akses ditolak server (HTTP 403).';
+      setLastAtomicSaveError(serverErrMsg);
+    } else {
+      const json = await parseValidApiJson(res);
+      if (json) {
+        serverSaved = true;
+        firestoreSynced = json?.firestoreSynced !== false;
+        if (Array.isArray(json?.pairs)) {
+          currentPairs = stripUndefinedDeep(json.pairs);
+        }
+        syncMergedConfigArraysToLocal(json, Number(json?.updatedAt) || nowTs);
+        markServerSyncAcknowledged(json?.updatedAt || nowTs);
+      } else {
+        serverErrMsg = `Server gagal memulihkan koin bawaan (HTTP ${res.status}).`;
+        setLastAtomicSaveError(serverErrMsg);
+      }
+    }
+  } catch (e: any) {
+    serverErrMsg = e?.message || 'Gagal menghubungi server backend (/api/admin/futures-pairs/restore-defaults).';
+    setLastAtomicSaveError(serverErrMsg);
+  }
+
+  const canWriteCloud = canAttemptDirectFirestoreWrite(db);
+  if (serverSaved && (firestoreSynced || !canWriteCloud)) {
+    return currentPairs;
+  }
+
+  if (!serverSaved && !canWriteCloud) {
+    throw new Error(serverErrMsg || 'Gagal memulihkan koin bawaan di server. Pastikan sesi Admin aktif.');
+  }
+
+  try {
+    const pairsRef = doc(db!, 'system_config', 'futures_pairs');
+    const resultPairs = await runTransaction(db!, async (tx) => {
+      const snap = await tx.get(pairsRef);
+      let cloudPairs: FuturesMarketPair[] = currentPairs;
+      if (snap.exists() && Array.isArray(snap.data()?.pairs)) {
+        cloudPairs = snap.data()!.pairs;
+      }
+      const cleanResult = trimArrayInlineImagesIfOversized(stripUndefinedDeep(cloudPairs));
+      tx.set(pairsRef, { pairs: cleanResult, deletedSymbols: [], updatedAt: nowTs });
+      return cleanResult;
+    });
+
+    await safeSyncCleanDeveloperControlDoc(
+      db!,
+      {
+        customFuturesPairs: resultPairs,
+        deletedFuturesPairSymbols: [],
+        sectionTimestamps: { customFuturesPairs: nowTs },
+        updatedAt: nowTs
+      },
+      nowTs
+    ).catch((e) => {
+      if (isFirestoreQuotaError(e)) markFirestoreQuotaExhausted();
+    });
+
+    syncMergedConfigArraysToLocal({ customFuturesPairs: resultPairs, deletedFuturesPairSymbols: [] }, nowTs);
     return resultPairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
-      return nextLocalPairs;
+      if (serverSaved) return currentPairs;
+      throw new Error(serverErrMsg || 'Kuota tulis Firestore habis & server tidak merespons.');
     }
-    if (serverSaved) return nextLocalPairs;
+    if (serverSaved) return currentPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -1961,6 +2161,7 @@ export interface AdminAtomicPersistenceController {
   updateQRISAtomic: (qrisConfig: QRISMerchantConfig) => Promise<QRISMerchantConfig>;
   addFuturesPairAtomic: (pair: FuturesMarketPair) => Promise<FuturesMarketPair[]>;
   deleteFuturesPairAtomic: (pairSymbol: string) => Promise<FuturesMarketPair[]>;
+  restoreDefaultFuturesPairsAtomic?: () => Promise<FuturesMarketPair[]>;
   savePresaleCampaignAtomic: (campaign: PresaleCampaign, makeActive?: boolean) => Promise<PresaleCampaign[]>;
   deletePresaleCampaignAtomic: (id: string) => Promise<PresaleCampaign[]>;
   updateProtocolFeeAtomic: (protocolFee: ProtocolFeeConfig) => Promise<ProtocolFeeConfig>;

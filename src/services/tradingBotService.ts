@@ -169,6 +169,7 @@ export function saveCustomFuturesPairs(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customFuturesPairs: cleanPairs,
+          deletedFuturesPairSymbols: Array.from(getDeletedFuturesPairSymbols()),
           ...(options?.replaceAll ? { customFuturesPairsReplaceAll: true } : {}),
           updatedAt: ts
         })
@@ -177,7 +178,10 @@ export function saveCustomFuturesPairs(
 
     if (!options?.skipFirestoreBroadcast && isAdminSessionActiveSync()) {
       // Broadcast globally to Firestore and other channels
-      broadcastDeveloperControlGlobally({ customFuturesPairs: cleanPairs }).catch((err) => {
+      broadcastDeveloperControlGlobally({
+        customFuturesPairs: cleanPairs,
+        deletedFuturesPairSymbols: Array.from(getDeletedFuturesPairSymbols())
+      }).catch((err) => {
         console.warn('[Trading Bot Service] Broadcast futures pairs error:', err);
       });
     }
@@ -189,7 +193,7 @@ export function saveCustomFuturesPairs(
 export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]> {
   try {
     let serverPairs: FuturesMarketPair[] | null = null;
-    let serverDeletedSymbols: string[] = [];
+    let serverDeletedSymbols: string[] | null = null;
     let serverUpdatedAt = 0;
 
     // 1. Try dedicated endpoint
@@ -200,7 +204,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         const data = await res.json();
         if (data && Array.isArray(data.pairs)) {
           serverPairs = data.pairs;
-          serverDeletedSymbols = Array.isArray(data.deletedSymbols) ? data.deletedSymbols : [];
+          serverDeletedSymbols = Array.isArray(data.deletedSymbols) ? data.deletedSymbols : null;
           serverUpdatedAt = Number(data.updatedAt || 0);
         }
       }
@@ -215,7 +219,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
           const cfg = await resConfig.json();
           if (cfg && Array.isArray(cfg.customFuturesPairs)) {
             serverPairs = cfg.customFuturesPairs;
-            serverDeletedSymbols = Array.isArray(cfg.deletedFuturesPairSymbols) ? cfg.deletedFuturesPairSymbols : [];
+            serverDeletedSymbols = Array.isArray(cfg.deletedFuturesPairSymbols) ? cfg.deletedFuturesPairSymbols : null;
             serverUpdatedAt = Number(cfg.sectionTimestamps?.customFuturesPairs || cfg.updatedAt || 0);
           }
         }
@@ -223,18 +227,36 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
     }
 
     if (serverPairs && Array.isArray(serverPairs)) {
-      const deleted = getDeletedFuturesPairSymbols();
-      if (serverDeletedSymbols.length > 0) {
-        let deletedChanged = false;
+      const localDeletedTs = getLocalDeletedFuturesPairsTimestamp();
+      let deleted = getDeletedFuturesPairSymbols();
+      let deletedChanged = false;
+
+      if (Array.isArray(serverDeletedSymbols)) {
+        const normalizedServerDel = new Set<string>();
         serverDeletedSymbols.forEach((s: string) => {
           const clean = String(s || '').toUpperCase().trim();
-          if (clean && !deleted.has(clean)) {
-            deleted.add(clean);
+          if (!clean) return;
+          const base = clean.replace('/USDT', '');
+          normalizedServerDel.add(clean);
+          normalizedServerDel.add(base);
+          normalizedServerDel.add(`${base}/USDT`);
+        });
+
+        if (serverUpdatedAt > 0 && serverUpdatedAt > localDeletedTs) {
+          const prevSorted = Array.from(deleted).sort().join(',');
+          const nextSorted = Array.from(normalizedServerDel).sort().join(',');
+          if (prevSorted !== nextSorted) {
             deletedChanged = true;
           }
-        });
-        if (deletedChanged) {
-          saveDeletedFuturesPairSymbols(deleted);
+          deleted = normalizedServerDel;
+          saveDeletedFuturesPairSymbols(deleted, serverUpdatedAt);
+        } else if (normalizedServerDel.size > 0) {
+          const beforeSize = deleted.size;
+          normalizedServerDel.forEach((s) => deleted.add(s));
+          if (deleted.size !== beforeSize) {
+            deletedChanged = true;
+            saveDeletedFuturesPairSymbols(deleted, serverUpdatedAt || Date.now());
+          }
         }
       }
 
@@ -276,16 +298,19 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
       syncFuturesPairLocks(merged);
       const nextJson = JSON.stringify(merged);
       const prevJson = localStorage.getItem('baserocky_custom_futures_pairs_v1') || localStorage.getItem(STORAGE_CUSTOM_PAIRS);
-      if (nextJson !== prevJson) {
+      const pairsChanged = nextJson !== prevJson;
+      if (pairsChanged) {
         localStorage.setItem(STORAGE_CUSTOM_PAIRS, nextJson);
         localStorage.setItem('baserocky_custom_futures_pairs_v1', nextJson);
         void persistAuxDataToDurableStore('customFuturesPairs', merged);
-        if (!needsPush && serverUpdatedAt > 0) {
-          setLocalFuturesPairsTimestamp(serverUpdatedAt);
-        }
-        window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
       } else if (merged.length > 0) {
         void persistAuxDataToDurableStore('customFuturesPairs', merged);
+      }
+      if (!needsPush && serverUpdatedAt > localUpdatedAt) {
+        setLocalFuturesPairsTimestamp(serverUpdatedAt);
+      }
+      if (pairsChanged || deletedChanged) {
+        window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
       }
 
       if (needsPush && isAdminSessionActiveSync()) {
@@ -294,9 +319,16 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
         adminFetch('/api/admin/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ customFuturesPairs: merged, updatedAt: pushTs })
+          body: JSON.stringify({
+            customFuturesPairs: merged,
+            deletedFuturesPairSymbols: Array.from(deleted),
+            updatedAt: pushTs
+          })
         }).catch(() => {});
-        broadcastDeveloperControlGlobally({ customFuturesPairs: merged }).catch(() => {});
+        broadcastDeveloperControlGlobally({
+          customFuturesPairs: merged,
+          deletedFuturesPairSymbols: Array.from(deleted)
+        }).catch(() => {});
       }
       return merged;
     }
@@ -531,6 +563,17 @@ export function recordCreatorTradeEarning(symbol: string, feeUsd: number): numbe
 }
 
 const STORAGE_DELETED_FUTURES_PAIRS = 'baserocky_deleted_futures_pairs_v1';
+const STORAGE_DELETED_FUTURES_PAIRS_TS = 'baserocky_deleted_futures_pairs_ts_v1';
+
+function getLocalDeletedFuturesPairsTimestamp(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = Number(localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS_TS) || 0);
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export function getDeletedFuturesPairSymbols(): Set<string> {
   if (typeof window === 'undefined') return new Set();
@@ -539,18 +582,19 @@ export function getDeletedFuturesPairSymbols(): Set<string> {
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) {
-        return new Set(arr.map((s: string) => String(s).toUpperCase().trim()));
+        return new Set(arr.map((s: string) => String(s).toUpperCase().trim()).filter(Boolean));
       }
     }
   } catch {}
   return new Set();
 }
 
-export function saveDeletedFuturesPairSymbols(deleted: Set<string>): void {
+export function saveDeletedFuturesPairSymbols(deleted: Set<string>, updatedAt?: number): void {
   if (typeof window === 'undefined') return;
   try {
-    const arr = Array.from(deleted);
+    const arr = Array.from(deleted).map(s => String(s || '').toUpperCase().trim()).filter(Boolean);
     localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS, JSON.stringify(arr));
+    localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_TS, String(updatedAt || Date.now()));
     void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
   } catch {}
 }
@@ -562,13 +606,14 @@ export function removeCustomFuturesPair(
   const cleanSymbol = (pairSymbol || '').toUpperCase().trim();
   const withoutUsdt = cleanSymbol.replace('/USDT', '');
   const withUsdt = `${withoutUsdt}/USDT`;
+  const nowTs = Date.now();
 
   // 1. Mark as deleted in persistent storage for both base and pair symbols
   const deleted = getDeletedFuturesPairSymbols();
   deleted.add(cleanSymbol);
   deleted.add(withoutUsdt);
   deleted.add(withUsdt);
-  saveDeletedFuturesPairSymbols(deleted);
+  saveDeletedFuturesPairSymbols(deleted, nowTs);
 
   // 2. Remove from custom futures pairs locally (skip generic POST so delete endpoint stays authoritative)
   const current = getCustomFuturesPairs().filter(p => {
@@ -580,7 +625,8 @@ export function removeCustomFuturesPair(
   saveCustomFuturesPairs(current, {
     skipFirestoreBroadcast: options?.skipFirestoreBroadcast,
     skipServerPost: true,
-    replaceAll: true
+    replaceAll: true,
+    updatedAt: nowTs
   });
 
   // 3. Sync deletion to server via POST delete-pair (authoritative atomic deletion)
@@ -596,8 +642,12 @@ export function removeCustomFuturesPair(
 
 export function restoreDefaultFuturesPairs(): FuturesMarketPair[] {
   if (typeof window !== 'undefined') {
+    const nowTs = Date.now();
     localStorage.removeItem(STORAGE_DELETED_FUTURES_PAIRS);
+    localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_TS, String(nowTs));
+    setLocalFuturesPairsTimestamp(nowTs);
     void persistAuxDataToDurableStore('deletedFuturesPairs', []);
+    window.dispatchEvent(new CustomEvent('futures-pairs-updated'));
   }
   return getAllFuturesPairs(true);
 }

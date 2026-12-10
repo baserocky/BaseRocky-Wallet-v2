@@ -143,10 +143,13 @@ import {
   getBotDevFeeConfig,
   saveBotDevFeeConfig,
   getCustomFuturesPairs,
+  getDeletedFuturesPairSymbols,
   addCustomFuturesPair,
   removeCustomFuturesPair,
   getAllFuturesPairs,
   restoreDefaultFuturesPairs,
+  saveCustomFuturesPairs,
+  saveDeletedFuturesPairSymbols,
   syncFuturesPairsWithServer,
   getChartBots,
   saveChartBot,
@@ -157,7 +160,14 @@ import {
 } from '../services/tradingBotService';
 import { getLocalDeployedTokens } from '../services/tokenDeployer';
 import { FuturesMarketPair, ChartBotConfig, BotDevFeeConfig, CustomFuturesPairInput } from '../types';
-import { adminFetch, changeAdminPasscode } from '../services/adminAuthService';
+import {
+  ADMIN_AUTH_CHANGED_EVENT,
+  AdminAuthStatus,
+  adminFetch,
+  changeAdminPasscode,
+  getCachedAdminAuthStatus,
+  isAdminSessionActiveSync
+} from '../services/adminAuthService';
 
 import {
   AdminAtomicPersistenceController,
@@ -166,6 +176,7 @@ import {
   atomicUpdateQRISConfig,
   atomicAddCustomFuturesPair,
   atomicDeleteCustomFuturesPair,
+  atomicRestoreDefaultFuturesPairs,
   atomicSavePresaleCampaign,
   atomicDeletePresaleCampaign,
   atomicUpdateProtocolFee,
@@ -179,7 +190,8 @@ import {
   atomicUpdateLoanConfig,
   atomicUpdateStockMarketConfig,
   atomicUpdateFuturesMarketConfig,
-  atomicSaveMarketPriceControl
+  atomicSaveMarketPriceControl,
+  getLastAtomicSaveError
 } from '../services/adminFirestoreAtomicService';
 
 const parseLocaleNumber = (raw: string | number | null | undefined): number => {
@@ -274,6 +286,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
+  const [adminSessionStatus, setAdminSessionStatus] = useState<AdminAuthStatus>(() => getCachedAdminAuthStatus());
+
+  useEffect(() => {
+    const syncAuth = () => setAdminSessionStatus(getCachedAdminAuthStatus());
+    window.addEventListener(ADMIN_AUTH_CHANGED_EVENT, syncAuth);
+    syncAuth();
+    return () => window.removeEventListener(ADMIN_AUTH_CHANGED_EVENT, syncAuth);
+  }, []);
 
   // --- Customer Support & WhatsApp State ---
   const [csConfig, setCsConfig] = useState<CustomerSupportConfig>(() => customerSupportService.getConfig());
@@ -1629,6 +1649,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       delete pairPayload.creatorWalletAddress;
     }
 
+    const prevCustomPairs = getCustomFuturesPairs();
+    const prevDeleted = getDeletedFuturesPairSymbols();
+    const prevMarketCfg = futuresMarketCfgState;
     const added = addCustomFuturesPair(pairPayload, { skipFirestoreBroadcast: true, skipServerPost: true });
 
     // Persist Live Global vs Manual override alongside custom pair in ONE unified save
@@ -1643,16 +1666,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       }
     );
     setFuturesMarketCfgState(nextMarketCfg);
-    const saved = await atomicSaveMarketPriceControl({
+    let persisted = await atomicSaveMarketPriceControl({
       futuresMarketConfig: nextMarketCfg,
       customFuturesPairs: getCustomFuturesPairs(),
       priceOverrides: getCustomPriceOverrides()
     });
-    if (!saved) {
-      await (atomicController
-        ? atomicController.addFuturesPairAtomic(added)
-        : atomicAddCustomFuturesPair(added)
-      ).catch(() => {});
+    let persistErrorMsg = getLastAtomicSaveError() || '';
+    if (!persisted) {
+      try {
+        await (atomicController
+          ? atomicController.addFuturesPairAtomic(added)
+          : atomicAddCustomFuturesPair(added));
+        persisted = true;
+      } catch (err: any) {
+        persistErrorMsg = err?.message || getLastAtomicSaveError() || persistErrorMsg;
+      }
+    }
+
+    if (!persisted) {
+      saveDeletedFuturesPairSymbols(prevDeleted);
+      saveCustomFuturesPairs(prevCustomPairs, { skipFirestoreBroadcast: true, skipServerPost: true });
+      setFuturesMarketCfgState(prevMarketCfg);
+      setListedPairs(getAllFuturesPairs(true));
+      showToast?.(
+        persistErrorMsg || 'Gagal menyimpan koin baru ke server/cloud. Pastikan sesi Admin aktif.',
+        'error'
+      );
+      return;
     }
 
     setPriceOverridesMap({ ...getCustomPriceOverrides() });
@@ -1872,18 +1912,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
 
   const handleDeletePair = async (pairSymbol: string) => {
     NativeBridge.hapticFeedback('warning');
+    const prevCustomPairs = getCustomFuturesPairs();
+    const prevDeleted = getDeletedFuturesPairSymbols();
     removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true, skipServerPost: true });
     try {
       await (atomicController
         ? atomicController.deleteFuturesPairAtomic(pairSymbol)
         : atomicDeleteCustomFuturesPair(pairSymbol));
-    } catch (err) {
-      console.warn('[AdminPanel] Atomic delete futures pair fallback:', err);
-      await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+      const updated = getAllFuturesPairs(true);
+      setListedPairs(updated);
+      showToast?.(`Koin ${pairSymbol} berhasil dihapus permanen dari listing market future.`, 'success');
+    } catch (err: any) {
+      saveDeletedFuturesPairSymbols(prevDeleted);
+      saveCustomFuturesPairs(prevCustomPairs, { skipFirestoreBroadcast: true, skipServerPost: true });
+      setListedPairs(getAllFuturesPairs(true));
+      showToast?.(
+        err?.message || getLastAtomicSaveError() || `Gagal menghapus ${pairSymbol} secara permanen di server.`,
+        'error'
+      );
     }
-    const updated = getAllFuturesPairs(true);
-    setListedPairs(updated);
-    showToast?.(`Koin ${pairSymbol} berhasil dihapus dari listing market future.`, 'success');
   };
 
   const handleToggleChartBot = (botId: string) => {
@@ -4115,10 +4162,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                 <h2 className="text-base font-extrabold text-white tracking-tight">
                   Developer Control Hub
                 </h2>
-                <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                  SERVER CONNECTED
-                </span>
+                {adminSessionStatus.serverReachable !== false &&
+                (adminSessionStatus.authenticated || isAdminSessionActiveSync()) ? (
+                  <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-bold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                    SERVER CONNECTED
+                  </span>
+                ) : (
+                  <span
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-bold"
+                    title="Login Sandi Pengembang di Server diperlukan agar perubahan tersimpan permanen"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    SESI SERVER BELUM AKTIF (PIN)
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-400 font-mono">
                 Smart Contract Blockchain Auto-Reader • Deposit Verifier • Zero Fake Claims
@@ -8584,10 +8642,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
+                          const prevDeleted = getDeletedFuturesPairSymbols();
                           restoreDefaultFuturesPairs();
-                          setListedPairs(getAllFuturesPairs(true));
-                          showToast?.('Semua koin bawaan berhasil dipulihkan.', 'success');
+                          try {
+                            if (atomicController?.restoreDefaultFuturesPairsAtomic) {
+                              await atomicController.restoreDefaultFuturesPairsAtomic();
+                            } else {
+                              await atomicRestoreDefaultFuturesPairs();
+                            }
+                            setListedPairs(getAllFuturesPairs(true));
+                            showToast?.('Semua koin bawaan berhasil dipulihkan.', 'success');
+                          } catch (err: any) {
+                            saveDeletedFuturesPairSymbols(prevDeleted);
+                            setListedPairs(getAllFuturesPairs(true));
+                            showToast?.(
+                              err?.message || getLastAtomicSaveError() || 'Gagal memulihkan koin bawaan di server.',
+                              'error'
+                            );
+                          }
                         }}
                         className="text-[10px] text-[#00f0ff] hover:underline font-bold"
                       >

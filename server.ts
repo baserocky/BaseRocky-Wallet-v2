@@ -1138,7 +1138,35 @@ function removeSymbolFromDeletedFuturesPairs(rawSymbol: string) {
   );
 }
 
-function mergeCustomFuturesPairsLists(existing: any[], incoming: any[], reactivateIncoming = true): any[] {
+function setDeletedFuturesPairsList(rawSymbols: any[]) {
+  const set = new Set<string>();
+  (Array.isArray(rawSymbols) ? rawSymbols : []).forEach((s) => {
+    const cleanSym = String(s || '').toUpperCase().trim();
+    if (!cleanSym) return;
+    const withoutUsdt = cleanSym.replace('/USDT', '');
+    const withUsdt = `${withoutUsdt}/USDT`;
+    set.add(cleanSym);
+    set.add(withoutUsdt);
+    set.add(withUsdt);
+  });
+  serverDeletedFuturesPairSymbols = Array.from(set);
+}
+
+function isFuturesPairDeletedOnServer(p: any): boolean {
+  if (!p || typeof p !== 'object') return false;
+  const deletedSet = new Set(serverDeletedFuturesPairSymbols.map((s) => String(s || '').toUpperCase().trim()).filter(Boolean));
+  if (deletedSet.size === 0) return false;
+  const k = getFuturesPairFullKey(p);
+  const b = getFuturesPairBaseKey(p);
+  const rawSym = String(p?.symbol || '').toUpperCase().trim();
+  return deletedSet.has(k) || deletedSet.has(b) || deletedSet.has(rawSym) || (b ? deletedSet.has(`${b}/USDT`) : false);
+}
+
+function filterDeletedFuturesPairs(pairs: any[]): any[] {
+  return (Array.isArray(pairs) ? pairs : []).filter((p) => !isFuturesPairDeletedOnServer(p));
+}
+
+function mergeCustomFuturesPairsLists(existing: any[], incoming: any[], reactivateIncoming = false): any[] {
   const map = new Map<string, any>();
   (Array.isArray(existing) ? existing : []).forEach((p) => {
     if (!p || typeof p !== 'object') return;
@@ -1168,13 +1196,7 @@ function mergeCustomFuturesPairsLists(existing: any[], incoming: any[], reactiva
       })
     );
   });
-  const deletedSet = new Set(serverDeletedFuturesPairSymbols.map((s) => String(s || '').toUpperCase().trim()));
-  return Array.from(map.values())
-    .filter((p) => {
-      const k = getFuturesPairFullKey(p);
-      const b = getFuturesPairBaseKey(p);
-      return !deletedSet.has(k) && !deletedSet.has(b);
-    })
+  return filterDeletedFuturesPairs(Array.from(map.values()))
     .sort((a, b) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0));
 }
 
@@ -1962,9 +1984,14 @@ function reconcileMarketOverridesState(): boolean {
     }
   });
 
-  // 3. Reconcile serverCustomFuturesPairs lock flags & invalid short contract strings
+  // 3. Reconcile serverCustomFuturesPairs lock flags, invalid short contract strings, & deleted symbols
   if (Array.isArray(serverCustomFuturesPairs)) {
-    serverCustomFuturesPairs = serverCustomFuturesPairs.map((p: any) => {
+    const beforeLen = serverCustomFuturesPairs.length;
+    const activePairs = filterDeletedFuturesPairs(serverCustomFuturesPairs);
+    if (activePairs.length !== beforeLen) {
+      cleaned = true;
+    }
+    serverCustomFuturesPairs = activePairs.map((p: any) => {
       if (!p || typeof p !== 'object') return p;
       const base = String(p.baseSymbol || p.symbol || '').toUpperCase().replace('/USDT', '').trim();
       const futOv = futOverrides[base];
@@ -3377,7 +3404,9 @@ async function syncFromCloudFirestore() {
           changed = true;
         }
         if (Array.isArray(val.deletedFuturesPairSymbols) && allowDevSection('customFuturesPairs')) {
-          val.deletedFuturesPairSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+          setDeletedFuturesPairsList(val.deletedFuturesPairSymbols);
+          serverSectionTimestamps.customFuturesPairs = safeSnapTs(incomingSecTs.customFuturesPairs);
+          changed = true;
         }
         if (Array.isArray(val.customFuturesPairs) && allowDevSection('customFuturesPairs')) {
           serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, val.customFuturesPairs, false);
@@ -3531,9 +3560,9 @@ async function syncFromCloudFirestore() {
           changed = true;
         } else if (field === 'customFuturesPairs' && Array.isArray(val)) {
           if (Array.isArray((payload as any)?.deletedSymbols)) {
-            (payload as any).deletedSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+            setDeletedFuturesPairsList((payload as any).deletedSymbols);
           }
-          serverCustomFuturesPairs = stripUndefinedDeep(val);
+          serverCustomFuturesPairs = filterDeletedFuturesPairs(stripUndefinedDeep(val));
           changed = true;
         } else if (field === 'priceOverrides' && typeof val === 'object') {
           serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, val);
@@ -6301,14 +6330,21 @@ async function startServer() {
         : mergeCustomTokensLists(serverCustomTokens, customTokens);
       markSectionUpdated('customTokens', nowTs);
     }
-    if (Array.isArray(req.body?.deletedFuturesPairSymbols)) {
+    if (req.body?.deletedFuturesPairSymbolsReplaceAll === true) {
+      setDeletedFuturesPairsList(Array.isArray(req.body?.deletedFuturesPairSymbols) ? req.body.deletedFuturesPairSymbols : []);
+      serverCustomFuturesPairs = filterDeletedFuturesPairs(serverCustomFuturesPairs);
+      markSectionUpdated('customFuturesPairs', nowTs);
+    } else if (Array.isArray(req.body?.deletedFuturesPairSymbols)) {
       req.body.deletedFuturesPairSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+      serverCustomFuturesPairs = filterDeletedFuturesPairs(serverCustomFuturesPairs);
+      markSectionUpdated('customFuturesPairs', nowTs);
     }
     if (Array.isArray(customFuturesPairs)) {
       if (req.body?.customFuturesPairsReplaceAll === true || req.body?.replaceAll === true) {
-        serverCustomFuturesPairs = stripUndefinedDeep(customFuturesPairs);
+        serverCustomFuturesPairs = filterDeletedFuturesPairs(stripUndefinedDeep(customFuturesPairs));
       } else {
-        serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, customFuturesPairs, true);
+        // Never reactivate deleted pairs during general config updates; only /upsert or /restore-defaults clears deletions
+        serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, customFuturesPairs, false);
       }
       markSectionUpdated('customFuturesPairs', nowTs);
     }
@@ -6328,6 +6364,8 @@ async function startServer() {
     const hasCriticalCatalogChange = Boolean(
       Array.isArray(customTokens) ||
       Array.isArray(customFuturesPairs) ||
+      Array.isArray(req.body?.deletedFuturesPairSymbols) ||
+      req.body?.deletedFuturesPairSymbolsReplaceAll === true ||
       priceOverrides ||
       futuresMarketConfig ||
       stockMarketConfig ||
@@ -7873,15 +7911,21 @@ async function startServer() {
   });
 
   app.post('/api/admin/futures-pairs/bulk', requireAdminAuth, async (req, res) => {
-    const { pairs, replaceAll, deletedSymbols } = req.body || {};
-    if (Array.isArray(deletedSymbols)) {
+    const { pairs, replaceAll, deletedSymbols, deletedSymbolsReplaceAll } = req.body || {};
+    const nowTs = Date.now();
+    if (deletedSymbolsReplaceAll === true) {
+      setDeletedFuturesPairsList(Array.isArray(deletedSymbols) ? deletedSymbols : []);
+      serverCustomFuturesPairs = filterDeletedFuturesPairs(serverCustomFuturesPairs);
+      markSectionUpdated('customFuturesPairs', nowTs);
+    } else if (Array.isArray(deletedSymbols)) {
       deletedSymbols.forEach((s: any) => addSymbolToDeletedFuturesPairs(String(s || '')));
+      serverCustomFuturesPairs = filterDeletedFuturesPairs(serverCustomFuturesPairs);
+      markSectionUpdated('customFuturesPairs', nowTs);
     }
     if (Array.isArray(pairs)) {
-      const nowTs = Date.now();
       serverCustomFuturesPairs = replaceAll === true
-        ? stripUndefinedDeep(pairs)
-        : mergeCustomFuturesPairsLists(serverCustomFuturesPairs, pairs, true);
+        ? filterDeletedFuturesPairs(stripUndefinedDeep(pairs))
+        : mergeCustomFuturesPairsLists(serverCustomFuturesPairs, pairs, false);
       // Preserve initialPriceUsd in serverPriceOverrides if not yet recorded
       serverCustomFuturesPairs.forEach((p: any) => {
         const base = String(p?.baseSymbol || '').toUpperCase().trim();
@@ -7898,22 +7942,33 @@ async function startServer() {
         }
       });
       markSectionUpdated('customFuturesPairs', nowTs);
-      reconcileMarketOverridesState();
-      serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
-      saveDatabase(true, true);
-      const firestoreSynced = await flushCloudSaveNow(5000);
-      return res.json({
-        success: true,
-        pairs: serverCustomFuturesPairs,
-        deletedSymbols: serverDeletedFuturesPairSymbols,
-        firestoreSynced,
-        updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
-      });
     }
-    res.json({
+    reconcileMarketOverridesState();
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
+    saveDatabase(true, true);
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    return res.json({
       success: true,
       pairs: serverCustomFuturesPairs,
       deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
+      updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
+    });
+  });
+
+  app.post('/api/admin/futures-pairs/restore-defaults', requireAdminAuth, async (_req, res) => {
+    const nowTs = Date.now();
+    serverDeletedFuturesPairSymbols = [];
+    markSectionUpdated('customFuturesPairs', nowTs);
+    reconcileMarketOverridesState();
+    serverConfig.updatedAt = Math.max(sanitizeServerTimestamp(serverConfig.updatedAt, 0), nowTs);
+    saveDatabase(true, true);
+    const firestoreSynced = await flushCloudSaveNow(5000);
+    return res.json({
+      success: true,
+      pairs: serverCustomFuturesPairs,
+      deletedSymbols: serverDeletedFuturesPairSymbols,
+      firestoreSynced,
       updatedAt: serverSectionTimestamps.customFuturesPairs || serverConfig.updatedAt
     });
   });

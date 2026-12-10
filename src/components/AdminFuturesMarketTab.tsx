@@ -54,8 +54,11 @@ import {
   addCustomFuturesPair,
   getAllFuturesPairs,
   getCustomFuturesPairs,
+  getDeletedFuturesPairSymbols,
   removeCustomFuturesPair,
   restoreDefaultFuturesPairs,
+  saveCustomFuturesPairs,
+  saveDeletedFuturesPairSymbols,
   syncFuturesPairsWithServer,
   updateCustomFuturesPair,
   updateCustomFuturesPairCreator
@@ -64,6 +67,7 @@ import {
   AdminAtomicPersistenceController,
   atomicAddCustomFuturesPair,
   atomicDeleteCustomFuturesPair,
+  atomicRestoreDefaultFuturesPairs,
   atomicUpdateFuturesConfig,
   atomicUpdateFuturesMarketConfig,
   atomicUpdatePriceOverrides,
@@ -299,7 +303,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     msgTitle?: string,
     msgBody?: string,
     options?: { includeCustomPairs?: boolean }
-  ) => {
+  ): Promise<boolean> => {
     setIsSaving(true);
     try {
       const normalized = normalizeFuturesMarketConfig(nextCfg);
@@ -354,12 +358,14 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       if (msgTitle && onToast) {
         onToast({ type: 'success', title: msgTitle, message: msgBody });
       }
+      return true;
     } catch (err: any) {
       onToast?.({
         type: 'error',
         title: 'Gagal Menyimpan Kontrol Futures',
         message: err?.message || String(err)
       });
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -654,21 +660,31 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
   const handleDeletePair = async (pairSymbol: string) => {
     NativeBridge.hapticFeedback('medium');
+    const prevCustomPairs = getCustomFuturesPairs();
+    const prevDeleted = getDeletedFuturesPairSymbols();
     removeCustomFuturesPair(pairSymbol, { skipFirestoreBroadcast: true, skipServerPost: true });
     try {
       await (atomicController
         ? atomicController.deleteFuturesPairAtomic(pairSymbol)
         : atomicDeleteCustomFuturesPair(pairSymbol));
-    } catch {
-      await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+      setConfirmDeleteSym(null);
+      setPairs([...getAllFuturesPairs(true)]);
+      onToast?.({
+        type: 'info',
+        title: `Pair ${pairSymbol} Dihapus Permanen`,
+        message: 'Dapat dipulihkan kapan saja via Pulihkan Bawaan.'
+      });
+    } catch (err: any) {
+      saveDeletedFuturesPairSymbols(prevDeleted);
+      saveCustomFuturesPairs(prevCustomPairs, { skipFirestoreBroadcast: true, skipServerPost: true });
+      setConfirmDeleteSym(null);
+      setPairs([...getAllFuturesPairs(true)]);
+      onToast?.({
+        type: 'error',
+        title: `Gagal Menghapus ${pairSymbol}`,
+        message: err?.message || getLastAtomicSaveError() || 'Sesi Admin server belum aktif atau server gagal merespons.'
+      });
     }
-    setConfirmDeleteSym(null);
-    setPairs([...getAllFuturesPairs(true)]);
-    onToast?.({
-      type: 'info',
-      title: `Pair ${pairSymbol} Dihapus`,
-      message: 'Dapat dipulihkan kapan saja via Pulihkan Koin Bawaan.'
-    });
   };
 
   const applyLookupCandidate = (cand: ExchangeTokenLookupCandidate) => {
@@ -794,13 +810,23 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       verificationBadge: addForm.verificationBadge
     };
 
+    const prevCustomPairs = getCustomFuturesPairs();
+    const prevDeleted = getDeletedFuturesPairSymbols();
     const added = addCustomFuturesPair(payload, { skipFirestoreBroadcast: true, skipServerPost: true });
     try {
       await (atomicController
         ? atomicController.addFuturesPairAtomic(added)
         : atomicAddCustomFuturesPair(added));
-    } catch {
-      await broadcastDeveloperControlGlobally({ customFuturesPairs: getCustomFuturesPairs() }).catch(() => {});
+    } catch (err: any) {
+      saveDeletedFuturesPairSymbols(prevDeleted);
+      saveCustomFuturesPairs(prevCustomPairs, { skipFirestoreBroadcast: true, skipServerPost: true });
+      setPairs([...getAllFuturesPairs(true)]);
+      onToast?.({
+        type: 'error',
+        title: `Gagal Menambahkan ${added.symbol}`,
+        message: err?.message || getLastAtomicSaveError() || 'Sesi Admin server belum aktif atau server gagal menyimpan koin.'
+      });
+      return;
     }
 
     const nextCfg = buildUpdatedFuturesPairModeConfig(
@@ -815,7 +841,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
       }
     );
 
-    await persistMarketConfig(
+    const cfgSaved = await persistMarketConfig(
       nextCfg,
       `Pair Futures ${added.symbol} Ditambahkan`,
       isLocked
@@ -825,7 +851,7 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
     );
     setPairs([...getAllFuturesPairs(true)]);
 
-    if (!isLocked) {
+    if (cfgSaved && !isLocked) {
       await syncFuturesGlobalMarketNow();
     }
 
@@ -1181,10 +1207,26 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                const prevDeleted = getDeletedFuturesPairSymbols();
                 restoreDefaultFuturesPairs();
-                setPairs([...getAllFuturesPairs(true)]);
-                onToast?.({ type: 'success', title: 'Pair Bawaan Dipulihkan' });
+                try {
+                  if (atomicController?.restoreDefaultFuturesPairsAtomic) {
+                    await atomicController.restoreDefaultFuturesPairsAtomic();
+                  } else {
+                    await atomicRestoreDefaultFuturesPairs();
+                  }
+                  setPairs([...getAllFuturesPairs(true)]);
+                  onToast?.({ type: 'success', title: 'Pair Bawaan Dipulihkan' });
+                } catch (err: any) {
+                  saveDeletedFuturesPairSymbols(prevDeleted);
+                  setPairs([...getAllFuturesPairs(true)]);
+                  onToast?.({
+                    type: 'error',
+                    title: 'Gagal Memulihkan Pair Bawaan',
+                    message: err?.message || getLastAtomicSaveError() || 'Sesi Admin server belum aktif.'
+                  });
+                }
               }}
               className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap bg-[#090e16] border border-[#1b2738] text-cyan-300 hover:border-cyan-400/50"
             >

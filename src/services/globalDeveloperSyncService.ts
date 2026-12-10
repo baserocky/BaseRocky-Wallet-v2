@@ -289,6 +289,8 @@ export interface GlobalDeveloperControlPayload {
   customDApps?: DAppItem[];
   botDevFeeConfig?: BotDevFeeConfig;
   customFuturesPairs?: FuturesMarketPair[];
+  deletedFuturesPairSymbols?: string[];
+  deletedFuturesPairSymbolsReplaceAll?: boolean;
   depositOrders?: BuyOrderRecord[];
   withdrawalOrders?: WithdrawalOrderRecord[];
   accountBalances?: Record<string, any>;
@@ -474,6 +476,7 @@ export const safeMergeSupportTickets = (incoming: SupportTicket[], current: Supp
 
 const STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY = 'baserocky_custom_futures_pairs_ts_v1';
 const STORAGE_DELETED_FUTURES_PAIRS_KEY = 'baserocky_deleted_futures_pairs_v1';
+const STORAGE_DELETED_FUTURES_PAIRS_TS_KEY = 'baserocky_deleted_futures_pairs_ts_v1';
 
 const FIRESTORE_QUOTA_UNTIL_KEY = 'baserocky_firestore_quota_until_v1';
 export const FIRESTORE_CONSOLE_UPGRADE_URL =
@@ -666,15 +669,18 @@ export const subscribeToDeveloperControl = (
     }
   };
 
-  // Authoritative monotonic guard + merge for customFuturesPairs so stale snapshots never delete newly listed coins
+  // Authoritative monotonic guard + merge for customFuturesPairs & deletedSymbols so stale snapshots never delete newly listed coins or restore deleted ones
   const applyIncomingCustomFuturesPairs = (
     incomingPairs: FuturesMarketPair[] | undefined,
     incomingPairsTs: number,
-    hasExplicitSectionTs: boolean
+    hasExplicitSectionTs: boolean,
+    incomingDeletedSymbols?: string[],
+    deletedIsAuthoritative: boolean = false
   ): FuturesMarketPair[] | undefined => {
     if (!Array.isArray(incomingPairs)) return undefined;
 
     const localPairsTs = readClampedLocalTimestamp(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY);
+    const localDeletedTs = readClampedLocalTimestamp(STORAGE_DELETED_FUTURES_PAIRS_TS_KEY);
     const clampedIncomingPairsTs = sanitizeSyncTimestamp(incomingPairsTs);
 
     // If local timestamp is strictly newer than incoming, reject stale incoming snapshot
@@ -688,15 +694,58 @@ export const subscribeToDeveloperControl = (
     }
 
     let deletedSet = new Set<string>();
+    let prevDeletedJson = '';
     try {
       const rawDel = localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS_KEY);
       if (rawDel) {
+        prevDeletedJson = rawDel;
         const parsed = JSON.parse(rawDel);
         if (Array.isArray(parsed)) {
-          deletedSet = new Set(parsed.map((s: string) => String(s).toUpperCase().trim()));
+          deletedSet = new Set(parsed.map((s: string) => String(s).toUpperCase().trim()).filter(Boolean));
         }
       }
     } catch {}
+
+    let deletedChanged = false;
+    if (Array.isArray(incomingDeletedSymbols)) {
+      const normalizedIncoming = new Set<string>();
+      incomingDeletedSymbols.forEach((rawSym: string) => {
+        const clean = String(rawSym || '').toUpperCase().trim();
+        if (!clean) return;
+        const base = clean.replace('/USDT', '');
+        normalizedIncoming.add(clean);
+        normalizedIncoming.add(base);
+        normalizedIncoming.add(`${base}/USDT`);
+      });
+
+      if (deletedIsAuthoritative && clampedIncomingPairsTs > 0 && clampedIncomingPairsTs > localDeletedTs) {
+        deletedSet = normalizedIncoming;
+        const nextDelArr = Array.from(deletedSet);
+        const nextDelJson = JSON.stringify(nextDelArr);
+        if (nextDelJson !== prevDeletedJson) {
+          deletedChanged = true;
+        }
+        try {
+          localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_KEY, nextDelJson);
+          localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_TS_KEY, String(clampedIncomingPairsTs));
+          void persistAuxDataToDurableStore('deletedFuturesPairs', nextDelArr);
+        } catch {}
+      } else if (normalizedIncoming.size > 0) {
+        const beforeSize = deletedSet.size;
+        normalizedIncoming.forEach((s) => deletedSet.add(s));
+        if (deletedSet.size !== beforeSize) {
+          deletedChanged = true;
+          const nextDelArr = Array.from(deletedSet);
+          try {
+            localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_KEY, JSON.stringify(nextDelArr));
+            if (clampedIncomingPairsTs > localDeletedTs) {
+              localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_TS_KEY, String(clampedIncomingPairsTs));
+            }
+            void persistAuxDataToDurableStore('deletedFuturesPairs', nextDelArr);
+          } catch {}
+        }
+      }
+    }
 
     const isDeleted = (p: FuturesMarketPair) => {
       const sym = (p?.symbol || '').toUpperCase().trim();
@@ -716,6 +765,7 @@ export const subscribeToDeveloperControl = (
 
     // Preserve any locally-created pair that is newer than incomingPairsTs or created in the last 10 minutes
     const now = Date.now();
+    let preservedLocal = false;
     try {
       const curRaw = localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY) || localStorage.getItem('baserocky_custom_futures_pairs');
       if (curRaw) {
@@ -726,8 +776,9 @@ export const subscribeToDeveloperControl = (
             const symKey = (cleanLp?.symbol || '').toUpperCase().trim();
             if (!symKey || map.has(symKey) || isDeleted(cleanLp)) return;
             const createdTs = Number(cleanLp.createdAt || 0);
-            if ((createdTs > incomingPairsTs) || (createdTs > 0 && now - createdTs < 10 * 60 * 1000)) {
+            if ((createdTs > clampedIncomingPairsTs) || (createdTs > 0 && now - createdTs < 10 * 60 * 1000)) {
               map.set(symKey, cleanLp);
+              preservedLocal = true;
             }
           });
         }
@@ -737,13 +788,16 @@ export const subscribeToDeveloperControl = (
     const merged = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     syncFuturesPairLocks(merged);
     const nextJson = JSON.stringify(merged);
-    if (nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY)) {
+    const pairsChanged = nextJson !== localStorage.getItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY);
+    if (pairsChanged) {
       localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_KEY, nextJson);
       localStorage.setItem('baserocky_custom_futures_pairs', nextJson);
       void persistAuxDataToDurableStore('customFuturesPairs', merged);
-      if (incomingPairsTs > localPairsTs) {
-        localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(incomingPairsTs));
-      }
+    }
+    if (!preservedLocal && clampedIncomingPairsTs > localPairsTs) {
+      localStorage.setItem(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY, String(clampedIncomingPairsTs));
+    }
+    if (pairsChanged || deletedChanged) {
       window.dispatchEvent(new CustomEvent('futures-pairs-updated', { detail: merged }));
     }
     return merged;
@@ -805,10 +859,13 @@ export const subscribeToDeveloperControl = (
               if (data.customFuturesPairs && Array.isArray(data.customFuturesPairs)) {
                 const secTsMap = (data as any).sectionTimestamps || {};
                 const explicitPairTs = Number(secTsMap.customFuturesPairs || 0);
+                const incDeleted = (data as any).deletedFuturesPairSymbols;
                 const acceptedPairs = applyIncomingCustomFuturesPairs(
                   data.customFuturesPairs,
                   explicitPairTs || Number(data.updatedAt || 0),
-                  explicitPairTs > 0 || Object.keys(secTsMap).length === 0
+                  explicitPairTs > 0 || Object.keys(secTsMap).length === 0,
+                  Array.isArray(incDeleted) ? incDeleted : undefined,
+                  Array.isArray(incDeleted) && (explicitPairTs > 0 || Object.keys(secTsMap).length === 0)
                 );
                 if (acceptedPairs) {
                   sanitizedData = { ...data, customFuturesPairs: acceptedPairs };
@@ -1000,12 +1057,23 @@ export const subscribeToDeveloperControl = (
             const fpData = snapshot.data();
             if (fpData && Array.isArray(fpData.pairs)) {
               const incomingTs = Number(fpData.updatedAt || 0);
-              if (shouldDiscardIncomingUpdate(incomingTs) || !hasSectionChanged('snap_futures_pairs', fpData.pairs)) {
+              const snapPayload = { pairs: fpData.pairs, deletedSymbols: fpData.deletedSymbols || [] };
+              if (shouldDiscardIncomingUpdate(incomingTs) || !hasSectionChanged('snap_futures_pairs', snapPayload)) {
                 return;
               }
-              const accepted = applyIncomingCustomFuturesPairs(fpData.pairs, incomingTs, true);
+              const accepted = applyIncomingCustomFuturesPairs(
+                fpData.pairs,
+                incomingTs,
+                true,
+                Array.isArray(fpData.deletedSymbols) ? fpData.deletedSymbols : undefined,
+                Array.isArray(fpData.deletedSymbols)
+              );
               if (accepted) {
-                onUpdate({ customFuturesPairs: accepted, updatedAt: incomingTs });
+                onUpdate({
+                  customFuturesPairs: accepted,
+                  ...(Array.isArray(fpData.deletedSymbols) ? { deletedFuturesPairSymbols: fpData.deletedSymbols } : {}),
+                  updatedAt: incomingTs
+                });
               }
             }
           }
@@ -1560,19 +1628,19 @@ export const subscribeToDeveloperControl = (
               void persistAuxDataToDurableStore('customTokens', data.customTokens);
               window.dispatchEvent(new CustomEvent('custom-tokens-updated', { detail: data.customTokens }));
             }
-            if (Array.isArray((data as any).deletedFuturesPairSymbols) && (data as any).deletedFuturesPairSymbols.length > 0) {
-              try {
-                const rawDel = localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS_KEY);
-                const curDel = rawDel ? JSON.parse(rawDel) : [];
-                const mergedDel = Array.from(new Set([...(Array.isArray(curDel) ? curDel : []), ...(data as any).deletedFuturesPairSymbols].map((s: any) => String(s || '').toUpperCase().trim()).filter(Boolean)));
-                localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_KEY, JSON.stringify(mergedDel));
-                void persistAuxDataToDurableStore('deletedFuturesPairs', mergedDel);
-              } catch {}
-            }
             let acceptedPairs: FuturesMarketPair[] | undefined;
             if (Array.isArray(data.customFuturesPairs)) {
               const pairSecTs = Number(data.sectionTimestamps?.customFuturesPairs || data.updatedAt || 0);
-              acceptedPairs = applyIncomingCustomFuturesPairs(data.customFuturesPairs, pairSecTs, true);
+              const serverDelSyms = Array.isArray((data as any).deletedFuturesPairSymbols)
+                ? (data as any).deletedFuturesPairSymbols
+                : undefined;
+              acceptedPairs = applyIncomingCustomFuturesPairs(
+                data.customFuturesPairs,
+                pairSecTs,
+                true,
+                serverDelSyms,
+                Array.isArray(serverDelSyms)
+              );
             }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
               const currentRaw = localStorage.getItem(STORAGE_BALANCES_KEY);
@@ -1760,10 +1828,13 @@ export const subscribeToDeveloperControl = (
             if (Array.isArray(data.customFuturesPairs)) {
               const secTsMap = (data as any).sectionTimestamps || {};
               const explicitPairTs = Number(secTsMap.customFuturesPairs || 0);
+              const incDeleted = (data as any).deletedFuturesPairSymbols;
               const accepted = applyIncomingCustomFuturesPairs(
                 data.customFuturesPairs,
                 explicitPairTs || Number(data.updatedAt || 0),
-                explicitPairTs > 0 || Object.keys(secTsMap).length === 0
+                explicitPairTs > 0 || Object.keys(secTsMap).length === 0,
+                Array.isArray(incDeleted) ? incDeleted : undefined,
+                Array.isArray(incDeleted) && (explicitPairTs > 0 || Object.keys(secTsMap).length === 0)
               );
               if (accepted) {
                 sanitizedData = { ...data, customFuturesPairs: accepted };
@@ -1821,9 +1892,19 @@ export const subscribeToDeveloperControl = (
           const fpData = pairsSnap.data();
           const fpTs = Number(fpData?.updatedAt || 0);
           if (fpData && Array.isArray(fpData.pairs) && !shouldDiscardIncomingUpdate(fpTs)) {
-            const accepted = applyIncomingCustomFuturesPairs(fpData.pairs, fpTs, true);
+            const accepted = applyIncomingCustomFuturesPairs(
+              fpData.pairs,
+              fpTs,
+              true,
+              Array.isArray(fpData.deletedSymbols) ? fpData.deletedSymbols : undefined,
+              Array.isArray(fpData.deletedSymbols)
+            );
             if (accepted) {
-              onUpdate({ customFuturesPairs: accepted, updatedAt: fpTs });
+              onUpdate({
+                customFuturesPairs: accepted,
+                ...(Array.isArray(fpData.deletedSymbols) ? { deletedFuturesPairSymbols: fpData.deletedSymbols } : {}),
+                updatedAt: fpTs
+              });
             }
           }
         }
@@ -2395,10 +2476,28 @@ export const broadcastDeveloperControlGlobally = async (
           });
         }
         if (fullPayload.customFuturesPairs && Array.isArray(fullPayload.customFuturesPairs)) {
-          queueClientDoc('customFuturesPairs', 'futures_pairs', fullPayload.customFuturesPairs, {
-            pairs: fullPayload.customFuturesPairs,
-            updatedAt: nowTs
-          });
+          let effectiveDeleted: string[] = Array.isArray(fullPayload.deletedFuturesPairSymbols)
+            ? fullPayload.deletedFuturesPairSymbols
+            : [];
+          if (!Array.isArray(fullPayload.deletedFuturesPairSymbols)) {
+            try {
+              const rawDel = localStorage.getItem(STORAGE_DELETED_FUTURES_PAIRS_KEY);
+              if (rawDel) {
+                const parsedDel = JSON.parse(rawDel);
+                if (Array.isArray(parsedDel)) effectiveDeleted = parsedDel;
+              }
+            } catch {}
+          }
+          queueClientDoc(
+            'customFuturesPairs',
+            'futures_pairs',
+            { pairs: fullPayload.customFuturesPairs, deletedSymbols: effectiveDeleted },
+            {
+              pairs: fullPayload.customFuturesPairs,
+              deletedSymbols: effectiveDeleted,
+              updatedAt: nowTs
+            }
+          );
         }
         if (fullPayload.depositOrders && Array.isArray(fullPayload.depositOrders)) {
           queueClientDoc('depositOrders', 'deposit_orders', fullPayload.depositOrders, {

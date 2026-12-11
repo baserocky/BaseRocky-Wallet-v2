@@ -191,8 +191,20 @@ import {
   atomicUpdateStockMarketConfig,
   atomicUpdateFuturesMarketConfig,
   atomicSaveMarketPriceControl,
-  getLastAtomicSaveError
+  getLastAtomicSaveError,
+  getLastAtomicCloudSynced,
+  isCloudGlobalWriteReady,
+  syncCurrentCatalogToCloudFirestore
 } from '../services/adminFirestoreAtomicService';
+import {
+  ADMIN_PRIMARY_EMAIL,
+  firebaseAuth,
+  isVerifiedAdminFirebaseUser,
+  signInAdminWithGoogle,
+  signOutFirebaseAdmin,
+  subscribeFirebaseAuth
+} from '../services/firebaseClient';
+import type { User as FirebaseUser } from 'firebase/auth';
 
 const parseLocaleNumber = (raw: string | number | null | undefined): number => {
   return parseFloat(String(raw ?? '').trim().replace(',', '.'));
@@ -287,6 +299,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isBroadcastingKeystore, setIsBroadcastingKeystore] = useState<boolean>(false);
   const [adminSessionStatus, setAdminSessionStatus] = useState<AdminAuthStatus>(() => getCachedAdminAuthStatus());
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => firebaseAuth.currentUser);
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
+  const [isPushingCloud, setIsPushingCloud] = useState<boolean>(false);
+  const isCloudAdminConnected = isVerifiedAdminFirebaseUser(firebaseUser);
 
   useEffect(() => {
     const syncAuth = () => setAdminSessionStatus(getCachedAdminAuthStatus());
@@ -294,6 +310,70 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
     syncAuth();
     return () => window.removeEventListener(ADMIN_AUTH_CHANGED_EVENT, syncAuth);
   }, []);
+
+  useEffect(() => {
+    const unsub = subscribeFirebaseAuth((user) => {
+      setFirebaseUser(user);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleConnectGoogleAdminInPanel = async () => {
+    if (isConnectingGoogle) return;
+    setIsConnectingGoogle(true);
+    try {
+      const user = await signInAdminWithGoogle();
+      setFirebaseUser(user);
+      if (isVerifiedAdminFirebaseUser(user)) {
+        const pushRes = await syncCurrentCatalogToCloudFirestore();
+        if (pushRes.ok) {
+          setListedPairs(getAllFuturesPairs(true));
+          showToast?.(
+            `Google Admin terhubung (${user.email}) & ${pushRes.pairsCount} pair + ${pushRes.deletedCount} daftar hapus tersinkron GLOBAL ke Cloud Firestore!`,
+            'success'
+          );
+        } else {
+          showToast?.(
+            `Google Admin terhubung (${user.email}), namun sinkronisasi awal perlu dicoba ulang: ${pushRes.error || ''}`,
+            'info'
+          );
+        }
+      } else {
+        await signOutFirebaseAdmin().catch(() => {});
+        setFirebaseUser(null);
+        showToast?.(`Akun Google harus ${ADMIN_PRIMARY_EMAIL} (terverifikasi) untuk menyimpan Global ke Cloud.`, 'error');
+      }
+    } catch (err: any) {
+      if (err?.code !== 'auth/popup-closed-by-user') {
+        showToast?.(`Gagal login Google Admin: ${err?.message || 'Dibatalkan'}`, 'error');
+      }
+    } finally {
+      setIsConnectingGoogle(false);
+    }
+  };
+
+  const handleForcePushCloudGlobal = async () => {
+    if (isPushingCloud) return;
+    if (!isCloudGlobalWriteReady()) {
+      await handleConnectGoogleAdminInPanel();
+      return;
+    }
+    setIsPushingCloud(true);
+    try {
+      const res = await syncCurrentCatalogToCloudFirestore();
+      if (res.ok) {
+        setListedPairs(getAllFuturesPairs(true));
+        showToast?.(
+          `Sukses sinkron GLOBAL (${res.pairsCount} pair aktif, ${res.deletedCount} entri dihapus) ke seluruh perangkat!`,
+          'success'
+        );
+      } else {
+        showToast?.(res.error || 'Gagal menyinkronkan ke Cloud Firestore.', 'error');
+      }
+    } finally {
+      setIsPushingCloud(false);
+    }
+  };
 
   // --- Customer Support & WhatsApp State ---
   const [csConfig, setCsConfig] = useState<CustomerSupportConfig>(() => customerSupportService.getConfig());
@@ -1723,12 +1803,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
       creatorFeeSharePercent: 50
     });
     confetti({ particleCount: 35, spread: 60, origin: { y: 0.6 } });
-    showToast?.(
-      initialMode === 'live'
-        ? `Sukses me-listing ${added.symbol} (Live Global aktif)!`
-        : `Sukses me-listing ${added.symbol} (Harga Manual terkunci)!`,
-      'success'
-    );
+    const syncedGlobally = getLastAtomicCloudSynced();
+    if (!syncedGlobally) {
+      showToast?.(
+        `${added.symbol} tersimpan di server lokal saja (BELUM Global). Klik 'Hubungkan Google Admin' di bagian atas agar sinkron ke semua HP!`,
+        'info'
+      );
+    } else {
+      showToast?.(
+        initialMode === 'live'
+          ? `Sukses me-listing ${added.symbol} secara GLOBAL (Live Global aktif)!`
+          : `Sukses me-listing ${added.symbol} secara GLOBAL (Harga Manual terkunci)!`,
+        'success'
+      );
+    }
   };
 
   const handleInlineFuturesPairMode = async (pair: FuturesMarketPair, mode: 'live' | 'locked') => {
@@ -1921,7 +2009,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
         : atomicDeleteCustomFuturesPair(pairSymbol));
       const updated = getAllFuturesPairs(true);
       setListedPairs(updated);
-      showToast?.(`Koin ${pairSymbol} berhasil dihapus permanen dari listing market future.`, 'success');
+      const syncedGlobally = getLastAtomicCloudSynced();
+      showToast?.(
+        syncedGlobally
+          ? `Koin ${pairSymbol} berhasil dihapus permanen secara GLOBAL dari listing market future.`
+          : `Koin ${pairSymbol} dihapus di server lokal saja (BELUM Global). Klik 'Hubungkan Google Admin' di bagian atas agar terhapus permanen di semua HP!`,
+        syncedGlobally ? 'success' : 'info'
+      );
     } catch (err: any) {
       saveDeletedFuturesPairSymbols(prevDeleted);
       saveCustomFuturesPairs(prevCustomPairs, { skipFirestoreBroadcast: true, skipServerPost: true });
@@ -4158,7 +4252,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <h2 className="text-base font-extrabold text-white tracking-tight">
                   Developer Control Hub
                 </h2>
@@ -4176,6 +4270,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
                     SESI SERVER BELUM AKTIF (PIN)
                   </span>
+                )}
+                {isCloudAdminConnected ? (
+                  <button
+                    type="button"
+                    onClick={handleForcePushCloudGlobal}
+                    disabled={isPushingCloud}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#00f0ff]/15 hover:bg-[#00f0ff]/25 border border-[#00f0ff]/40 text-[#00f0ff] text-[10px] font-mono font-bold cursor-pointer transition-colors disabled:opacity-50"
+                    title={`Cloud Firestore Global Aktif (${firebaseUser?.email}). Klik untuk paksa sinkronisasi ulang semua data market ke Cloud.`}
+                  >
+                    <Globe className={`w-3 h-3 ${isPushingCloud ? 'animate-spin' : ''}`} />
+                    <span>{isPushingCloud ? 'SYNCING CLOUD...' : 'CLOUD GLOBAL AKTIF'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleConnectGoogleAdminInPanel}
+                    disabled={isConnectingGoogle}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-300 text-[10px] font-mono font-bold cursor-pointer transition-colors disabled:opacity-50"
+                    title="Hubungkan Google Admin (defibonk@gmail.com) agar hapus/tambah koin tersimpan GLOBAL ke seluruh perangkat & tahan hapus cache"
+                  >
+                    <KeyRound className={`w-3 h-3 ${isConnectingGoogle ? 'animate-spin' : ''}`} />
+                    <span>{isConnectingGoogle ? 'MENGHUBUNGKAN...' : 'HUBUNGKAN CLOUD GLOBAL'}</span>
+                  </button>
                 )}
               </div>
               <p className="text-[11px] text-slate-400 font-mono">
@@ -4201,6 +4318,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
             </button>
           </div>
         </div>
+
+        {/* Cloud Global Sync Banner when Google Admin is not connected */}
+        {!isCloudAdminConnected && (
+          <div className="p-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] shrink-0">
+            <div className="flex items-start gap-2 text-amber-200 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="leading-snug">
+                <span className="font-bold text-amber-300 block">
+                  Mode Server Lokal (Belum Tersinkron Global ke HP A / HP B & Hapus Cache)
+                </span>
+                <span className="text-amber-200/85">
+                  Perubahan hapus/tambah koin baru tersimpan di server ini saja sampai Anda menghubungkan akun Google Admin ({ADMIN_PRIMARY_EMAIL}).
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleConnectGoogleAdminInPanel}
+              disabled={isConnectingGoogle}
+              className="shrink-0 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00f0ff] to-[#00b4ff] hover:opacity-95 text-black font-extrabold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <KeyRound className={`w-3.5 h-3.5 ${isConnectingGoogle ? 'animate-spin' : ''}`} />
+              <span>{isConnectingGoogle ? 'Menghubungkan...' : 'Hubungkan Google & Sync Global'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 bg-[#0a0e14] p-1.5 rounded-2xl border border-[#1b2330] overflow-x-auto scrollbar-none shrink-0 text-xs font-semibold">
@@ -8652,7 +8795,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose, atomicC
                               await atomicRestoreDefaultFuturesPairs();
                             }
                             setListedPairs(getAllFuturesPairs(true));
-                            showToast?.('Semua koin bawaan berhasil dipulihkan.', 'success');
+                            const syncedGlobally = getLastAtomicCloudSynced();
+                            showToast?.(
+                              syncedGlobally
+                                ? 'Semua koin bawaan berhasil dipulihkan secara GLOBAL.'
+                                : 'Koin bawaan dipulihkan di server lokal saja. Klik Hubungkan Cloud Global di atas agar sinkron ke semua HP.',
+                              syncedGlobally ? 'success' : 'info'
+                            );
                           } catch (err: any) {
                             saveDeletedFuturesPairSymbols(prevDeleted);
                             setListedPairs(getAllFuturesPairs(true));

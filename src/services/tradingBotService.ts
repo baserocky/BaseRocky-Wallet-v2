@@ -250,7 +250,7 @@ export async function syncFuturesPairsWithServer(): Promise<FuturesMarketPair[]>
           }
           deleted = normalizedServerDel;
           saveDeletedFuturesPairSymbols(deleted, serverUpdatedAt);
-        } else if (normalizedServerDel.size > 0) {
+        } else if (normalizedServerDel.size > 0 && (serverUpdatedAt === 0 || localDeletedTs === 0 || serverUpdatedAt >= localDeletedTs)) {
           const beforeSize = deleted.size;
           normalizedServerDel.forEach((s) => deleted.add(s));
           if (deleted.size !== beforeSize) {

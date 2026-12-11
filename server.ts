@@ -3318,14 +3318,14 @@ async function syncFromCloudFirestore() {
 
       let changed = false;
       if (field === 'developer_control') {
-        const currentFloor = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
-        if (incomingTs <= currentFloor || (incomingTs <= 1 && serverDbInitialized)) {
-          return;
-        }
         const incomingSecTs: Record<string, number> = (val.sectionTimestamps && typeof val.sectionTimestamps === 'object')
           ? val.sectionTimestamps
           : {};
         const hasSecTsMap = Object.keys(incomingSecTs).length > 0;
+        const currentFloor = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
+        if ((!hasSecTsMap && incomingTs <= currentFloor) || (incomingTs <= 1 && serverDbInitialized)) {
+          return;
+        }
         const allowDevSection = (sec: string) => {
           const sCurrent = sanitizeServerTimestamp(serverSectionTimestamps[sec], 0);
           const explicitSecTs = sanitizeCloudSectionTs(incomingSecTs[sec]);
@@ -3403,15 +3403,19 @@ async function syncFromCloudFirestore() {
           serverSectionTimestamps.customTokens = safeSnapTs(incomingSecTs.customTokens);
           changed = true;
         }
-        if (Array.isArray(val.deletedFuturesPairSymbols) && allowDevSection('customFuturesPairs')) {
-          setDeletedFuturesPairsList(val.deletedFuturesPairSymbols);
-          serverSectionTimestamps.customFuturesPairs = safeSnapTs(incomingSecTs.customFuturesPairs);
-          changed = true;
-        }
-        if (Array.isArray(val.customFuturesPairs) && allowDevSection('customFuturesPairs')) {
-          serverCustomFuturesPairs = mergeCustomFuturesPairsLists(serverCustomFuturesPairs, val.customFuturesPairs, false);
-          serverSectionTimestamps.customFuturesPairs = safeSnapTs(incomingSecTs.customFuturesPairs);
-          changed = true;
+        if ((Array.isArray(val.deletedFuturesPairSymbols) || Array.isArray(val.customFuturesPairs)) && allowDevSection('customFuturesPairs')) {
+          if (Array.isArray(val.deletedFuturesPairSymbols)) {
+            setDeletedFuturesPairsList(val.deletedFuturesPairSymbols);
+            serverCustomFuturesPairs = filterDeletedFuturesPairs(serverCustomFuturesPairs);
+            changed = true;
+          }
+          if (Array.isArray(val.customFuturesPairs)) {
+            serverCustomFuturesPairs = filterDeletedFuturesPairs(stripUndefinedDeep(val.customFuturesPairs));
+            changed = true;
+          }
+          if (changed) {
+            serverSectionTimestamps.customFuturesPairs = safeSnapTs(incomingSecTs.customFuturesPairs);
+          }
         }
         if (val.priceOverrides && typeof val.priceOverrides === 'object' && allowDevSection('priceOverrides')) {
           serverPriceOverrides = mergePriceOverridesMaps(serverPriceOverrides, val.priceOverrides);

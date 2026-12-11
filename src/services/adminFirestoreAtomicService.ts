@@ -168,7 +168,13 @@ function trimArrayInlineImagesIfOversized<T extends Record<string, any>>(arr: T[
   }
 }
 
+export function isCloudGlobalWriteReady(): boolean {
+  return canAttemptDirectFirestoreWrite(getAdminFirestoreDb());
+}
+
 let lastAtomicSaveError: string | null = null;
+let lastAtomicCloudSynced = true;
+let lastCloudSyncedAt = 0;
 
 export function getLastAtomicSaveError(): string | null {
   return lastAtomicSaveError;
@@ -176,6 +182,30 @@ export function getLastAtomicSaveError(): string | null {
 
 function setLastAtomicSaveError(msg: string | null): void {
   lastAtomicSaveError = msg;
+}
+
+export function getLastAtomicCloudSynced(): boolean {
+  return lastAtomicCloudSynced;
+}
+
+export function getLastCloudSyncedAt(): number {
+  return lastCloudSyncedAt;
+}
+
+function setLastAtomicCloudSynced(synced: boolean, syncedAt?: number): void {
+  lastAtomicCloudSynced = synced;
+  if (synced) {
+    lastCloudSyncedAt = syncedAt || Date.now();
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('baserocky-cloud-sync-status', {
+          detail: { cloudSynced: synced, syncedAt: lastCloudSyncedAt }
+        })
+      );
+    } catch {}
+  }
 }
 
 /**
@@ -256,6 +286,8 @@ export async function atomicSaveMarketPriceControl(payload: {
   stockMarketConfig?: StockMarketAdminConfig;
   customFuturesPairs?: FuturesMarketPair[];
   customFuturesPairsReplaceAll?: boolean;
+  deletedFuturesPairSymbols?: string[];
+  deletedFuturesPairSymbolsReplaceAll?: boolean;
   customTokens?: Token[];
   customTokensReplaceAll?: boolean;
 }): Promise<boolean> {
@@ -299,7 +331,7 @@ export async function atomicSaveMarketPriceControl(payload: {
     cleanPayload.stockMarketConfig = { ...cleanPayload.stockMarketConfig, updatedAt: nowTs };
     sectionTimestamps.stockMarketConfig = nowTs;
   }
-  if (Array.isArray(cleanPayload.customFuturesPairs)) {
+  if (Array.isArray(cleanPayload.customFuturesPairs) || Array.isArray(cleanPayload.deletedFuturesPairSymbols)) {
     sectionTimestamps.customFuturesPairs = nowTs;
   }
   if (Array.isArray(cleanPayload.customTokens)) {
@@ -362,6 +394,12 @@ export async function atomicSaveMarketPriceControl(payload: {
       requestBody.customFuturesPairsReplaceAll = true;
     }
   }
+  if (Array.isArray(cleanPayload.deletedFuturesPairSymbols)) {
+    requestBody.deletedFuturesPairSymbols = cleanPayload.deletedFuturesPairSymbols;
+    if (cleanPayload.deletedFuturesPairSymbolsReplaceAll) {
+      requestBody.deletedFuturesPairSymbolsReplaceAll = true;
+    }
+  }
   if (Array.isArray(cleanPayload.customTokens)) {
     requestBody.customTokens = cleanPayload.customTokens;
     if (cleanPayload.customTokensReplaceAll) {
@@ -420,10 +458,16 @@ export async function atomicSaveMarketPriceControl(payload: {
 
   const canWriteCloudDirect = canAttemptDirectFirestoreWrite(db);
   if (authDenied && !canWriteCloudDirect) {
+    setLastAtomicCloudSynced(false);
     return false;
   }
 
-  if ((serverSaved && firestoreSynced) || !canWriteCloudDirect) {
+  if (serverSaved && firestoreSynced) {
+    setLastAtomicCloudSynced(true, nowTs);
+    return true;
+  }
+  if (!canWriteCloudDirect) {
+    setLastAtomicCloudSynced(false);
     return serverSaved;
   }
 
@@ -502,12 +546,15 @@ export async function atomicSaveMarketPriceControl(payload: {
       }
     });
 
+    setLastAtomicCloudSynced(true, nowTs);
     return true;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
+      setLastAtomicCloudSynced(false);
       return serverSaved;
     }
+    setLastAtomicCloudSynced(false);
     if (serverSaved) return true;
     handleFirestoreError(err, OperationType.WRITE, activePath);
   }
@@ -812,11 +859,17 @@ export async function atomicAddCustomFuturesPair(
   }
 
   const canWriteCloud = canAttemptDirectFirestoreWrite(db);
-  if (serverSaved && (firestoreSynced || !canWriteCloud)) {
+  if (serverSaved && firestoreSynced) {
+    setLastAtomicCloudSynced(true, nowTs);
+    return nextLocalPairs;
+  }
+  if (serverSaved && !canWriteCloud) {
+    setLastAtomicCloudSynced(false);
     return nextLocalPairs;
   }
 
   if (!serverSaved && !canWriteCloud) {
+    setLastAtomicCloudSynced(false);
     throw new Error(serverErrMsg || 'Gagal menyimpan pair baru ke server. Pastikan sesi Admin aktif.');
   }
 
@@ -841,15 +894,23 @@ export async function atomicAddCustomFuturesPair(
       }
 
       const nextDeleted = currentDeleted.filter((s) => !dropDeleted.has(String(s || '').toUpperCase().trim()));
+      const deletedSet = new Set(nextDeleted);
+      const isSymDeleted = (p: FuturesMarketPair) => {
+        const sym = (p?.symbol || '').toUpperCase().trim();
+        const base = (p?.baseSymbol || '').toUpperCase().trim();
+        const withoutUsdt = sym.replace('/USDT', '');
+        return deletedSet.has(sym) || deletedSet.has(base) || deletedSet.has(withoutUsdt) || deletedSet.has(`${base}/USDT`);
+      };
+
       const map = new Map<string, FuturesMarketPair>();
       currentPairs.forEach(p => {
         const cleaned = stripUndefinedDeep(p);
         const sym = (cleaned?.symbol || '').toUpperCase().trim();
-        if (sym) map.set(sym, cleaned);
+        if (sym && !isSymDeleted(cleaned)) map.set(sym, cleaned);
       });
       nextLocalPairs.forEach(lp => {
         const sym = (lp?.symbol || '').toUpperCase().trim();
-        if (sym && !map.has(sym)) {
+        if (sym && !map.has(sym) && !isSymDeleted(lp)) {
           map.set(sym, lp);
         }
       });
@@ -882,13 +943,16 @@ export async function atomicAddCustomFuturesPair(
       { customFuturesPairs: txOut.pairs, deletedFuturesPairSymbols: txOut.deletedSymbols },
       nowTs
     );
+    setLastAtomicCloudSynced(true, nowTs);
     return txOut.pairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
+      setLastAtomicCloudSynced(false);
       if (serverSaved) return nextLocalPairs;
       throw new Error(serverErrMsg || 'Kuota tulis Firestore habis & server tidak merespons.');
     }
+    setLastAtomicCloudSynced(false);
     if (serverSaved) return nextLocalPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -995,11 +1059,17 @@ export async function atomicDeleteCustomFuturesPair(
   }
 
   const canWriteCloud = canAttemptDirectFirestoreWrite(db);
-  if (serverSaved && (firestoreSynced || !canWriteCloud)) {
+  if (serverSaved && firestoreSynced) {
+    setLastAtomicCloudSynced(true, nowTs);
+    return nextLocalPairs;
+  }
+  if (serverSaved && !canWriteCloud) {
+    setLastAtomicCloudSynced(false);
     return nextLocalPairs;
   }
 
   if (!serverSaved && !canWriteCloud) {
+    setLastAtomicCloudSynced(false);
     throw new Error(serverErrMsg || 'Gagal menghapus pair secara permanen di server. Pastikan sesi Admin aktif.');
   }
 
@@ -1055,13 +1125,16 @@ export async function atomicDeleteCustomFuturesPair(
       { customFuturesPairs: txOut.pairs, deletedFuturesPairSymbols: txOut.deletedSymbols },
       nowTs
     );
+    setLastAtomicCloudSynced(true, nowTs);
     return txOut.pairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
+      setLastAtomicCloudSynced(false);
       if (serverSaved) return nextLocalPairs;
       throw new Error(serverErrMsg || 'Kuota tulis Firestore habis & server tidak merespons.');
     }
+    setLastAtomicCloudSynced(false);
     if (serverSaved) return nextLocalPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -1124,11 +1197,17 @@ export async function atomicRestoreDefaultFuturesPairs(): Promise<FuturesMarketP
   }
 
   const canWriteCloud = canAttemptDirectFirestoreWrite(db);
-  if (serverSaved && (firestoreSynced || !canWriteCloud)) {
+  if (serverSaved && firestoreSynced) {
+    setLastAtomicCloudSynced(true, nowTs);
+    return currentPairs;
+  }
+  if (serverSaved && !canWriteCloud) {
+    setLastAtomicCloudSynced(false);
     return currentPairs;
   }
 
   if (!serverSaved && !canWriteCloud) {
+    setLastAtomicCloudSynced(false);
     throw new Error(serverErrMsg || 'Gagal memulihkan koin bawaan di server. Pastikan sesi Admin aktif.');
   }
 
@@ -1159,15 +1238,274 @@ export async function atomicRestoreDefaultFuturesPairs(): Promise<FuturesMarketP
     });
 
     syncMergedConfigArraysToLocal({ customFuturesPairs: resultPairs, deletedFuturesPairSymbols: [] }, nowTs);
+    setLastAtomicCloudSynced(true, nowTs);
     return resultPairs;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       markFirestoreQuotaExhausted();
+      setLastAtomicCloudSynced(false);
       if (serverSaved) return currentPairs;
       throw new Error(serverErrMsg || 'Kuota tulis Firestore habis & server tidak merespons.');
     }
+    setLastAtomicCloudSynced(false);
     if (serverSaved) return currentPairs;
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Push authoritative server/local market catalog, deletions, tokens & price configs to Cloud Firestore.
+ * Called automatically on verified Google Admin sign-in or via "Sync Cloud" in Admin Panel.
+ */
+export async function syncCurrentCatalogToCloudFirestore(): Promise<{
+  ok: boolean;
+  pairsCount: number;
+  deletedCount: number;
+  error?: string;
+}> {
+  const db = getAdminFirestoreDb();
+  if (!db) {
+    return { ok: false, pairsCount: 0, deletedCount: 0, error: 'Firestore belum aktif.' };
+  }
+  if (isFirestoreWritePaused()) {
+    return { ok: false, pairsCount: 0, deletedCount: 0, error: 'Kuota tulis harian Firestore sedang penuh hingga besok.' };
+  }
+  if (!isVerifiedAdminFirebaseUser(firebaseAuth.currentUser)) {
+    return { ok: false, pairsCount: 0, deletedCount: 0, error: 'Login Google Admin (defibonk@gmail.com) diperlukan untuk Sync Global.' };
+  }
+
+  const nowTs = Date.now();
+  let serverData: any = null;
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const tid = controller ? setTimeout(() => controller.abort(), 3500) : null;
+    const res = await adminFetch(`/api/config?_t=${nowTs}`, {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined
+    }).finally(() => {
+      if (tid) clearTimeout(tid);
+    });
+    serverData = await parseValidApiJson(res);
+  } catch {}
+
+  const readJson = <T,>(key: string, fallback: T): T => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const readNum = (key: string): number => {
+    try {
+      const n = Number(localStorage.getItem(key) || 0);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  // Resolve authoritative deletedSymbols + customFuturesPairs between server disk & local browser
+  const localPairs: FuturesMarketPair[] = readJson(
+    STORAGE_CUSTOM_FUTURES_PAIRS_KEY,
+    readJson(STORAGE_FUTURES_PAIRS_LOCAL_KEY, [])
+  );
+  const localDeleted = readLocalDeletedFuturesPairsList();
+  const localDeletedTs = readNum('baserocky_deleted_futures_pairs_ts_v1');
+  const localPairsTs = readNum(STORAGE_CUSTOM_FUTURES_PAIRS_TS_KEY);
+
+  const serverPairs: FuturesMarketPair[] = Array.isArray(serverData?.customFuturesPairs) ? serverData.customFuturesPairs : [];
+  const serverDeletedRaw: string[] = Array.isArray(serverData?.deletedFuturesPairSymbols) ? serverData.deletedFuturesPairSymbols : [];
+  const serverPairsTs = Number(serverData?.sectionTimestamps?.customFuturesPairs || serverData?.updatedAt || 0);
+
+  const normalizeDel = (arr: string[]) => {
+    const s = new Set<string>();
+    arr.forEach((raw) => {
+      const clean = String(raw || '').toUpperCase().trim();
+      if (!clean) return;
+      const base = clean.replace('/USDT', '');
+      s.add(clean);
+      s.add(base);
+      s.add(`${base}/USDT`);
+    });
+    return s;
+  };
+
+  let finalDeletedSet: Set<string>;
+  if (localDeletedTs > serverPairsTs) {
+    finalDeletedSet = normalizeDel(localDeleted);
+  } else if (serverPairsTs > localDeletedTs && Array.isArray(serverData?.deletedFuturesPairSymbols)) {
+    finalDeletedSet = normalizeDel(serverDeletedRaw);
+  } else {
+    finalDeletedSet = normalizeDel([...localDeleted, ...serverDeletedRaw]);
+  }
+  const finalDeletedList = Array.from(finalDeletedSet);
+
+  const isDeletedPair = (p: FuturesMarketPair) => {
+    const sym = String(p?.symbol || '').toUpperCase().trim();
+    const base = String(p?.baseSymbol || '').toUpperCase().trim();
+    const withoutUsdt = sym.replace('/USDT', '');
+    return finalDeletedSet.has(sym) || finalDeletedSet.has(base) || finalDeletedSet.has(withoutUsdt) || finalDeletedSet.has(`${base}/USDT`);
+  };
+
+  const pairMap = new Map<string, FuturesMarketPair>();
+  const primaryPairs = serverPairsTs > localPairsTs ? serverPairs : localPairs;
+  const secondaryPairs = serverPairsTs > localPairsTs ? localPairs : serverPairs;
+  secondaryPairs.forEach((p) => {
+    const clean = stripUndefinedDeep(p);
+    const key = String(clean?.symbol || '').toUpperCase().trim();
+    if (key && !isDeletedPair(clean)) pairMap.set(key, clean);
+  });
+  primaryPairs.forEach((p) => {
+    const clean = stripUndefinedDeep(p);
+    const key = String(clean?.symbol || '').toUpperCase().trim();
+    if (key && !isDeletedPair(clean)) pairMap.set(key, clean);
+  });
+
+  const finalPairs = trimArrayInlineImagesIfOversized(
+    Array.from(pairMap.values()).sort((a, b) => Number(b?.createdAt || 0) - Number(a?.createdAt || 0))
+  );
+
+  // Also grab latest tokens, priceOverrides, market configs
+  const localTokens: Token[] = readJson(STORAGE_CUSTOM_TOKENS_KEY, []);
+  const serverTokens: Token[] = Array.isArray(serverData?.customTokens) ? serverData.customTokens : [];
+  const tokenMap = new Map<string, Token>();
+  const tokKey = (t: Token) => `${(t.networkId || 'base-mainnet').toLowerCase()}_${(t.address || t.symbol || '').toLowerCase()}`;
+  serverTokens.forEach((t) => tokenMap.set(tokKey(t), stripUndefinedDeep(t)));
+  localTokens.forEach((t) => tokenMap.set(tokKey(t), stripUndefinedDeep(t)));
+  const finalTokens = trimArrayInlineImagesIfOversized(Array.from(tokenMap.values()));
+
+  const localPriceOverrides = readJson<Record<string, any>>(STORAGE_CUSTOM_PRICES_KEY, {});
+  const serverPriceOverrides = (serverData?.priceOverrides && typeof serverData.priceOverrides === 'object')
+    ? serverData.priceOverrides
+    : {};
+  const finalPriceOverrides: Record<string, any> = {};
+  Object.entries({ ...serverPriceOverrides, ...localPriceOverrides }).forEach(([sym, val]: [string, any]) => {
+    const cleanSym = String(sym || '').toUpperCase().trim();
+    if (!cleanSym || !val || typeof val !== 'object') return;
+    if (finalDeletedSet.has(cleanSym) || finalDeletedSet.has(`${cleanSym}/USDT`)) return;
+    const isLocked = val.isLocked !== undefined ? Boolean(val.isLocked) : Boolean(val.isPriceLocked);
+    finalPriceOverrides[cleanSym] = stripUndefinedDeep({
+      priceUsd: typeof val.priceUsd === 'number' ? val.priceUsd : (Number(val.priceUsd) || 0),
+      change24h: typeof val.change24h === 'number' ? val.change24h : (Number(val.change24h) || 0),
+      isLocked,
+      isPriceLocked: isLocked,
+      updatedAt: Number(val.updatedAt || nowTs)
+    });
+  });
+
+  const localFutCfg = readJson<FuturesMarketAdminConfig | null>(STORAGE_FUTURES_ADMIN_CONFIG_KEY, null);
+  const serverFutCfg = (serverData?.futuresMarketConfig && typeof serverData.futuresMarketConfig === 'object')
+    ? serverData.futuresMarketConfig
+    : null;
+  const finalFutCfg = Number(localFutCfg?.updatedAt || 0) >= Number(serverFutCfg?.updatedAt || 0)
+    ? (localFutCfg || serverFutCfg)
+    : (serverFutCfg || localFutCfg);
+
+  const localStockCfg = readJson<StockMarketAdminConfig | null>(STORAGE_STOCK_ADMIN_CONFIG_KEY, null);
+  const serverStockCfg = (serverData?.stockMarketConfig && typeof serverData.stockMarketConfig === 'object')
+    ? serverData.stockMarketConfig
+    : null;
+  const finalStockCfg = Number(localStockCfg?.updatedAt || 0) >= Number(serverStockCfg?.updatedAt || 0)
+    ? (localStockCfg || serverStockCfg)
+    : (serverStockCfg || localStockCfg);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'system_config', 'futures_pairs'),
+      stripUndefinedDeep({ pairs: finalPairs, deletedSymbols: finalDeletedList, updatedAt: nowTs })
+    );
+    batch.set(
+      doc(db, 'system_config', 'custom_tokens'),
+      stripUndefinedDeep({ tokens: finalTokens, updatedAt: nowTs })
+    );
+    batch.set(
+      doc(db, 'system_config', 'price_overrides'),
+      stripUndefinedDeep({ overrides: finalPriceOverrides, updatedAt: nowTs })
+    );
+    if (finalFutCfg) {
+      batch.set(
+        doc(db, 'system_config', 'futures_market_config'),
+        stripUndefinedDeep({ futuresMarketConfig: { ...finalFutCfg, updatedAt: nowTs }, updatedAt: nowTs })
+      );
+    }
+    if (finalStockCfg) {
+      batch.set(
+        doc(db, 'system_config', 'stock_market_config'),
+        stripUndefinedDeep({ stockMarketConfig: { ...finalStockCfg, updatedAt: nowTs }, updatedAt: nowTs })
+      );
+    }
+    await batch.commit();
+
+    const sectionTimestamps: Record<string, number> = {
+      customFuturesPairs: nowTs,
+      customTokens: nowTs,
+      priceOverrides: nowTs,
+      ...(finalFutCfg ? { futuresMarketConfig: nowTs } : {}),
+      ...(finalStockCfg ? { stockMarketConfig: nowTs } : {})
+    };
+
+    await safeSyncCleanDeveloperControlDoc(
+      db,
+      stripUndefinedDeep({
+        customFuturesPairs: finalPairs,
+        deletedFuturesPairSymbols: finalDeletedList,
+        customTokens: finalTokens,
+        priceOverrides: finalPriceOverrides,
+        ...(finalFutCfg ? { futuresMarketConfig: { ...finalFutCfg, updatedAt: nowTs } } : {}),
+        ...(finalStockCfg ? { stockMarketConfig: { ...finalStockCfg, updatedAt: nowTs } } : {}),
+        sectionTimestamps,
+        updatedAt: nowTs
+      }),
+      nowTs
+    );
+
+    // Ensure local container server also matches the freshly published cloud catalog
+    void adminFetch('/api/admin/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customFuturesPairs: finalPairs,
+        customFuturesPairsReplaceAll: true,
+        deletedFuturesPairSymbols: finalDeletedList,
+        deletedFuturesPairSymbolsReplaceAll: true,
+        customTokens: finalTokens,
+        customTokensReplaceAll: true,
+        priceOverrides: finalPriceOverrides,
+        priceOverridesReplaceAll: true,
+        ...(finalFutCfg ? { futuresMarketConfig: { ...finalFutCfg, updatedAt: nowTs } } : {}),
+        ...(finalStockCfg ? { stockMarketConfig: { ...finalStockCfg, updatedAt: nowTs } } : {}),
+        sectionTimestamps,
+        updatedAt: nowTs
+      })
+    }).catch(() => {});
+
+    syncMergedConfigArraysToLocal(
+      {
+        customFuturesPairs: finalPairs,
+        deletedFuturesPairSymbols: finalDeletedList,
+        customTokens: finalTokens
+      },
+      nowTs
+    );
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_PRICES_KEY, JSON.stringify(finalPriceOverrides));
+    } catch {}
+    markServerSyncAcknowledged(nowTs);
+    setLastAtomicCloudSynced(true, nowTs);
+    return { ok: true, pairsCount: finalPairs.length, deletedCount: finalDeletedList.length };
+  } catch (err: any) {
+    if (isFirestoreQuotaError(err)) {
+      markFirestoreQuotaExhausted();
+    }
+    setLastAtomicCloudSynced(false);
+    return {
+      ok: false,
+      pairsCount: finalPairs.length,
+      deletedCount: finalDeletedList.length,
+      error: err?.message || 'Gagal menulis ke Cloud Firestore.'
+    };
   }
 }
 

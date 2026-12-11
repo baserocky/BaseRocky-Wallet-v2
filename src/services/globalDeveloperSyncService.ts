@@ -730,7 +730,10 @@ export const subscribeToDeveloperControl = (
           localStorage.setItem(STORAGE_DELETED_FUTURES_PAIRS_TS_KEY, String(clampedIncomingPairsTs));
           void persistAuxDataToDurableStore('deletedFuturesPairs', nextDelArr);
         } catch {}
-      } else if (normalizedIncoming.size > 0) {
+      } else if (
+        normalizedIncoming.size > 0 &&
+        (clampedIncomingPairsTs === 0 || localDeletedTs === 0 || clampedIncomingPairsTs >= localDeletedTs)
+      ) {
         const beforeSize = deletedSet.size;
         normalizedIncoming.forEach((s) => deletedSet.add(s));
         if (deletedSet.size !== beforeSize) {

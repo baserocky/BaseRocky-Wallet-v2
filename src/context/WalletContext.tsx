@@ -2604,7 +2604,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const localPairsTs = getLocalFuturesPairsTimestamp();
             const isStaleUnstamped = !hasExplicitSecTs && localPairsTs > 0 && incomingPairsTs <= localPairsTs;
             const isOlder = incomingPairsTs > 0 && localPairsTs > 0 && incomingPairsTs < localPairsTs;
-            const shouldAllow = !isStaleUnstamped && !isOlder && (latest.customFuturesPairs.length > 0 || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
+            const hasDelPayload = Array.isArray((latest as any).deletedFuturesPairSymbols) && (latest as any).deletedFuturesPairSymbols.length > 0;
+            const shouldAllow = !isStaleUnstamped && !isOlder && (latest.customFuturesPairs.length > 0 || hasDelPayload || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
             if (shouldAllow) {
               let deleted = getDeletedFuturesPairSymbols();
               let deletedChanged = false;
@@ -2632,7 +2633,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(incomingPairsTs));
                     void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
                   } catch {}
-                } else if (normDel.size > 0) {
+                } else if (normDel.size > 0 && (incomingPairsTs === 0 || localDeletedTs === 0 || incomingPairsTs >= localDeletedTs)) {
                   const before = deleted.size;
                   normDel.forEach((s) => deleted.add(s));
                   if (deleted.size !== before) {
@@ -2876,7 +2877,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     const localPairsTs = getLocalFuturesPairsTimestamp();
                     const isStaleUnstamped = !hasExplicitSecTs && localPairsTs > 0 && incomingPairsTs <= localPairsTs;
                     const isOlder = incomingPairsTs > 0 && localPairsTs > 0 && incomingPairsTs < localPairsTs;
-                    const shouldAllow = !isStaleUnstamped && !isOlder && (data.customFuturesPairs.length > 0 || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
+                    const hasDelPayload = Array.isArray(data.deletedFuturesPairSymbols) && data.deletedFuturesPairSymbols.length > 0;
+                    const shouldAllow = !isStaleUnstamped && !isOlder && (data.customFuturesPairs.length > 0 || hasDelPayload || (hasExplicitSecTs && incomingPairsTs > localPairsTs));
                     if (shouldAllow) {
                       let deleted = getDeletedFuturesPairSymbols();
                       let deletedChanged = false;
@@ -2903,7 +2905,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                             localStorage.setItem('baserocky_deleted_futures_pairs_ts_v1', String(incomingPairsTs));
                             void persistAuxDataToDurableStore('deletedFuturesPairs', arr);
                           } catch {}
-                        } else if (normDel.size > 0) {
+                        } else if (normDel.size > 0 && (incomingPairsTs === 0 || localDeletedTs === 0 || incomingPairsTs >= localDeletedTs)) {
                           const before = deleted.size;
                           normDel.forEach((s) => deleted.add(s));
                           if (deleted.size !== before) {

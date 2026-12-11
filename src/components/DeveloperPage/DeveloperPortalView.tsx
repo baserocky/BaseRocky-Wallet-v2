@@ -63,7 +63,8 @@ import {
   atomicDeleteCustomToken,
   atomicSaveDApp,
   atomicUpdatePriceOverrides,
-  atomicSaveDeveloperControl
+  atomicSaveDeveloperControl,
+  syncCurrentCatalogToCloudFirestore
 } from '../../services/adminFirestoreAtomicService';
 import {
   isFirestoreWritePaused,
@@ -136,7 +137,16 @@ export const DeveloperPortalView: React.FC = () => {
       const user = await signInAdminWithGoogle();
       setFirebaseUser(user);
       if (isVerifiedAdminFirebaseUser(user)) {
-        showToast(`Cloud Write Aktif terhubung sebagai ${user.email}`, 'success');
+        const pushRes = await syncCurrentCatalogToCloudFirestore();
+        if (pushRes.ok) {
+          setLastTxSuccessAt(Date.now());
+          showToast(
+            `Cloud Write Aktif (${user.email}) & ${pushRes.pairsCount} pair + ${pushRes.deletedCount} entri hapus tersinkron GLOBAL!`,
+            'success'
+          );
+        } else {
+          showToast(`Cloud Write Aktif terhubung sebagai ${user.email}`, 'success');
+        }
       } else {
         await signOutFirebaseAdmin().catch(() => {});
         setFirebaseUser(null);

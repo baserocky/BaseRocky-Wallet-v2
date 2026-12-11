@@ -26,7 +26,7 @@ import {
   saveCustomFuturesPairs,
   saveDeletedFuturesPairSymbols
 } from '../services/tradingBotService';
-import { atomicAddCustomFuturesPair, getLastAtomicSaveError } from '../services/adminFirestoreAtomicService';
+import { atomicAddCustomFuturesPair, getLastAtomicSaveError, getLastAtomicCloudSynced } from '../services/adminFirestoreAtomicService';
 import {
   ExchangeTokenLookupCandidate,
   LISTING_NETWORK_OPTIONS,
@@ -277,10 +277,13 @@ export const AddFuturesPairModal: React.FC<AddFuturesPairModalProps> = ({
 
       await atomicAddCustomFuturesPair(added);
 
+      const syncedGlobally = getLastAtomicCloudSynced();
       showToast({
-        type: 'success',
-        title: 'Listing Berhasil!',
-        message: `${added.symbol} kini aktif dan dapat diperdagangkan di Market Futures dengan leverage hingga ${added.maxLeverage}x.`
+        type: syncedGlobally ? 'success' : 'info',
+        title: syncedGlobally ? 'Listing Global Berhasil!' : 'Tersimpan di Server Lokal Saja',
+        message: syncedGlobally
+          ? `${added.symbol} kini aktif secara global di Market Futures dengan leverage hingga ${added.maxLeverage}x.`
+          : `${added.symbol} tersimpan lokal di server ini. Hubungkan Google Admin di Developer Control Hub agar sinkron global ke semua HP.`
       });
 
       if (onPairAdded) {

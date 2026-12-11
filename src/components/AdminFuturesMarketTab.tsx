@@ -72,7 +72,8 @@ import {
   atomicUpdateFuturesMarketConfig,
   atomicUpdatePriceOverrides,
   atomicSaveMarketPriceControl,
-  getLastAtomicSaveError
+  getLastAtomicSaveError,
+  getLastAtomicCloudSynced
 } from '../services/adminFirestoreAtomicService';
 
 const parseLocaleNumber = (raw: string | number | null | undefined): number => {
@@ -669,10 +670,15 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
         : atomicDeleteCustomFuturesPair(pairSymbol));
       setConfirmDeleteSym(null);
       setPairs([...getAllFuturesPairs(true)]);
+      const syncedGlobally = getLastAtomicCloudSynced();
       onToast?.({
         type: 'info',
-        title: `Pair ${pairSymbol} Dihapus Permanen`,
-        message: 'Dapat dipulihkan kapan saja via Pulihkan Bawaan.'
+        title: syncedGlobally
+          ? `Pair ${pairSymbol} Dihapus Permanen (Global)`
+          : `Pair ${pairSymbol} Dihapus di Server Lokal Saja`,
+        message: syncedGlobally
+          ? 'Perubahan tersimpan di Cloud Firestore & dapat dipulihkan kapan saja via Pulihkan Bawaan.'
+          : 'Klik "Hubungkan Google Admin" di bagian atas Panel Kontrol agar terhapus GLOBAL di semua HP & saat hapus cache.'
       });
     } catch (err: any) {
       saveDeletedFuturesPairSymbols(prevDeleted);
@@ -843,8 +849,12 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
 
     const cfgSaved = await persistMarketConfig(
       nextCfg,
-      `Pair Futures ${added.symbol} Ditambahkan`,
-      isLocked
+      getLastAtomicCloudSynced()
+        ? `Pair Futures ${added.symbol} Ditambahkan (Global)`
+        : `Pair Futures ${added.symbol} Disimpan di Server Lokal Saja`,
+      !getLastAtomicCloudSynced()
+        ? 'Klik "Hubungkan Google Admin" di bagian atas agar koin baru sinkron GLOBAL ke semua HP.'
+        : isLocked
         ? `Terkunci di ${formatFuturesUsd(priceNum)}.`
         : `Tersambung ke feed Live Global (${getFuturesGlobalFeedLabel(added, nextCfg)}).`,
       { includeCustomPairs: true }
@@ -1217,7 +1227,14 @@ export const AdminFuturesMarketTab: React.FC<AdminFuturesMarketTabProps> = ({
                     await atomicRestoreDefaultFuturesPairs();
                   }
                   setPairs([...getAllFuturesPairs(true)]);
-                  onToast?.({ type: 'success', title: 'Pair Bawaan Dipulihkan' });
+                  const syncedGlobally = getLastAtomicCloudSynced();
+                  onToast?.({
+                    type: syncedGlobally ? 'success' : 'info',
+                    title: syncedGlobally ? 'Pair Bawaan Dipulihkan (Global)' : 'Pair Bawaan Dipulihkan (Lokal Saja)',
+                    message: syncedGlobally
+                      ? undefined
+                      : 'Klik "Hubungkan Google Admin" di bagian atas untuk sinkron ke Cloud Global.'
+                  });
                 } catch (err: any) {
                   saveDeletedFuturesPairSymbols(prevDeleted);
                   setPairs([...getAllFuturesPairs(true)]);

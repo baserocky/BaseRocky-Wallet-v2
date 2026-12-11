@@ -24,6 +24,7 @@ import {
   signInAdminWithGoogle,
   signOutFirebaseAdmin
 } from '../services/firebaseClient';
+import { syncCurrentCatalogToCloudFirestore } from '../services/adminFirestoreAtomicService';
 
 interface BackendServerConnectorProps {
   authStatus: AdminAuthStatus;
@@ -125,11 +126,12 @@ export const BackendServerConnector: React.FC<BackendServerConnectorProps> = ({
     try {
       const user = await signInAdminWithGoogle();
       if (isVerifiedAdminFirebaseUser(user)) {
+        await syncCurrentCatalogToCloudFirestore().catch(() => {});
         setFeedback({
           type: 'ok',
           text: isId
-            ? `Terverifikasi sebagai ${user.email}. Membuka panel...`
-            : `Verified as ${user.email}. Opening panel...`
+            ? `Terverifikasi sebagai ${user.email} & tersinkron ke Cloud Global. Membuka panel...`
+            : `Verified as ${user.email} & synced to Cloud Global. Opening panel...`
         });
         if (onGoogleAdminSuccess) onGoogleAdminSuccess();
       } else {

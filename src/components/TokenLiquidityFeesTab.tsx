@@ -50,10 +50,11 @@ export const TokenLiquidityFeesTab: React.FC<TokenLiquidityFeesTabProps> = ({
     futuresConfig,
     tradeRevenues,
     qrisConfig,
-    showToast
+    showToast,
+    language
   } = useWallet();
 
-  const isId = settings.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isEditingSplit, setIsEditingSplit] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -350,7 +351,7 @@ export const TokenLiquidityFeesTab: React.FC<TokenLiquidityFeesTabProps> = ({
                 type="button"
                 onClick={() => handleCopy(devTreasury, 'dev')}
                 className="p-1 hover:text-white text-slate-400"
-                title="Salin Alamat"
+                title={isId ? 'Salin Alamat' : 'Copy Address'}
               >
                 {copiedKey === 'dev' ? <Check className="w-3.5 h-3.5 text-[#00f0ff]" /> : <Copy className="w-3.5 h-3.5" />}
               </button>
@@ -382,7 +383,7 @@ export const TokenLiquidityFeesTab: React.FC<TokenLiquidityFeesTabProps> = ({
                   type="button"
                   onClick={() => handleCopy(pairData.creatorWalletAddress!, 'creator')}
                   className="p-1 hover:text-white text-slate-400"
-                  title="Salin Alamat"
+                  title={isId ? 'Salin Alamat' : 'Copy Address'}
                 >
                   {copiedKey === 'creator' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
@@ -621,9 +622,9 @@ export const TokenLiquidityFeesTab: React.FC<TokenLiquidityFeesTabProps> = ({
           ) : (
             // Default active simulations showing real-time distribution
             [
-              { id: 'sim-1', type: 'DEX Swap Protocol Fee', amount: 0.45, time: '2m lalu', target: '50% Dev • 50% Pemilik' },
-              { id: 'sim-2', type: 'Futures Open Position Fee', amount: 0.16, time: '8m lalu', target: '50% Dev • 50% Pemilik' },
-              { id: 'sim-3', type: 'Margin Liquidation Absorption', amount: 12.50, time: '34m lalu', target: 'Penalti Likuidasi Masuk Kas' }
+              { id: 'sim-1', type: 'DEX Swap Protocol Fee', amount: 0.45, time: isId ? '2m lalu' : '2m ago', target: isId ? '50% Dev • 50% Pemilik' : '50% Dev • 50% Owner' },
+              { id: 'sim-2', type: 'Futures Open Position Fee', amount: 0.16, time: isId ? '8m lalu' : '8m ago', target: isId ? '50% Dev • 50% Pemilik' : '50% Dev • 50% Owner' },
+              { id: 'sim-3', type: 'Margin Liquidation Absorption', amount: 12.50, time: isId ? '34m lalu' : '34m ago', target: isId ? 'Penalti Likuidasi Masuk Kas' : 'Liquidation Penalty to Treasury' }
             ].map(item => (
               <div key={item.id} className="p-2.5 bg-[#141d2a] border border-[#213045] rounded-xl flex items-center justify-between">
                 <div>

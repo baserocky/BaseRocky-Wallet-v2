@@ -1,5 +1,6 @@
 import React from 'react';
 import { P2PVerificationBadge } from '../types';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface P2PVerifiedBadgeProps {
   badge?: P2PVerificationBadge;
@@ -14,6 +15,7 @@ export const P2PVerifiedBadge: React.FC<P2PVerifiedBadgeProps> = ({
   showText = true,
   className = ''
 }) => {
+  const { isId } = useAppLanguage();
   if (badge === 'none' || !badge) return null;
 
   if (badge === 'gold') {
@@ -26,7 +28,7 @@ export const P2PVerifiedBadge: React.FC<P2PVerifiedBadgeProps> = ({
             ? 'px-2.5 py-1 text-xs bg-gradient-to-r from-amber-500/25 via-yellow-500/25 to-amber-500/25 border border-amber-400/60 text-amber-300 shadow-md shadow-amber-500/20'
             : 'px-2 py-0.5 text-[10px] bg-gradient-to-r from-amber-500/20 via-yellow-500/25 to-amber-500/20 border border-amber-400/50 text-amber-300 shadow-sm shadow-amber-500/15'
         } ${className}`}
-        title="Official Gold Merchant (Centang Emas Terverifikasi)"
+        title={isId ? 'Merchant Emas Resmi (Terverifikasi)' : 'Official Gold Merchant (Verified)'}
       >
         <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-tr from-amber-400 to-yellow-300 text-black flex items-center justify-center text-[9px] font-black shadow-sm shrink-0">
           ✓
@@ -46,12 +48,16 @@ export const P2PVerifiedBadge: React.FC<P2PVerifiedBadgeProps> = ({
           ? 'px-2.5 py-1 text-xs bg-cyan-500/20 border border-cyan-400/60 text-cyan-300 shadow-md shadow-cyan-500/20'
           : 'px-2 py-0.5 text-[10px] bg-cyan-500/15 border border-cyan-400/50 text-cyan-300 shadow-sm shadow-cyan-500/15'
       } ${className}`}
-      title="Verified Merchant (Centang Biru Resmi)"
+      title={isId ? 'Merchant Terverifikasi Resmi (Centang Biru)' : 'Verified Official Merchant (Blue Check)'}
     >
       <span className="w-3.5 h-3.5 rounded-full bg-cyan-400 text-black flex items-center justify-center text-[9px] font-black shadow-sm shrink-0">
         ✓
       </span>
-      {showText && <span className="font-black uppercase tracking-wider text-cyan-300">Verified</span>}
+      {showText && (
+        <span className="font-black uppercase tracking-wider text-cyan-300">
+          {isId ? 'Terverifikasi' : 'Verified'}
+        </span>
+      )}
     </span>
   );
 };

@@ -82,7 +82,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
       {open && (
         <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-[#08201d] border border-emerald-700/60 shadow-2xl py-1.5 z-50 animate-fade-in">
           <div className="px-3 py-1.5 text-[10px] font-mono uppercase text-emerald-400/80 border-b border-emerald-900/60 font-bold">
-            Select Language
+            {language === 'id' ? 'Pilih Bahasa' : 'Select Language'}
           </div>
           {options.map((opt) => {
             const isSelected = opt.code === language;

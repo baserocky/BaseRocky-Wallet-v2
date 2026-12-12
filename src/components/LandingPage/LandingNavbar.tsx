@@ -12,6 +12,8 @@ import {
 import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface LandingNavbarProps {
   onOpenDownloadModal: () => void;
@@ -28,6 +30,8 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
+  const { language, setLanguage, t } = useLandingLanguage();
+  const isId = language === 'id';
 
   const toggleDropdown = (name: string) => {
     NativeBridge.hapticFeedback('light');
@@ -45,7 +49,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
 
   return (
     <>
-      {/* Top Fixed / Sticky Navigation matching Screenshot 1 */}
+      {/* Top Fixed / Sticky Navigation */}
       <header className="sticky top-0 z-40 w-full bg-[#000000]/90 backdrop-blur-md border-b border-white/5 select-none transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           {/* Brand Logo with BaseRocky Emblem */}
@@ -56,10 +60,9 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
             }}
             className="flex items-center gap-2.5 cursor-pointer group"
           >
-            {/* BaseRocky Emblem */}
             <BaseRockyLogo size={34} showGlow={true} />
             <span className="text-lg sm:text-xl font-black tracking-tight text-white font-sans">
-              BaseRocky <span className="text-slate-300 font-semibold">Wallet</span>
+              BaseRocky <span className="text-slate-300 font-semibold">{isId ? 'Dompet' : 'Wallet'}</span>
             </span>
           </div>
 
@@ -95,7 +98,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
               onClick={() => scrollToSection('spend-crypto')}
               className="hover:text-[#00f0ff] transition-colors"
             >
-              Card
+              {isId ? 'Kartu' : 'Card'}
             </button>
             <button
               onClick={() => scrollToSection('trade-smarter')}
@@ -107,7 +110,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
               onClick={() => scrollToSection('earn-assets')}
               className="hover:text-[#00f0ff] transition-colors flex items-center gap-1"
             >
-              <span>Earn</span>
+              <span>{isId ? 'Bunga' : 'Earn'}</span>
               <span className="text-[10px] bg-emerald-500/20 text-emerald-400 font-mono px-1.5 py-0.2 rounded font-bold">
                 3–8%
               </span>
@@ -116,7 +119,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
               onClick={() => scrollToSection('instant-transfers')}
               className="hover:text-[#00f0ff] transition-colors"
             >
-              Transfers
+              {t.nav.transfers}
             </button>
             <button
               onClick={() => {
@@ -125,13 +128,15 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
               }}
               className="hover:text-[#00f0ff] transition-colors flex items-center gap-1 text-white"
             >
-              <span>Web3 App</span>
+              <span>{isId ? 'Aplikasi Web3' : 'Web3 App'}</span>
               <ExternalLink className="w-3.5 h-3.5 text-[#00f0ff]" />
             </button>
           </nav>
 
-          {/* Action Right: Cyan Pill Download & Hamburger Menu (Exact Screenshot 1) */}
+          {/* Action Right: Language Switcher, Cyan Pill Download & Hamburger Menu */}
           <div className="flex items-center gap-2 sm:gap-3">
+            <LanguageSwitcher compact={true} className="hidden sm:flex" />
+
             {onToggleTheme && (
               <button
                 onClick={() => onToggleTheme(activeTheme === 'metamask' ? 'bitget' : 'metamask')}
@@ -150,7 +155,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
               }}
               className="py-1.5 px-4 sm:py-2 sm:px-5 rounded-full bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs sm:text-sm tracking-tight transition-all shadow-[0_0_15px_rgba(0,240,255,0.3)] active:scale-95"
             >
-              Download
+              {t.banner.download}
             </button>
 
             <button
@@ -159,9 +164,8 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                 setMobileMenuOpen(true);
               }}
               className="p-2 text-white hover:text-[#00f0ff] transition-colors"
-              aria-label="Open menu"
+              aria-label={isId ? 'Buka menu' : 'Open menu'}
             >
-              {/* Three horizontal bars hamburger */}
               <div className="w-5 h-4 flex flex-col justify-between">
                 <span className="w-full h-0.5 bg-white rounded-full" />
                 <span className="w-full h-0.5 bg-white rounded-full" />
@@ -172,12 +176,12 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
         </div>
       </header>
 
-      {/* Full-Screen Mobile Drawer Menu matching Screenshot 6 Exactly */}
+      {/* Full-Screen Mobile Drawer Menu */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md animate-fade-in flex justify-end">
           <div className="w-full max-w-sm h-full bg-[#000000] text-white p-6 flex flex-col justify-between overflow-y-auto animate-slide-left border-l border-white/10">
             <div className="space-y-6">
-              {/* Header: Logo with Dropdown Arrow + Close X (Screenshot 6) */}
+              {/* Header */}
               <div className="flex items-center justify-between border-b border-white/10 pb-5">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-[#00f0ff] flex items-center justify-center text-black font-black">
@@ -186,7 +190,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                     </svg>
                   </div>
                   <span className="text-base font-black text-white font-sans">
-                    BaseRocky Wallet
+                    BaseRocky {isId ? 'Wallet' : 'Wallet'}
                   </span>
                   <ChevronDown className="w-4 h-4 text-slate-400" />
                 </div>
@@ -202,7 +206,9 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
               {/* Design Style Switcher in Drawer */}
               {onToggleTheme && (
                 <div className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2">
-                  <span className="text-xs text-slate-400 font-mono">Pilih Mode Tampilan:</span>
+                  <span className="text-xs text-slate-400 font-mono">
+                    {isId ? 'Pilih Mode Tampilan:' : 'Select Display Mode:'}
+                  </span>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => {
@@ -234,7 +240,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                 </div>
               )}
 
-              {/* Exact Menu Items from Screenshot 6 */}
+              {/* Menu Items */}
               <nav className="space-y-1 text-base font-bold">
                 {/* 1. Home */}
                 <button
@@ -244,7 +250,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                   }}
                   className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-white"
                 >
-                  <span>Home</span>
+                  <span>{isId ? 'Beranda' : 'Home'}</span>
                 </button>
 
                 {/* 2. Card */}
@@ -252,10 +258,10 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                   onClick={() => scrollToSection('spend-crypto')}
                   className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-white"
                 >
-                  <span>Card</span>
+                  <span>{t.nav.rockyCard}</span>
                 </button>
 
-                {/* 3. Swap (with dropdown arrow) */}
+                {/* 3. Swap */}
                 <div>
                   <button
                     onClick={() => toggleDropdown('swap')}
@@ -277,7 +283,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                         }}
                         className="block py-1 hover:text-white"
                       >
-                        Smart DEX Swaps
+                        {t.footer.products.swaps}
                       </button>
                       <button
                         onClick={() => {
@@ -286,7 +292,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                         }}
                         className="block py-1 hover:text-white"
                       >
-                        Perpetual Futures 100x
+                        {isId ? 'Futures Perpetual 100x' : 'Perpetual Futures 100x'}
                       </button>
                       <button
                         onClick={() => {
@@ -295,7 +301,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                         }}
                         className="block py-1 hover:text-white"
                       >
-                        Bridge
+                        {isId ? 'Bridge Lintas Rantai' : 'Bridge'}
                       </button>
                     </div>
                   )}
@@ -306,10 +312,10 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                   onClick={() => scrollToSection('earn-assets')}
                   className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-white"
                 >
-                  <span>Earn</span>
+                  <span>{t.nav.earnYield}</span>
                 </button>
 
-                {/* 5. BaseRocky Wallet X (with dropdown arrow) */}
+                {/* 5. BaseRocky Wallet X */}
                 <div>
                   <button
                     onClick={() => toggleDropdown('walletx')}
@@ -354,16 +360,16 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                   }}
                   className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-white"
                 >
-                  <span>Predictions</span>
+                  <span>{isId ? 'Prediksi Pasar' : 'Predictions'}</span>
                 </button>
 
-                {/* 7. More (with dropdown arrow) */}
+                {/* 7. More */}
                 <div>
                   <button
                     onClick={() => toggleDropdown('more')}
                     className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-white"
                   >
-                    <span>More</span>
+                    <span>{isId ? 'Lainnya' : 'More'}</span>
                     <ChevronDown
                       className={`w-4 h-4 text-slate-400 transition-transform ${
                         openDropdown === 'more' ? 'rotate-180 text-[#00f0ff]' : ''
@@ -376,13 +382,13 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                         onClick={() => scrollToSection('instant-transfers')}
                         className="block py-1 hover:text-white"
                       >
-                        Instant Transfers
+                        {t.nav.transfers}
                       </button>
                       <button
                         onClick={() => scrollToSection('faq')}
                         className="block py-1 hover:text-white"
                       >
-                        Support & FAQ
+                        {isId ? 'Bantuan & Tanya Jawab' : 'Support & FAQ'}
                       </button>
                     </div>
                   )}
@@ -396,32 +402,41 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                   }}
                   className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-white"
                 >
-                  <span>Download</span>
+                  <span>{t.banner.download}</span>
                 </button>
 
-                {/* 9. English (with dropdown arrow) */}
+                {/* 9. Interactive Language Selector */}
                 <div className="pt-2">
-                  <div className="w-full text-left py-3.5 px-3 rounded-xl bg-white/5 flex items-center justify-between text-slate-300 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('light');
+                      setLanguage(isId ? 'en' : 'id');
+                    }}
+                    className="w-full text-left py-3.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-between text-slate-200 text-sm cursor-pointer transition-colors"
+                  >
                     <div className="flex items-center gap-2">
-                      <Globe className="w-4 h-4 text-slate-400" />
-                      <span>English</span>
+                      <Globe className="w-4 h-4 text-[#00f0ff]" />
+                      <span>{isId ? '🇮🇩 Bahasa Indonesia' : '🇺🇸 English (US)'}</span>
                     </div>
-                    <ChevronDown className="w-4 h-4 text-slate-400" />
-                  </div>
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#00f0ff]/15 text-[#00f0ff] border border-[#00f0ff]/30">
+                      {isId ? 'Ganti → EN' : 'Switch → ID'}
+                    </span>
+                  </button>
                 </div>
               </nav>
             </div>
 
-            {/* Bottom Info: 24/7 customer service & Fund (Screenshot 6) */}
+            {/* Bottom Info: 24/7 customer service & Fund */}
             <div className="pt-6 border-t border-white/10 space-y-4">
               <div className="text-xs text-slate-400 space-y-1">
                 <div className="flex items-center gap-2">
                   <Headphones className="w-3.5 h-3.5 text-[#00f0ff]" />
-                  <span>24/7 customer service</span>
+                  <span>{isId ? 'Layanan pelanggan 24/7' : '24/7 customer service'}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Protection Fund $400M+</span>
+                  <span>{isId ? 'Dana Perlindungan $400M+' : 'Protection Fund $400M+'}</span>
                 </div>
               </div>
 
@@ -432,7 +447,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                 }}
                 className="w-full py-3.5 rounded-full bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
               >
-                <span>Launch Web3 Wallet</span>
+                <span>{isId ? 'Buka Dompet Web3' : 'Launch Web3 Wallet'}</span>
                 <ExternalLink className="w-4 h-4 stroke-[2.5]" />
               </button>
             </div>

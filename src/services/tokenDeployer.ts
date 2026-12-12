@@ -11,6 +11,7 @@ import {
 import { deployRealSolanaSplToken } from './solana';
 import { ERC20_ABI, ERC20_BYTECODE } from '../contracts/erc20Token';
 import { adminFetch, isAdminSessionActiveSync } from './adminAuthService';
+import { getStoredAppLanguage } from './i18n';
 
 export const STORAGE_DEPLOYED_TOKENS_KEY = 'baserocky_deployed_tokens_v1';
 export const STORAGE_TOKEN_CREATION_FEES_KEY = 'baserocky_token_creation_fees_v1';
@@ -227,9 +228,10 @@ function buildFeeOverrides(feeData: ethers.FeeData, chainId: number): Record<str
 export async function executeOnChainTokenDeployment(
   params: DeployOnChainTokenParams
 ): Promise<DeploymentResult> {
+  const isId = getStoredAppLanguage() === 'id';
   const cleanSupply = params.totalSupply.replace(/,/g, '').trim();
   if (!/^\d+(\.\d+)?$/.test(cleanSupply) || parseFloat(cleanSupply) <= 0) {
-    throw new Error('Total pasokan token harus berupa angka positif yang valid.');
+    throw new Error(isId ? 'Total pasokan token harus berupa angka positif yang valid.' : 'Token total supply must be a valid positive number.');
   }
 
   const normNetId = normalizeNetworkId(params.networkId);
@@ -243,7 +245,7 @@ export async function executeOnChainTokenDeployment(
   const cleanSymbol = params.symbol.trim().toUpperCase();
 
   if (!params.creatorAddress) {
-    throw new Error('Alamat deployer tidak valid.');
+    throw new Error(isId ? 'Alamat deployer tidak valid.' : 'Invalid deployer address.');
   }
 
   // 1. REAL SOLANA SPL TOKEN DEPLOYMENT
@@ -305,7 +307,7 @@ export async function executeOnChainTokenDeployment(
 
   // 2. REAL EVM ON-CHAIN SMART CONTRACT DEPLOYMENT
   if (!ethers.isAddress(params.creatorAddress)) {
-    throw new Error('Alamat wallet EVM deployer tidak valid.');
+    throw new Error(isId ? 'Alamat wallet EVM deployer tidak valid.' : 'Invalid EVM deployer wallet address.');
   }
   const creatorAddress = ethers.getAddress(params.creatorAddress);
   const checksumTreasury = ethers.isAddress(treasuryRecipient)
@@ -331,7 +333,12 @@ export async function executeOnChainTokenDeployment(
 
   if (params.privateKey) {
     // Select working healthy provider across public RPCs + /api/evm-rpc proxy
-    params.onProgress?.('checking_balance', `Menghubungkan ke node RPC ${network.name} & memeriksa saldo on-chain...`);
+    params.onProgress?.(
+      'checking_balance',
+      isId
+        ? `Menghubungkan ke node RPC ${network.name} & memeriksa saldo on-chain...`
+        : `Connecting to ${network.name} RPC node & checking on-chain balance...`
+    );
     const healthyProvider = await executeWithRpcFallback(normNetId, async (prov) => {
       await prov.getBlockNumber();
       return prov;
@@ -339,7 +346,12 @@ export async function executeOnChainTokenDeployment(
     readProvider = healthyProvider;
     evmSigner = new ethers.Wallet(params.privateKey, healthyProvider);
   } else if (params.useExternalWeb3Signer && typeof window !== 'undefined' && (window as any).ethereum) {
-    params.onProgress?.('checking_balance', `Menghubungkan ke dompet Web3 eksternal untuk jaringan ${network.name}...`);
+    params.onProgress?.(
+      'checking_balance',
+      isId
+        ? `Menghubungkan ke dompet Web3 eksternal untuk jaringan ${network.name}...`
+        : `Connecting to external Web3 wallet for ${network.name}...`
+    );
     const ethereum = (window as any).ethereum;
     const browserProv = new ethers.BrowserProvider(ethereum);
     const currentNet = await browserProv.getNetwork();
@@ -367,7 +379,11 @@ export async function executeOnChainTokenDeployment(
             }]
           });
         } else {
-          throw new Error(`Harap pindahkan jaringan dompet Web3 Anda ke ${network.name} (Chain ID ${network.chainId}).`);
+          throw new Error(
+            isId
+              ? `Harap pindahkan jaringan dompet Web3 Anda ke ${network.name} (Chain ID ${network.chainId}).`
+              : `Please switch your Web3 wallet network to ${network.name} (Chain ID ${network.chainId}).`
+          );
         }
       }
     }
@@ -376,7 +392,11 @@ export async function executeOnChainTokenDeployment(
     readProvider = refreshedProv;
     resolvedChainId = Number((await refreshedProv.getNetwork()).chainId);
   } else {
-    throw new Error('WALLET_LOCKED_NEED_PIN: Kunci privat dompet belum terbuka. Masukkan PIN dompet Anda atau sambungkan Web3 Wallet (MetaMask/OKX).');
+    throw new Error(
+      isId
+        ? 'WALLET_LOCKED_NEED_PIN: Kunci privat dompet belum terbuka. Masukkan PIN dompet Anda atau sambungkan Web3 Wallet (MetaMask/OKX).'
+        : 'WALLET_LOCKED_NEED_PIN: Wallet private key is not unlocked. Enter your wallet PIN or connect a Web3 Wallet (MetaMask/OKX).'
+    );
   }
 
   // Pre-flight check: Native Balance vs Creation Fee + Estimated Gas (Fee tx + Contract Deploy tx)
@@ -403,10 +423,15 @@ export async function executeOnChainTokenDeployment(
     const reqEth = parseFloat(ethers.formatEther(totalRequiredWei));
     const gasEth = parseFloat(ethers.formatEther(totalEstimatedGasWei));
     throw new Error(
-      `Saldo On-Chain (${network.currencySymbol}) di jaringan ${network.name} tidak mencukupi untuk biaya pembuatan + gas smart contract. ` +
-      `Saldo Anda: ${haveEth.toFixed(6)} ${network.currencySymbol}, dibutuhkan minimal ~${reqEth.toFixed(6)} ${network.currencySymbol} ` +
-      `(biaya pembuatan ${feeAmount} ${network.currencySymbol} + estimasi gas ~${gasEth.toFixed(6)} ${network.currencySymbol}). ` +
-      `Silakan deposit ${network.currencySymbol} ke alamat ${creatorAddress} terlebih dahulu.`
+      isId
+        ? `Saldo On-Chain (${network.currencySymbol}) di jaringan ${network.name} tidak mencukupi untuk biaya pembuatan + gas smart contract. ` +
+          `Saldo Anda: ${haveEth.toFixed(6)} ${network.currencySymbol}, dibutuhkan minimal ~${reqEth.toFixed(6)} ${network.currencySymbol} ` +
+          `(biaya pembuatan ${feeAmount} ${network.currencySymbol} + estimasi gas ~${gasEth.toFixed(6)} ${network.currencySymbol}). ` +
+          `Silakan deposit ${network.currencySymbol} ke alamat ${creatorAddress} terlebih dahulu.`
+        : `Insufficient on-chain ${network.currencySymbol} balance on ${network.name} for creation fee + smart contract gas. ` +
+          `Your balance: ${haveEth.toFixed(6)} ${network.currencySymbol}, minimum required ~${reqEth.toFixed(6)} ${network.currencySymbol} ` +
+          `(creation fee ${feeAmount} ${network.currencySymbol} + estimated gas ~${gasEth.toFixed(6)} ${network.currencySymbol}). ` +
+          `Please deposit ${network.currencySymbol} to ${creatorAddress} first.`
     );
   }
 
@@ -417,7 +442,9 @@ export async function executeOnChainTokenDeployment(
   if (needFeeTransfer && feeValueWei > 0n) {
     params.onProgress?.(
       'broadcasting_fee',
-      `Menyiarkan biaya pembuatan (${feeAmount} ${network.currencySymbol}) ke Treasury (${network.name})...`
+      isId
+        ? `Menyiarkan biaya pembuatan (${feeAmount} ${network.currencySymbol}) ke Treasury (${network.name})...`
+        : `Broadcasting creation fee (${feeAmount} ${network.currencySymbol}) to Treasury (${network.name})...`
     );
     const feeNonce = await readProvider.getTransactionCount(creatorAddress, 'pending');
     const feeTx = await evmSigner.sendTransaction({
@@ -431,14 +458,20 @@ export async function executeOnChainTokenDeployment(
 
     const feeReceipt = await feeTx.wait(1);
     if (!feeReceipt || feeReceipt.status !== 1) {
-      throw new Error(`Transaksi biaya pembuatan (${feeTxHash}) gagal di-mine di ${network.name}.`);
+      throw new Error(
+        isId
+          ? `Transaksi biaya pembuatan (${feeTxHash}) gagal di-mine di ${network.name}.`
+          : `Creation fee transaction (${feeTxHash}) failed to mine on ${network.name}.`
+      );
     }
   }
 
   // Step B: Deploy Contract Bytecode directly on-chain with fresh pending nonce & buffered gasLimit
   params.onProgress?.(
     'deploying_contract',
-    `Menyebarkan Bytecode Smart Contract ${cleanName} (${cleanSymbol}) ke ${network.name}...`
+    isId
+      ? `Menyebarkan Bytecode Smart Contract ${cleanName} (${cleanSymbol}) ke ${network.name}...`
+      : `Deploying Smart Contract Bytecode for ${cleanName} (${cleanSymbol}) on ${network.name}...`
   );
 
   const deployNonce = await readProvider.getTransactionCount(creatorAddress, 'pending');
@@ -450,13 +483,19 @@ export async function executeOnChainTokenDeployment(
   });
 
   if (!deployTx || !deployTx.hash) {
-    throw new Error(`RPC node ${network.name} tidak mengembalikan hash transaksi deployment.`);
+    throw new Error(
+      isId
+        ? `RPC node ${network.name} tidak mengembalikan hash transaksi deployment.`
+        : `RPC node ${network.name} did not return a deployment transaction hash.`
+    );
   }
   const deploymentTxHash = deployTx.hash;
 
   params.onProgress?.(
     'verifying_onchain',
-    `Menunggu konfirmasi blok & memverifikasi bytecode smart contract (${deploymentTxHash.slice(0, 10)}...)...`
+    isId
+      ? `Menunggu konfirmasi blok & memverifikasi bytecode smart contract (${deploymentTxHash.slice(0, 10)}...)...`
+      : `Awaiting block confirmation & verifying smart contract bytecode (${deploymentTxHash.slice(0, 10)}...)...`
   );
 
   // Wait for mined receipt (with RPC fallback polling in case primary node lags)
@@ -471,12 +510,16 @@ export async function executeOnChainTokenDeployment(
 
   if (!deployReceipt) {
     throw new Error(
-      `Transaksi deployment (${deploymentTxHash}) belum mendapatkan konfirmasi blok. Cek Explorer ${getExplorerTxUrl(normNetId, deploymentTxHash)}.`
+      isId
+        ? `Transaksi deployment (${deploymentTxHash}) belum mendapatkan konfirmasi blok. Cek Explorer ${getExplorerTxUrl(normNetId, deploymentTxHash)}.`
+        : `Deployment transaction (${deploymentTxHash}) has not received block confirmation yet. Check Explorer ${getExplorerTxUrl(normNetId, deploymentTxHash)}.`
     );
   }
   if (deployReceipt.status !== 1) {
     throw new Error(
-      `Smart contract deployment reverted on-chain (${deploymentTxHash}). Periksa detail pada Explorer.`
+      isId
+        ? `Smart contract deployment reverted on-chain (${deploymentTxHash}). Periksa detail pada Explorer.`
+        : `Smart contract deployment reverted on-chain (${deploymentTxHash}). Inspect details on Explorer.`
     );
   }
 
@@ -509,7 +552,11 @@ export async function executeOnChainTokenDeployment(
     });
 
     if (!verification.hasCode) {
-      throw new Error(`Smart contract di ${contractAddress} tidak memiliki bytecode aktif di jaringan ${network.name}.`);
+      throw new Error(
+        isId
+          ? `Smart contract di ${contractAddress} tidak memiliki bytecode aktif di jaringan ${network.name}.`
+          : `Smart contract at ${contractAddress} has no active bytecode on ${network.name}.`
+      );
     }
     verifiedOnChain = true;
     if (verification.creatorBal !== undefined) {

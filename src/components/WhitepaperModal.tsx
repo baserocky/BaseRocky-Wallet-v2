@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { NativeBridge } from '../services/nativeBridge';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface WhitepaperModalProps {
   isOpen: boolean;
@@ -32,14 +33,12 @@ interface WhitepaperModalProps {
   defaultSection?: string;
 }
 
-type WhitepaperLang = 'id' | 'en';
-
 export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
   isOpen,
   onClose,
   defaultSection = 'summary'
 }) => {
-  const [lang, setLang] = useState<WhitepaperLang>('id');
+  const { language: lang, setLanguage: setLang } = useAppLanguage();
   const [activeSection, setActiveSection] = useState<string>(defaultSection);
   const [copiedContract, setCopiedContract] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,7 +134,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
             <button
               onClick={handleCopyContract}
               className="hidden md:flex items-center gap-1.5 px-3 py-1.5 bg-[#131d31] hover:bg-[#1a2842] border border-[#23314d] text-slate-300 hover:text-white rounded-xl text-xs font-mono transition-all cursor-pointer"
-              title="Copy Token Contract"
+              title={lang === 'id' ? 'Salin Kontrak Token' : 'Copy Token Contract'}
             >
               {copiedContract ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-[#00f0ff]" />}
               <span>{copiedContract ? (lang === 'id' ? 'Disalin!' : 'Copied!') : '0x8888...1900'}</span>
@@ -154,7 +153,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
             <button
               onClick={onClose}
               className="p-2 bg-[#131d31] hover:bg-rose-500/20 hover:text-rose-400 border border-[#23314d] text-slate-400 rounded-xl transition-all cursor-pointer"
-              title="Tutup"
+              title={lang === 'id' ? 'Tutup' : 'Close'}
             >
               <X className="w-4 h-4" />
             </button>
@@ -197,16 +196,16 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
             {/* Bottom Official Links */}
             <div className="p-2.5 rounded-2xl bg-[#0b101c] border border-[#1a2538] space-y-2 mt-4 text-[10px] font-mono">
               <div className="flex items-center justify-between text-slate-400">
-                <span>Network</span>
+                <span>{lang === 'id' ? 'Jaringan' : 'Network'}</span>
                 <span className="text-white font-bold">Base L2 (Coinbase)</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
-                <span>Max Supply</span>
+                <span>{lang === 'id' ? 'Pasokan Maks' : 'Max Supply'}</span>
                 <span className="text-amber-400 font-bold">100B BROCK</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
-                <span>RTP Slot</span>
-                <span className="text-emerald-400 font-bold">96.50% Certified</span>
+                <span>{lang === 'id' ? 'RTP Slot' : 'Slot RTP'}</span>
+                <span className="text-emerald-400 font-bold">{lang === 'id' ? '96.50% Tersertifikasi' : '96.50% Certified'}</span>
               </div>
             </div>
           </aside>
@@ -266,7 +265,9 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
 
                   <div className="p-4 rounded-2xl bg-[#0d1527] border border-[#1e2b45] space-y-1.5">
                     <span className="text-[10px] font-mono font-bold text-emerald-400 uppercase">02. Fiat On-Ramp</span>
-                    <h3 className="text-sm font-black text-white">Gateway QRIS Otomatis</h3>
+                    <h3 className="text-sm font-black text-white">
+                      {lang === 'id' ? 'Gateway QRIS Otomatis' : 'Automated QRIS Gateway'}
+                    </h3>
                     <p className="text-xs text-slate-400 leading-normal">
                       {lang === 'id'
                         ? 'Deposit dan penarikan Rupiah (IDR) instan dari m-banking dan e-wallet Indonesia tanpa perantara CEX.'
@@ -408,15 +409,27 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                   <div className="space-y-2 text-xs font-mono text-slate-300">
                     <div className="flex items-center gap-2 p-2 rounded-xl bg-[#101c30]">
                       <span className="w-6 h-6 rounded-full bg-emerald-500 text-black font-black flex items-center justify-center shrink-0">1</span>
-                      <span>User membuat order on-ramp IDR (misal Rp 100.000) &gt; Sistem menghasilkan QRIS dinamis ber-checksum.</span>
+                      <span>
+                        {lang === 'id'
+                          ? 'User membuat order on-ramp IDR (misal Rp 100.000) > Sistem menghasilkan QRIS dinamis ber-checksum.'
+                          : 'User creates an IDR on-ramp order (e.g., Rp 100,000) > System generates a checksum-verified dynamic QRIS.'}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 p-2 rounded-xl bg-[#101c30]">
                       <span className="w-6 h-6 rounded-full bg-emerald-500 text-black font-black flex items-center justify-center shrink-0">2</span>
-                      <span>Pengguna scan via BCA Mobile / GoPay / Dana / ShopeePay / OVO &gt; Mutasi masuk ke rekening treasury merchant.</span>
+                      <span>
+                        {lang === 'id'
+                          ? 'Pengguna scan via BCA Mobile / GoPay / Dana / ShopeePay / OVO > Mutasi masuk ke rekening treasury merchant.'
+                          : 'User scans via any m-banking or e-wallet > Payment settles directly into the merchant treasury.'}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 p-2 rounded-xl bg-[#101c30]">
                       <span className="w-6 h-6 rounded-full bg-emerald-500 text-black font-black flex items-center justify-center shrink-0">3</span>
-                      <span>Smart Listener mendeteksi pembayaran &gt; Otomatis mengkreditkan saldo token ke dompet tanpa jeda.</span>
+                      <span>
+                        {lang === 'id'
+                          ? 'Smart Listener mendeteksi pembayaran > Otomatis mengkreditkan saldo token ke dompet tanpa jeda.'
+                          : 'Smart Listener verifies settlement > Token balance is automatically credited to the wallet instantly.'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -514,30 +527,32 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                     <span>{lang === 'id' ? 'BAGIAN 5 • TOKENOMIK' : 'SECTION 5 • TOKENOMICS'}</span>
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                    Tokenomik & Utilitas $BROCK
+                    {lang === 'id' ? 'Tokenomik & Utilitas $BROCK' : '$BROCK Tokenomics & Utility'}
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-400 font-mono mt-1">
-                    Total Pasokan Maksimal: 100.000.000.000 BROCK • Kontrak Base L2
+                    {lang === 'id'
+                      ? 'Total Pasokan Maksimal: 100.000.000.000 BROCK • Kontrak Base L2'
+                      : 'Max Total Supply: 100,000,000,000 BROCK • Base L2 Contract'}
                   </p>
                 </div>
 
                 {/* Token Stats Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center font-mono">
                   <div className="p-3 rounded-2xl bg-[#0e1626] border border-[#1e2a42]">
-                    <span className="text-[10px] text-slate-400 block uppercase">Max Supply</span>
-                    <span className="text-sm font-black text-white">100 Miliar</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{lang === 'id' ? 'Pasokan Maks' : 'Max Supply'}</span>
+                    <span className="text-sm font-black text-white">{lang === 'id' ? '100 Miliar' : '100 Billion'}</span>
                   </div>
                   <div className="p-3 rounded-2xl bg-[#0e1626] border border-[#1e2a42]">
-                    <span className="text-[10px] text-slate-400 block uppercase">Presale Share</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{lang === 'id' ? 'Porsi Presale' : 'Presale Share'}</span>
                     <span className="text-sm font-black text-[#00f0ff]">30% (30B)</span>
                   </div>
                   <div className="p-3 rounded-2xl bg-[#0e1626] border border-[#1e2a42]">
-                    <span className="text-[10px] text-slate-400 block uppercase">DEX Liquidity</span>
-                    <span className="text-sm font-black text-emerald-400">25% (Locked)</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{lang === 'id' ? 'Likuiditas DEX' : 'DEX Liquidity'}</span>
+                    <span className="text-sm font-black text-emerald-400">25% ({lang === 'id' ? 'Terkunci' : 'Locked'})</span>
                   </div>
                   <div className="p-3 rounded-2xl bg-[#0e1626] border border-[#1e2a42]">
-                    <span className="text-[10px] text-slate-400 block uppercase">Slot Auto-Burn</span>
-                    <span className="text-sm font-black text-rose-400">2.0% Per Bet</span>
+                    <span className="text-[10px] text-slate-400 block uppercase">{lang === 'id' ? 'Auto-Burn Slot' : 'Slot Auto-Burn'}</span>
+                    <span className="text-sm font-black text-rose-400">{lang === 'id' ? '2.0% Per Taruhan' : '2.0% Per Bet'}</span>
                   </div>
                 </div>
 
@@ -560,41 +575,41 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                     <div className="flex items-center justify-between p-2 rounded-xl bg-[#101828]">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-[#00f0ff]" />
-                        <span>Presale Publik</span>
+                        <span>{lang === 'id' ? 'Presale Publik' : 'Public Presale'}</span>
                       </div>
-                      <span className="font-bold text-white">30% (30.000.000.000)</span>
+                      <span className="font-bold text-white">30% (30,000,000,000)</span>
                     </div>
 
                     <div className="flex items-center justify-between p-2 rounded-xl bg-[#101828]">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                        <span>Likuiditas Terkunci (DEX)</span>
+                        <span>{lang === 'id' ? 'Likuiditas Terkunci (DEX)' : 'Locked Liquidity (DEX)'}</span>
                       </div>
-                      <span className="font-bold text-white">25% (25.000.000.000)</span>
+                      <span className="font-bold text-white">25% (25,000,000,000)</span>
                     </div>
 
                     <div className="flex items-center justify-between p-2 rounded-xl bg-[#101828]">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-                        <span>GameFi & Staking Rewards</span>
+                        <span>{lang === 'id' ? 'Imbalan GameFi & Staking' : 'GameFi & Staking Rewards'}</span>
                       </div>
-                      <span className="font-bold text-white">20% (20.000.000.000)</span>
+                      <span className="font-bold text-white">20% (20,000,000,000)</span>
                     </div>
 
                     <div className="flex items-center justify-between p-2 rounded-xl bg-[#101828]">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-purple-400" />
-                        <span>Komunitas & Referral Drops</span>
+                        <span>{lang === 'id' ? 'Komunitas & Referral Drops' : 'Community & Referral Drops'}</span>
                       </div>
-                      <span className="font-bold text-white">15% (15.000.000.000)</span>
+                      <span className="font-bold text-white">15% (15,000,000,000)</span>
                     </div>
 
                     <div className="flex items-center justify-between p-2 rounded-xl bg-[#101828] sm:col-span-2">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-rose-400" />
-                        <span>Tim Inti (Vesting 24 Bulan)</span>
+                        <span>{lang === 'id' ? 'Tim Inti (Vesting 24 Bulan)' : 'Core Team (24-Month Vesting)'}</span>
                       </div>
-                      <span className="font-bold text-white">10% (10.000.000.000)</span>
+                      <span className="font-bold text-white">10% (10,000,000,000)</span>
                     </div>
                   </div>
                 </div>
@@ -715,45 +730,57 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
                 <div className="space-y-3 font-mono text-xs">
                   <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-emerald-400">FASE 1: Genesis & Fondasi (Q1 - Q2 2026)</span>
-                      <span className="text-[10px] bg-emerald-500 text-black px-2 py-0.5 rounded font-black">SELESAI</span>
+                      <span className="font-bold text-emerald-400">
+                        {lang === 'id' ? 'FASE 1: Genesis & Fondasi (Q1 - Q2 2026)' : 'PHASE 1: Genesis & Foundation (Q1 - Q2 2026)'}
+                      </span>
+                      <span className="text-[10px] bg-emerald-500 text-black px-2 py-0.5 rounded font-black">
+                        {lang === 'id' ? 'SELESAI' : 'COMPLETED'}
+                      </span>
                     </div>
                     <ul className="text-slate-300 space-y-1 list-disc list-inside">
-                      <li>Peluncuran BaseRocky Web3 Smart Wallet di Base L2.</li>
-                      <li>Smart contract $BROCK resmi & Gateway QRIS otomatis.</li>
-                      <li>Game arcade "Gates of Rocky" dengan mesin Provably Fair SHA-256.</li>
-                      <li>Integrasi cadangan brankas Google Drive AES-256.</li>
+                      <li>{lang === 'id' ? 'Peluncuran BaseRocky Web3 Smart Wallet di Base L2.' : 'Launch of BaseRocky Web3 Smart Wallet on Base L2.'}</li>
+                      <li>{lang === 'id' ? 'Smart contract $BROCK resmi & Gateway QRIS otomatis.' : 'Official $BROCK smart contract & automated QRIS Gateway.'}</li>
+                      <li>{lang === 'id' ? 'Game arcade "Gates of Rocky" dengan mesin Provably Fair SHA-256.' : '"Gates of Rocky" arcade game powered by Provably Fair SHA-256 engine.'}</li>
+                      <li>{lang === 'id' ? 'Integrasi cadangan brankas Google Drive AES-256.' : 'AES-256 Google Drive encrypted vault backup integration.'}</li>
                     </ul>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-[#00f0ff]/10 border border-[#00f0ff]/30 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#00f0ff]">FASE 2: Likuiditas & Presale (Q3 2026)</span>
-                      <span className="text-[10px] bg-[#00f0ff] text-black px-2 py-0.5 rounded font-black">BERJALAN</span>
+                      <span className="font-bold text-[#00f0ff]">
+                        {lang === 'id' ? 'FASE 2: Likuiditas & Presale (Q3 2026)' : 'PHASE 2: Liquidity & Presale (Q3 2026)'}
+                      </span>
+                      <span className="text-[10px] bg-[#00f0ff] text-black px-2 py-0.5 rounded font-black">
+                        {lang === 'id' ? 'BERJALAN' : 'IN PROGRESS'}
+                      </span>
                     </div>
                     <ul className="text-slate-300 space-y-1 list-disc list-inside">
-                      <li>Presale Publik $BROCK resmi di Base Network.</li>
-                      <li>Penguncian likuiditas di Aerodrome Finance & Uniswap V3.</li>
-                      <li>Peluncuran modul staking bagi hasil kasino & perps.</li>
-                      <li>Listing di CoinGecko & CoinMarketCap.</li>
+                      <li>{lang === 'id' ? 'Presale Publik $BROCK resmi di Base Network.' : 'Official $BROCK Public Presale on Base Network.'}</li>
+                      <li>{lang === 'id' ? 'Penguncian likuiditas di Aerodrome Finance & Uniswap V3.' : 'Liquidity locking on Aerodrome Finance & Uniswap V3.'}</li>
+                      <li>{lang === 'id' ? 'Peluncuran modul staking bagi hasil kasino & perps.' : 'Launch of casino & perps revenue-sharing staking pools.'}</li>
+                      <li>{lang === 'id' ? 'Listing di CoinGecko & CoinMarketCap.' : 'Listing on CoinGecko & CoinMarketCap.'}</li>
                     </ul>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-[#111928] border border-[#202e48] space-y-1.5">
-                    <span className="font-bold text-amber-400">FASE 3: Aplikasi Mobile & GameFi 2.0 (Q4 2026)</span>
+                    <span className="font-bold text-amber-400">
+                      {lang === 'id' ? 'FASE 3: Aplikasi Mobile & GameFi 2.0 (Q4 2026)' : 'PHASE 3: Mobile App & GameFi 2.0 (Q4 2026)'}
+                    </span>
                     <ul className="text-slate-400 space-y-1 list-disc list-inside">
-                      <li>Peluncuran aplikasi Android APK & iOS PWA store.</li>
-                      <li>Turnamen slot PvP multiplayer & jackpot harian.</li>
-                      <li>Kartu debit virtual BaseRocky Card.</li>
+                      <li>{lang === 'id' ? 'Peluncuran aplikasi Android APK & iOS PWA store.' : 'Android APK & iOS PWA store application release.'}</li>
+                      <li>{lang === 'id' ? 'Turnamen slot PvP multiplayer & jackpot harian.' : 'Multiplayer PvP slot tournaments & daily jackpots.'}</li>
+                      <li>{lang === 'id' ? 'Kartu debit virtual BaseRocky Card.' : 'BaseRocky Virtual Debit Card launch.'}</li>
                     </ul>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-[#111928] border border-[#202e48] space-y-1.5">
-                    <span className="font-bold text-purple-400">FASE 4: Tata Kelola DAO & Global CEX (2027)</span>
+                    <span className="font-bold text-purple-400">
+                      {lang === 'id' ? 'FASE 4: Tata Kelola DAO & Global CEX (2027)' : 'PHASE 4: DAO Governance & Global CEX (2027)'}
+                    </span>
                     <ul className="text-slate-400 space-y-1 list-disc list-inside">
-                      <li>Peluncuran BaseRocky DAO untuk voting proposal komunitas.</li>
-                      <li>Ekspansi jembatan multi-chain ke Solana & Ethereum L1.</li>
-                      <li>Listing di bursa CEX Tier-1 global.</li>
+                      <li>{lang === 'id' ? 'Peluncuran BaseRocky DAO untuk voting proposal komunitas.' : 'BaseRocky DAO launch for community governance voting.'}</li>
+                      <li>{lang === 'id' ? 'Ekspansi jembatan multi-chain ke Solana & Ethereum L1.' : 'Multi-chain bridge expansion to Solana & Ethereum L1.'}</li>
+                      <li>{lang === 'id' ? 'Listing di bursa CEX Tier-1 global.' : 'Global Tier-1 CEX exchange listings.'}</li>
                     </ul>
                   </div>
                 </div>

@@ -105,8 +105,11 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
     customNetworks,
     addCustomNetwork,
     deleteCustomNetwork,
-    showToast
+    showToast,
+    language,
+    settings
   } = useWallet();
+  const isId = (language || settings?.language) === 'id';
 
   const [search, setSearch] = useState('');
   const [view, setView] = useState<'list' | 'add_form'>('list');
@@ -126,7 +129,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
   // Assemble dynamic list
   const allNets = getAllNetworks();
   const networkItems: NetworkListItem[] = [
-    { id: 'all', name: 'All networks', symbol: 'ALL', isAll: true },
+    { id: 'all', name: isId ? 'Semua jaringan' : 'All networks', symbol: 'ALL', isAll: true },
     { id: 'solana', name: 'Solana', symbol: 'SOL', networkId: 'solana' },
     { id: 'ethereum', name: 'Ethereum', symbol: 'ETH', networkId: 'ethereum' },
     { id: 'bsc', name: 'BNB Chain', symbol: 'BNB', networkId: 'bsc' },
@@ -206,8 +209,10 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
         setRpcStatus('success');
         showToast({
           type: 'success',
-          title: 'RPC Terhubung',
-          message: `Koneksi berhasil! Chain ID terdeteksi: ${detectedChainId}`
+          title: isId ? 'RPC Terhubung' : 'RPC Connected',
+          message: isId
+            ? `Koneksi berhasil! Chain ID terdeteksi: ${detectedChainId}`
+            : `Connection successful! Detected Chain ID: ${detectedChainId}`
         });
       } else {
         setRpcStatus('error');
@@ -216,8 +221,10 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
       setRpcStatus('error');
       showToast({
         type: 'error',
-        title: 'Gagal Menghubungi RPC',
-        message: 'Pastikan URL RPC benar dan mendukung CORS / JSON-RPC.'
+        title: isId ? 'Gagal Menghubungi RPC' : 'Failed to Connect RPC',
+        message: isId
+          ? 'Pastikan URL RPC benar dan mendukung CORS / JSON-RPC.'
+          : 'Make sure the RPC URL is valid and supports CORS / JSON-RPC.'
       });
     } finally {
       setIsTestingRpc(false);
@@ -229,8 +236,10 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
     if (!formName.trim() || !formRpcUrl.trim() || !formChainId.trim() || !formSymbol.trim()) {
       showToast({
         type: 'error',
-        title: 'Form Belum Lengkap',
-        message: 'Harap isi Nama Jaringan, URL RPC, Chain ID, dan Simbol.'
+        title: isId ? 'Form Belum Lengkap' : 'Incomplete Form',
+        message: isId
+          ? 'Harap isi Nama Jaringan, URL RPC, Chain ID, dan Simbol.'
+          : 'Please fill in Network Name, RPC URL, Chain ID, and Symbol.'
       });
       return;
     }
@@ -269,14 +278,14 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                   onClose();
                 }}
                 className="text-slate-400 hover:text-white p-1"
-                title="Tutup"
+                title={isId ? 'Tutup' : 'Close'}
               >
                 <X className="w-5 h-5" />
               </button>
 
               <h2 className="text-base font-bold text-white flex items-center gap-1.5">
                 <Globe className="w-4 h-4 text-[#00f0ff]" />
-                Select Network
+                {isId ? 'Pilih Jaringan' : 'Select Network'}
               </h2>
 
               <button
@@ -285,7 +294,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                   isEditMode ? 'bg-[#00f0ff]/20 text-[#00f0ff]' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {isEditMode ? 'Done' : 'Edit'}
+                {isEditMode ? (isId ? 'Selesai' : 'Done') : (isId ? 'Ubah' : 'Edit')}
               </button>
             </div>
 
@@ -296,7 +305,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search for networks..."
+                placeholder={isId ? 'Cari jaringan...' : 'Search for networks...'}
                 className="w-full pl-10 pr-4 py-2.5 bg-[#161c24] border border-[#212835] rounded-2xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff] transition-colors"
               />
             </div>
@@ -337,12 +346,12 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                           </span>
                           {item.isCustom && (
                             <span className="text-[10px] font-bold px-1.5 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-md">
-                              Custom
+                              {isId ? 'Kustom' : 'Custom'}
                             </span>
                           )}
                         </div>
                         <span className="text-[11px] text-slate-400">
-                          {item.isAll ? 'Semua Koin & Token Terpadu' : item.symbol}
+                          {item.isAll ? (isId ? 'Semua Koin & Token Terpadu' : 'Unified Multi-Chain Assets') : item.symbol}
                         </span>
                       </div>
                     </div>
@@ -356,7 +365,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                             if (item.networkId) deleteCustomNetwork(item.networkId);
                           }}
                           className="p-1.5 text-rose-400 hover:bg-rose-500/20 rounded-lg transition-colors"
-                          title="Hapus Jaringan"
+                          title={isId ? 'Hapus Jaringan' : 'Delete Network'}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -369,7 +378,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                             setShowSolanaNodeModal(true);
                           }}
                           className="py-1 px-2.5 rounded-lg bg-[#14F195]/20 hover:bg-[#14F195]/30 text-[#14F195] text-[10px] font-bold flex items-center gap-1 border border-[#14F195]/40 transition-colors shadow-sm"
-                          title="Kelola & Uji Node Solana"
+                          title={isId ? 'Kelola & Uji Node Solana' : 'Manage & Test Solana Nodes'}
                         >
                           <Server className="w-3 h-3" />
                           <span>Node</span>
@@ -394,7 +403,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                 className="w-full py-3.5 bg-white hover:bg-slate-200 active:scale-[0.98] text-black font-bold text-sm rounded-full transition-all flex items-center justify-center gap-2 shadow-lg"
               >
                 <Plus className="w-4 h-4" />
-                Add Network
+                {isId ? 'Tambah Jaringan' : 'Add Network'}
               </button>
             </div>
           </div>
@@ -408,16 +417,18 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                 className="text-slate-400 hover:text-white p-1 flex items-center gap-1 text-xs font-semibold"
               >
                 <ArrowLeft className="w-4 h-4" />
-                Kembali
+                {isId ? 'Kembali' : 'Back'}
               </button>
-              <h2 className="text-base font-bold text-white">Tambah Jaringan Kustom</h2>
+              <h2 className="text-base font-bold text-white">
+                {isId ? 'Tambah Jaringan Kustom' : 'Add Custom Network'}
+              </h2>
               <div className="w-6" />
             </div>
 
             {/* Quick Presets */}
             <div className="space-y-2 shrink-0">
               <div className="flex items-center justify-between text-xs text-slate-400 font-semibold px-1">
-                <span>Quick Add Populer</span>
+                <span>{isId ? 'Tambah Cepat Populer' : 'Popular Quick Add'}</span>
                 <Zap className="w-3.5 h-3.5 text-amber-400" />
               </div>
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
@@ -440,13 +451,13 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
             <form onSubmit={handleSaveCustomNetwork} className="space-y-3 overflow-y-auto flex-1 pr-1 no-scrollbar">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                  Nama Jaringan (Network Name) *
+                  {isId ? 'Nama Jaringan *' : 'Network Name *'}
                 </label>
                 <input
                   type="text"
                   value={formName}
                   onChange={e => setFormName(e.target.value)}
-                  placeholder="Contoh: Morph L2 / Linea"
+                  placeholder={isId ? 'Contoh: Morph L2 / Linea' : 'e.g., Morph L2 / Linea'}
                   required
                   className="w-full px-3.5 py-2.5 bg-[#161c24] border border-[#212835] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
                 />
@@ -454,9 +465,9 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-400 mb-1 flex justify-between">
-                  <span>URL RPC Baru (New RPC URL) *</span>
-                  {rpcStatus === 'success' && <span className="text-emerald-400">✓ RPC Valid</span>}
-                  {rpcStatus === 'error' && <span className="text-rose-400">✗ RPC Gagal</span>}
+                  <span>{isId ? 'URL RPC Baru *' : 'New RPC URL *'}</span>
+                  {rpcStatus === 'success' && <span className="text-emerald-400">{isId ? '✓ RPC Valid' : '✓ Valid RPC'}</span>}
+                  {rpcStatus === 'error' && <span className="text-rose-400">{isId ? '✗ RPC Gagal' : '✗ RPC Failed'}</span>}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -476,7 +487,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                     disabled={isTestingRpc || !formRpcUrl.trim()}
                     className="px-3 py-2.5 bg-[#212835] hover:bg-[#2b3545] disabled:opacity-50 text-xs font-semibold text-[#00f0ff] rounded-xl transition-all"
                   >
-                    {isTestingRpc ? 'Ping...' : 'Tes RPC'}
+                    {isTestingRpc ? 'Ping...' : (isId ? 'Tes RPC' : 'Test RPC')}
                   </button>
                 </div>
               </div>
@@ -484,13 +495,13 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    ID Rantai (Chain ID) *
+                    {isId ? 'ID Rantai (Chain ID) *' : 'Chain ID *'}
                   </label>
                   <input
                     type="number"
                     value={formChainId}
                     onChange={e => setFormChainId(e.target.value)}
-                    placeholder="Contoh: 2818"
+                    placeholder={isId ? 'Contoh: 2818' : 'e.g., 2818'}
                     required
                     className="w-full px-3.5 py-2.5 bg-[#161c24] border border-[#212835] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
                   />
@@ -498,13 +509,13 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                    Simbol Mata Uang *
+                    {isId ? 'Simbol Mata Uang *' : 'Currency Symbol *'}
                   </label>
                   <input
                     type="text"
                     value={formSymbol}
                     onChange={e => setFormSymbol(e.target.value)}
-                    placeholder="Contoh: ETH / AVAX"
+                    placeholder={isId ? 'Contoh: ETH / AVAX' : 'e.g., ETH / AVAX'}
                     required
                     className="w-full px-3.5 py-2.5 bg-[#161c24] border border-[#212835] rounded-xl text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#00f0ff]"
                   />
@@ -513,7 +524,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                  URL Block Explorer (Opsional)
+                  {isId ? 'URL Block Explorer (Opsional)' : 'Block Explorer URL (Optional)'}
                 </label>
                 <input
                   type="url"
@@ -530,7 +541,7 @@ export const NetworkModal: React.FC<NetworkModalProps> = ({ onClose }) => {
                   className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d0df] text-black font-bold text-xs rounded-xl shadow-lg shadow-[#00f0ff]/20 transition-all flex items-center justify-center gap-2"
                 >
                   <Check className="w-4 h-4" />
-                  Simpan & Aktifkan Jaringan
+                  {isId ? 'Simpan & Aktifkan Jaringan' : 'Save & Activate Network'}
                 </button>
               </div>
             </form>

@@ -15,6 +15,7 @@ import {
   isNativeLocalhostOrigin,
   BACKEND_URL_CHANGED_EVENT
 } from './adminAuthService';
+import { getStoredAppLanguage } from './i18n';
 
 const STORAGE_OFFERS_KEY = 'baserocky_p2p_offers_v1';
 const STORAGE_ORDERS_KEY = 'baserocky_p2p_orders_v1';
@@ -76,9 +77,11 @@ class P2PService {
   private async requestP2PJson<T = any>(
     path: string,
     init: RequestInit = {},
-    fallbackError = 'Gagal memproses permintaan ke server Rekber',
+    fallbackError?: string,
     useAdminAuth = false
   ): Promise<T> {
+    const isId = getStoredAppLanguage() === 'id';
+    const resolvedFallback = fallbackError || (isId ? 'Gagal memproses permintaan ke server Rekber' : 'Failed to process request to Escrow server');
     const doFetch = () => (useAdminAuth ? adminFetch(path, init) : apiFetch(path, init));
     let res = await doFetch();
     let text = await res.text().catch(() => '');
@@ -105,37 +108,57 @@ class P2PService {
     }
 
     if (!trimmed) {
-      throw new Error(res.ok ? 'Server mengembalikan respons kosong.' : `${fallbackError} (HTTP ${res.status})`);
+      throw new Error(
+        res.ok
+          ? (isId ? 'Server mengembalikan respons kosong.' : 'Server returned an empty response.')
+          : `${resolvedFallback} (HTTP ${res.status})`
+      );
     }
 
     if (trimmed.startsWith('<') || ct.includes('text/html')) {
       const low = trimmed.toLowerCase();
       if (isWarmupHtml(low)) {
         this.serverSyncIssue = 'warmup';
-        throw new Error('Server backend sedang memulai ulang (warmup). Tunggu 3–5 detik lalu coba lagi.');
+        throw new Error(
+          isId
+            ? 'Server backend sedang memulai ulang (warmup). Tunggu 3–5 detik lalu coba lagi.'
+            : 'Backend server is starting up (warmup). Please wait 3–5 seconds and try again.'
+        );
       }
       if (low.includes('accounts.google.com') || low.includes('sign in - google') || low.includes('forbidden')) {
         this.serverSyncIssue = 'google_auth';
-        throw new Error('Server membutuhkan autentikasi akses. Buka URL Server aktif langsung di browser atau hubungkan URL Server Backend di Pengaturan.');
+        throw new Error(
+          isId
+            ? 'Server membutuhkan autentikasi akses. Buka URL Server aktif langsung di browser atau hubungkan URL Server Backend di Pengaturan.'
+            : 'Server requires access authentication. Open the active Server URL directly in your browser or connect the Backend Server URL in Settings.'
+        );
       }
       this.serverSyncIssue = 'missing_backend';
       const noConfiguredUrl = !getConfiguredBackendUrl();
       if (isNativeLocalhostOrigin() && noConfiguredUrl) {
-        throw new Error('Aplikasi lokal/APK belum terhubung ke URL Server Backend. Hubungkan URL Server Backend BaseRocky agar Rekber & Toko Global aktif.');
+        throw new Error(
+          isId
+            ? 'Aplikasi lokal/APK belum terhubung ke URL Server Backend. Hubungkan URL Server Backend BaseRocky agar Rekber & Toko Global aktif.'
+            : 'Local app/APK is not connected to a Backend Server URL. Connect the BaseRocky Backend Server URL to enable Escrow & Global Store.'
+        );
       }
-      throw new Error('Host aplikasi saat ini hanya menyajikan halaman statis tanpa backend API Rekber. Hubungkan URL Server Backend BaseRocky di bawah atau buka langsung dari URL Server aktif.');
+      throw new Error(
+        isId
+          ? 'Host aplikasi saat ini hanya menyajikan halaman statis tanpa backend API Rekber. Hubungkan URL Server Backend BaseRocky di bawah atau buka langsung dari URL Server aktif.'
+          : 'The current app host only serves static pages without the Escrow API backend. Connect the BaseRocky Backend Server URL below or open directly from the active Server URL.'
+      );
     }
 
     let parsed: any;
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      throw new Error(`${fallbackError} (respons server bukan JSON valid, HTTP ${res.status})`);
+      throw new Error(`${resolvedFallback} (${isId ? 'respons server bukan JSON valid' : 'invalid JSON response'}, HTTP ${res.status})`);
     }
 
     this.serverSyncIssue = null;
     if (!res.ok) {
-      throw new Error(parsed?.error || parsed?.message || `${fallbackError} (HTTP ${res.status})`);
+      throw new Error(parsed?.error || parsed?.message || `${resolvedFallback} (HTTP ${res.status})`);
     }
     return parsed as T;
   }
@@ -277,10 +300,11 @@ class P2PService {
   public async syncWalletBalanceFromServer(userAddress?: string): Promise<void> {
     if (!userAddress || typeof window === 'undefined') return;
     try {
+      const isId = getStoredAppLanguage() === 'id';
       const data = await this.requestP2PJson(
         `/api/balances?address=${encodeURIComponent(userAddress)}`,
         { cache: 'no-store' },
-        'Gagal sinkronisasi saldo'
+        isId ? 'Gagal sinkronisasi saldo' : 'Failed to sync balance'
       );
       if (!data?.success || !data?.balances || typeof data.balances !== 'object') return;
       const rawLocal = localStorage.getItem('baserocky_balances_v1');
@@ -395,10 +419,11 @@ class P2PService {
     try {
       const cleanAddr = String(userAddress || '').trim();
       const qs = cleanAddr ? `?userAddress=${encodeURIComponent(cleanAddr)}` : '';
+      const isId = getStoredAppLanguage() === 'id';
       const data = await this.requestP2PJson(
         `/api/p2p/sync${qs}`,
         { cache: 'no-store' },
-        'Gagal sinkronisasi etalase global'
+        isId ? 'Gagal sinkronisasi etalase global' : 'Failed to sync global marketplace'
       );
       if (data) {
         if (typeof data.rekberFeePercent === 'number') {
@@ -563,6 +588,7 @@ class P2PService {
       isPublicGlobal: newOffer.isPublicGlobal !== false
     };
 
+    const isId = getStoredAppLanguage() === 'id';
     const data = await this.requestP2PJson(
       '/api/p2p/offers',
       {
@@ -570,7 +596,7 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(offer)
       },
-      'Gagal menerbitkan iklan toko/jasa ke server global'
+      isId ? 'Gagal menerbitkan iklan toko/jasa ke server global' : 'Failed to publish store/service listing to global server'
     );
     const savedOffer: P2POffer = data?.offer || offer;
     this.upsertLocalOffer(savedOffer);
@@ -690,21 +716,30 @@ class P2PService {
       settlementMode ||
       (selectedPaymentMethod.type === 'wallet_escrow' ? 'wallet_escrow' : 'manual_transfer');
 
-    const orderTitle = offer.title || `${takerType === 'buy' ? 'Beli' : 'Jual'} ${offer.cryptoSymbol}`;
+    const isId = getStoredAppLanguage() === 'id';
+    const orderTitle = offer.title || (isId ? `${takerType === 'buy' ? 'Beli' : 'Jual'} ${offer.cryptoSymbol}` : `${takerType === 'buy' ? 'Buy' : 'Sell'} ${offer.cryptoSymbol}`);
 
     const introText = isUniversal
-      ? `Room Rekber ${orderNumber} (${orderTitle}) aktif. Kode Undangan: ${inviteCode}. ${
-          resolvedSettlement === 'wallet_escrow'
-            ? 'Silakan Pembeli klik "Kunci Saldo Dompet ke Escrow" agar Penjual bisa memproses penyerahan akun/jasa dengan aman.'
-            : `Silakan transfer IDR ${fiatAmount.toLocaleString('id-ID')} lalu unggah bukti bayar agar Penjual menyerahkan pesanan di room ini.`
-        }`
-      : `Pesanan ${orderNumber} berhasil dibuat. Sebanyak ${cryptoAmount.toLocaleString()} ${offer.cryptoSymbol} diamankan dengan perlindungan Escrow BaseRocky.`;
+      ? (isId
+          ? `Room Rekber ${orderNumber} (${orderTitle}) aktif. Kode Undangan: ${inviteCode}. ${
+              resolvedSettlement === 'wallet_escrow'
+                ? 'Silakan Pembeli klik "Kunci Saldo Dompet ke Escrow" agar Penjual bisa memproses penyerahan akun/jasa dengan aman.'
+                : `Silakan transfer IDR ${fiatAmount.toLocaleString('id-ID')} lalu unggah bukti bayar agar Penjual menyerahkan pesanan di room ini.`
+            }`
+          : `Escrow Room ${orderNumber} (${orderTitle}) is active. Invite Code: ${inviteCode}. ${
+              resolvedSettlement === 'wallet_escrow'
+                ? 'Buyer, please click "Lock Wallet Balance to Escrow" so the Seller can safely deliver the account/service.'
+                : `Please transfer IDR ${fiatAmount.toLocaleString('id-ID')} and upload payment proof so the Seller can deliver in this room.`
+            }`)
+      : (isId
+          ? `Pesanan ${orderNumber} berhasil dibuat. Sebanyak ${cryptoAmount.toLocaleString()} ${offer.cryptoSymbol} diamankan dengan perlindungan Escrow BaseRocky.`
+          : `Order ${orderNumber} created successfully. ${cryptoAmount.toLocaleString()} ${offer.cryptoSymbol} is secured under BaseRocky Escrow protection.`);
 
     const messages: P2PChatMessage[] = [
       {
         id: `msg-${now}-1`,
         senderAddress: 'system',
-        senderName: 'Sistem Rekber BaseRocky',
+        senderName: isId ? 'Sistem Rekber BaseRocky' : 'BaseRocky Escrow System',
         text: introText,
         timestamp: now,
         isSystem: true
@@ -716,7 +751,7 @@ class P2PService {
         id: `msg-${now}-note`,
         senderAddress: takerAddress,
         senderName: takerName,
-        text: `Catatan pesanan: ${buyerNote.trim()}`,
+        text: isId ? `Catatan pesanan: ${buyerNote.trim()}` : `Order note: ${buyerNote.trim()}`,
         timestamp: now + 200
       });
     }
@@ -760,7 +795,7 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(order)
       },
-      'Gagal membuat pesanan Rekber'
+      isId ? 'Gagal membuat pesanan Rekber' : 'Failed to create Escrow order'
     );
     const saved: P2POrder = data?.order || order;
     this.upsertLocalOrder(saved);
@@ -797,12 +832,13 @@ class P2PService {
         : hasCounterparty
         ? cleanCounterparty
         : 'OPEN_INVITE';
+    const isId = getStoredAppLanguage() === 'id';
     const buyerName =
       params.creatorRole === 'buyer'
         ? params.creatorName
         : hasCounterparty
-        ? params.counterpartyName || `Pembeli (${cleanCounterparty.slice(0, 8)}...)`
-        : 'Menunggu Pembeli (Via Kode Rekber)';
+        ? params.counterpartyName || `${isId ? 'Pembeli' : 'Buyer'} (${cleanCounterparty.slice(0, 8)}...)`
+        : isId ? 'Menunggu Pembeli (Via Kode Rekber)' : 'Awaiting Buyer (Via Escrow Code)';
 
     const sellerAddress =
       params.creatorRole === 'seller'
@@ -814,16 +850,16 @@ class P2PService {
       params.creatorRole === 'seller'
         ? params.creatorName
         : hasCounterparty
-        ? params.counterpartyName || `Penjual (${cleanCounterparty.slice(0, 8)}...)`
-        : 'Menunggu Penjual (Via Kode Rekber)';
+        ? params.counterpartyName || `${isId ? 'Penjual' : 'Seller'} (${cleanCounterparty.slice(0, 8)}...)`
+        : isId ? 'Menunggu Penjual (Via Kode Rekber)' : 'Awaiting Seller (Via Escrow Code)';
 
     const defaultPm: P2PPaymentMethod =
       params.paymentMethod || {
         id: 'pm-wallet-escrow',
         type: 'wallet_escrow',
-        name: `Brankas Escrow BaseRocky (${params.currency})`,
+        name: isId ? `Brankas Escrow BaseRocky (${params.currency})` : `BaseRocky Escrow Vault (${params.currency})`,
         accountNumber: 'ESCROW-VAULT',
-        accountHolder: 'BaseRocky Rekber Aman'
+        accountHolder: isId ? 'BaseRocky Rekber Aman' : 'BaseRocky Secure Escrow'
       };
 
     const isUsdt = params.currency === 'USDT';
@@ -861,10 +897,14 @@ class P2PService {
         {
           id: `msg-${now}-init`,
           senderAddress: 'system',
-          senderName: 'Sistem Rekber BaseRocky',
-          text: `Room Rekber Khusus "${params.title.trim()}" dibuat! Kode Undangan Room: ${inviteCode}. Bagikan kode ini ke ${
-            params.creatorRole === 'seller' ? 'Pembeli' : 'Penjual'
-          } Anda agar mereka bisa masuk & melihat transaksi secara global dari HP mana pun.`,
+          senderName: isId ? 'Sistem Rekber BaseRocky' : 'BaseRocky Escrow System',
+          text: isId
+            ? `Room Rekber Khusus "${params.title.trim()}" dibuat! Kode Undangan Room: ${inviteCode}. Bagikan kode ini ke ${
+                params.creatorRole === 'seller' ? 'Pembeli' : 'Penjual'
+              } Anda agar mereka bisa masuk & melihat transaksi secara global dari HP mana pun.`
+            : `Custom Escrow Room "${params.title.trim()}" created! Room Invite Code: ${inviteCode}. Share this code with your ${
+                params.creatorRole === 'seller' ? 'Buyer' : 'Seller'
+              } so they can join & view the transaction globally from any phone.`,
           timestamp: now,
           isSystem: true
         }
@@ -878,7 +918,7 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(order)
       },
-      'Gagal membuat Room Rekber'
+      isId ? 'Gagal membuat Room Rekber' : 'Failed to create Escrow Room'
     );
     const saved: P2POrder = data?.order || order;
     this.upsertLocalOrder(saved);
@@ -886,6 +926,7 @@ class P2PService {
   }
 
   public async joinRekberByCode(code: string, callerAddress: string, callerName: string): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
     const data = await this.requestP2PJson(
       '/api/p2p/orders/join-by-code',
       {
@@ -893,10 +934,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: code.trim().toUpperCase(), callerAddress, callerName })
       },
-      'Gagal bergabung ke Room Rekber'
+      isId ? 'Gagal bergabung ke Room Rekber' : 'Failed to join Escrow Room'
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Room Rekber tidak ditemukan');
+      throw new Error(data?.error || (isId ? 'Room Rekber tidak ditemukan' : 'Escrow Room not found'));
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -904,6 +945,8 @@ class P2PService {
 
   // Lock Buyer's Wallet Balance (IDR / USDT) into Escrow on server
   public async lockWalletEscrow(orderId: string, callerAddress: string, networkId: NetworkId = 'base-mainnet'): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal mengunci saldo ke Escrow' : 'Failed to lock balance into Escrow';
     const data = await this.requestP2PJson(
       `/api/p2p/orders/${orderId}/lock-wallet-escrow`,
       {
@@ -911,10 +954,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ callerAddress, networkId })
       },
-      'Gagal mengunci saldo ke Escrow'
+      fallback
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal mengunci saldo ke Escrow');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -927,6 +970,8 @@ class P2PService {
     note?: string,
     callerAddress?: string
   ): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal mengonfirmasi pembayaran' : 'Failed to confirm payment';
     const data = await this.requestP2PJson(
       `/api/p2p/orders/${orderId}/mark-paid`,
       {
@@ -934,10 +979,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ proofImageUrl, note, callerAddress })
       },
-      'Gagal mengonfirmasi pembayaran'
+      fallback
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal mengonfirmasi pembayaran');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -950,6 +995,8 @@ class P2PService {
     deliveryPayloadText: string,
     deliveryProofImageUrl?: string
   ): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal mengirim data penyerahan pesanan' : 'Failed to submit order delivery details';
     const data = await this.requestP2PJson(
       `/api/p2p/orders/${orderId}/deliver`,
       {
@@ -957,10 +1004,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ callerAddress, deliveryPayloadText, deliveryProofImageUrl })
       },
-      'Gagal mengirim data penyerahan pesanan'
+      fallback
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal mengirim data penyerahan pesanan');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -968,6 +1015,8 @@ class P2PService {
 
   // Release Escrow funds/crypto
   public async releaseEscrow(orderId: string, callerAddress?: string): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal melepaskan dana Escrow' : 'Failed to release Escrow funds';
     const data = await this.requestP2PJson(
       `/api/p2p/orders/${orderId}/release`,
       {
@@ -975,10 +1024,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ callerAddress })
       },
-      'Gagal melepaskan dana Escrow'
+      fallback
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal melepaskan dana Escrow');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     if (callerAddress) {
@@ -989,6 +1038,8 @@ class P2PService {
 
   // Cancel order
   public async cancelOrder(orderId: string, reason?: string, callerAddress?: string): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal membatalkan pesanan' : 'Failed to cancel order';
     const data = await this.requestP2PJson(
       `/api/p2p/orders/${orderId}/cancel`,
       {
@@ -996,10 +1047,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason, callerAddress })
       },
-      'Gagal membatalkan pesanan'
+      fallback
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal membatalkan pesanan');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     if (callerAddress) {
@@ -1010,6 +1061,8 @@ class P2PService {
 
   // Dispute order
   public async disputeOrder(orderId: string, reason: string, callerAddress?: string): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal mengajukan sengketa' : 'Failed to submit dispute';
     const data = await this.requestP2PJson(
       `/api/p2p/orders/${orderId}/dispute`,
       {
@@ -1017,10 +1070,10 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason, callerAddress })
       },
-      'Gagal mengajukan sengketa'
+      fallback
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal mengajukan sengketa');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -1033,6 +1086,8 @@ class P2PService {
     adminAddress: string,
     notes: string
   ): Promise<P2POrder> {
+    const isId = getStoredAppLanguage() === 'id';
+    const fallback = isId ? 'Gagal menyelesaikan sengketa' : 'Failed to resolve dispute';
     const data = await this.requestP2PJson(
       `/api/admin/p2p/orders/${orderId}/resolve`,
       {
@@ -1040,11 +1095,11 @@ class P2PService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resolution, adminAddress, notes })
       },
-      'Gagal menyelesaikan sengketa',
+      fallback,
       true
     );
     if (!data?.order) {
-      throw new Error(data?.error || 'Gagal menyelesaikan sengketa');
+      throw new Error(data?.error || fallback);
     }
     this.upsertLocalOrder(data.order);
     return data.order;
@@ -1058,6 +1113,7 @@ class P2PService {
     text: string,
     proofImageUrl?: string
   ): Promise<P2PChatMessage> {
+    const isId = getStoredAppLanguage() === 'id';
     const msg: P2PChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       senderAddress,
@@ -1075,7 +1131,7 @@ class P2PService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(msg)
         },
-        'Gagal mengirim pesan chat Rekber'
+        isId ? 'Gagal mengirim pesan chat Rekber' : 'Failed to send Escrow chat message'
       );
       if (data?.order) {
         this.upsertLocalOrder(data.order);

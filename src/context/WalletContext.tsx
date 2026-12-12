@@ -1239,15 +1239,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     NativeBridge.playNotificationSound('receive');
     confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
     const net = SUPPORTED_NETWORKS[networkId] || SUPPORTED_NETWORKS['base-mainnet'];
+    const isId = getStoredAppLanguage() === 'id';
     showToast({
       type: 'success',
-      title: `Saldo Diterima! +${amount} ${symbol}`,
-      message: `Dompet ${accountName ? `"${accountName}"` : ''} telah menerima +${amount} ${symbol} (${net.name}).`,
+      title: isId ? `Saldo Diterima! +${amount} ${symbol}` : `Balance Received! +${amount} ${symbol}`,
+      message: isId
+        ? `Dompet ${accountName ? `"${accountName}"` : ''} telah menerima +${amount} ${symbol} (${net.name}).`
+        : `Wallet ${accountName ? `"${accountName}"` : ''} received +${amount} ${symbol} (${net.name}).`,
       duration: 5000
     });
     NotificationService.addNotification({
-      title: `Saldo Masuk: +${amount} ${symbol}`,
-      body: `Dompet ${accountName || 'Utama'} menerima ${amount} ${symbol} di jaringan ${net.name}.`,
+      title: isId ? `Saldo Masuk: +${amount} ${symbol}` : `Deposit Received: +${amount} ${symbol}`,
+      body: isId
+        ? `Dompet ${accountName || 'Utama'} menerima ${amount} ${symbol} di jaringan ${net.name}.`
+        : `Wallet ${accountName || 'Main'} received ${amount} ${symbol} on ${net.name}.`,
       category: 'tx',
       type: 'tx_incoming',
       amount: `+${amount} ${symbol}`,
@@ -1331,7 +1336,6 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return {
       autoLockMinutes: 5,
-      language: getStoredAppLanguage(),
       currency: 'USD',
       activeNetworkId: 'ethereum',
       developerMode: false,
@@ -1339,6 +1343,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       testnetsEnabled: false,
       hapticsEnabled: true,
       ...savedSettings,
+      language: getStoredAppLanguage(),
       systemFeatures: initialFeatures ? { ...defaultFeatures, ...initialFeatures } : (savedSettings.systemFeatures || defaultFeatures),
       protocolFee: mergedProtocolFee
     };
@@ -1824,19 +1829,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const remainingEqPct = Math.max(0, Math.round(equityPct));
             const riskPct = Math.min(99, Math.round(progressToLiq * 100));
             const isCritical = tier === 2;
-            const warnTitle = isCritical
-              ? `🚨 BAHAYA LIKUIDASI: ${pos.symbol} (${pos.leverage}x)`
-              : `⚠️ Peringatan Likuidasi: ${pos.symbol} (${pos.leverage}x)`;
-            const warnMsg = isCritical
-              ? `Sisa ekuitas margin hanya ${remainingEqPct}% (Risiko ${riskPct}%). Harga $${formatAlertPrice(price)} sangat dekat ke batas likuidasi $${formatAlertPrice(safeLiqPrice)}!`
-              : `Posisi ${pos.side.toUpperCase()} mendekati batas likuidasi $${formatAlertPrice(safeLiqPrice)} (Risiko ${riskPct}%, sisa margin ${remainingEqPct}%). Pertimbangkan SL atau tutup posisi.`;
+            const isIdLang = getStoredAppLanguage() === 'id';
+            const warnTitle = isIdLang
+              ? (isCritical ? `🚨 BAHAYA LIKUIDASI: ${pos.symbol} (${pos.leverage}x)` : `⚠️ Peringatan Likuidasi: ${pos.symbol} (${pos.leverage}x)`)
+              : (isCritical ? `🚨 LIQUIDATION DANGER: ${pos.symbol} (${pos.leverage}x)` : `⚠️ Liquidation Warning: ${pos.symbol} (${pos.leverage}x)`);
+            const warnMsg = isIdLang
+              ? (isCritical
+                  ? `Sisa ekuitas margin hanya ${remainingEqPct}% (Risiko ${riskPct}%). Harga $${formatAlertPrice(price)} sangat dekat ke batas likuidasi $${formatAlertPrice(safeLiqPrice)}!`
+                  : `Posisi ${pos.side.toUpperCase()} mendekati batas likuidasi $${formatAlertPrice(safeLiqPrice)} (Risiko ${riskPct}%, sisa margin ${remainingEqPct}%). Pertimbangkan SL atau tutup posisi.`)
+              : (isCritical
+                  ? `Remaining margin equity is only ${remainingEqPct}% (Risk ${riskPct}%). Mark price $${formatAlertPrice(price)} is dangerously close to liquidation at $${formatAlertPrice(safeLiqPrice)}!`
+                  : `${pos.side.toUpperCase()} position is approaching liquidation at $${formatAlertPrice(safeLiqPrice)} (Risk ${riskPct}%, ${remainingEqPct}% margin left). Consider setting SL or closing.`);
 
             if (settings.notifications?.enabled !== false) {
               NativeBridge.hapticFeedback(isCritical ? 'error' : 'warning');
               NativeBridge.playNotificationSound('warning');
               showToast({
                 type: isCritical ? 'error' : 'warning',
-                badgeLabel: isCritical ? 'Bahaya Likuidasi' : 'Risiko Margin',
+                badgeLabel: isIdLang
+                  ? (isCritical ? 'Bahaya Likuidasi' : 'Risiko Margin')
+                  : (isCritical ? 'Liquidation Danger' : 'Margin Risk'),
                 title: warnTitle,
                 message: warnMsg,
                 duration: 7500
@@ -1926,10 +1938,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           body: JSON.stringify(filledPosition)
         }).catch(() => {});
 
+        const isIdLimit = getStoredAppLanguage() === 'id';
         showToast({
           type: 'success',
-          title: `🎉 Limit Order Terpenuhi: ${order.side.toUpperCase()} ${order.symbol}!`,
-          message: `Eksekusi harga limit $${order.limitPrice.toLocaleString()} dengan margin $${order.marginUsd.toFixed(2)}.`,
+          title: isIdLimit
+            ? `🎉 Limit Order Terpenuhi: ${order.side.toUpperCase()} ${order.symbol}!`
+            : `🎉 Limit Order Filled: ${order.side.toUpperCase()} ${order.symbol}!`,
+          message: isIdLimit
+            ? `Eksekusi harga limit $${order.limitPrice.toLocaleString()} dengan margin $${order.marginUsd.toFixed(2)}.`
+            : `Executed at limit price $${order.limitPrice.toLocaleString()} with $${order.marginUsd.toFixed(2)} margin.`,
           duration: 5000
         });
 
@@ -1947,12 +1964,21 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       evaluatePriceAlerts(pricesMap, stocksList, settings.notifications, (rule, curPrice) => {
         NativeBridge.hapticFeedback('medium');
         NativeBridge.playNotificationSound('receive');
-        const dirText = rule.condition === 'above' ? 'naik menembus' : 'turun menyentuh';
+        const isIdAlert = getStoredAppLanguage() === 'id';
+        const dirText = isIdAlert
+          ? (rule.condition === 'above' ? 'naik menembus' : 'turun menyentuh')
+          : (rule.condition === 'above' ? 'crossed above' : 'dropped below');
         showToast({
           type: 'info',
-          badgeLabel: rule.marketType === 'stock' ? 'Saham Alert' : 'Futures Alert',
-          title: `${rule.condition === 'above' ? '📈' : '📉'} Target Harga ${rule.pairSymbol} Tercapai!`,
-          message: `${rule.pairSymbol} ${dirText} $${formatAlertPrice(rule.targetPrice)} (Saat ini: $${formatAlertPrice(curPrice)})${rule.note ? ` • ${rule.note}` : ''}`,
+          badgeLabel: isIdAlert
+            ? (rule.marketType === 'stock' ? 'Saham Alert' : 'Futures Alert')
+            : (rule.marketType === 'stock' ? 'Stock Alert' : 'Futures Alert'),
+          title: isIdAlert
+            ? `${rule.condition === 'above' ? '📈' : '📉'} Target Harga ${rule.pairSymbol} Tercapai!`
+            : `${rule.condition === 'above' ? '📈' : '📉'} ${rule.pairSymbol} Price Alert Triggered!`,
+          message: isIdAlert
+            ? `${rule.pairSymbol} ${dirText} $${formatAlertPrice(rule.targetPrice)} (Saat ini: $${formatAlertPrice(curPrice)})${rule.note ? ` • ${rule.note}` : ''}`
+            : `${rule.pairSymbol} ${dirText} $${formatAlertPrice(rule.targetPrice)} (Current: $${formatAlertPrice(curPrice)})${rule.note ? ` • ${rule.note}` : ''}`,
           duration: 7000
         });
       });
@@ -2163,12 +2189,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               parsedSettings.activeNetworkId === 'all' || DEFAULT_TOKENS[parsedSettings.activeNetworkId]
                 ? parsedSettings.activeNetworkId
                 : 'ethereum';
-            setSettings({
+            setSettings(prev => ({
+              ...prev,
               ...parsedSettings,
               activeNetworkId: safeNetId,
-              language: canonicalLang || parsedSettings.language || 'id',
+              language: canonicalLang || parsedSettings.language || prev.language || 'id',
               systemFeatures: initialFeatures || parsedSettings.systemFeatures
-            });
+            }));
             setActiveNetworkId(safeNetId);
           }
         } else if (initialFeatures) {
@@ -3300,7 +3327,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             );
           }
           if (restored.settings && !localStorage.getItem(STORAGE_SETTINGS_KEY)) {
-            setSettings(prev => ({ ...prev, ...restored.settings }));
+            const canonicalLang = getStoredAppLanguage();
+            setSettings(prev => ({ ...prev, ...restored.settings, language: canonicalLang || restored.settings.language || prev.language }));
             if (restored.settings.activeNetworkId) {
               setActiveNetworkId(restored.settings.activeNetworkId);
             }
@@ -3847,10 +3875,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       syncServerPriceOverrides();
       NativeBridge.hapticFeedback('success');
+      const isIdSync = getStoredAppLanguage() === 'id';
       showToast({
         type: 'success',
-        title: 'Global Keystore Registry Tersinkron!',
-        message: 'Daftar smart contract token, koin presale, dan harga pasar telah diperbarui di semua perangkat.',
+        title: isIdSync ? 'Global Keystore Registry Tersinkron!' : 'Global Keystore Registry Synced!',
+        message: isIdSync
+          ? 'Daftar smart contract token, koin presale, dan harga pasar telah diperbarui di semua perangkat.'
+          : 'Token smart contracts, presale coins, and market prices have been updated across all devices.',
         duration: 4000
       });
     } catch (err) {
@@ -3861,6 +3892,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Broadcast function for admin / developer to push global state to all wallets
   const broadcastGlobalKeystore = useCallback(async (message?: string): Promise<{ success: boolean; message: string }> => {
+    const isId = getStoredAppLanguage() === 'id';
     try {
       const res = await adminFetch('/api/global-keystore/broadcast', {
         method: 'POST',
@@ -3871,14 +3903,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (data.success) {
         showToast({
           type: 'success',
-          title: 'Broadcast Keystore Global Berhasil!',
-          message: data.message || 'Semua daftar token dan smart contract berhasil disebarkan ke seluruh wallet pengguna.',
+          title: isId ? 'Broadcast Keystore Global Berhasil!' : 'Global Keystore Broadcast Succeeded!',
+          message: data.message || (isId
+            ? 'Semua daftar token dan smart contract berhasil disebarkan ke seluruh wallet pengguna.'
+            : 'All token lists and smart contracts have been broadcast to all user wallets.'),
           duration: 5000
         });
         await syncGlobalKeystore();
         return { success: true, message: data.message };
       }
-      return { success: false, message: 'Gagal melakukan broadcast.' };
+      return { success: false, message: isId ? 'Gagal melakukan broadcast.' : 'Failed to broadcast.' };
     } catch (err: any) {
       return { success: false, message: err.message || 'Network error' };
     }
@@ -4546,22 +4580,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (tx.orderId && o.orderId === tx.orderId)
       );
 
+      const isIdSync = getStoredAppLanguage() === 'id';
       if (matchingDeposit) {
         if (matchingDeposit.status === 'rejected' && tx.status !== 'failed') {
           txsChanged = true;
           return {
             ...tx,
             status: 'failed' as const,
-            settlementNote: matchingDeposit.proofNote && matchingDeposit.proofNote.includes('Ditolak')
+            settlementNote: matchingDeposit.proofNote && (matchingDeposit.proofNote.includes('Ditolak') || matchingDeposit.proofNote.includes('Rejected'))
               ? matchingDeposit.proofNote
-              : 'Ditolak Developer Control: Pembayaran tidak sesuai'
+              : (isIdSync ? 'Ditolak Developer Control: Pembayaran tidak sesuai' : 'Rejected by Developer Control: Payment mismatch')
           };
         } else if (matchingDeposit.status === 'completed' && tx.status !== 'confirmed') {
           txsChanged = true;
           return {
             ...tx,
             status: 'confirmed' as const,
-            settlementNote: 'Verifikasi Gateway QRIS (Berhasil Dikonfirmasi)'
+            settlementNote: isIdSync ? 'Verifikasi Gateway QRIS (Berhasil Dikonfirmasi)' : 'QRIS Gateway Verified (Confirmed)'
           };
         }
       }
@@ -4581,14 +4616,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ...tx,
             status: 'failed' as const,
-            settlementNote: matchingWd.destination?.notes || 'Penarikan Ditolak Developer Control'
+            settlementNote: matchingWd.destination?.notes || (isIdSync ? 'Penarikan Ditolak Developer Control' : 'Withdrawal Rejected by Developer Control')
           };
         } else if (matchingWd.status === 'completed' && tx.status !== 'confirmed') {
           txsChanged = true;
           return {
             ...tx,
             status: 'confirmed' as const,
-            settlementNote: 'Pencairan Dana Berhasil'
+            settlementNote: isIdSync ? 'Pencairan Dana Berhasil' : 'Withdrawal Disbursed Successfully'
           };
         }
       }
@@ -5116,9 +5151,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     initialSyncDoneRef.current = false;
     prevBalancesRef.current = {};
     setActiveNetworkId(networkId);
-    const newSettings = { ...settings, activeNetworkId: networkId };
-    setSettings(newSettings);
-    localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(newSettings));
+    setSettings(prev => {
+      const updated = { ...prev, activeNetworkId: networkId, language: getStoredAppLanguage() };
+      try {
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
     refreshBalances(true, undefined, networkId);
   };
 
@@ -5163,10 +5202,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     // Global real-time pending toast
+    const isId = getStoredAppLanguage() === 'id';
     const toastId = showToast({
       type: 'pending',
-      title: 'Mengirim Transaksi On-Chain...',
-      message: `Menyiarkan ${amount} ${token.symbol} ke jaringan ${network.name}...`,
+      title: isId ? 'Mengirim Transaksi On-Chain...' : 'Sending On-Chain Transaction...',
+      message: isId ? `Menyiarkan ${amount} ${token.symbol} ke jaringan ${network.name}...` : `Broadcasting ${amount} ${token.symbol} to ${network.name}...`,
       duration: 0
     });
 
@@ -5180,7 +5220,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (cleanTo.startsWith('0x') && cleanTo.length === 42) {
             cleanTo = deriveSolanaAddress(cleanTo);
           } else {
-            throw new Error(`Alamat penerima "${cleanTo}" bukan alamat Solana (Base58) yang valid.`);
+            throw new Error(
+              isId
+                ? `Alamat penerima "${cleanTo}" bukan alamat Solana (Base58) yang valid.`
+                : `Recipient address "${cleanTo}" is not a valid Solana (Base58) address.`
+            );
           }
         }
 
@@ -5188,7 +5232,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const requiredAmount = parseFloat(amount || '0');
 
         if (isNaN(requiredAmount) || requiredAmount <= 0) {
-          throw new Error('Nominal transfer harus lebih besar dari 0.');
+          throw new Error(isId ? 'Nominal transfer harus lebih besar dari 0.' : 'Transfer amount must be greater than 0.');
         }
 
         // Check real Solana on-chain balance directly on Solana mainnet
@@ -5205,7 +5249,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (effectiveBal < requiredAmount && (effectiveBal + 0.000001) < requiredAmount) {
           throw new Error(
-            `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo dompet: ${effectiveBal < 0.0001 ? effectiveBal.toFixed(6) : effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
+            isId
+              ? `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo dompet: ${effectiveBal < 0.0001 ? effectiveBal.toFixed(6) : effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
+              : `Insufficient ${token.symbol} balance on ${network.name}. Wallet balance: ${effectiveBal < 0.0001 ? effectiveBal.toFixed(6) : effectiveBal.toFixed(4)} ${token.symbol}, required: ${amount} ${token.symbol}.`
           );
         }
 
@@ -5225,11 +5271,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               isRealSolBroadcast = true;
             } catch (solErr: any) {
               console.error('Real Solana RPC broadcast error:', solErr);
-              throw new Error(`Gagal menyiarkan transaksi ke jaringan Solana Mainnet: ${solErr?.message || 'Validator sibuk atau koneksi RPC timeout.'}`);
+              throw new Error(
+                isId
+                  ? `Gagal menyiarkan transaksi ke jaringan Solana Mainnet: ${solErr?.message || 'Validator sibuk atau koneksi RPC timeout.'}`
+                  : `Failed to broadcast transaction to Solana Mainnet: ${solErr?.message || 'Validator busy or RPC timeout.'}`
+              );
             }
           } else {
             throw new Error(
-              `Saldo On-Chain di Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) tidak mencukupi untuk dikirim ke alamat eksternal (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Silakan isi dompet Anda dengan SOL asli terlebih dahulu melalui menu 'Terima' (Receive).`
+              isId
+                ? `Saldo On-Chain di Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) tidak mencukupi untuk dikirim ke alamat eksternal (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Silakan isi dompet Anda dengan SOL asli terlebih dahulu melalui menu 'Terima' (Receive).`
+                : `Insufficient On-Chain SOL balance on Solana Mainnet (${onChainSolBal.toFixed(4)} SOL) to send to (${cleanTo.slice(0, 4)}...${cleanTo.slice(-4)}). Please top up native SOL via Receive first.`
             );
           }
         } else if (token.address && isValidSolanaAddress(token.address)) {
@@ -5238,7 +5290,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (onChainSplBal >= requiredAmount) {
             if (onChainSolBal < 0.00001) {
               throw new Error(
-                `Saldo gas SOL On-Chain (${onChainSolBal.toFixed(6)} SOL) tidak mencukupi untuk membayar fee jaringan Solana saat mengirim ${token.symbol}.`
+                isId
+                  ? `Saldo gas SOL On-Chain (${onChainSolBal.toFixed(6)} SOL) tidak mencukupi untuk membayar fee jaringan Solana saat mengirim ${token.symbol}.`
+                  : `Insufficient On-Chain SOL gas balance (${onChainSolBal.toFixed(6)} SOL) to cover Solana network fee when sending ${token.symbol}.`
               );
             }
             const splTx = await sendRealSolanaSplTransaction(
@@ -5252,7 +5306,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             isRealSolBroadcast = true;
           } else {
             throw new Error(
-              `Saldo On-Chain token SPL ${token.symbol} (${onChainSplBal.toFixed(4)} ${token.symbol}) tidak mencukupi untuk broadcast ke Solana Mainnet.`
+              isId
+                ? `Saldo On-Chain token SPL ${token.symbol} (${onChainSplBal.toFixed(4)} ${token.symbol}) tidak mencukupi untuk broadcast ke Solana Mainnet.`
+                : `Insufficient On-Chain SPL ${token.symbol} balance (${onChainSplBal.toFixed(4)} ${token.symbol}) to broadcast to Solana Mainnet.`
             );
           }
         } else {
@@ -5289,16 +5345,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         updateToast(toastId, {
           type: 'success',
-          title: 'Transfer Berhasil Dikirim!',
-          message: `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}`,
+          title: isId ? 'Transfer Berhasil Dikirim!' : 'Transfer Sent Successfully!',
+          message: isId ? `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}` : `Sent ${amount} ${token.symbol} on ${network.name}`,
           txHash: solanaTxSig,
           explorerUrl: `https://solscan.io/tx/${solanaTxSig}`,
           duration: 6000
         });
 
         NotificationService.addNotification({
-          title: `Transfer Terkirim: -${amount} ${token.symbol}`,
-          body: `Berhasil dikirim ke ${cleanTo.slice(0, 6)}...${cleanTo.slice(-4)} (${network.name})`,
+          title: isId ? `Transfer Terkirim: -${amount} ${token.symbol}` : `Transfer Sent: -${amount} ${token.symbol}`,
+          body: isId ? `Berhasil dikirim ke ${cleanTo.slice(0, 6)}...${cleanTo.slice(-4)} (${network.name})` : `Sent to ${cleanTo.slice(0, 6)}...${cleanTo.slice(-4)} (${network.name})`,
           category: 'tx',
           type: 'tx_outgoing',
           amount: `-${amount} ${token.symbol}`,
@@ -5343,10 +5399,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return solTxRecord;
       } catch (err: any) {
         console.error('Solana send error:', err);
-        const rawMsg = err?.message || 'Transaksi Solana gagal.';
+        const rawMsg = err?.message || (isId ? 'Transaksi Solana gagal.' : 'Solana transaction failed.');
         updateToast(toastId, {
           type: 'error',
-          title: 'Transfer Solana Gagal!',
+          title: isId ? 'Transfer Solana Gagal!' : 'Solana Transfer Failed!',
           message: rawMsg,
           duration: 7000
         });
@@ -5419,12 +5475,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       // 1. Verify recipient address format
       if (!ethers.isAddress(trimmedTo)) {
-        throw new Error(`Alamat penerima "${trimmedTo}" tidak valid untuk jaringan EVM (${network.name}).`);
+        throw new Error(
+          isId
+            ? `Alamat penerima "${trimmedTo}" tidak valid untuk jaringan EVM (${network.name}).`
+            : `Recipient address "${trimmedTo}" is invalid for EVM network (${network.name}).`
+        );
       }
 
       const requiredAmount = parseFloat(amount || '0');
       if (!Number.isFinite(requiredAmount) || requiredAmount <= 0) {
-        throw new Error('Nominal transfer harus lebih besar dari 0.');
+        throw new Error(isId ? 'Nominal transfer harus lebih besar dari 0.' : 'Transfer amount must be greater than 0.');
       }
 
       // 2. Fetch current real on-chain native balance on the exact targetNetworkId
@@ -5444,7 +5504,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (effectiveBal < requiredAmount && (effectiveBal + 0.000001) < requiredAmount) {
         throw new Error(
-          `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo aktual dompet: ${effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
+          isId
+            ? `Saldo ${token.symbol} di jaringan ${network.name} tidak mencukupi. Saldo aktual dompet: ${effectiveBal.toFixed(4)} ${token.symbol}, dibutuhkan: ${amount} ${token.symbol}.`
+            : `Insufficient ${token.symbol} balance on ${network.name}. Wallet balance: ${effectiveBal.toFixed(4)} ${token.symbol}, required: ${amount} ${token.symbol}.`
         );
       }
 
@@ -5463,7 +5525,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (liveBalWei < valueWei) {
             const availStr = Number(ethers.formatEther(liveBalWei)).toFixed(6).replace(/\.?0+$/, '') || '0';
             throw new Error(
-              `Saldo on-chain ${network.currencySymbol} di jaringan ${network.name} (${availStr} ${network.currencySymbol}) tidak mencukupi untuk mengirim ${cleanAmtStr} ${network.currencySymbol} + biaya gas.`
+              isId
+                ? `Saldo on-chain ${network.currencySymbol} di jaringan ${network.name} (${availStr} ${network.currencySymbol}) tidak mencukupi untuk mengirim ${cleanAmtStr} ${network.currencySymbol} + biaya gas.`
+                : `Insufficient on-chain ${network.currencySymbol} balance on ${network.name} (${availStr} ${network.currencySymbol}) to send ${cleanAmtStr} ${network.currencySymbol} + gas fee.`
             );
           }
 
@@ -5485,7 +5549,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             const totalNeeded = Number(ethers.formatEther(valueWei + estimatedGasCostWei)).toFixed(6);
             const availStr = Number(ethers.formatEther(liveBalWei)).toFixed(6);
             throw new Error(
-              `Saldo on-chain ${network.currencySymbol} (${availStr}) tidak cukup untuk membayar nominal + biaya gas jaringan ${network.name} (total dibutuhkan ~${totalNeeded} ${network.currencySymbol}). Kurangi nominal sedikit untuk menyisakan gas.`
+              isId
+                ? `Saldo on-chain ${network.currencySymbol} (${availStr}) tidak cukup untuk membayar nominal + biaya gas jaringan ${network.name} (total dibutuhkan ~${totalNeeded} ${network.currencySymbol}). Kurangi nominal sedikit untuk menyisakan gas.`
+                : `On-chain ${network.currencySymbol} balance (${availStr}) is insufficient to cover amount + ${network.name} gas fee (total ~${totalNeeded} ${network.currencySymbol}). Reduce amount slightly to leave room for gas.`
             );
           }
 
@@ -5503,7 +5569,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       } else {
         if (!token.address || !ethers.isAddress(token.address) || token.address === ethers.ZeroAddress) {
-          throw new Error(`Alamat smart contract token ${token.symbol} di ${network.name} tidak valid.`);
+          throw new Error(
+            isId
+              ? `Alamat smart contract token ${token.symbol} di ${network.name} tidak valid.`
+              : `Invalid token smart contract address for ${token.symbol} on ${network.name}.`
+          );
         }
         const decimals = token.decimals || 18;
         const cleanAmtStr = formatTxDecimalAmount(amount, decimals);
@@ -5527,12 +5597,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (liveTokenBal !== null && liveTokenBal < tokenUnits) {
             const availTok = Number(ethers.formatUnits(liveTokenBal, decimals)).toFixed(4).replace(/\.?0+$/, '') || '0';
             throw new Error(
-              `Saldo on-chain token ${token.symbol} di jaringan ${network.name} (${availTok} ${token.symbol}) tidak mencukupi untuk transfer ${cleanAmtStr} ${token.symbol}.`
+              isId
+                ? `Saldo on-chain token ${token.symbol} di jaringan ${network.name} (${availTok} ${token.symbol}) tidak mencukupi untuk transfer ${cleanAmtStr} ${token.symbol}.`
+                : `Insufficient on-chain ${token.symbol} balance on ${network.name} (${availTok} ${token.symbol}) to transfer ${cleanAmtStr} ${token.symbol}.`
             );
           }
           if (liveNativeWei === 0n) {
             throw new Error(
-              `Saldo gas ${network.currencySymbol} on-chain di jaringan ${network.name} kosong (0 ${network.currencySymbol}). Isi sedikit ${network.currencySymbol} untuk membayar biaya gas.`
+              isId
+                ? `Saldo gas ${network.currencySymbol} on-chain di jaringan ${network.name} kosong (0 ${network.currencySymbol}). Isi sedikit ${network.currencySymbol} untuk membayar biaya gas.`
+                : `On-chain ${network.currencySymbol} gas balance on ${network.name} is empty (0 ${network.currencySymbol}). Deposit a small amount of ${network.currencySymbol} for gas fees.`
             );
           }
 
@@ -5563,29 +5637,43 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     } catch (err: any) {
       console.error('On-chain send error:', err);
-      const rawMsg = err?.shortMessage || err?.reason || err?.info?.error?.message || err?.message || 'Transaksi gagal disiarkan ke blockchain.';
+      const rawMsg = err?.shortMessage || err?.reason || err?.info?.error?.message || err?.message || (isId ? 'Transaksi gagal disiarkan ke blockchain.' : 'Failed to broadcast transaction to blockchain.');
       const lowMsg = rawMsg.toLowerCase();
 
       let humanReadableError = rawMsg;
       if (lowMsg.includes('not valid json') || lowMsg.includes('unexpected token')) {
-        humanReadableError = `Node RPC jaringan ${network.name} mengembalikan respons tidak valid atau sibuk. Sistem sudah mengalihkan ke node cadangan — silakan coba kirim ulang.`;
+        humanReadableError = isId
+          ? `Node RPC jaringan ${network.name} mengembalikan respons tidak valid atau sibuk. Sistem sudah mengalihkan ke node cadangan — silakan coba kirim ulang.`
+          : `RPC node for ${network.name} returned an invalid response or is busy. Switched to backup node — please try again.`;
       } else if (rawMsg.includes('-32603') || lowMsg.includes('coalesce') || lowMsg.includes('internal error') || lowMsg.includes('unknown_error')) {
-        humanReadableError = `Node RPC publik ${network.name} sedang mengalami latensi atau sibuk (-32603). Silakan coba kirim ulang.`;
+        humanReadableError = isId
+          ? `Node RPC publik ${network.name} sedang mengalami latensi atau sibuk (-32603). Silakan coba kirim ulang.`
+          : `Public RPC node for ${network.name} is experiencing latency or busy (-32603). Please try sending again.`;
       } else if (lowMsg.includes('insufficient funds') || lowMsg.includes('gas * price + value')) {
-        humanReadableError = `Saldo on-chain ${network.currencySymbol} tidak mencukupi untuk membayar nilai transfer dan biaya gas jaringan (${network.name}). Silakan isi saldo asli akun Anda.`;
+        humanReadableError = isId
+          ? `Saldo on-chain ${network.currencySymbol} tidak mencukupi untuk membayar nilai transfer dan biaya gas jaringan (${network.name}). Silakan isi saldo asli akun Anda.`
+          : `Insufficient on-chain ${network.currencySymbol} balance to cover transfer value and gas fee (${network.name}). Please top up your account.`;
       } else if (lowMsg.includes('nonce too low') || lowMsg.includes('replacement transaction underpriced') || lowMsg.includes('already known')) {
-        humanReadableError = `Terjadi konflik nonce pada antrian transaksi jaringan ${network.name}. Silakan coba kembali dalam beberapa detik.`;
+        humanReadableError = isId
+          ? `Terjadi konflik nonce pada antrian transaksi jaringan ${network.name}. Silakan coba kembali dalam beberapa detik.`
+          : `Nonce conflict on ${network.name} transaction queue. Please try again in a few seconds.`;
       } else if (lowMsg.includes('max fee per gas less than block base fee') || lowMsg.includes('transaction underpriced')) {
-        humanReadableError = `Biaya gas jaringan ${network.name} baru saja meningkat. Silakan coba kirim ulang agar gas disesuaikan otomatis.`;
+        humanReadableError = isId
+          ? `Biaya gas jaringan ${network.name} baru saja meningkat. Silakan coba kirim ulang agar gas disesuaikan otomatis.`
+          : `${network.name} gas fee recently increased. Please try again to auto-adjust gas.`;
       } else if (lowMsg.includes('missing response for request') || lowMsg.includes('timeout') || lowMsg.includes('failed to fetch')) {
-        humanReadableError = `Node RPC publik ${network.name} tidak merespons atau mengalami gangguan jaringan. Silakan coba kirim kembali.`;
+        humanReadableError = isId
+          ? `Node RPC publik ${network.name} tidak merespons atau mengalami gangguan jaringan. Silakan coba kirim kembali.`
+          : `Public RPC node for ${network.name} did not respond or had a network error. Please try sending again.`;
       } else if (lowMsg.includes('could not detect network')) {
-        humanReadableError = `Gagal terhubung ke node RPC jaringan ${network.name}. Periksa koneksi internet Anda.`;
+        humanReadableError = isId
+          ? `Gagal terhubung ke node RPC jaringan ${network.name}. Periksa koneksi internet Anda.`
+          : `Failed to connect to ${network.name} RPC node. Please check your internet connection.`;
       }
 
       updateToast(toastId, {
         type: 'error',
-        title: 'Transfer Gagal!',
+        title: isId ? 'Transfer Gagal!' : 'Transfer Failed!',
         message: humanReadableError,
         duration: 7000
       });
@@ -5609,7 +5697,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       explorerUrl: `${explorerBase}/tx/${txResponse.hash}`,
       isOnChain: isRealEvmBroadcast,
       settlementType: isRealEvmBroadcast ? 'onchain' : 'internal',
-      settlementNote: isRealEvmBroadcast ? 'Broadcast On-Chain Confirmed' : 'Simulasi Dompet (Saldo Gas On-Chain Kosong)',
+      settlementNote: isRealEvmBroadcast ? 'Broadcast On-Chain Confirmed' : (isId ? 'Simulasi Dompet (Saldo Gas On-Chain Kosong)' : 'Wallet Simulation (On-Chain Gas Empty)'),
       accountAddress: currentAcc.address,
       accountId: activeAccountId
     };
@@ -5620,16 +5708,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     updateToast(toastId, {
       type: 'success',
-      title: 'Transfer Berhasil Dikirim!',
-      message: `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}`,
+      title: isId ? 'Transfer Berhasil Dikirim!' : 'Transfer Sent Successfully!',
+      message: isId ? `Berhasil mengirim ${amount} ${token.symbol} di ${network.name}` : `Sent ${amount} ${token.symbol} on ${network.name}`,
       txHash: txResponse.hash,
       explorerUrl: `${explorerBase}/tx/${txResponse.hash}`,
       duration: 6000
     });
 
     NotificationService.addNotification({
-      title: `Transfer Terkirim: -${amount} ${token.symbol}`,
-      body: `Berhasil dikirim ke ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (${network.name})`,
+      title: isId ? `Transfer Terkirim: -${amount} ${token.symbol}` : `Transfer Sent: -${amount} ${token.symbol}`,
+      body: isId ? `Berhasil dikirim ke ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (${network.name})` : `Sent to ${trimmedTo.slice(0, 6)}...${trimmedTo.slice(-4)} (${network.name})`,
       category: 'tx',
       type: 'tx_outgoing',
       amount: `-${amount} ${token.symbol}`,
@@ -5944,10 +6032,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 } });
       return newTxRecord;
     } catch (err: any) {
+      const isIdSwapErr = getStoredAppLanguage() === 'id';
       updateToast(toastId, {
         type: 'error',
-        title: settings.language === 'id' ? 'Swap Gagal!' : 'Swap Failed!',
-        message: err?.message || 'Gagal mengeksekusi swap token on-chain.',
+        title: isIdSwapErr ? 'Swap Gagal!' : 'Swap Failed!',
+        message: err?.message || (isIdSwapErr ? 'Gagal mengeksekusi swap token on-chain.' : 'Failed to execute on-chain token swap.'),
         duration: 7000
       });
       throw err;
@@ -5955,13 +6044,14 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const bindReferrerCode = async (code: string): Promise<number> => {
+    const isId = getStoredAppLanguage() === 'id';
     const cleanCode = code.trim().toUpperCase();
-    if (!cleanCode) throw new Error('Kode referral tidak boleh kosong');
+    if (!cleanCode) throw new Error(isId ? 'Kode referral tidak boleh kosong' : 'Referral code cannot be empty');
     if (cleanCode === referralProfile.referralCode.toUpperCase()) {
-      throw new Error('Tidak dapat menggunakan kode referral Anda sendiri');
+      throw new Error(isId ? 'Tidak dapat menggunakan kode referral Anda sendiri' : 'Cannot use your own referral code');
     }
     if (referralProfile.boundReferrerCode) {
-      throw new Error(`Akun sudah terikat dengan kode ${referralProfile.boundReferrerCode}`);
+      throw new Error(isId ? `Akun sudah terikat dengan kode ${referralProfile.boundReferrerCode}` : `Account is already bound to code ${referralProfile.boundReferrerCode}`);
     }
 
     const rewardBonusUsd = 5.00;
@@ -6024,10 +6114,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveCustomNetwork(net);
     const updated = getCustomNetworks();
     setCustomNetworks(updated);
+    const isId = getStoredAppLanguage() === 'id';
     showToast({
       type: 'success',
-      title: 'Jaringan Berhasil Ditambahkan',
-      message: `${net.name} (${net.currencySymbol}) siap digunakan.`
+      title: isId ? 'Jaringan Berhasil Ditambahkan' : 'Network Added',
+      message: isId ? `${net.name} (${net.currencySymbol}) siap digunakan.` : `${net.name} (${net.currencySymbol}) is ready to use.`
     });
     return updated;
   }, [showToast]);
@@ -6039,10 +6130,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (activeNetworkId === networkId) {
       setActiveNetworkId('ethereum');
     }
+    const isId = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Jaringan Dihapus',
-      message: `Jaringan kustom ${networkId} telah dihapus.`
+      title: isId ? 'Jaringan Dihapus' : 'Network Removed',
+      message: isId ? `Jaringan kustom ${networkId} telah dihapus.` : `Custom network ${networkId} has been removed.`
     });
     return updated;
   }, [activeNetworkId, showToast]);
@@ -6114,10 +6206,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     confetti({ particleCount: 40, spread: 50, origin: { y: 0.6 } });
+    const isIdTok = getStoredAppLanguage() === 'id';
     showToast({
       type: 'success',
-      title: 'Token Berhasil Ditambahkan',
-      message: `Token $${sym} (${newToken.name}) berhasil disimpan ke jaringan ${targetNet}.`
+      title: isIdTok ? 'Token Berhasil Ditambahkan' : 'Token Added',
+      message: isIdTok ? `Token $${sym} (${newToken.name}) berhasil disimpan ke jaringan ${targetNet}.` : `Token $${sym} (${newToken.name}) saved to ${targetNet}.`
     });
     return newToken;
   };
@@ -6150,10 +6243,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         .catch(() => {});
     }
 
+    const isIdTokDel = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Token Dihapus',
-      message: `Token dengan alamat ${address.slice(0, 8)}... telah dihapus.`
+      title: isIdTokDel ? 'Token Dihapus' : 'Token Removed',
+      message: isIdTokDel ? `Token dengan alamat ${address.slice(0, 8)}... telah dihapus.` : `Token at ${address.slice(0, 8)}... has been removed.`
     });
   };
 
@@ -6317,7 +6411,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: false,
       settlementType: 'gateway_qris',
       orderId: orderData.orderId,
-      settlementNote: 'Menunggu Konfirmasi dari Developer Control'
+      settlementNote: getStoredAppLanguage() === 'id' ? 'Menunggu Konfirmasi dari Developer Control' : 'Awaiting Confirmation from Developer Control'
     };
     const updatedTxs = [pendingTxRecord, ...transactions];
     setTransactions(updatedTxs);
@@ -6327,6 +6421,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const approveBuyOrder = async (orderId: string, customAmount?: string) => {
+    const isId = getStoredAppLanguage() === 'id';
     let orderIndex = buyOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
     let targetOrder = orderIndex >= 0 ? buyOrders[orderIndex] : null;
 
@@ -6347,7 +6442,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    if (!targetOrder) throw new Error(`Order deposit #${orderId} tidak ditemukan.`);
+    if (!targetOrder) throw new Error(isId ? `Order deposit #${orderId} tidak ditemukan.` : `Deposit order #${orderId} not found.`);
 
     const order = targetOrder;
     const amountToCredit = customAmount ? parseFloat(customAmount) : parseFloat(order.cryptoAmount);
@@ -6411,6 +6506,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const rejectBuyOrder = async (orderId: string, reason?: string) => {
+    const isId = getStoredAppLanguage() === 'id';
     let orderIndex = buyOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
     let targetOrder = orderIndex >= 0 ? buyOrders[orderIndex] : null;
 
@@ -6430,13 +6526,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    if (!targetOrder) throw new Error(`Order deposit #${orderId} tidak ditemukan.`);
+    if (!targetOrder) throw new Error(isId ? `Order deposit #${orderId} tidak ditemukan.` : `Deposit order #${orderId} not found.`);
 
     const order = targetOrder;
     const updatedOrder: BuyOrderRecord = {
       ...order,
       status: 'rejected',
-      proofNote: reason ? `${order.proofNote || ''} (Ditolak: ${reason})` : order.proofNote
+      proofNote: reason ? `${order.proofNote || ''} (${isId ? 'Ditolak' : 'Rejected'}: ${reason})` : order.proofNote
     };
 
     const nowTs = Date.now();
@@ -6495,7 +6591,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ...t,
             status: 'failed' as const,
-            settlementNote: `Ditolak Developer Control: ${reason || 'Pembayaran tidak sesuai atau tidak valid'}`
+            settlementNote: isId
+              ? `Ditolak Developer Control: ${reason || 'Pembayaran tidak sesuai atau tidak valid'}`
+              : `Rejected by Developer Control: ${reason || 'Invalid or mismatched payment'}`
           };
         }
         return t;
@@ -6542,10 +6640,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
 
+    const isIdOrd = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Order Dihapus',
-      message: 'Riwayat deposit berhasil dihapus dari sistem.'
+      title: isIdOrd ? 'Order Dihapus' : 'Order Deleted',
+      message: isIdOrd ? 'Riwayat deposit berhasil dihapus dari sistem.' : 'Deposit history removed from the system.'
     });
   };
 
@@ -6615,7 +6714,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: false,
       settlementType,
       orderId: refId,
-      settlementNote: reason || (settlementType === 'gateway_qris' ? 'Verifikasi Gateway QRIS' : 'Penyesuaian Saldo Developer')
+      settlementNote: reason || (getStoredAppLanguage() === 'id'
+        ? (settlementType === 'gateway_qris' ? 'Verifikasi Gateway QRIS' : 'Penyesuaian Saldo Developer')
+        : (settlementType === 'gateway_qris' ? 'QRIS Gateway Verification' : 'Developer Balance Adjustment'))
     };
 
     // Replace pending record if it exists with the same hash/orderId, else prepend
@@ -6645,6 +6746,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     fiatAmount: number;
     fiatCurrency: 'IDR' | 'USD';
   }): Promise<WithdrawalOrderRecord> => {
+    const isIdW = getStoredAppLanguage() === 'id';
     const {
       tokenSymbol,
       tokenAmount,
@@ -6662,7 +6764,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const numAmount = parseFloat(tokenAmount);
     if (isNaN(numAmount) || numAmount <= 0) {
-      throw new Error('Nominal penarikan tidak valid.');
+      throw new Error(isIdW ? 'Nominal penarikan tidak valid.' : 'Invalid withdrawal amount.');
     }
 
     // Find token & verify current balance on the specific network
@@ -6678,7 +6780,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : parseFloat(targetToken?.balance || '0');
 
     if (currentBal < numAmount) {
-      throw new Error(`Saldo ${tokenSymbol} di jaringan ${networkId} tidak mencukupi untuk penarikan. Saldo tersedia: ${currentBal} ${tokenSymbol}`);
+      throw new Error(
+        isIdW
+          ? `Saldo ${tokenSymbol} di jaringan ${networkId} tidak mencukupi untuk penarikan. Saldo tersedia: ${currentBal} ${tokenSymbol}`
+          : `Insufficient ${tokenSymbol} balance on ${networkId} for withdrawal. Available balance: ${currentBal} ${tokenSymbol}`
+      );
     }
 
     const newBalNum = Math.max(0, currentBal - numAmount);
@@ -6768,7 +6874,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: false,
       settlementType: 'gateway_withdraw',
       orderId: orderRef,
-      settlementNote: `Permintaan Penarikan ke ${destination.providerName} (${destination.accountNumber}) a.n. ${destination.accountHolderName} - Menunggu proses admin`
+      settlementNote: isIdW
+        ? `Permintaan Penarikan ke ${destination.providerName} (${destination.accountNumber}) a.n. ${destination.accountHolderName} - Menunggu proses admin`
+        : `Withdrawal Request to ${destination.providerName} (${destination.accountNumber}) for ${destination.accountHolderName} - Awaiting admin processing`
     };
 
     // Record incoming crypto to Admin Treasury Account transaction history
@@ -6786,7 +6894,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: false,
       settlementType: 'gateway_withdraw',
       orderId: orderRef,
-      settlementNote: `Kripto Penarikan User #${orderRef} (${destination.providerName}) Masuk Kas Dompet Admin`
+      settlementNote: isIdW
+        ? `Kripto Penarikan User #${orderRef} (${destination.providerName}) Masuk Kas Dompet Admin`
+        : `User Withdrawal Crypto #${orderRef} (${destination.providerName}) Received in Admin Treasury`
     };
 
     const updatedTxs = [newTxRecord, adminTreasuryTx, ...transactions];
@@ -6798,8 +6908,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     NativeBridge.playNotificationSound('receive');
 
     NotificationService.addNotification({
-      title: `Permintaan Penarikan: -${tokenAmount} ${tokenSymbol}`,
-      body: `Permintaan transfer ke ${destination.providerName} (${destination.accountNumber}) sebesar ${fiatCurrency === 'IDR' ? `IDR ${fiatAmount.toLocaleString('id-ID')}` : `$${fiatAmount} USD`} telah dikirim & menunggu proses admin.`,
+      title: isIdW ? `Permintaan Penarikan: -${tokenAmount} ${tokenSymbol}` : `Withdrawal Request: -${tokenAmount} ${tokenSymbol}`,
+      body: isIdW
+        ? `Permintaan transfer ke ${destination.providerName} (${destination.accountNumber}) sebesar ${fiatCurrency === 'IDR' ? `IDR ${fiatAmount.toLocaleString('id-ID')}` : `$${fiatAmount} USD`} telah dikirim & menunggu proses admin.`
+        : `Transfer request to ${destination.providerName} (${destination.accountNumber}) for ${fiatCurrency === 'IDR' ? `IDR ${fiatAmount.toLocaleString('id-ID')}` : `$${fiatAmount} USD`} submitted & awaiting admin processing.`,
       type: 'tx_outgoing',
       category: 'tx',
       tokenSymbol
@@ -6807,8 +6919,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'info',
-      title: 'Permintaan Penarikan Terkirim',
-      message: `Order ${orderRef} telah dibuat. Menunggu persetujuan & transfer manual oleh admin.`,
+      title: isIdW ? 'Permintaan Penarikan Terkirim' : 'Withdrawal Request Submitted',
+      message: isIdW
+        ? `Order ${orderRef} telah dibuat. Menunggu persetujuan & transfer manual oleh admin.`
+        : `Order ${orderRef} created. Awaiting admin approval & manual transfer.`,
       duration: 6000
     });
 
@@ -6816,6 +6930,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const approveWithdrawalOrder = async (orderId: string, txRef?: string) => {
+    const isIdW = getStoredAppLanguage() === 'id';
     let orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
     let targetOrder = orderIndex >= 0 ? withdrawalOrders[orderIndex] : null;
 
@@ -6835,7 +6950,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    if (!targetOrder) throw new Error(`Order penarikan #${orderId} tidak ditemukan`);
+    if (!targetOrder) throw new Error(isIdW ? `Order penarikan #${orderId} tidak ditemukan` : `Withdrawal order #${orderId} not found`);
 
     const order = targetOrder;
     const dest = order.destination || ({} as any);
@@ -6905,7 +7020,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ...t,
             status: 'confirmed' as const,
-            settlementNote: `Penarikan Selesai: Dana ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} telah ditransfer ke ${providerName} (${accountNumber}) a.n. ${accountHolderName}`
+            settlementNote: isIdW
+              ? `Penarikan Selesai: Dana ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} telah ditransfer ke ${providerName} (${accountNumber}) a.n. ${accountHolderName}`
+              : `Withdrawal Completed: ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount}`} transferred to ${providerName} (${accountNumber}) for ${accountHolderName}`
           };
         }
         return t;
@@ -6921,8 +7038,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch {}
 
     NotificationService.addNotification({
-      title: `Penarikan Selesai! (#${order.orderId})`,
-      body: `Transfer sebesar ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} telah berhasil dikirim ke ${providerName} (${accountNumber}).`,
+      title: isIdW ? `Penarikan Selesai! (#${order.orderId})` : `Withdrawal Completed! (#${order.orderId})`,
+      body: isIdW
+        ? `Transfer sebesar ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} telah berhasil dikirim ke ${providerName} (${accountNumber}).`
+        : `Transfer of ${fiatCurrency === 'IDR' ? `IDR ${order.fiatAmount.toLocaleString('id-ID')}` : `$${order.fiatAmount} USD`} has been sent to ${providerName} (${accountNumber}).`,
       type: 'tx_outgoing',
       category: 'tx',
       tokenSymbol: order.tokenSymbol
@@ -6930,12 +7049,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: 'Penarikan Disetujui & Selesai',
-      message: `Order ${order.orderId} (${providerName}) berhasil diselesaikan.`
+      title: isIdW ? 'Penarikan Disetujui & Selesai' : 'Withdrawal Approved & Completed',
+      message: isIdW
+        ? `Order ${order.orderId} (${providerName}) berhasil diselesaikan.`
+        : `Order ${order.orderId} (${providerName}) has been completed.`
     });
   };
 
   const processWithdrawalOrder = async (orderId: string) => {
+    const isIdW = getStoredAppLanguage() === 'id';
     let orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
     let targetOrder = orderIndex >= 0 ? withdrawalOrders[orderIndex] : null;
 
@@ -6955,7 +7077,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    if (!targetOrder) throw new Error(`Order penarikan #${orderId} tidak ditemukan`);
+    if (!targetOrder) throw new Error(isIdW ? `Order penarikan #${orderId} tidak ditemukan` : `Withdrawal order #${orderId} not found`);
 
     const order = targetOrder;
     const dest = order.destination || ({} as any);
@@ -7011,7 +7133,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (t.hash === order.orderId || t.orderId === order.orderId) {
           return {
             ...t,
-            settlementNote: `Sedang diproses transfer oleh Admin ke ${providerName} (${accountNumber})`
+            settlementNote: isIdW
+              ? `Sedang diproses transfer oleh Admin ke ${providerName} (${accountNumber})`
+              : `Transfer being processed by Admin to ${providerName} (${accountNumber})`
           };
         }
         return t;
@@ -7022,12 +7146,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'info',
-      title: 'Status Diperbarui',
-      message: `Order ${order.orderId} ditandai SEDANG DIPROSES transfer.`
+      title: isIdW ? 'Status Diperbarui' : 'Status Updated',
+      message: isIdW
+        ? `Order ${order.orderId} ditandai SEDANG DIPROSES transfer.`
+        : `Order ${order.orderId} marked as PROCESSING transfer.`
     });
   };
 
   const rejectWithdrawalOrder = async (orderId: string, reason?: string) => {
+    const isIdW = getStoredAppLanguage() === 'id';
     let orderIndex = withdrawalOrders.findIndex(o => o.id === orderId || o.orderId === orderId);
     let targetOrder = orderIndex >= 0 ? withdrawalOrders[orderIndex] : null;
 
@@ -7047,7 +7174,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {}
     }
 
-    if (!targetOrder) throw new Error(`Order penarikan #${orderId} tidak ditemukan`);
+    if (!targetOrder) throw new Error(isIdW ? `Order penarikan #${orderId} tidak ditemukan` : `Withdrawal order #${orderId} not found`);
 
     const order = targetOrder;
     const dest = order.destination || ({} as any);
@@ -7060,8 +7187,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         method: dest.method || 'bank_transfer',
         providerName,
         accountNumber: dest.accountNumber || '-',
-        accountHolderName: dest.accountHolderName || 'Pengguna',
-        notes: reason ? `Ditolak Admin: ${reason}` : dest.notes
+        accountHolderName: dest.accountHolderName || (isIdW ? 'Pengguna' : 'User'),
+        notes: reason ? `${isIdW ? 'Ditolak Admin' : 'Rejected by Admin'}: ${reason}` : dest.notes
       }
     };
 
@@ -7111,7 +7238,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       order.networkId,
       order.tokenSymbol,
       refundAmount,
-      `Refund Penarikan Ditolak (#${order.orderId}): ${reason || 'Data rekening tidak sesuai'}`,
+      isIdW
+        ? `Refund Penarikan Ditolak (#${order.orderId}): ${reason || 'Data rekening tidak sesuai'}`
+        : `Rejected Withdrawal Refund (#${order.orderId}): ${reason || 'Account details mismatch'}`,
       'gateway_withdraw',
       order.orderId
     );
@@ -7130,7 +7259,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return {
             ...t,
             status: 'failed' as const,
-            settlementNote: `Penarikan Ditolak: ${reason || 'Data rekening tidak sesuai'}. Saldo +${order.tokenAmount} ${order.tokenSymbol} telah dikembalikan ke dompet.`
+            settlementNote: isIdW
+              ? `Penarikan Ditolak: ${reason || 'Data rekening tidak sesuai'}. Saldo +${order.tokenAmount} ${order.tokenSymbol} telah dikembalikan ke dompet.`
+              : `Withdrawal Rejected: ${reason || 'Account details mismatch'}. +${order.tokenAmount} ${order.tokenSymbol} has been refunded to your wallet.`
           };
         }
         return t;
@@ -7140,8 +7271,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     NotificationService.addNotification({
-      title: `Penarikan Ditolak & Saldo Dikembalikan (#${order.orderId})`,
-      body: `Penarikan ke ${providerName} ditolak (${reason || 'Data rekening tidak sesuai'}). Saldo +${order.tokenAmount} ${order.tokenSymbol} telah otomatis dikembalikan ke dompet Anda.`,
+      title: isIdW
+        ? `Penarikan Ditolak & Saldo Dikembalikan (#${order.orderId})`
+        : `Withdrawal Rejected & Refunded (#${order.orderId})`,
+      body: isIdW
+        ? `Penarikan ke ${providerName} ditolak (${reason || 'Data rekening tidak sesuai'}). Saldo +${order.tokenAmount} ${order.tokenSymbol} telah otomatis dikembalikan ke dompet Anda.`
+        : `Withdrawal to ${providerName} rejected (${reason || 'Account details mismatch'}). +${order.tokenAmount} ${order.tokenSymbol} has been automatically refunded to your wallet.`,
       type: 'security',
       category: 'security',
       tokenSymbol: order.tokenSymbol
@@ -7149,8 +7284,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'warning',
-      title: 'Penarikan Ditolak & Saldo Direfund',
-      message: `Order ${order.orderId} ditolak. Saldo +${order.tokenAmount} ${order.tokenSymbol} berhasil dikembalikan ke akun pengguna.`
+      title: isIdW ? 'Penarikan Ditolak & Saldo Direfund' : 'Withdrawal Rejected & Refunded',
+      message: isIdW
+        ? `Order ${order.orderId} ditolak. Saldo +${order.tokenAmount} ${order.tokenSymbol} berhasil dikembalikan ke akun pengguna.`
+        : `Order ${order.orderId} rejected. +${order.tokenAmount} ${order.tokenSymbol} refunded to user account.`
     });
   };
 
@@ -7188,10 +7325,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     window.dispatchEvent(new CustomEvent('baserocky_transactions_updated'));
 
+    const isIdWd = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Order Dihapus',
-      message: 'Riwayat penarikan berhasil dihapus dari sistem.'
+      title: isIdWd ? 'Order Dihapus' : 'Order Deleted',
+      message: isIdWd ? 'Riwayat penarikan berhasil dihapus dari sistem.' : 'Withdrawal history removed from the system.'
     });
   };
 
@@ -7200,9 +7338,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     contractAddress: string,
     networkId: NetworkId
   ): Promise<{ name: string; symbol: string; decimals: number; totalSupply: string; detectedNetworkId?: NetworkId; logoUrl?: string; isValid: boolean; error?: string }> => {
+    const isIdVerify = getStoredAppLanguage() === 'id';
     try {
       if (!contractAddress || !contractAddress.trim()) {
-        return { name: '', symbol: '', decimals: 18, totalSupply: '0', isValid: false, error: 'Alamat smart contract tidak boleh kosong.' };
+        return { name: '', symbol: '', decimals: 18, totalSupply: '0', isValid: false, error: isIdVerify ? 'Alamat smart contract tidak boleh kosong.' : 'Smart contract address cannot be empty.' };
       }
 
       const trimmed = contractAddress.trim();
@@ -7403,7 +7542,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         decimals: 18,
         totalSupply: '0',
         isValid: false,
-        error: `Smart contract belum terdeteksi aktif di blockchain ${network.name}. Pastikan alamat contract benar dan pilih jaringan yang sesuai (misal: Robinhood Chain, BSC, Ethereum, atau Base).`
+        error: isIdVerify
+          ? `Smart contract belum terdeteksi aktif di blockchain ${network.name}. Pastikan alamat contract benar dan pilih jaringan yang sesuai (misal: Robinhood Chain, BSC, Ethereum, atau Base).`
+          : `Smart contract is not detected as active on ${network.name}. Please verify the contract address and select the matching network (e.g., Robinhood Chain, BSC, Ethereum, or Base).`
       };
     } catch (err: any) {
       return {
@@ -7412,7 +7553,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         decimals: 18,
         totalSupply: '0',
         isValid: false,
-        error: err?.message || 'Gagal membaca smart contract di blockchain'
+        error: err?.message || (isIdVerify ? 'Gagal membaca smart contract di blockchain' : 'Failed to read smart contract on the blockchain')
       };
     }
   };
@@ -7535,16 +7676,20 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       console.warn('[Developer Control] Global presale approve broadcast failed:', err);
     }
 
+    const isIdPresaleAdm = getStoredAppLanguage() === 'id';
     const approvedCamp = updated.find(c => c.id === id);
     showToast({
       type: 'success',
-      title: 'Presale Disetujui & Aktif!',
-      message: `Presale token $${approvedCamp?.tokenSymbol || ''} berhasil disetujui dan kini aktif dibuka untuk publik.`
+      title: isIdPresaleAdm ? 'Presale Disetujui & Aktif!' : 'Presale Approved & Active!',
+      message: isIdPresaleAdm
+        ? `Presale token $${approvedCamp?.tokenSymbol || ''} berhasil disetujui dan kini aktif dibuka untuk publik.`
+        : `Token presale $${approvedCamp?.tokenSymbol || ''} has been approved and is now open to the public.`
     });
   };
 
   const rejectPresaleCampaign = async (id: string, reason?: string) => {
-    const defaultReason = reason || 'Pengajuan listing koin ditolak oleh Tim Developer.';
+    const isIdPresaleAdm = getStoredAppLanguage() === 'id';
+    const defaultReason = reason || (isIdPresaleAdm ? 'Pengajuan listing koin ditolak oleh Tim Developer.' : 'Coin listing request was declined by the Developer Team.');
     const updated = presaleCampaigns.map(c => {
       if (c.id === id) {
         return {
@@ -7582,8 +7727,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const rejectedCamp = updated.find(c => c.id === id);
     showToast({
       type: 'info',
-      title: 'Presale Ditolak',
-      message: `Presale token $${rejectedCamp?.tokenSymbol || ''} telah ditolak: ${defaultReason}`
+      title: isIdPresaleAdm ? 'Presale Ditolak' : 'Presale Rejected',
+      message: isIdPresaleAdm
+        ? `Presale token $${rejectedCamp?.tokenSymbol || ''} telah ditolak: ${defaultReason}`
+        : `Token presale $${rejectedCamp?.tokenSymbol || ''} was rejected: ${defaultReason}`
     });
   };
 
@@ -7734,18 +7881,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       };
 
+      const isIdSync = getStoredAppLanguage() === 'id';
       await savePresaleCampaign(updatedCampaign);
       showToast({
         type: 'success',
-        title: 'Data On-Chain Terverifikasi',
-        message: `Total Supply & status smart contract ${activeCampaign.tokenSymbol} berhasil disinkronkan langsung dari block #${contractMonitorState.lastScannedBlock}.`
+        title: isIdSync ? 'Data On-Chain Terverifikasi' : 'On-Chain Data Verified',
+        message: isIdSync
+          ? `Total Supply & status smart contract ${activeCampaign.tokenSymbol} berhasil disinkronkan langsung dari block #${contractMonitorState.lastScannedBlock}.`
+          : `Total Supply & smart contract status for ${activeCampaign.tokenSymbol} synced directly from block #${contractMonitorState.lastScannedBlock}.`
       });
     } catch (e: any) {
+      const isIdSync = getStoredAppLanguage() === 'id';
       console.warn('Failed to refresh on-chain campaign data:', e);
       showToast({
         type: 'error',
-        title: 'Gagal Sinkron On-Chain',
-        message: e?.message || 'Tidak dapat membaca data live smart contract dari RPC node.'
+        title: isIdSync ? 'Gagal Sinkron On-Chain' : 'On-Chain Sync Failed',
+        message: e?.message || (isIdSync ? 'Tidak dapat membaca data live smart contract dari RPC node.' : 'Unable to read live smart contract data from RPC node.')
       });
     }
   };
@@ -7754,6 +7905,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     contract: MonitoredContract,
     customFeeEth?: number
   ): Promise<TransactionRecord> => {
+    const isIdApply = getStoredAppLanguage() === 'id';
     const decryptedAccounts = memoryVaultRef.current?.accounts;
     const vaultAccounts = encryptedVault?.accounts || [];
     const currentAcc = decryptedAccounts?.find(a => a.id === activeAccountId) ||
@@ -7762,7 +7914,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                        vaultAccounts[0];
 
     if (!currentAcc) {
-      throw new Error('Akun dompet tidak ditemukan atau dompet masih terkunci.');
+      throw new Error(isIdApply ? 'Akun dompet tidak ditemukan atau dompet masih terkunci.' : 'Wallet account not found or wallet is still locked.');
     }
 
     const targetNetId = normalizeNetworkId(contract.networkId || activeNetworkId);
@@ -7776,8 +7928,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const toastId = showToast({
       type: 'pending',
-      title: 'Memproses Biaya Developer On-Chain...',
-      message: `Menyiarkan transaksi ${devFeeEth} ${network.currencySymbol} ke Developer Treasury (${network.name})...`,
+      title: isIdApply ? 'Memproses Biaya Developer On-Chain...' : 'Processing On-Chain Developer Fee...',
+      message: isIdApply
+        ? `Menyiarkan transaksi ${devFeeEth} ${network.currencySymbol} ke Developer Treasury (${network.name})...`
+        : `Broadcasting ${devFeeEth} ${network.currencySymbol} transaction to Developer Treasury (${network.name})...`,
       duration: 0
     });
 
@@ -7789,7 +7943,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Strictly check on-chain balance - off-chain/local balance is NOT allowed for presale activation
       if (onChainBalEth < devFeeEth) {
         throw new Error(
-          `Gagal Aktivasi Presale: Fitur aktivasi presale hanya dapat dilakukan menggunakan saldo On-Chain asli di blockchain (${network.currencySymbol}). Saldo off-chain/lokal tidak didukung. Saldo On-Chain dompet Anda saat ini: ${onChainBalEth.toFixed(4)} ${network.currencySymbol}, dibutuhkan minimal ${devFeeEth} ${network.currencySymbol} On-Chain. Silakan lakukan deposit on-chain ke alamat dompet Anda.`
+          isIdApply
+            ? `Gagal Aktivasi Presale: Fitur aktivasi presale hanya dapat dilakukan menggunakan saldo On-Chain asli di blockchain (${network.currencySymbol}). Saldo off-chain/lokal tidak didukung. Saldo On-Chain dompet Anda saat ini: ${onChainBalEth.toFixed(4)} ${network.currencySymbol}, dibutuhkan minimal ${devFeeEth} ${network.currencySymbol} On-Chain. Silakan lakukan deposit on-chain ke alamat dompet Anda.`
+            : `Presale Activation Failed: Presale activation requires authentic on-chain balance (${network.currencySymbol}). Off-chain/local balance is not supported. Your current on-chain balance: ${onChainBalEth.toFixed(4)} ${network.currencySymbol}, minimum required: ${devFeeEth} ${network.currencySymbol} on-chain. Please deposit on-chain to your wallet address.`
         );
       }
 
@@ -7899,7 +8055,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         submitterAddress: currentAcc.address,
         devFeeTxHash: txHash,
         submittedAt: Date.now(),
-        description: `Presale token resmi ${contract.name} ($${contract.symbol}) terverifikasi on-chain di ${contract.networkId}. Menunggu konfirmasi dari Tim Developer.`,
+        description: isIdApply
+          ? `Presale token resmi ${contract.name} ($${contract.symbol}) terverifikasi on-chain di ${contract.networkId}. Menunggu konfirmasi dari Tim Developer.`
+          : `Official presale for ${contract.name} ($${contract.symbol}) verified on-chain on ${contract.networkId}. Awaiting Developer Team approval.`,
         minBuyEth: 0.01,
         maxBuyEth: 10,
         isVerifiedOnChain: true,
@@ -7919,8 +8077,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       updateToast(toastId, {
         type: 'success',
-        title: 'Pembayaran Fee Sah On-Chain!',
-        message: `Berhasil membayar developer fee ${devFeeEth} ${network.currencySymbol}. Pengajuan presale $${contract.symbol} telah diserahkan dan menunggu persetujuan (approval) Developer di Admin Panel.`,
+        title: isIdApply ? 'Pembayaran Fee Sah On-Chain!' : 'On-Chain Fee Payment Confirmed!',
+        message: isIdApply
+          ? `Berhasil membayar developer fee ${devFeeEth} ${network.currencySymbol}. Pengajuan presale $${contract.symbol} telah diserahkan dan menunggu persetujuan (approval) Developer di Admin Panel.`
+          : `Paid developer fee of ${devFeeEth} ${network.currencySymbol}. Presale submission for $${contract.symbol} has been submitted for Developer approval.`,
         txHash: txHash,
         explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
         duration: 8000
@@ -7931,8 +8091,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err: any) {
       updateToast(toastId, {
         type: 'error',
-        title: 'Gagal Membayar Developer Fee!',
-        message: err?.message || 'Transaksi on-chain gagal atau saldo tidak mencukupi.',
+        title: isIdApply ? 'Gagal Membayar Developer Fee!' : 'Developer Fee Payment Failed!',
+        message: err?.message || (isIdApply ? 'Transaksi on-chain gagal atau saldo tidak mencukupi.' : 'On-chain transaction failed or insufficient balance.'),
         duration: 7000
       });
       throw err;
@@ -7955,6 +8115,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pin?: string;
     onProgress?: (stage: string, msg: string) => void;
   }): Promise<DeployedTokenRecord> => {
+    const isIdDeploy = getStoredAppLanguage() === 'id';
     let decryptedAccounts = memoryVaultRef.current?.accounts;
 
     // Auto-decrypt vault if PIN is provided (or session PIN cached)
@@ -7967,7 +8128,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setIsLocked(false);
         decryptedAccounts = decrypted.accounts;
       } catch {
-        throw new Error('PIN dompet salah. Harap periksa kembali PIN Anda untuk membuka kunci penandatanganan on-chain.');
+        throw new Error(
+          isIdDeploy
+            ? 'PIN dompet salah. Harap periksa kembali PIN Anda untuk membuka kunci penandatanganan on-chain.'
+            : 'Incorrect wallet PIN. Please check your PIN to unlock on-chain signing.'
+        );
       }
     }
 
@@ -7984,10 +8149,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
 
     if (!currentAcc && !web3Connection.address) {
-      throw new Error('WALLET_LOCKED_NEED_PIN: Akun dompet tidak ditemukan atau masih terkunci. Silakan buka kunci dompet Anda.');
+      throw new Error(
+        isIdDeploy
+          ? 'WALLET_LOCKED_NEED_PIN: Akun dompet tidak ditemukan atau masih terkunci. Silakan buka kunci dompet Anda.'
+          : 'WALLET_LOCKED_NEED_PIN: Wallet account not found or still locked. Please unlock your wallet.'
+      );
     }
     if (!privateKey && !isExternalWeb3) {
-      throw new Error('WALLET_LOCKED_NEED_PIN: Kunci privat belum terbuka di sesi ini. Masukkan PIN dompet Anda untuk menandatangani transaksi on-chain.');
+      throw new Error(
+        isIdDeploy
+          ? 'WALLET_LOCKED_NEED_PIN: Kunci privat belum terbuka di sesi ini. Masukkan PIN dompet Anda untuk menandatangani transaksi on-chain.'
+          : 'WALLET_LOCKED_NEED_PIN: Private key is not unlocked in this session. Enter your wallet PIN to sign on-chain transactions.'
+      );
     }
 
     const baseCreatorAddress = currentAcc?.address || web3Connection.address || '';
@@ -8080,14 +8253,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pin?: string,
     referralCode?: string
   ): Promise<TransactionRecord> => {
+    const isIdPre = getStoredAppLanguage() === 'id';
     if (campaign.status === 'pending_approval' || campaign.approvalStatus === 'pending') {
-      throw new Error('Presale koin ini sedang menunggu konfirmasi/persetujuan dari Admin Developer.');
+      throw new Error(isIdPre ? 'Presale koin ini sedang menunggu konfirmasi/persetujuan dari Admin Developer.' : 'This coin presale is awaiting confirmation/approval from the Developer Admin.');
     }
     if (campaign.status === 'rejected' || campaign.approvalStatus === 'rejected') {
-      throw new Error(`Presale koin ini ditolak oleh Admin: ${campaign.rejectionReason || 'Tidak aktif'}`);
+      throw new Error(
+        isIdPre
+          ? `Presale koin ini ditolak oleh Admin: ${campaign.rejectionReason || 'Tidak aktif'}`
+          : `This coin presale was rejected by Admin: ${campaign.rejectionReason || 'Inactive'}`
+      );
     }
     if (campaign.status !== 'active') {
-      throw new Error('Presale koin ini sedang tidak aktif.');
+      throw new Error(isIdPre ? 'Presale koin ini sedang tidak aktif.' : 'This coin presale is currently inactive.');
     }
 
     let decryptedAccounts = memoryVaultRef.current?.accounts;
@@ -8109,7 +8287,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                        vaultAccounts[0];
 
     if (!currentAcc) {
-      throw new Error('Kunci dompet tidak ditemukan atau dompet terkunci. Masukkan PIN dompet Anda.');
+      throw new Error(isIdPre ? 'Kunci dompet tidak ditemukan atau dompet terkunci. Masukkan PIN dompet Anda.' : 'Wallet key not found or wallet is locked. Please enter your wallet PIN.');
     }
 
     const targetNetId = normalizeNetworkId(campaign.networkId || activeNetworkId);
@@ -8118,20 +8296,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const toastId = showToast({
       type: 'pending',
-      title: `Memproses Presale ${campaign.tokenSymbol}...`,
-      message: `Menyiarkan transaksi ${payAmount} ${payCurrency} ke smart contract on-chain (${network.name})...`,
+      title: isIdPre ? `Memproses Presale ${campaign.tokenSymbol}...` : `Processing ${campaign.tokenSymbol} Presale...`,
+      message: isIdPre
+        ? `Menyiarkan transaksi ${payAmount} ${payCurrency} ke smart contract on-chain (${network.name})...`
+        : `Broadcasting ${payAmount} ${payCurrency} to on-chain smart contract (${network.name})...`,
       duration: 0
     });
 
     try {
       const numPay = parseFloat(payAmount);
       if (isNaN(numPay) || numPay <= 0) {
-        throw new Error('Jumlah pembayaran presale tidak valid.');
+        throw new Error(isIdPre ? 'Jumlah pembayaran presale tidak valid.' : 'Invalid presale payment amount.');
       }
 
       // Check min and max limits
       if (campaign.minBuyEth && numPay < campaign.minBuyEth && payCurrency === 'ETH') {
-        throw new Error(`Minimal pembelian presale adalah ${campaign.minBuyEth} ETH.`);
+        throw new Error(
+          isIdPre
+            ? `Minimal pembelian presale adalah ${campaign.minBuyEth} ETH.`
+            : `Minimum presale purchase is ${campaign.minBuyEth} ETH.`
+        );
       }
 
       // 1. Verify user's balance for active account via resilient RPC fallback
@@ -8152,7 +8336,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const effectiveBal = onChainBalEth > 0 ? onChainBalEth : walletLocalBal;
 
         if (effectiveBal < numPay) {
-          throw new Error(`Saldo ${payCurrency} tidak mencukupi (${effectiveBal.toFixed(4)} ${payCurrency} tersedia, dibutuhkan ${numPay} ${payCurrency}).`);
+          throw new Error(
+            isIdPre
+              ? `Saldo ${payCurrency} tidak mencukupi (${effectiveBal.toFixed(4)} ${payCurrency} tersedia, dibutuhkan ${numPay} ${payCurrency}).`
+              : `Insufficient ${payCurrency} balance (${effectiveBal.toFixed(4)} ${payCurrency} available, ${numPay} ${payCurrency} required).`
+          );
         }
 
         if (privateKey && onChainBalEth >= numPay) {
@@ -8180,7 +8368,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const erc20Token = tokens.find(t => t.symbol.toUpperCase() === payCurrency.toUpperCase());
         const tokenBal = parseFloat(existingAccountBalances[payCurrency] || erc20Token?.balance || '0');
         if (tokenBal < numPay) {
-          throw new Error(`Saldo ${payCurrency} tidak mencukupi (${tokenBal} ${payCurrency} tersedia, dibutuhkan ${numPay} ${payCurrency}).`);
+          throw new Error(
+            isIdPre
+              ? `Saldo ${payCurrency} tidak mencukupi (${tokenBal} ${payCurrency} tersedia, dibutuhkan ${numPay} ${payCurrency}).`
+              : `Insufficient ${payCurrency} balance (${tokenBal} ${payCurrency} available, ${numPay} ${payCurrency} required).`
+          );
         }
         txHash = `presale_erc20_${Date.now()}`;
 
@@ -8350,8 +8542,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       updateToast(toastId, {
         type: 'success',
-        title: 'Presale Berhasil Dikonfirmasi!',
-        message: `Menerima ${tokensReceived} ${campaign.tokenSymbol} di jaringan ${network.name}`,
+        title: isIdPre ? 'Presale Berhasil Dikonfirmasi!' : 'Presale Confirmed!',
+        message: isIdPre
+          ? `Menerima ${tokensReceived} ${campaign.tokenSymbol} di jaringan ${network.name}`
+          : `Received ${tokensReceived} ${campaign.tokenSymbol} on ${network.name}`,
         txHash: isPresaleOnChain ? txHash : undefined,
         explorerUrl: isPresaleOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
         duration: 6000
@@ -8362,8 +8556,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err: any) {
       updateToast(toastId, {
         type: 'error',
-        title: 'Pembelian Presale Gagal!',
-        message: err?.message || 'Transaksi gagal atau ditolak jaringan.',
+        title: isIdPre ? 'Pembelian Presale Gagal!' : 'Presale Purchase Failed!',
+        message: err?.message || (isIdPre ? 'Transaksi gagal atau ditolak jaringan.' : 'Transaction failed or rejected by network.'),
         duration: 7000
       });
       throw err;
@@ -8681,17 +8875,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     amountA: string,
     amountB: string
   ): Promise<{ success: boolean; position: UserLiquidityPosition; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }> => {
+    const isIdLp = getStoredAppLanguage() === 'id';
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
     if (!activeAcc) {
-      throw new Error('Dompet belum dibuka atau tidak ditemukan akun aktif.');
+      throw new Error(isIdLp ? 'Dompet belum dibuka atau tidak ditemukan akun aktif.' : 'Wallet is locked or no active account found.');
     }
     const userAddress = activeAcc.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || 'default_account');
 
     const numA = parseFloat(amountA);
     const numB = parseFloat(amountB);
     if (isNaN(numA) || numA <= 0 || isNaN(numB) || numB <= 0) {
-      throw new Error('Nominal deposit likuiditas tidak valid.');
+      throw new Error(isIdLp ? 'Nominal deposit likuiditas tidak valid.' : 'Invalid liquidity deposit amount.');
     }
 
     // Check balances for Token A & Token B
@@ -8703,17 +8898,27 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const balB = parseFloat(existingBalances[pool.tokenB.symbol.toUpperCase()] || existingBalances[pool.tokenB.symbol] || tokB?.balance || '0');
 
     if (balA < numA) {
-      throw new Error(`Saldo ${pool.tokenA.symbol} tidak mencukupi (${balA.toFixed(4)} tersedia, dibutuhkan ${numA.toFixed(4)}).`);
+      throw new Error(
+        isIdLp
+          ? `Saldo ${pool.tokenA.symbol} tidak mencukupi (${balA.toFixed(4)} tersedia, dibutuhkan ${numA.toFixed(4)}).`
+          : `Insufficient ${pool.tokenA.symbol} balance (${balA.toFixed(4)} available, ${numA.toFixed(4)} required).`
+      );
     }
     if (balB < numB) {
-      throw new Error(`Saldo ${pool.tokenB.symbol} tidak mencukupi (${balB.toFixed(4)} tersedia, dibutuhkan ${numB.toFixed(4)}).`);
+      throw new Error(
+        isIdLp
+          ? `Saldo ${pool.tokenB.symbol} tidak mencukupi (${balB.toFixed(4)} tersedia, dibutuhkan ${numB.toFixed(4)}).`
+          : `Insufficient ${pool.tokenB.symbol} balance (${balB.toFixed(4)} available, ${numB.toFixed(4)} required).`
+      );
     }
 
     const network = SUPPORTED_NETWORKS[pool.networkId] || SUPPORTED_NETWORKS['base-mainnet'];
     const toastId = showToast({
       type: 'pending',
-      title: `Menyetor Likuiditas ${pool.pairName}...`,
-      message: `Menyetor ${numA} ${pool.tokenA.symbol} + ${numB} ${pool.tokenB.symbol} ke LP Smart Contract (${network.name})...`,
+      title: isIdLp ? `Menyetor Likuiditas ${pool.pairName}...` : `Adding Liquidity to ${pool.pairName}...`,
+      message: isIdLp
+        ? `Menyetor ${numA} ${pool.tokenA.symbol} + ${numB} ${pool.tokenB.symbol} ke LP Smart Contract (${network.name})...`
+        : `Depositing ${numA} ${pool.tokenA.symbol} + ${numB} ${pool.tokenB.symbol} to LP Smart Contract (${network.name})...`,
       duration: 0
     });
 
@@ -8753,7 +8958,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.message || 'Gagal menambahkan likuiditas di smart contract.');
+        throw new Error(data.message || (isIdLp ? 'Gagal menambahkan likuiditas di smart contract.' : 'Failed to add liquidity on smart contract.'));
       }
 
       const txHash = (data.txHash && !data.txHash.startsWith('0x-simulated')) ? data.txHash : `lp_add_${Date.now()}`;
@@ -8774,7 +8979,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         gasFee: isLpOnChain ? `<0.0001 ${network.currencySymbol}` : '0 (Gasless Pool)',
         explorerUrl: isLpOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
         isOnChain: isLpOnChain,
-        settlementNote: `Deposit Likuiditas DEX Pool ${pool.pairName} (${data.position.lpTokenBalance} LP)`
+        settlementNote: isIdLp
+          ? `Deposit Likuiditas DEX Pool ${pool.pairName} (${data.position.lpTokenBalance} LP)`
+          : `DEX Pool Liquidity Deposit ${pool.pairName} (${data.position.lpTokenBalance} LP)`
       };
 
       setTransactions(prev => {
@@ -8785,8 +8992,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       updateToast(toastId, {
         type: 'success',
-        title: 'Likuiditas Berhasil Disetor On-Chain!',
-        message: `Mendepositkan ${numA} ${pool.tokenA.symbol} + ${numB} ${pool.tokenB.symbol}. LP Tokens (${data.position.lpTokenBalance} LP) aktif menghasilkan yield fee.`,
+        title: isIdLp ? 'Likuiditas Berhasil Disetor On-Chain!' : 'Liquidity Added On-Chain!',
+        message: isIdLp
+          ? `Mendepositkan ${numA} ${pool.tokenA.symbol} + ${numB} ${pool.tokenB.symbol}. LP Tokens (${data.position.lpTokenBalance} LP) aktif menghasilkan yield fee.`
+          : `Deposited ${numA} ${pool.tokenA.symbol} + ${numB} ${pool.tokenB.symbol}. LP Tokens (${data.position.lpTokenBalance} LP) are earning yield fees.`,
         txHash,
         explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
         duration: 6000
@@ -8803,8 +9012,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err: any) {
       updateToast(toastId, {
         type: 'error',
-        title: 'Gagal Setor Likuiditas!',
-        message: err?.message || 'Transaksi gagal diproses.',
+        title: isIdLp ? 'Gagal Setor Likuiditas!' : 'Failed to Add Liquidity!',
+        message: err?.message || (isIdLp ? 'Transaksi gagal diproses.' : 'Transaction failed to process.'),
         duration: 7000
       });
       throw err;
@@ -8815,16 +9024,17 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     position: UserLiquidityPosition,
     removePercent: number
   ): Promise<{ success: boolean; returnedA: string; returnedB: string; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }> => {
+    const isIdLpRem = getStoredAppLanguage() === 'id';
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
     if (!activeAcc) {
-      throw new Error('Dompet belum dibuka atau tidak ditemukan akun aktif.');
+      throw new Error(isIdLpRem ? 'Dompet belum dibuka atau tidak ditemukan akun aktif.' : 'Wallet is locked or no active account found.');
     }
     const userAddress = activeAcc.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || 'default_account');
 
     const currentLp = parseFloat(position.lpTokenBalance);
     if (isNaN(currentLp) || currentLp <= 0) {
-      throw new Error('Posisi likuiditas tidak valid atau saldo LP 0.');
+      throw new Error(isIdLpRem ? 'Posisi likuiditas tidak valid atau saldo LP 0.' : 'Invalid liquidity position or 0 LP balance.');
     }
 
     const burnLp = (currentLp * (removePercent / 100)).toFixed(4);
@@ -8832,8 +9042,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const toastId = showToast({
       type: 'pending',
-      title: `Menarik Likuiditas ${position.pairName}...`,
-      message: `Membakar ${burnLp} LP tokens dan menarik modal + yield on-chain (${network.name})...`,
+      title: isIdLpRem ? `Menarik Likuiditas ${position.pairName}...` : `Removing Liquidity from ${position.pairName}...`,
+      message: isIdLpRem
+        ? `Membakar ${burnLp} LP tokens dan menarik modal + yield on-chain (${network.name})...`
+        : `Burning ${burnLp} LP tokens and withdrawing principal + yield on-chain (${network.name})...`,
       duration: 0
     });
 
@@ -8849,7 +9061,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.message || 'Gagal menarik likuiditas dari pool.');
+        throw new Error(data.message || (isIdLpRem ? 'Gagal menarik likuiditas dari pool.' : 'Failed to remove liquidity from pool.'));
       }
 
       const retNumA = parseFloat(data.returnedA) || 0;
@@ -8901,7 +9113,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         gasFee: isLpOnChain ? `<0.0001 ${network.currencySymbol}` : '0 (Gasless Pool)',
         explorerUrl: isLpOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
         isOnChain: isLpOnChain,
-        settlementNote: `Penarikan Likuiditas DEX Pool ${position.pairName} (${removePercent}%)`
+        settlementNote: isIdLpRem
+          ? `Penarikan Likuiditas DEX Pool ${position.pairName} (${removePercent}%)`
+          : `DEX Pool Liquidity Withdrawal ${position.pairName} (${removePercent}%)`
       };
 
       setTransactions(prev => {
@@ -8912,8 +9126,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       updateToast(toastId, {
         type: 'success',
-        title: 'Likuiditas Berhasil Ditarik!',
-        message: `Menerima kembali ${data.returnedA} ${position.tokenASymbol} + ${data.returnedB} ${position.tokenBSymbol} ke saldo dompet Anda.`,
+        title: isIdLpRem ? 'Likuiditas Berhasil Ditarik!' : 'Liquidity Removed!',
+        message: isIdLpRem
+          ? `Menerima kembali ${data.returnedA} ${position.tokenASymbol} + ${data.returnedB} ${position.tokenBSymbol} ke saldo dompet Anda.`
+          : `Returned ${data.returnedA} ${position.tokenASymbol} + ${data.returnedB} ${position.tokenBSymbol} to your wallet balance.`,
         txHash,
         explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
         duration: 6000
@@ -8931,8 +9147,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err: any) {
       updateToast(toastId, {
         type: 'error',
-        title: 'Gagal Tarik Likuiditas!',
-        message: err?.message || 'Transaksi gagal diproses.',
+        title: isIdLpRem ? 'Gagal Tarik Likuiditas!' : 'Failed to Remove Liquidity!',
+        message: err?.message || (isIdLpRem ? 'Transaksi gagal diproses.' : 'Transaction failed to process.'),
         duration: 7000
       });
       throw err;
@@ -8946,17 +9162,18 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     feeApyPercent?: number;
     poolFeePercent?: number;
   }): Promise<{ success: boolean; pool: LiquidityPool; position: UserLiquidityPosition; txHash: string; allPools: LiquidityPool[]; userPositions: UserLiquidityPosition[] }> => {
+    const isIdPoolC = getStoredAppLanguage() === 'id';
     const accounts = encryptedVault?.accounts || [];
     const activeAcc = accounts.find(a => a.id === activeAccountId) || accounts[0];
     if (!activeAcc) {
-      throw new Error('Dompet belum dibuka atau tidak ditemukan akun aktif.');
+      throw new Error(isIdPoolC ? 'Dompet belum dibuka atau tidak ditemukan akun aktif.' : 'Wallet is locked or no active account found.');
     }
     const userAddress = activeAcc.address ? ethers.getAddress(activeAcc.address) : (activeAccountId || 'default_account');
 
     const numA = parseFloat(params.tokenA.reserve);
     const numB = parseFloat(params.tokenB.reserve);
     if (isNaN(numA) || numA <= 0 || isNaN(numB) || numB <= 0) {
-      throw new Error('Nominal cadangan likuiditas token tidak valid.');
+      throw new Error(isIdPoolC ? 'Nominal cadangan likuiditas token tidak valid.' : 'Invalid token liquidity reserve amount.');
     }
 
     const network = SUPPORTED_NETWORKS[params.networkId] || SUPPORTED_NETWORKS['base-mainnet'];
@@ -8964,8 +9181,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const toastId = showToast({
       type: 'pending',
-      title: `Menginisialisasi Pool Smart Contract...`,
-      message: `Deploying DEX Pair Contract & menyetor likuiditas awal ${numA} ${params.tokenA.symbol} + ${numB} ${params.tokenB.symbol} di ${network.name}...`,
+      title: isIdPoolC ? `Menginisialisasi Pool Smart Contract...` : `Initializing Pool Smart Contract...`,
+      message: isIdPoolC
+        ? `Deploying DEX Pair Contract & menyetor likuiditas awal ${numA} ${params.tokenA.symbol} + ${numB} ${params.tokenB.symbol} di ${network.name}...`
+        : `Deploying DEX Pair Contract & depositing initial liquidity ${numA} ${params.tokenA.symbol} + ${numB} ${params.tokenB.symbol} on ${network.name}...`,
       duration: 0
     });
 
@@ -8985,7 +9204,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.message || 'Gagal membuat pool likuiditas di smart contract DEX.');
+        throw new Error(data.message || (isIdPoolC ? 'Gagal membuat pool likuiditas di smart contract DEX.' : 'Failed to create liquidity pool on DEX smart contract.'));
       }
 
       // Deduct deposited balances from user's active wallet balance if recorded
@@ -9017,7 +9236,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         gasFee: isCreateOnChain ? `<0.0002 ${network.currencySymbol}` : '0 (Gasless Pool)',
         explorerUrl: isCreateOnChain ? `${network.blockExplorerUrl}/tx/${txHash}` : undefined,
         isOnChain: isCreateOnChain,
-        settlementNote: `Pembuatan Pool Likuiditas DEX ${pairName} (${data.position.lpTokenBalance} LP)`
+        settlementNote: isIdPoolC
+          ? `Pembuatan Pool Likuiditas DEX ${pairName} (${data.position.lpTokenBalance} LP)`
+          : `DEX Liquidity Pool Creation ${pairName} (${data.position.lpTokenBalance} LP)`
       };
 
       setTransactions(prev => {
@@ -9028,8 +9249,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       updateToast(toastId, {
         type: 'success',
-        title: 'Pool Likuiditas DEX Berhasil Dibuat!',
-        message: `Pool ${pairName} aktif di ${network.name}. Anda memegang 100% share (${data.position.lpTokenBalance} LP). Seluruh user sekarang dapat swap & trade token Anda!`,
+        title: isIdPoolC ? 'Pool Likuiditas DEX Berhasil Dibuat!' : 'DEX Liquidity Pool Created!',
+        message: isIdPoolC
+          ? `Pool ${pairName} aktif di ${network.name}. Anda memegang 100% share (${data.position.lpTokenBalance} LP). Seluruh user sekarang dapat swap & trade token Anda!`
+          : `Pool ${pairName} is live on ${network.name}. You hold 100% share (${data.position.lpTokenBalance} LP). Users can now swap & trade your token!`,
         txHash,
         explorerUrl: `${network.blockExplorerUrl}/tx/${txHash}`,
         duration: 8000
@@ -9048,8 +9271,8 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err: any) {
       updateToast(toastId, {
         type: 'error',
-        title: 'Gagal Membuat Pool Likuiditas!',
-        message: err?.message || 'Gagal memproses pembuatan pool likuiditas di DEX.',
+        title: isIdPoolC ? 'Gagal Membuat Pool Likuiditas!' : 'Failed to Create Liquidity Pool!',
+        message: err?.message || (isIdPoolC ? 'Gagal memproses pembuatan pool likuiditas di DEX.' : 'Failed to create DEX liquidity pool.'),
         duration: 7000
       });
       throw err;
@@ -9226,6 +9449,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       customMaxLeverage
     } = params;
 
+    const isIdOpen = getStoredAppLanguage() === 'id';
     const isDemoTrade = params.isDemo ?? (params.accountType === 'demo');
 
     const accounts = encryptedVault?.accounts || [];
@@ -9233,14 +9457,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
 
     if (marginUsd < (futuresConfig.minMarginUsd || 1.0)) {
-      throw new Error(`Margin minimal untuk futures adalah $${futuresConfig.minMarginUsd || 1.0} USD`);
+      throw new Error(
+        isIdOpen
+          ? `Margin minimal untuk futures adalah $${futuresConfig.minMarginUsd || 1.0} USD`
+          : `Minimum futures margin is $${futuresConfig.minMarginUsd || 1.0} USD`
+      );
     }
 
     const effectiveMaxLev = typeof customMaxLeverage === 'number' && customMaxLeverage >= 1
       ? customMaxLeverage
       : (futuresConfig.maxLeverage || 100);
     if (leverage > effectiveMaxLev || leverage < 1) {
-      throw new Error(`Leverage harus antara 1x hingga ${effectiveMaxLev}x`);
+      throw new Error(
+        isIdOpen
+          ? `Leverage harus antara 1x hingga ${effectiveMaxLev}x`
+          : `Leverage must be between 1x and ${effectiveMaxLev}x`
+      );
     }
 
     const priceInfo = livePrices[baseSymbol] || DEFAULT_PRICES[baseSymbol];
@@ -9327,7 +9559,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!targetCollateral || currentBalUsd < totalRequiredUsd) {
         const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
         throw new Error(
-          `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk membuka posisi On-Chain ini. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD. Silakan beralih ke Mode Demo atau lakukan deposit.`
+          isIdOpen
+            ? `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk membuka posisi On-Chain ini. Dibutuhkan $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Biaya $${openFeeUsd.toFixed(2)}). Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD. Silakan beralih ke Mode Demo atau lakukan deposit.`
+            : `Insufficient ${targetCollateral?.symbol || collateralSymbol} balance to open this On-Chain position. Required: $${totalRequiredUsd.toFixed(2)} USD (Margin $${marginUsd.toFixed(2)} + Fee $${openFeeUsd.toFixed(2)}). Total wallet balance: $${totalWalletUsd.toFixed(2)} USD. Please switch to Demo Mode or make a deposit.`
         );
       }
 
@@ -9416,7 +9650,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       timestamp: Date.now(),
       networkId: activeNetworkId,
       feeEarnedUsd: openFeeUsd,
-      settlementNote: `${isDemoTrade ? '[DEMO] ' : ''}Buka Posisi Futures ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
+      settlementNote: isIdOpen
+        ? `${isDemoTrade ? '[DEMO] ' : ''}Buka Posisi Futures ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
+        : `${isDemoTrade ? '[DEMO] ' : ''}Open Futures Position ${side.toUpperCase()} ${symbol} ${leverage}x (Margin: $${marginUsd.toFixed(2)})`
     };
 
     setTransactions(prev => {
@@ -9434,8 +9670,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: `Posisi Futures Terbuka: ${side.toUpperCase()} ${symbol} ${leverage}x`,
-      message: `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd} | Biaya Dev $${openFeeUsd.toFixed(2)} disetor ke Treasury`,
+      title: isIdOpen
+        ? `Posisi Futures Terbuka: ${side.toUpperCase()} ${symbol} ${leverage}x`
+        : `Futures Position Opened: ${side.toUpperCase()} ${symbol} ${leverage}x`,
+      message: isIdOpen
+        ? `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd} | Biaya Dev $${openFeeUsd.toFixed(2)} disetor ke Treasury`
+        : `Entry $${entryPrice.toLocaleString()} | Margin $${marginUsd} | Dev Fee $${openFeeUsd.toFixed(2)} routed to Treasury`,
       duration: 5000
     });
 
@@ -9448,9 +9688,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     customClosePrice?: number,
     forceLiquidation?: boolean
   ): Promise<{ position: FuturesPosition; pnlUsd: number; returnedMarginUsd: number }> => {
+    const isIdClose = getStoredAppLanguage() === 'id';
     const latestList = futuresPositionsRef.current;
     const pos = latestList.find(p => p.id === positionId) || futuresPositions.find(p => p.id === positionId);
-    if (!pos) throw new Error('Posisi futures tidak ditemukan');
+    if (!pos) throw new Error(isIdClose ? 'Posisi futures tidak ditemukan' : 'Futures position not found');
 
     if (pos.status !== 'open') {
       return {
@@ -9539,7 +9780,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             tradeVolumeUsd: safeNotionalUsd,
             txHash: ethers.hexlify(ethers.randomBytes(32)),
             userAddress,
-            note: `Likuidasi Margin Penuh ${pos.symbol}`
+            note: isIdClose ? `Likuidasi Margin Penuh ${pos.symbol}` : `Full Margin Liquidation ${pos.symbol}`
           });
         } catch (liqFeeErr) {
           console.warn('Non-fatal liquidation fee distribution error:', liqFeeErr);
@@ -9625,8 +9866,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         networkId: activeNetworkId,
         feeEarnedUsd: closeFeeUsd,
         settlementNote: isLiquidated
-          ? `${pos.isDemo ? '[DEMO] ' : ''}Likuidasi Posisi Futures ${pos.symbol} di $${closePrice}`
-          : `${pos.isDemo ? '[DEMO] ' : ''}Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
+          ? (isIdClose
+              ? `${pos.isDemo ? '[DEMO] ' : ''}Likuidasi Posisi Futures ${pos.symbol} di $${closePrice}`
+              : `${pos.isDemo ? '[DEMO] ' : ''}Futures Position Liquidation ${pos.symbol} at $${closePrice}`)
+          : (isIdClose
+              ? `${pos.isDemo ? '[DEMO] ' : ''}Tutup Posisi Futures ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`
+              : `${pos.isDemo ? '[DEMO] ' : ''}Close Futures Position ${pos.symbol} (PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)})`)
       };
 
       setTransactions(prev => {
@@ -9654,17 +9899,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (isLiquidated) {
         showToast({
           type: 'error',
-          badgeLabel: 'Liquidated',
-          title: `💥 Posisi ${pos.symbol} Terlikuidasi!`,
-          message: `Harga menyentuh batas likuidasi ($${formatAlertPrice(closePrice)}). Margin $${safeMarginUsd.toFixed(2)} habis.`,
+          badgeLabel: isIdClose ? 'Terlikuidasi' : 'Liquidated',
+          title: isIdClose ? `💥 Posisi ${pos.symbol} Terlikuidasi!` : `💥 ${pos.symbol} Position Liquidated!`,
+          message: isIdClose
+            ? `Harga menyentuh batas likuidasi ($${formatAlertPrice(closePrice)}). Margin $${safeMarginUsd.toFixed(2)} habis.`
+            : `Price hit liquidation ($${formatAlertPrice(closePrice)}). $${safeMarginUsd.toFixed(2)} margin depleted.`,
           duration: 7000
         });
       } else {
         showToast({
           type: realizedPnlUsd >= 0 ? 'success' : 'warning',
-          badgeLabel: realizedPnlUsd >= 0 ? 'Profit Closed' : 'Closed',
-          title: `Posisi ${pos.symbol} Berhasil Ditutup`,
-          message: `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`,
+          badgeLabel: isIdClose
+            ? (realizedPnlUsd >= 0 ? 'Profit Ditutup' : 'Ditutup')
+            : (realizedPnlUsd >= 0 ? 'Profit Closed' : 'Closed'),
+          title: isIdClose ? `Posisi ${pos.symbol} Berhasil Ditutup` : `${pos.symbol} Position Closed`,
+          message: isIdClose
+            ? `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Saldo masuk: $${returnedMarginUsd.toFixed(2)}`
+            : `PnL: ${realizedPnlUsd >= 0 ? '+' : ''}$${realizedPnlUsd.toFixed(2)} (${pnlPct}%) | Returned: $${returnedMarginUsd.toFixed(2)}`,
           duration: 6000
         });
       }
@@ -9707,10 +9958,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       body: JSON.stringify({ positionId, takeProfitPrice, stopLossPrice })
     }).catch(() => {});
 
+    const isIdTp = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Target TP / SL Diperbarui',
-      message: `Take Profit: ${takeProfitPrice ? '$' + takeProfitPrice : 'None'} | Stop Loss: ${stopLossPrice ? '$' + stopLossPrice : 'None'}`,
+      title: isIdTp ? 'Target TP / SL Diperbarui' : 'TP / SL Targets Updated',
+      message: `Take Profit: ${takeProfitPrice ? '$' + takeProfitPrice : (isIdTp ? 'Tidak ada' : 'None')} | Stop Loss: ${stopLossPrice ? '$' + stopLossPrice : (isIdTp ? 'Tidak ada' : 'None')}`,
       duration: 4000
     });
   };
@@ -9740,6 +9992,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       stopLossPrice
     } = params;
 
+    const isIdOrd = getStoredAppLanguage() === 'id';
     const isDemoOrder = params.isDemo ?? (params.accountType === 'demo');
 
     const accounts = encryptedVault?.accounts || [];
@@ -9747,15 +10000,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const userAddress = activeAcc?.address ? (ethers.isAddress(activeAcc.address) ? ethers.getAddress(activeAcc.address) : activeAcc.address) : (activeAccountId || 'default_account');
 
     if (marginUsd < (futuresConfig.minMarginUsd || 1.0)) {
-      throw new Error(`Margin minimal untuk futures adalah $${futuresConfig.minMarginUsd || 1.0} USD`);
+      throw new Error(
+        isIdOrd
+          ? `Margin minimal untuk futures adalah $${futuresConfig.minMarginUsd || 1.0} USD`
+          : `Minimum futures margin is $${futuresConfig.minMarginUsd || 1.0} USD`
+      );
     }
 
     if (leverage > (futuresConfig.maxLeverage || 100) || leverage < 1) {
-      throw new Error(`Leverage harus antara 1x hingga ${futuresConfig.maxLeverage || 100}x`);
+      throw new Error(
+        isIdOrd
+          ? `Leverage harus antara 1x hingga ${futuresConfig.maxLeverage || 100}x`
+          : `Leverage must be between 1x and ${futuresConfig.maxLeverage || 100}x`
+      );
     }
 
     if (!limitPrice || limitPrice <= 0) {
-      throw new Error('Harga limit tidak valid');
+      throw new Error(isIdOrd ? 'Harga limit tidak valid' : 'Invalid limit price');
     }
 
     let finalCollateralSymbol = collateralSymbol;
@@ -9807,7 +10068,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!targetCollateral || currentBalUsd < marginUsd) {
         const totalWalletUsd = tokens.reduce((acc, t) => acc + (parseFloat(t.balance || '0') * (t.priceUsd || 1.0)), 0);
         throw new Error(
-          `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk margin limit order $${marginUsd.toFixed(2)} USD. Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD.`
+          isIdOrd
+            ? `Saldo ${targetCollateral?.symbol || collateralSymbol} tidak mencukupi untuk margin limit order $${marginUsd.toFixed(2)} USD. Total saldo dompet: $${totalWalletUsd.toFixed(2)} USD.`
+            : `Insufficient ${targetCollateral?.symbol || collateralSymbol} balance for $${marginUsd.toFixed(2)} USD limit order margin. Total wallet balance: $${totalWalletUsd.toFixed(2)} USD.`
         );
       }
 
@@ -9859,8 +10122,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: `Limit Order ${side.toUpperCase()} Dibuat!`,
-      message: `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`,
+      title: isIdOrd ? `Limit Order ${side.toUpperCase()} Dibuat!` : `${side.toUpperCase()} Limit Order Created!`,
+      message: isIdOrd
+        ? `${symbol} pada $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`
+        : `${symbol} at $${limitPrice.toLocaleString()} | Margin $${marginUsd.toFixed(2)} (${isDemoOrder ? 'Demo' : 'On-Chain'}).`,
       duration: 5000
     });
 
@@ -9913,10 +10178,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return updated;
     });
 
+    const isIdCancel = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Limit Order Dibatalkan',
-      message: `Margin $${order.marginUsd.toFixed(2)} telah dikembalikan ke wallet Anda.`,
+      title: isIdCancel ? 'Limit Order Dibatalkan' : 'Limit Order Cancelled',
+      message: isIdCancel
+        ? `Margin $${order.marginUsd.toFixed(2)} telah dikembalikan ke wallet Anda.`
+        : `$${order.marginUsd.toFixed(2)} margin has been refunded to your wallet.`,
       duration: 4000
     });
 
@@ -9952,8 +10220,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const adminForceCloseFuturesPosition = async (
     targetPos: FuturesPosition
   ): Promise<{ success: boolean; message: string; position?: FuturesPosition }> => {
+    const isIdAdmFut = getStoredAppLanguage() === 'id';
     if (!targetPos || !targetPos.id) {
-      return { success: false, message: 'Data posisi tidak valid.' };
+      return { success: false, message: isIdAdmFut ? 'Data posisi tidak valid.' : 'Invalid position data.' };
     }
 
     const positionId = targetPos.id;
@@ -10019,7 +10288,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const localClosed = await closeFuturesPosition(positionId, closePrice, false);
         return {
           success: true,
-          message: serverData?.message || `Posisi ${targetPos.symbol} berhasil ditutup oleh admin.`,
+          message: serverData?.message || (isIdAdmFut ? `Posisi ${targetPos.symbol} berhasil ditutup oleh admin.` : `${targetPos.symbol} position closed by admin.`),
           position: localClosed.position
         };
       } catch {}
@@ -10072,7 +10341,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return {
       success: true,
-      message: serverData?.message || `Posisi ${targetPos.symbol} milik ${targetPos.userAddress || 'user'} berhasil ditutup.`,
+      message: serverData?.message || (isIdAdmFut ? `Posisi ${targetPos.symbol} milik ${targetPos.userAddress || 'user'} berhasil ditutup.` : `${targetPos.symbol} position for ${targetPos.userAddress || 'user'} closed successfully.`),
       position: finalClosedPos
     };
   };
@@ -10080,8 +10349,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const adminDeleteFuturesPosition = async (
     positionId: string
   ): Promise<{ success: boolean; message: string }> => {
+    const isIdAdmDel = getStoredAppLanguage() === 'id';
     if (!positionId) {
-      return { success: false, message: 'ID posisi tidak valid.' };
+      return { success: false, message: isIdAdmDel ? 'ID posisi tidak valid.' : 'Invalid position ID.' };
     }
 
     let serverMessage = '';
@@ -10104,7 +10374,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return {
       success: true,
-      message: serverMessage || 'Riwayat posisi berhasil dihapus.'
+      message: serverMessage || (isIdAdmDel ? 'Riwayat posisi berhasil dihapus.' : 'Position history deleted.')
     };
   };
 
@@ -10133,10 +10403,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveAccountTokenBalance(userAddress, activeNetworkId, target.symbol, newBal);
     }
 
+    const isIdDemo = getStoredAppLanguage() === 'id';
     showToast({
       type: 'success',
-      title: `+${amountUsd} USDT Demo Ditambahkan!`,
-      message: `Saldo demo sebesar $${amountUsd} USD siap digunakan untuk trading Long/Short di market.`
+      title: isIdDemo ? `+${amountUsd} USDT Demo Ditambahkan!` : `+${amountUsd} Demo USDT Added!`,
+      message: isIdDemo
+        ? `Saldo demo sebesar $${amountUsd} USD siap digunakan untuk trading Long/Short di market.`
+        : `$${amountUsd} USD demo balance is ready for Long/Short trading.`
     });
     return true;
   };
@@ -10146,10 +10419,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       localStorage.setItem(STORAGE_DEMO_FUTURES_BAL_KEY, String(amountUsd));
     } catch {}
+    const isIdReset = getStoredAppLanguage() === 'id';
     showToast({
       type: 'info',
-      title: 'Saldo Demo Direset',
-      message: `Saldo demo futures Anda sekarang $${amountUsd.toLocaleString()} USDT.`
+      title: isIdReset ? 'Saldo Demo Direset' : 'Demo Balance Reset',
+      message: isIdReset
+        ? `Saldo demo futures Anda sekarang $${amountUsd.toLocaleString()} USDT.`
+        : `Your futures demo balance is now $${amountUsd.toLocaleString()} USDT.`
     });
   };
 
@@ -10327,33 +10603,52 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     amount: number;
     lockDays: 0 | 30 | 90;
   }): Promise<EarnStakePosition> => {
+    const isIdEarnS = getStoredAppLanguage() === 'id';
     const sym = symbol.toUpperCase() as EarnAssetSymbol;
     const cfg = normalizeEarnConfig(earnConfigRef.current);
     const pool = cfg.pools[sym];
 
     if (!cfg.enabled || !pool || !pool.enabled) {
-      throw new Error(`Pool staking ${sym} sedang dinonaktifkan sementara oleh Admin.`);
+      throw new Error(
+        isIdEarnS
+          ? `Pool staking ${sym} sedang dinonaktifkan sementara oleh Admin.`
+          : `Staking pool ${sym} is temporarily disabled by Admin.`
+      );
     }
     if (lockDays === 0 && !pool.flexibleEnabled) {
-      throw new Error(`Paket Fleksibel untuk ${sym} sedang tidak tersedia.`);
+      throw new Error(
+        isIdEarnS
+          ? `Paket Fleksibel untuk ${sym} sedang tidak tersedia.`
+          : `Flexible package for ${sym} is currently unavailable.`
+      );
     }
     if (!Number.isFinite(amount) || amount <= 0) {
-      throw new Error('Nominal staking harus lebih dari 0.');
+      throw new Error(isIdEarnS ? 'Nominal staking harus lebih dari 0.' : 'Staking amount must be greater than 0.');
     }
     if (amount < pool.minStake) {
-      throw new Error(`Minimal staking ${sym} adalah ${formatEarnAssetAmount(pool.minStake, sym)}.`);
+      throw new Error(
+        isIdEarnS
+          ? `Minimal staking ${sym} adalah ${formatEarnAssetAmount(pool.minStake, sym)}.`
+          : `Minimum ${sym} stake is ${formatEarnAssetAmount(pool.minStake, sym)}.`
+      );
     }
 
     const userAcc = activeAccount || accounts[0];
     const userAddr = userAcc?.address || web3Connection?.address || '';
     if (!userAddr) {
-      throw new Error('Dompet tidak ditemukan. Silakan buka kunci atau buat dompet terlebih dahulu.');
+      throw new Error(
+        isIdEarnS
+          ? 'Dompet tidak ditemukan. Silakan buka kunci atau buat dompet terlebih dahulu.'
+          : 'Wallet not found. Please unlock or create a wallet first.'
+      );
     }
 
     const availInfo = getEarnAvailableBalance(sym);
     if (amount > availInfo.totalAvailable + 1e-8) {
       throw new Error(
-        `Saldo ${sym} tidak mencukupi. Tersedia: ${formatEarnAssetAmount(availInfo.totalAvailable, sym)}.`
+        isIdEarnS
+          ? `Saldo ${sym} tidak mencukupi. Tersedia: ${formatEarnAssetAmount(availInfo.totalAvailable, sym)}.`
+          : `Insufficient ${sym} balance. Available: ${formatEarnAssetAmount(availInfo.totalAvailable, sym)}.`
       );
     }
 
@@ -10363,7 +10658,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : cfg.devEvmWalletAddress;
 
     if (!devWalletAddress) {
-      throw new Error('Alamat dompet developer penerima staking belum dikonfigurasi di Admin Panel.');
+      throw new Error(
+        isIdEarnS
+          ? 'Alamat dompet developer penerima staking belum dikonfigurasi di Admin Panel.'
+          : 'Developer staking receiver wallet address is not configured in Admin Panel.'
+      );
     }
 
     const effectiveApy = getEffectivePoolApy(pool, lockDays);
@@ -10501,10 +10800,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       explorerUrl,
       note:
         settlementType === 'onchain'
-          ? `Stake On-Chain terkirim ke Dompet Dev (${devWalletAddress.slice(0, 8)}...)`
+          ? (isIdEarnS
+              ? `Stake On-Chain terkirim ke Dompet Dev (${devWalletAddress.slice(0, 8)}...)`
+              : `On-Chain Stake sent to Dev Wallet (${devWalletAddress.slice(0, 8)}...)`)
           : sym === 'IDR'
-          ? `Deposito IDR Vault (${cfg.devIdrAccountLabel || 'Kas Dev'})`
-          : `Stake Vault Ledger diteruskan ke Dompet Dev (${devWalletAddress.slice(0, 8)}...)`
+          ? (isIdEarnS
+              ? `Deposito IDR Vault (${cfg.devIdrAccountLabel || 'Kas Dev'})`
+              : `IDR Vault Deposit (${cfg.devIdrAccountLabel || 'Dev Treasury'})`)
+          : (isIdEarnS
+              ? `Stake Vault Ledger diteruskan ke Dompet Dev (${devWalletAddress.slice(0, 8)}...)`
+              : `Vault Ledger Stake routed to Dev Wallet (${devWalletAddress.slice(0, 8)}...)`)
     };
 
     try {
@@ -10544,7 +10849,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: settlementType === 'onchain',
       explorerUrl,
       settlementType: settlementType === 'onchain' ? 'onchain' : 'internal',
-      settlementNote: `Bunga & Earn Stake (${effectiveApy}% APY) → Dev Wallet`,
+      settlementNote: isIdEarnS
+        ? `Bunga & Earn Stake (${effectiveApy}% APY) → Dev Wallet`
+        : `Earn Stake (${effectiveApy}% APY) → Dev Wallet`,
       accountAddress: userAddr,
       accountId: activeAccountId
     };
@@ -10560,22 +10867,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: `Stake ${sym} Berhasil!`,
-      message: `${formatEarnAssetAmount(amount, sym)} (${effectiveApy}% APY) telah diteruskan ke Dompet Dev.`
+      title: isIdEarnS ? `Stake ${sym} Berhasil!` : `Staked ${sym} Successfully!`,
+      message: isIdEarnS
+        ? `${formatEarnAssetAmount(amount, sym)} (${effectiveApy}% APY) telah diteruskan ke Dompet Dev.`
+        : `${formatEarnAssetAmount(amount, sym)} (${effectiveApy}% APY) has been staked to Vault.`
     });
 
     return newPos;
   }, [activeAccount, activeAccountId, activeNetworkId, accounts, customTokens, getAccountBalances, getEarnAvailableBalance, saveAccountTokenBalance, showToast, web3Connection?.address]);
 
   const claimEarnReward = useCallback(async (positionId: string) => {
+    const isIdEarnC = getStoredAppLanguage() === 'id';
     const pos = earnPositionsRef.current.find(p => p.id === positionId);
-    if (!pos) throw new Error('Posisi staking tidak ditemukan.');
-    if (pos.status !== 'active') throw new Error('Posisi staking sudah ditarik.');
+    if (!pos) throw new Error(isIdEarnC ? 'Posisi staking tidak ditemukan.' : 'Staking position not found.');
+    if (pos.status !== 'active') throw new Error(isIdEarnC ? 'Posisi staking sudah ditarik.' : 'Staking position has already been withdrawn.');
 
     const now = Date.now();
     const reward = calculateAccruedEarnReward(pos, now);
     if (reward <= 0) {
-      throw new Error('Bunga belum terakumulasi. Tunggu beberapa detik lalu coba lagi.');
+      throw new Error(isIdEarnC ? 'Bunga belum terakumulasi. Tunggu beberapa detik lalu coba lagi.' : 'Interest has not accrued yet. Wait a few seconds and try again.');
     }
 
     const sym = pos.symbol;
@@ -10629,7 +10939,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       networkId: netId,
       isOnChain: false,
       settlementType: 'internal',
-      settlementNote: `Klaim Bunga Staking ${sym} (${pos.apyPercent}% APY)`,
+      settlementNote: isIdEarnC
+        ? `Klaim Bunga Staking ${sym} (${pos.apyPercent}% APY)`
+        : `Claim Staking Interest ${sym} (${pos.apyPercent}% APY)`,
       accountAddress: userAddr,
       accountId: activeAccountId
     };
@@ -10641,22 +10953,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: 'Bunga Staking Diklaim!',
-      message: `+${formatEarnAssetAmount(reward, sym)} dikreditkan ke dompet Anda.`
+      title: isIdEarnC ? 'Bunga Staking Diklaim!' : 'Staking Yield Claimed!',
+      message: isIdEarnC
+        ? `+${formatEarnAssetAmount(reward, sym)} dikreditkan ke dompet Anda.`
+        : `+${formatEarnAssetAmount(reward, sym)} credited to your wallet.`
     });
 
     return { position: updatedPos, claimedAmount: reward };
   }, [activeAccount?.address, activeAccountId, getAccountBalances, saveAccountTokenBalance, showToast]);
 
   const unstakeEarnPosition = useCallback(async (positionId: string) => {
+    const isIdEarnU = getStoredAppLanguage() === 'id';
     const pos = earnPositionsRef.current.find(p => p.id === positionId);
-    if (!pos) throw new Error('Posisi staking tidak ditemukan.');
-    if (pos.status !== 'active') throw new Error('Posisi ini sudah di-unstake.');
+    if (!pos) throw new Error(isIdEarnU ? 'Posisi staking tidak ditemukan.' : 'Staking position not found.');
+    if (pos.status !== 'active') throw new Error(isIdEarnU ? 'Posisi ini sudah di-unstake.' : 'This position has already been unstaked.');
 
     const now = Date.now();
     if (pos.lockDays > 0 && now < pos.unlockAt) {
       const daysLeft = Math.ceil((pos.unlockAt - now) / 86400000);
-      throw new Error(`Dana terkunci (${pos.lockDays} Hari). Dapat ditarik dalam ${daysLeft} hari lagi.`);
+      throw new Error(
+        isIdEarnU
+          ? `Dana terkunci (${pos.lockDays} Hari). Dapat ditarik dalam ${daysLeft} hari lagi.`
+          : `Funds locked (${pos.lockDays} Days). Available to withdraw in ${daysLeft} day(s).`
+      );
     }
 
     const extraReward = calculateAccruedEarnReward(pos, now);
@@ -10723,7 +11042,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       networkId: netId,
       isOnChain: false,
       settlementType: 'internal',
-      settlementNote: `Unstake ${sym} + Bunga Final`,
+      settlementNote: isIdEarnU ? `Unstake ${sym} + Bunga Final` : `Unstake ${sym} + Final Interest`,
       accountAddress: userAddr,
       accountId: activeAccountId
     };
@@ -10735,8 +11054,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: `Unstake ${sym} Berhasil!`,
-      message: `${formatEarnAssetAmount(totalReturn, sym)} (pokok + bunga) kembali ke saldo dompet.`
+      title: isIdEarnU ? `Unstake ${sym} Berhasil!` : `Unstaked ${sym}!`,
+      message: isIdEarnU
+        ? `${formatEarnAssetAmount(totalReturn, sym)} (pokok + bunga) kembali ke saldo dompet.`
+        : `${formatEarnAssetAmount(totalReturn, sym)} (principal + interest) returned to your wallet balance.`
     });
 
     return { position: updatedPos, principalReturned: pos.amount, rewardReturned: extraReward };
@@ -10937,38 +11258,49 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ltvPercent: number;
     termDays: LoanTermDays;
   }): Promise<LoanPositionRecord> => {
+    const isIdLoanO = getStoredAppLanguage() === 'id';
     const colSym = collateralSymbol.toUpperCase() as LoanCollateralSymbol;
     const borSym = borrowSymbol.toUpperCase() as LoanBorrowSymbol;
     const cfg = normalizeLoanConfig(loanConfigRef.current);
 
     if (!cfg.enabled || settings.systemFeatures?.loanEnabled === false) {
-      throw new Error('Fitur Pinjaman sedang dinonaktifkan sementara oleh Admin.');
+      throw new Error(isIdLoanO ? 'Fitur Pinjaman sedang dinonaktifkan sementara oleh Admin.' : 'Loan feature is temporarily disabled by Admin.');
     }
     const colCfg = cfg.collateralAssets[colSym];
     const borCfg = cfg.borrowAssets[borSym];
     if (!colCfg || !colCfg.enabled) {
-      throw new Error(`Jaminan ${colSym} sedang dinonaktifkan oleh Admin.`);
+      throw new Error(isIdLoanO ? `Jaminan ${colSym} sedang dinonaktifkan oleh Admin.` : `${colSym} collateral is currently disabled by Admin.`);
     }
     if (!borCfg || !borCfg.enabled) {
-      throw new Error(`Aset pinjaman ${borSym} sedang dinonaktifkan oleh Admin.`);
+      throw new Error(isIdLoanO ? `Aset pinjaman ${borSym} sedang dinonaktifkan oleh Admin.` : `${borSym} borrow asset is currently disabled by Admin.`);
     }
     if (!Number.isFinite(collateralAmount) || collateralAmount <= 0) {
-      throw new Error('Jumlah jaminan harus lebih dari 0.');
+      throw new Error(isIdLoanO ? 'Jumlah jaminan harus lebih dari 0.' : 'Collateral amount must be greater than 0.');
     }
     if (collateralAmount < colCfg.minCollateral) {
-      throw new Error(`Minimal jaminan ${colSym} adalah ${formatLoanAmount(colCfg.minCollateral, colSym)}.`);
+      throw new Error(
+        isIdLoanO
+          ? `Minimal jaminan ${colSym} adalah ${formatLoanAmount(colCfg.minCollateral, colSym)}.`
+          : `Minimum ${colSym} collateral is ${formatLoanAmount(colCfg.minCollateral, colSym)}.`
+      );
     }
 
     const userAcc = activeAccount || accounts[0];
     const userAddr = userAcc?.address || web3Connection?.address || '';
     if (!userAddr) {
-      throw new Error('Dompet tidak ditemukan. Silakan buka kunci atau buat dompet terlebih dahulu.');
+      throw new Error(
+        isIdLoanO
+          ? 'Dompet tidak ditemukan. Silakan buka kunci atau buat dompet terlebih dahulu.'
+          : 'Wallet not found. Please unlock or create a wallet first.'
+      );
     }
 
     const colAvail = getLoanAvailableBalance(colSym);
     if (collateralAmount > colAvail.totalAvailable + 1e-8) {
       throw new Error(
-        `Saldo jaminan ${colSym} tidak mencukupi. Tersedia: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`
+        isIdLoanO
+          ? `Saldo jaminan ${colSym} tidak mencukupi. Tersedia: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`
+          : `Insufficient ${colSym} collateral balance. Available: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`
       );
     }
 
@@ -10983,17 +11315,29 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       : Number(principalUsd.toFixed(4));
 
     if (principalAmount < borCfg.minBorrow) {
-      throw new Error(`Minimal pinjaman ${borSym} adalah ${formatLoanAmount(borCfg.minBorrow, borSym)}.`);
+      throw new Error(
+        isIdLoanO
+          ? `Minimal pinjaman ${borSym} adalah ${formatLoanAmount(borCfg.minBorrow, borSym)}.`
+          : `Minimum ${borSym} loan is ${formatLoanAmount(borCfg.minBorrow, borSym)}.`
+      );
     }
     if (principalAmount > borCfg.maxBorrow) {
-      throw new Error(`Maksimal pinjaman ${borSym} adalah ${formatLoanAmount(borCfg.maxBorrow, borSym)}.`);
+      throw new Error(
+        isIdLoanO
+          ? `Maksimal pinjaman ${borSym} adalah ${formatLoanAmount(borCfg.maxBorrow, borSym)}.`
+          : `Maximum ${borSym} loan is ${formatLoanAmount(borCfg.maxBorrow, borSym)}.`
+      );
     }
 
     const colNetId = colAvail.networkId;
     const borNetId = borCfg.networkId || 'base-mainnet';
     const devWallet = colSym === 'SOL' ? cfg.devCollateralSolanaWallet : cfg.devCollateralEvmWallet;
     if (!devWallet) {
-      throw new Error('Alamat Dompet Escrow Jaminan Developer belum dikonfigurasi di Admin Panel.');
+      throw new Error(
+        isIdLoanO
+          ? 'Alamat Dompet Escrow Jaminan Developer belum dikonfigurasi di Admin Panel.'
+          : 'Developer Collateral Escrow Wallet address is not configured in Admin Panel.'
+      );
     }
 
     const netCfg = SUPPORTED_NETWORKS[colNetId] || SUPPORTED_NETWORKS['base-mainnet'];
@@ -11157,8 +11501,12 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       collateralTxHash,
       explorerUrl,
       note: isAutoApprove
-        ? `Pinjaman cair otomatis (${formatLoanAmount(principalAmount, borSym)}) dengan jaminan ${formatLoanAmount(collateralAmount, colSym)}`
-        : `Jaminan dikunci, menunggu persetujuan Admin`
+        ? (isIdLoanO
+            ? `Pinjaman cair otomatis (${formatLoanAmount(principalAmount, borSym)}) dengan jaminan ${formatLoanAmount(collateralAmount, colSym)}`
+            : `Instant loan disbursed (${formatLoanAmount(principalAmount, borSym)}) backed by ${formatLoanAmount(collateralAmount, colSym)} collateral`)
+        : (isIdLoanO
+            ? `Jaminan dikunci, menunggu persetujuan Admin`
+            : `Collateral locked, awaiting Admin approval`)
     };
 
     try {
@@ -11196,7 +11544,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: settlementType === 'onchain',
       explorerUrl,
       settlementType: settlementType === 'onchain' ? 'onchain' : 'internal',
-      settlementNote: `Pinjaman ${borSym} (Jaminan ${collateralAmount} ${colSym}, LTV ${safeLtv}%)`,
+      settlementNote: isIdLoanO
+        ? `Pinjaman ${borSym} (Jaminan ${collateralAmount} ${colSym}, LTV ${safeLtv}%)`
+        : `${borSym} Loan (Collateral ${collateralAmount} ${colSym}, LTV ${safeLtv}%)`,
       accountAddress: userAddr,
       accountId: activeAccountId
     };
@@ -11212,10 +11562,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: isAutoApprove ? `Pinjaman ${borSym} Cair!` : 'Pengajuan Pinjaman Terkirim',
-      message: isAutoApprove
-        ? `${formatLoanAmount(principalAmount, borSym)} dikreditkan ke dompet Anda.`
-        : `Jaminan ${formatLoanAmount(collateralAmount, colSym)} dikunci, menunggu persetujuan Admin.`
+      title: isIdLoanO
+        ? (isAutoApprove ? `Pinjaman ${borSym} Cair!` : 'Pengajuan Pinjaman Terkirim')
+        : (isAutoApprove ? `${borSym} Loan Disbursed!` : 'Loan Request Submitted'),
+      message: isIdLoanO
+        ? (isAutoApprove
+            ? `${formatLoanAmount(principalAmount, borSym)} dikreditkan ke dompet Anda.`
+            : `Jaminan ${formatLoanAmount(collateralAmount, colSym)} dikunci, menunggu persetujuan Admin.`)
+        : (isAutoApprove
+            ? `${formatLoanAmount(principalAmount, borSym)} credited to your wallet.`
+            : `${formatLoanAmount(collateralAmount, colSym)} collateral locked, awaiting Admin approval.`)
     });
 
     return newLoan;
@@ -11228,20 +11584,25 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     positionId: string;
     repayAmount: number;
   }) => {
+    const isIdLoanR = getStoredAppLanguage() === 'id';
     const pos = loanPositionsRef.current.find(p => p.id === positionId);
-    if (!pos) throw new Error('Posisi pinjaman tidak ditemukan.');
-    if (pos.status !== 'active') throw new Error('Hanya pinjaman aktif yang bisa dibayar.');
+    if (!pos) throw new Error(isIdLoanR ? 'Posisi pinjaman tidak ditemukan.' : 'Loan position not found.');
+    if (pos.status !== 'active') throw new Error(isIdLoanR ? 'Hanya pinjaman aktif yang bisa dibayar.' : 'Only active loans can be repaid.');
 
     const now = Date.now();
     const accruedInterest = calculateAccruedLoanInterest(pos, now);
     const totalDue = Math.max(0, Number(pos.remainingPrincipal) || 0) + accruedInterest;
     const paid = Math.min(Math.max(0, Number(repayAmount) || 0), totalDue);
-    if (paid <= 0) throw new Error('Nominal pelunasan harus lebih dari 0.');
+    if (paid <= 0) throw new Error(isIdLoanR ? 'Nominal pelunasan harus lebih dari 0.' : 'Repayment amount must be greater than 0.');
 
     const borSym = pos.borrowSymbol;
     const borAvail = getLoanAvailableBalance(borSym);
     if (paid > borAvail.totalAvailable + 1e-6) {
-      throw new Error(`Saldo ${borSym} tidak cukup untuk membayar pinjaman. Tersedia: ${formatLoanAmount(borAvail.totalAvailable, borSym)}.`);
+      throw new Error(
+        isIdLoanR
+          ? `Saldo ${borSym} tidak cukup untuk membayar pinjaman. Tersedia: ${formatLoanAmount(borAvail.totalAvailable, borSym)}.`
+          : `Insufficient ${borSym} balance to repay loan. Available: ${formatLoanAmount(borAvail.totalAvailable, borSym)}.`
+      );
     }
 
     const userAddr = activeAccount?.address || pos.userAddress;
@@ -11351,8 +11712,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isOnChain: false,
       settlementType: 'internal',
       settlementNote: isFullyRepaid
-        ? `Pelunasan Penuh Pinjaman + Jaminan ${formatLoanAmount(pos.collateralAmount, colSym)} Dikembalikan`
-        : `Cicilan Pinjaman ${borSym}`,
+        ? (isIdLoanR
+            ? `Pelunasan Penuh Pinjaman + Jaminan ${formatLoanAmount(pos.collateralAmount, colSym)} Dikembalikan`
+            : `Full Loan Repayment + ${formatLoanAmount(pos.collateralAmount, colSym)} Collateral Returned`)
+        : (isIdLoanR ? `Cicilan Pinjaman ${borSym}` : `${borSym} Loan Repayment`),
       accountAddress: userAddr,
       accountId: activeAccountId
     };
@@ -11364,10 +11727,16 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     showToast({
       type: 'success',
-      title: isFullyRepaid ? 'Pinjaman Lunas & Jaminan Kembali!' : 'Pembayaran Pinjaman Berhasil',
-      message: isFullyRepaid
-        ? `Jaminan ${formatLoanAmount(pos.collateralAmount, colSym)} telah dikembalikan ke dompet Anda.`
-        : `Pembayaran ${formatLoanAmount(paid, borSym)} berhasil diproses.`
+      title: isIdLoanR
+        ? (isFullyRepaid ? 'Pinjaman Lunas & Jaminan Kembali!' : 'Pembayaran Pinjaman Berhasil')
+        : (isFullyRepaid ? 'Loan Repaid & Collateral Returned!' : 'Loan Repayment Successful'),
+      message: isIdLoanR
+        ? (isFullyRepaid
+            ? `Jaminan ${formatLoanAmount(pos.collateralAmount, colSym)} telah dikembalikan ke dompet Anda.`
+            : `Pembayaran ${formatLoanAmount(paid, borSym)} berhasil diproses.`)
+        : (isFullyRepaid
+            ? `${formatLoanAmount(pos.collateralAmount, colSym)} collateral returned to your wallet.`
+            : `Repayment of ${formatLoanAmount(paid, borSym)} processed successfully.`)
     });
 
     return { position: updatedPos, isFullyRepaid };
@@ -11380,18 +11749,23 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     positionId: string;
     addAmount: number;
   }): Promise<LoanPositionRecord> => {
+    const isIdLoanAdd = getStoredAppLanguage() === 'id';
     const pos = loanPositionsRef.current.find(p => p.id === positionId);
-    if (!pos) throw new Error('Posisi pinjaman tidak ditemukan.');
+    if (!pos) throw new Error(isIdLoanAdd ? 'Posisi pinjaman tidak ditemukan.' : 'Loan position not found.');
     if (pos.status !== 'active' && pos.status !== 'pending_approval') {
-      throw new Error('Tidak dapat menambah jaminan pada pinjaman ini.');
+      throw new Error(isIdLoanAdd ? 'Tidak dapat menambah jaminan pada pinjaman ini.' : 'Cannot add collateral to this loan.');
     }
     const added = Number(addAmount) || 0;
-    if (added <= 0) throw new Error('Jumlah tambahan jaminan harus lebih dari 0.');
+    if (added <= 0) throw new Error(isIdLoanAdd ? 'Jumlah tambahan jaminan harus lebih dari 0.' : 'Additional collateral amount must be greater than 0.');
 
     const colSym = pos.collateralSymbol;
     const colAvail = getLoanAvailableBalance(colSym);
     if (added > colAvail.totalAvailable + 1e-8) {
-      throw new Error(`Saldo ${colSym} tidak mencukupi. Tersedia: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`);
+      throw new Error(
+        isIdLoanAdd
+          ? `Saldo ${colSym} tidak mencukupi. Tersedia: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`
+          : `Insufficient ${colSym} balance. Available: ${formatLoanAmount(colAvail.totalAvailable, colSym)}.`
+      );
     }
 
     const userAddr = activeAccount?.address || pos.userAddress;
@@ -11452,10 +11826,13 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return next;
     });
 
+    const isIdLoanA = getStoredAppLanguage() === 'id';
     showToast({
       type: 'success',
-      title: 'Jaminan Ditambahkan!',
-      message: `+${formatLoanAmount(added, colSym)} berhasil ditambahkan. Health Factor meningkat.`
+      title: isIdLoanA ? 'Jaminan Ditambahkan!' : 'Collateral Added!',
+      message: isIdLoanA
+        ? `+${formatLoanAmount(added, colSym)} berhasil ditambahkan. Health Factor meningkat.`
+        : `+${formatLoanAmount(added, colSym)} added successfully. Health Factor improved.`
     });
 
     return updatedPos;
@@ -11507,9 +11884,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [fetchServerLoanData, getAccountBalances, saveAccountTokenBalance]);
 
   const updateSettings = (newSettings: Partial<WalletSettings>) => {
-    const updated = { ...settings, ...newSettings };
-    setSettings(updated);
-    localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+    let resolvedUpdated: WalletSettings | null = null;
+    setSettings(prev => {
+      const updated = {
+        ...prev,
+        ...newSettings,
+        language: newSettings.language ?? getStoredAppLanguage() ?? prev.language
+      };
+      resolvedUpdated = updated;
+      try {
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+    const updated = resolvedUpdated || {
+      ...settings,
+      ...newSettings,
+      language: newSettings.language ?? getStoredAppLanguage() ?? settings.language
+    };
     if (newSettings.language) {
       setStoredAppLanguage(newSettings.language);
     }
@@ -11689,15 +12081,22 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setActiveAccountId(accId);
     if (params.networkId && params.networkId !== activeNetworkId) {
       setActiveNetworkId(params.networkId);
-      const newSettings = { ...settings, activeNetworkId: params.networkId };
-      setSettings(newSettings);
-      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(newSettings));
+      setSettings(prev => {
+        const updated = { ...prev, activeNetworkId: params.networkId, language: getStoredAppLanguage() };
+        try {
+          localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
     }
 
     invalidateBalanceCache(params.address, params.networkId);
+    const isIdWeb3 = getStoredAppLanguage() === 'id';
     showToast({
-      title: 'Web3 Wallet Connected',
-      message: `${params.walletName} (${params.address.slice(0, 6)}...${params.address.slice(-4)}) aktif.`,
+      title: isIdWeb3 ? 'Dompet Web3 Terhubung' : 'Web3 Wallet Connected',
+      message: isIdWeb3
+        ? `${params.walletName} (${params.address.slice(0, 6)}...${params.address.slice(-4)}) aktif.`
+        : `${params.walletName} (${params.address.slice(0, 6)}...${params.address.slice(-4)}) connected.`,
       type: 'success'
     });
 
@@ -11718,9 +12117,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       isSolana: false
     });
     localStorage.removeItem(STORAGE_WEB3_CONN_KEY);
+    const isIdWeb3D = getStoredAppLanguage() === 'id';
     showToast({
-      title: 'Web3 Wallet Disconnected',
-      message: 'Koneksi dompet Web3 telah diputus.',
+      title: isIdWeb3D ? 'Dompet Web3 Terputus' : 'Web3 Wallet Disconnected',
+      message: isIdWeb3D ? 'Koneksi dompet Web3 telah diputus.' : 'Web3 wallet connection has been disconnected.',
       type: 'info'
     });
   };
@@ -12010,7 +12410,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       networkId,
       isOnChain: false,
       settlementType: 'manual_adjust',
-      settlementNote: 'Internal Deposit / Allocation',
+      settlementNote: getStoredAppLanguage() === 'id' ? 'Deposit / Alokasi Internal' : 'Internal Deposit / Allocation',
       accountAddress: myAddress,
       accountId: activeAccountId
     };

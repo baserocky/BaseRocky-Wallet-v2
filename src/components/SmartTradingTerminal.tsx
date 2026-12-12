@@ -76,10 +76,11 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
     activeAccount,
     settings,
     swapTokens,
-    refreshBalances
+    refreshBalances,
+    language
   } = useWallet();
 
-  const isId = settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
 
   // Selected Token for Trading Terminal
   const [selectedToken, setSelectedToken] = useState<Token>(() => {
@@ -912,7 +913,7 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
                             : 'text-slate-500 hover:text-slate-300'
                         }`}
                       >
-                        🐳 {whaleTradesOnly ? 'Hanya Whale' : 'Semua'}
+                        🐳 {whaleTradesOnly ? (isId ? 'Hanya Whale' : 'Whales Only') : (isId ? 'Semua' : 'All')}
                       </button>
                     </div>
 
@@ -942,11 +943,11 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
                               </span>
                               {trade.isUserTrade && (
                                 <span className="px-1 py-0.2 rounded text-[9px] font-black bg-amber-500 text-black">
-                                  ANDA
+                                  {isId ? 'ANDA' : 'YOU'}
                                 </span>
                               )}
                               {trade.isWhale && (
-                                <span className="text-[10px]" title="Whale Order">🐳</span>
+                                <span className="text-[10px]" title={isId ? 'Order Whale' : 'Whale Order'}>🐳</span>
                               )}
                               <span className={`font-bold ${trade.side === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
                                 ${trade.price}
@@ -961,7 +962,7 @@ export const SmartTradingTerminal: React.FC<SmartTradingTerminalProps> = ({
                                 href={trade.explorerUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                title="Buka di Blockchain Explorer"
+                                title={isId ? 'Buka di Blockchain Explorer' : 'Open in Blockchain Explorer'}
                                 className="inline-flex items-center gap-0.5 text-[10px] text-[#00f0ff] hover:underline"
                               >
                                 <span>{trade.txHash.slice(0, 4)}..</span>

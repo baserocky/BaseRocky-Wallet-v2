@@ -40,8 +40,9 @@ type SheetType =
   | 'import_pk';
 
 export const Onboarding: React.FC = () => {
-  const { createWallet, createSocialWallet, importWalletMnemonic, importWalletPK, settings, updateSettings, toggleLanguage, t } = useWallet();
-  const currentLang = settings?.language || 'id';
+  const { createWallet, createSocialWallet, importWalletMnemonic, importWalletPK, settings, language, toggleLanguage } = useWallet();
+  const currentLang = language || settings?.language || 'id';
+  const isId = currentLang === 'id';
 
   const [activeSheet, setActiveSheet] = useState<SheetType>('none');
   const [currentSlide, setCurrentSlide] = useState<number>(0);
@@ -61,26 +62,47 @@ export const Onboarding: React.FC = () => {
   const [socialProvider, setSocialProvider] = useState<'google' | 'email'>('google');
   const [socialEmailInput, setSocialEmailInput] = useState<string>('');
 
-  const slides = [
-    {
-      line1: 'BaseRocky & Friends',
-      line2: '$BROCK Ecosystem',
-      badge: 'Base • ETH • SOL • BSC',
-      subtitle: 'Non-custodial Multi-Chain Web3 Wallet on Base L2'
-    },
-    {
-      line1: 'Ultra fast &',
-      line2: 'low gas on Base',
-      badge: 'Sub-cent Transactions',
-      subtitle: 'Lightning EVM speed powered by Ethereum Layer-2'
-    },
-    {
-      line1: 'Bank-Grade AES-256',
-      line2: 'Military Security',
-      badge: '100% Self-Custodial',
-      subtitle: 'Your keys, your crypto. Fully encrypted in your local vault.'
-    }
-  ];
+  const slides = isId
+    ? [
+        {
+          line1: 'BaseRocky & Friends',
+          line2: 'Ekosistem $BROCK',
+          badge: 'Base • ETH • SOL • BSC',
+          subtitle: 'Dompet Web3 Multi-Chain Non-Kustodial di Base L2'
+        },
+        {
+          line1: 'Super cepat &',
+          line2: 'gas murah di Base',
+          badge: 'Transaksi Sub-sen',
+          subtitle: 'Kecepatan EVM kilat didukung Ethereum Layer-2'
+        },
+        {
+          line1: 'Keamanan Militer',
+          line2: 'AES-256 Kelas Bank',
+          badge: '100% Kontrol Penuh',
+          subtitle: 'Kunci Anda, kripto Anda. Terenkripsi penuh di perangkat lokal.'
+        }
+      ]
+    : [
+        {
+          line1: 'BaseRocky & Friends',
+          line2: '$BROCK Ecosystem',
+          badge: 'Base • ETH • SOL • BSC',
+          subtitle: 'Non-custodial Multi-Chain Web3 Wallet on Base L2'
+        },
+        {
+          line1: 'Ultra fast &',
+          line2: 'low gas on Base',
+          badge: 'Sub-cent Transactions',
+          subtitle: 'Lightning EVM speed powered by Ethereum Layer-2'
+        },
+        {
+          line1: 'Bank-Grade AES-256',
+          line2: 'Military Security',
+          badge: '100% Self-Custodial',
+          subtitle: 'Your keys, your crypto. Fully encrypted in your local vault.'
+        }
+      ];
 
   // Auto rotate slides
   React.useEffect(() => {
@@ -120,7 +142,7 @@ export const Onboarding: React.FC = () => {
   const handleProceedFromSocialAuth = () => {
     const email = socialEmailInput.trim().toLowerCase();
     if (!email || !email.includes('@') || !email.includes('.')) {
-      setError('Masukkan alamat email yang valid (contoh: user@gmail.com)');
+      setError(isId ? 'Masukkan alamat email yang valid (contoh: user@gmail.com)' : 'Please enter a valid email address (e.g. user@gmail.com)');
       NativeBridge.hapticFeedback('error');
       return;
     }
@@ -148,7 +170,7 @@ export const Onboarding: React.FC = () => {
           if (nextVal === passcode) {
             handlePasscodeComplete(nextVal);
           } else {
-            setError('PIN tidak cocok. Silakan ulangi PIN konfirmasi.');
+            setError(isId ? 'PIN tidak cocok. Silakan ulangi PIN konfirmasi.' : 'Passcodes do not match. Please try again.');
             NativeBridge.hapticFeedback('error');
             setTimeout(() => {
               setConfirmPasscode('');
@@ -195,7 +217,7 @@ export const Onboarding: React.FC = () => {
         }
       } catch (err: any) {
         console.error('Wallet onboarding failed:', err);
-        setError(err?.message || 'Gagal membuat dompet. Silakan coba lagi.');
+        setError(err?.message || (isId ? 'Gagal membuat dompet. Silakan coba lagi.' : 'Failed to create wallet. Please try again.'));
         setActiveSheet('create_options');
       }
     }, 800);
@@ -224,7 +246,7 @@ export const Onboarding: React.FC = () => {
     const clean = importInput.trim().toLowerCase().replace(/\s+/g, ' ');
     const wordCount = clean.split(' ').length;
     if (wordCount !== 12 && wordCount !== 24) {
-      setError('Frasa pemulihan harus terdiri dari 12 atau 24 kata.');
+      setError(isId ? 'Frasa pemulihan harus terdiri dari 12 atau 24 kata.' : 'Recovery phrase must be 12 or 24 words.');
       NativeBridge.hapticFeedback('error');
       return;
     }
@@ -236,7 +258,7 @@ export const Onboarding: React.FC = () => {
       setError('');
       setActiveSheet('passcode');
     } catch {
-      setError('Frasa pemulihan tidak valid. Periksa ejaan setiap kata.');
+      setError(isId ? 'Frasa pemulihan tidak valid. Periksa ejaan setiap kata.' : 'Invalid recovery phrase. Please check spelling of each word.');
       NativeBridge.hapticFeedback('error');
     }
   };
@@ -253,7 +275,7 @@ export const Onboarding: React.FC = () => {
       setError('');
       setActiveSheet('passcode');
     } catch {
-      setError('Private Key tidak valid. Format hex 64 karakter.');
+      setError(isId ? 'Private Key tidak valid. Format hex 64 karakter.' : 'Invalid Private Key. Must be a 64-char hex string.');
       NativeBridge.hapticFeedback('error');
     }
   };
@@ -373,7 +395,7 @@ export const Onboarding: React.FC = () => {
             }}
             className="w-full py-4 px-6 bg-gradient-to-r from-[#00f0ff] to-[#00d8e6] hover:from-[#00d8e6] hover:to-[#00c0ce] active:scale-[0.98] text-black font-black text-base rounded-full shadow-xl shadow-[#00f0ff]/30 transition-all text-center flex items-center justify-center gap-2 group cursor-pointer"
           >
-            <span>Create wallet</span>
+            <span>{isId ? 'Buat dompet' : 'Create wallet'}</span>
             <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
           </button>
 
@@ -386,20 +408,30 @@ export const Onboarding: React.FC = () => {
             className="w-full py-4 px-6 bg-[#09262c] hover:bg-[#0e353e] active:scale-[0.98] border border-[#164752] text-white font-bold text-base rounded-full transition-all text-center flex items-center justify-center gap-2 cursor-pointer"
           >
             <Download className="w-4 h-4 text-[#00f0ff]" />
-            <span>I have a wallet</span>
+            <span>{isId ? 'Saya sudah punya dompet' : 'I have a wallet'}</span>
           </button>
         </div>
 
         {/* Footer Disclaimer */}
         <p className="text-[11px] text-center text-slate-400 leading-relaxed pt-1">
-          By continuing, you agree to BaseRocky Wallet's{' '}
-          <span className="text-slate-300 underline cursor-pointer">Privacy Policy</span> and{' '}
-          <span className="text-slate-300 underline cursor-pointer">User Agreement</span>.
+          {isId ? (
+            <>
+              Dengan melanjutkan, Anda menyetujui{' '}
+              <span className="text-slate-300 underline cursor-pointer">Kebijakan Privasi</span> dan{' '}
+              <span className="text-slate-300 underline cursor-pointer">Perjanjian Pengguna</span> BaseRocky Wallet.
+            </>
+          ) : (
+            <>
+              By continuing, you agree to BaseRocky Wallet&apos;s{' '}
+              <span className="text-slate-300 underline cursor-pointer">Privacy Policy</span> and{' '}
+              <span className="text-slate-300 underline cursor-pointer">User Agreement</span>.
+            </>
+          )}
         </p>
       </div>
 
       {/* ================================================================ */}
-      {/* BOTTOM SHEET 1: CREATE WALLET (Screenshot 3) */}
+      {/* BOTTOM SHEET 1: CREATE WALLET */}
       {/* ================================================================ */}
       {activeSheet === 'create_options' && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -415,7 +447,9 @@ export const Onboarding: React.FC = () => {
                   +
                 </div>
               </div>
-              <h2 className="text-2xl font-bold text-white tracking-tight">Create wallet</h2>
+              <h2 className="text-2xl font-bold text-white tracking-tight">
+                {isId ? 'Buat dompet' : 'Create wallet'}
+              </h2>
             </div>
 
             {/* Options List */}
@@ -429,8 +463,12 @@ export const Onboarding: React.FC = () => {
                     G
                   </div>
                   <div className="text-left">
-                    <span className="text-sm font-semibold text-white block">Create with Google</span>
-                    <span className="text-[11px] text-slate-400">One-tap social MPC wallet</span>
+                    <span className="text-sm font-semibold text-white block">
+                      {isId ? 'Buat dengan Google' : 'Create with Google'}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {isId ? 'Dompet MPC sosial sekali ketuk' : 'One-tap social MPC wallet'}
+                    </span>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-white" />
@@ -445,8 +483,12 @@ export const Onboarding: React.FC = () => {
                     <Mail className="w-4 h-4 text-emerald-400" />
                   </div>
                   <div className="text-left">
-                    <span className="text-sm font-semibold text-white block">Create with email</span>
-                    <span className="text-[11px] text-slate-400">Direct email recovery key</span>
+                    <span className="text-sm font-semibold text-white block">
+                      {isId ? 'Buat dengan email' : 'Create with email'}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {isId ? 'Kunci pemulihan email langsung' : 'Direct email recovery key'}
+                    </span>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-white" />
@@ -456,7 +498,7 @@ export const Onboarding: React.FC = () => {
             {/* Divider "Or" */}
             <div className="flex items-center gap-4 py-1">
               <div className="flex-1 h-[1px] bg-slate-700/60" />
-              <span className="text-xs text-slate-500 font-medium">Or</span>
+              <span className="text-xs text-slate-500 font-medium">{isId ? 'Atau' : 'Or'}</span>
               <div className="flex-1 h-[1px] bg-slate-700/60" />
             </div>
 
@@ -465,14 +507,14 @@ export const Onboarding: React.FC = () => {
               onClick={handleStartCreateSeed}
               className="w-full py-4 bg-[#09262c] hover:bg-[#0d343c] border border-[#164752] text-[#00f0ff] font-bold text-sm rounded-full transition-all text-center"
             >
-              Create seed phrase wallet
+              {isId ? 'Buat dompet frasa benih' : 'Create seed phrase wallet'}
             </button>
 
             <button
               onClick={() => setActiveSheet('none')}
               className="w-full text-center text-xs text-slate-400 hover:text-slate-200"
             >
-              Cancel
+              {isId ? 'Batal' : 'Cancel'}
             </button>
           </div>
         </div>
@@ -496,12 +538,18 @@ export const Onboarding: React.FC = () => {
                 )}
               </div>
               <h2 className="text-xl font-bold text-white tracking-tight">
-                {socialProvider === 'google' ? 'Create with Google' : 'Create with Email'}
+                {socialProvider === 'google'
+                  ? (isId ? 'Buat dengan Google' : 'Create with Google')
+                  : (isId ? 'Buat dengan Email' : 'Create with Email')}
               </h2>
               <p className="text-xs text-slate-400 text-center max-w-xs">
                 {socialProvider === 'google'
-                  ? 'Kunci dompet derivatif aman akan dienkripsi dengan standar AES-256 berbasis identitas Google Anda.'
-                  : 'Masukkan alamat email Anda untuk membuat dompet non-custodial yang terikat aman.'}
+                  ? (isId
+                      ? 'Kunci dompet derivatif aman akan dienkripsi dengan standar AES-256 berbasis identitas Google Anda.'
+                      : 'Your derived wallet key will be encrypted with AES-256 tied to your Google identity.')
+                  : (isId
+                      ? 'Masukkan alamat email Anda untuk membuat dompet non-custodial yang terikat aman.'
+                      : 'Enter your email address to create a securely bound non-custodial wallet.')}
               </p>
             </div>
 
@@ -520,7 +568,9 @@ export const Onboarding: React.FC = () => {
                     </div>
                     <div>
                       <div className="text-xs font-bold text-white">defibonk@gmail.com</div>
-                      <div className="text-[10px] text-emerald-400">Akun Google Aktif Terdeteksi</div>
+                      <div className="text-[10px] text-emerald-400">
+                        {isId ? 'Akun Google Aktif Terdeteksi' : 'Active Google Account Detected'}
+                      </div>
                     </div>
                   </div>
                   <CheckCircle2 className="w-4 h-4 text-[#00f0ff]" />
@@ -529,7 +579,9 @@ export const Onboarding: React.FC = () => {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-400">
-                  {socialProvider === 'google' ? 'Atau gunakan email Google lain:' : 'Alamat Email:'}
+                  {socialProvider === 'google'
+                    ? (isId ? 'Atau gunakan email Google lain:' : 'Or use another Google email:')
+                    : (isId ? 'Alamat Email:' : 'Email Address:')}
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-500" />
@@ -540,7 +592,7 @@ export const Onboarding: React.FC = () => {
                       setSocialEmailInput(e.target.value);
                       setError('');
                     }}
-                    placeholder="nama@gmail.com"
+                    placeholder={isId ? 'nama@gmail.com' : 'name@gmail.com'}
                     className="w-full pl-10 pr-4 py-3 bg-[#0f141c] border border-slate-700/80 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#00f0ff] font-mono"
                   />
                 </div>
@@ -561,7 +613,7 @@ export const Onboarding: React.FC = () => {
                 onClick={handleProceedFromSocialAuth}
                 className="w-full py-3.5 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-sm rounded-full transition-all shadow-lg shadow-[#00f0ff]/20 flex items-center justify-center gap-2"
               >
-                <span>Lanjutkan & Atur PIN</span>
+                <span>{isId ? 'Lanjutkan & Atur PIN' : 'Continue & Set Passcode'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -570,7 +622,7 @@ export const Onboarding: React.FC = () => {
                 onClick={() => setActiveSheet('create_options')}
                 className="w-full text-center text-xs text-slate-400 hover:text-slate-200 py-2"
               >
-                Kembali
+                {isId ? 'Kembali' : 'Back'}
               </button>
             </div>
           </div>
@@ -578,7 +630,7 @@ export const Onboarding: React.FC = () => {
       )}
 
       {/* ================================================================ */}
-      {/* BOTTOM SHEET 2: I HAVE A WALLET (Screenshot 2) */}
+      {/* BOTTOM SHEET 2: I HAVE A WALLET */}
       {/* ================================================================ */}
       {activeSheet === 'import_options' && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -591,7 +643,9 @@ export const Onboarding: React.FC = () => {
               <div className="w-16 h-16 rounded-2xl bg-[#09262c] border border-[#00f0ff]/40 flex items-center justify-center text-[#00f0ff] shadow-lg shadow-[#00f0ff]/20">
                 <Download className="w-8 h-8" />
               </div>
-              <h2 className="text-2xl font-bold text-white tracking-tight">I have a wallet</h2>
+              <h2 className="text-2xl font-bold text-white tracking-tight">
+                {isId ? 'Saya punya dompet' : 'I have a wallet'}
+              </h2>
             </div>
 
             {/* Options List */}
@@ -604,7 +658,9 @@ export const Onboarding: React.FC = () => {
                   <div className="w-9 h-9 rounded-full bg-[#0f141c] flex items-center justify-center font-bold text-[#4285F4]">
                     G
                   </div>
-                  <span className="text-sm font-semibold text-white">Log in with Google</span>
+                  <span className="text-sm font-semibold text-white">
+                    {isId ? 'Masuk dengan Google' : 'Log in with Google'}
+                  </span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-white" />
               </button>
@@ -617,7 +673,9 @@ export const Onboarding: React.FC = () => {
                   <div className="w-9 h-9 rounded-full bg-[#0f141c] flex items-center justify-center text-slate-300">
                     <Mail className="w-5 h-5" />
                   </div>
-                  <span className="text-sm font-semibold text-white">Log in with email</span>
+                  <span className="text-sm font-semibold text-white">
+                    {isId ? 'Masuk dengan email' : 'Log in with email'}
+                  </span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-white" />
               </button>
@@ -626,7 +684,7 @@ export const Onboarding: React.FC = () => {
             {/* Divider "Or" */}
             <div className="flex items-center gap-4 py-1">
               <div className="flex-1 h-[1px] bg-slate-700/60" />
-              <span className="text-xs text-slate-500 font-medium">Or</span>
+              <span className="text-xs text-slate-500 font-medium">{isId ? 'Atau' : 'Or'}</span>
               <div className="flex-1 h-[1px] bg-slate-700/60" />
             </div>
 
@@ -636,7 +694,13 @@ export const Onboarding: React.FC = () => {
                 onClick={handleStartImportMnemonic}
                 className="w-full py-4 bg-[#09262c] hover:bg-[#0d343c] border border-[#164752] text-[#00f0ff] font-bold text-sm rounded-full transition-all text-center"
               >
-                Private key / Seed phrase
+                {isId ? 'Kunci Privat / Frasa Benih' : 'Private key / Seed phrase'}
+              </button>
+              <button
+                onClick={handleStartImportPK}
+                className="w-full py-2 text-xs text-slate-400 hover:text-[#00f0ff] font-semibold transition-colors"
+              >
+                {isId ? 'Impor dengan Private Key (0x...)' : 'Import via Private Key (0x...)'}
               </button>
             </div>
 
@@ -644,14 +708,14 @@ export const Onboarding: React.FC = () => {
               onClick={() => setActiveSheet('none')}
               className="w-full text-center text-xs text-slate-400 hover:text-slate-200"
             >
-              Cancel
+              {isId ? 'Batal' : 'Cancel'}
             </button>
           </div>
         </div>
       )}
 
       {/* ================================================================ */}
-      {/* BOTTOM SHEET 3: ENTER PASSCODE 6-DIGIT KEYPAD (Screenshots 4 & 5) */}
+      {/* BOTTOM SHEET 3: ENTER PASSCODE 6-DIGIT KEYPAD */}
       {/* ================================================================ */}
       {activeSheet === 'passcode' && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -662,12 +726,14 @@ export const Onboarding: React.FC = () => {
             {/* Title */}
             <div className="space-y-1">
               <h2 className="text-2xl font-bold text-white tracking-tight">
-                {isConfirmingPasscode ? 'Confirm passcode' : 'Enter passcode'}
+                {isConfirmingPasscode
+                  ? (isId ? 'Konfirmasi PIN' : 'Confirm passcode')
+                  : (isId ? 'Buat PIN keamanan' : 'Enter passcode')}
               </h2>
               <p className="text-xs text-slate-400">
                 {isConfirmingPasscode
-                  ? 'Re-enter your 6-digit passcode to verify'
-                  : 'Set a 6-digit passcode to encrypt and protect your wallet'}
+                  ? (isId ? 'Masukkan ulang 6-digit PIN Anda untuk verifikasi' : 'Re-enter your 6-digit passcode to verify')
+                  : (isId ? 'Atur 6-digit PIN untuk mengenkripsi & melindungi dompet Anda' : 'Set a 6-digit passcode to encrypt and protect your wallet')}
               </p>
             </div>
 
@@ -754,9 +820,13 @@ export const Onboarding: React.FC = () => {
           </div>
 
           <div className="text-center space-y-2">
-            <h2 className="text-3xl font-black text-white tracking-tight">Creating BaseRocky wallet...</h2>
+            <h2 className="text-3xl font-black text-white tracking-tight">
+              {isId ? 'Membuat dompet BaseRocky...' : 'Creating BaseRocky wallet...'}
+            </h2>
             <p className="text-sm text-slate-400 max-w-xs">
-              A secure multi-chain wallet powered by Base & $BROCK ecosystem.
+              {isId
+                ? 'Dompet multi-chain aman yang didukung oleh Base & ekosistem $BROCK.'
+                : 'A secure multi-chain wallet powered by Base & $BROCK ecosystem.'}
             </p>
           </div>
         </div>
@@ -771,12 +841,14 @@ export const Onboarding: React.FC = () => {
             <div className="w-12 h-1.5 bg-slate-600 rounded-full mx-auto" />
 
             <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-white">Import Seed Phrase</h2>
+              <h2 className="text-xl font-bold text-white">
+                {isId ? 'Impor Frasa Pemulihan' : 'Import Seed Phrase'}
+              </h2>
               <button
                 onClick={() => setActiveSheet('import_options')}
                 className="text-xs text-slate-400 hover:text-white"
               >
-                Back
+                {isId ? 'Kembali' : 'Back'}
               </button>
             </div>
 
@@ -787,7 +859,7 @@ export const Onboarding: React.FC = () => {
                 setImportInput(e.target.value);
                 setError('');
               }}
-              placeholder="Enter 12 or 24 secret words separated by spaces..."
+              placeholder={isId ? 'Masukkan 12 atau 24 kata rahasia yang dipisahkan spasi...' : 'Enter 12 or 24 secret words separated by spaces...'}
               className="w-full bg-[#0e1218] border border-[#263143] rounded-2xl p-4 text-xs font-mono text-slate-200 focus:outline-none focus:border-[#00f0ff] resize-none"
             />
 
@@ -802,7 +874,7 @@ export const Onboarding: React.FC = () => {
               onClick={handleValidateImportMnemonic}
               className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-sm rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
             >
-              Continue to Passcode
+              {isId ? 'Lanjut ke PIN Keamanan' : 'Continue to Passcode'}
             </button>
           </div>
         </div>
@@ -817,12 +889,14 @@ export const Onboarding: React.FC = () => {
             <div className="w-12 h-1.5 bg-slate-600 rounded-full mx-auto" />
 
             <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold text-white">Import Private Key</h2>
+              <h2 className="text-xl font-bold text-white">
+                {isId ? 'Impor Kunci Privat' : 'Import Private Key'}
+              </h2>
               <button
                 onClick={() => setActiveSheet('import_options')}
                 className="text-xs text-slate-400 hover:text-white"
               >
-                Back
+                {isId ? 'Kembali' : 'Back'}
               </button>
             </div>
 
@@ -857,7 +931,7 @@ export const Onboarding: React.FC = () => {
               onClick={handleValidateImportPK}
               className="w-full py-4 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-sm rounded-full shadow-lg shadow-[#00f0ff]/20 transition-all text-center"
             >
-              Continue to Passcode
+              {isId ? 'Lanjut ke PIN Keamanan' : 'Continue to Passcode'}
             </button>
           </div>
         </div>

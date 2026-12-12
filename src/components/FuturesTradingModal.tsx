@@ -1161,8 +1161,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         claimDemoFuturesFunds(topUpAmt);
         showToast({
           type: 'info',
-          title: 'Saldo Demo Ditambahkan Otomatis',
-          message: `Saldo demo Anda otomatis ditambah +$${topUpAmt.toLocaleString()} USDT untuk mengeksekusi order.`
+          title: isId ? 'Saldo Demo Ditambahkan Otomatis' : 'Demo Balance Auto-Topped Up',
+          message: isId
+            ? `Saldo demo Anda otomatis ditambah +$${topUpAmt.toLocaleString()} USDT untuk mengeksekusi order.`
+            : `Your demo balance was auto-credited +$${topUpAmt.toLocaleString()} USDT to execute this order.`
         });
       }
     } else {
@@ -1183,7 +1185,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     if (orderType === 'limit') {
       const parsedLimitPrice = parseFloat(limitPriceInput) || currentPrice;
       if (parsedLimitPrice <= 0) {
-        showToast({ type: 'error', title: 'Harga Limit Tidak Valid', message: 'Silakan masukkan harga limit yang valid.' });
+        showToast({
+          type: 'error',
+          title: isId ? 'Harga Limit Tidak Valid' : 'Invalid Limit Price',
+          message: isId ? 'Silakan masukkan harga limit yang valid.' : 'Please enter a valid limit price.'
+        });
         return;
       }
 
@@ -1210,14 +1216,18 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           setTradeBottomTab('orders');
           showToast({
             type: 'success',
-            title: isDemoMode ? '✅ [DEMO] Limit Order Dibuat!' : '✅ [ON-CHAIN] Limit Order Dibuat!',
-            message: `${orderSide.toUpperCase()} ${currentPairMeta.baseSymbol} pada harga $${parsedLimitPrice.toLocaleString()} (${isDemoMode ? 'Akun Demo' : 'Akun Real'})`
+            title: isDemoMode
+              ? (isId ? '✅ [DEMO] Limit Order Dibuat!' : '✅ [DEMO] Limit Order Placed!')
+              : (isId ? '✅ [ON-CHAIN] Limit Order Dibuat!' : '✅ [ON-CHAIN] Limit Order Placed!'),
+            message: isId
+              ? `${orderSide.toUpperCase()} ${currentPairMeta.baseSymbol} pada harga $${parsedLimitPrice.toLocaleString()} (${isDemoMode ? 'Akun Demo' : 'Akun Real'})`
+              : `${orderSide.toUpperCase()} ${currentPairMeta.baseSymbol} at $${parsedLimitPrice.toLocaleString()} (${isDemoMode ? 'Demo Account' : 'Real Account'})`
           });
         } catch (err: any) {
           showToast({
             type: 'error',
-            title: 'Gagal Membuat Limit Order',
-            message: err?.message || 'Terjadi kesalahan sistem'
+            title: isId ? 'Gagal Membuat Limit Order' : 'Failed to Place Limit Order',
+            message: err?.message || (isId ? 'Terjadi kesalahan sistem' : 'System error occurred')
           });
         } finally {
           setIsSubmitting(false);
@@ -1250,15 +1260,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
       showToast({
         type: 'success',
         title: isDemoMode
-          ? `✅ [DEMO] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!`
-          : `✅ [ON-CHAIN] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!`,
-        message: `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} senilai $${notionalSizeUsd.toFixed(2)} USD (${isDemoMode ? 'Saldo Demo' : 'Saldo On-Chain'}).`
+          ? (isId ? `✅ [DEMO] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!` : `✅ [DEMO] ${orderSide.toUpperCase()} ${leverage}x Position Opened!`)
+          : (isId ? `✅ [ON-CHAIN] Posisi ${orderSide.toUpperCase()} ${leverage}x Terbuka!` : `✅ [ON-CHAIN] ${orderSide.toUpperCase()} ${leverage}x Position Opened!`),
+        message: isId
+          ? `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} senilai $${notionalSizeUsd.toFixed(2)} USD (${isDemoMode ? 'Saldo Demo' : 'Saldo On-Chain'}).`
+          : `${currentPairMeta.baseSymbol} ${contractQuantity.toFixed(4)} worth $${notionalSizeUsd.toFixed(2)} USD (${isDemoMode ? 'Demo Balance' : 'On-Chain Balance'}).`
       });
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Gagal Membuka Posisi',
-        message: err?.message || 'Terjadi kesalahan sistem'
+        title: isId ? 'Gagal Membuka Posisi' : 'Failed to Open Position',
+        message: err?.message || (isId ? 'Terjadi kesalahan sistem' : 'System error occurred')
       });
     } finally {
       setIsSubmitting(false);
@@ -1273,8 +1285,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Gagal Menutup Posisi',
-        message: err?.message || 'Terjadi kesalahan saat menutup posisi'
+        title: isId ? 'Gagal Menutup Posisi' : 'Failed to Close Position',
+        message: err?.message || (isId ? 'Terjadi kesalahan saat menutup posisi' : 'Error closing position')
       });
     } finally {
       setClosingPositionId(null);
@@ -1297,8 +1309,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     await updatePositionTpSl(posId, tpPrice, slPrice);
     showToast({
       type: 'success',
-      title: '✨ Target Smart AI TP/SL Disimpan!',
-      message: `Take Profit: ${tpPrice ? '$' + formatCryptoPrice(tpPrice) : 'Tidak diset'} | Stop Loss: ${slPrice ? '$' + formatCryptoPrice(slPrice) : 'Tidak diset'}${isTrailing ? ' (AI Trailing Aktif)' : ''}`
+      title: isId ? '✨ Target Smart AI TP/SL Disimpan!' : '✨ Smart AI TP/SL Saved!',
+      message: isId
+        ? `Take Profit: ${tpPrice ? '$' + formatCryptoPrice(tpPrice) : 'Tidak diset'} | Stop Loss: ${slPrice ? '$' + formatCryptoPrice(slPrice) : 'Tidak diset'}${isTrailing ? ' (AI Trailing Aktif)' : ''}`
+        : `Take Profit: ${tpPrice ? '$' + formatCryptoPrice(tpPrice) : 'Not set'} | Stop Loss: ${slPrice ? '$' + formatCryptoPrice(slPrice) : 'Not set'}${isTrailing ? ' (AI Trailing On)' : ''}`
     });
   };
 
@@ -1306,8 +1320,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     await updatePositionTpSl(posId, undefined, undefined);
     showToast({
       type: 'info',
-      title: 'TP/SL Dinonaktifkan',
-      message: 'Target Take Profit dan Stop Loss untuk posisi ini telah dihapus.'
+      title: isId ? 'TP/SL Dinonaktifkan' : 'TP/SL Disabled',
+      message: isId
+        ? 'Target Take Profit dan Stop Loss untuk posisi ini telah dihapus.'
+        : 'Take Profit and Stop Loss targets for this position have been removed.'
     });
   };
 
@@ -1481,7 +1497,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-neutral-400" />
                         <input
                           type="text"
-                          placeholder="Cari (BTC, ETH, BROCK...)"
+                          placeholder={isId ? 'Cari (BTC, ETH, BROCK...)' : 'Search (BTC, ETH, BROCK...)'}
                           value={pairSearchQuery}
                           onChange={e => setPairSearchQuery(e.target.value)}
                           className="w-full pl-8 pr-3 py-1.5 bg-[#0c0e12] border border-neutral-700 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00e5ff]"
@@ -1553,7 +1569,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     setBotModalTab('memecoin');
                     setIsBotModalOpen(true);
                   }}
-                  title="Buka Bot Trading Memecoin"
+                  title={isId ? 'Buka Bot Trading Memecoin' : 'Open Memecoin Trading Bot'}
                   className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
                 >
                   <Bot className="w-3.5 h-3.5" />
@@ -1569,7 +1585,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewMode('chart')}
-                  title="Lihat Grafik Pasar"
+                  title={isId ? 'Lihat Grafik Pasar' : 'View Market Chart'}
                   className="p-1.5 hover:text-[#00e5ff] transition-colors"
                 >
                   <CandlestickChart className="w-4 h-4 text-neutral-300 hover:text-[#00e5ff]" />
@@ -1656,7 +1672,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           style={{ width: `${ask.depthPct}%` }}
                         />
                         <span className="text-[#fa3481] font-bold z-10 flex items-center gap-0.5">
-                          {ask.isWhale && <span className="w-1 h-1 rounded-full bg-amber-400 shrink-0" title="Order Besar / Wall" />}
+                          {ask.isWhale && <span className="w-1 h-1 rounded-full bg-amber-400 shrink-0" title={isId ? 'Order Besar / Wall' : 'Large Order / Wall'} />}
                           {formatOrderBookPrice(ask.price, currentPairMeta.pricePrecision ?? (ask.price >= 1 ? 2 : ask.price >= 0.01 ? 4 : 6))}
                         </span>
                         <span className={`text-[10px] z-10 ${ask.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-400'}`}>
@@ -1706,7 +1722,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                           style={{ width: `${bid.depthPct}%` }}
                         />
                         <span className="text-[#00e5ff] font-bold z-10 flex items-center gap-0.5">
-                          {bid.isWhale && <span className="w-1 h-1 rounded-full bg-amber-400 shrink-0" title="Order Besar / Wall" />}
+                          {bid.isWhale && <span className="w-1 h-1 rounded-full bg-amber-400 shrink-0" title={isId ? 'Order Besar / Wall' : 'Large Order / Wall'} />}
                           {formatOrderBookPrice(bid.price, currentPairMeta.pricePrecision ?? (bid.price >= 1 ? 2 : bid.price >= 0.01 ? 4 : 6))}
                         </span>
                         <span className={`text-[10px] z-10 ${bid.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-400'}`}>
@@ -1779,7 +1795,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       }`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${tradingAccountMode === 'demo' ? 'bg-amber-400' : 'bg-neutral-600'}`} />
-                      <span>Akun Demo</span>
+                      <span>{isId ? 'Akun Demo' : 'Demo'}</span>
                       <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/25 text-amber-200 font-mono font-normal">USDT</span>
                     </button>
 
@@ -1837,7 +1853,11 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       >
                         <div className="flex items-center gap-2">
                           <span className={`w-1.5 h-1.5 rounded-full ${orderType === 'market' ? 'bg-[#00e5ff]' : 'bg-amber-400'}`} />
-                          <span>{orderType === 'market' ? 'Market order' : 'Limit order'}</span>
+                          <span>
+                            {orderType === 'market'
+                              ? (isId ? 'Order Pasar' : 'Market order')
+                              : (isId ? 'Order Limit' : 'Limit order')}
+                          </span>
                         </div>
                         <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 transition-transform duration-200 ${isOrderTypeMenuOpen ? 'rotate-180 text-[#00e5ff]' : ''}`} />
                       </button>
@@ -1865,7 +1885,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                             <div>
                               <div className="text-xs font-bold flex items-center gap-1.5">
                                 <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff]" />
-                                <span>Market order</span>
+                                <span>{isId ? 'Order Pasar' : 'Market order'}</span>
                               </div>
                               <div className="text-[10px] text-neutral-400 pl-3">
                                 {isId ? 'Eksekusi instan harga pasar' : 'Instant market execution'}
@@ -1893,7 +1913,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                             <div>
                               <div className="text-xs font-bold flex items-center gap-1.5">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                                <span>Limit order</span>
+                                <span>{isId ? 'Order Limit' : 'Limit order'}</span>
                               </div>
                               <div className="text-[10px] text-neutral-400 pl-3">
                                 {isId ? 'Pesan di target harga khusus' : 'Order at specific price target'}
@@ -1981,7 +2001,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                   {/* 3. Amount Input Box (Amount   BTC ▾) */}
                   <div className="bg-[#141820] border border-neutral-800 rounded-xl p-2.5 space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs text-neutral-400 font-medium">Amount</span>
+                      <span className="text-xs text-neutral-400 font-medium">{isId ? 'Jumlah' : 'Amount'}</span>
                       <button
                         type="button"
                         onClick={() => setAmountUnit(amountUnit === 'BASE' ? 'USDT' : 'BASE')}
@@ -2080,7 +2100,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     <div className="flex flex-col gap-1.5 py-2 px-2.5 bg-neutral-900/60 rounded-xl border border-neutral-800/80">
                       <div className="flex flex-wrap items-center justify-between gap-1.5 text-neutral-400">
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span>Available</span>
+                          <span>{isId ? 'Tersedia' : 'Available'}</span>
                           <span className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-bold whitespace-nowrap ${
                             tradingAccountMode === 'demo'
                               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
@@ -2100,19 +2120,21 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 resetDemoFuturesBalance(10000);
                                 showToast({
                                   type: 'success',
-                                  title: 'Saldo Demo Direset ke 10,000 USDT',
-                                  message: 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
+                                  title: isId ? 'Saldo Demo Direset ke 10,000 USDT' : 'Demo Balance Reset to 10,000 USDT',
+                                  message: isId
+                                    ? 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
+                                    : 'Your demo simulation balance is ready for Long/Short trading.'
                                 });
                               }}
                               className="px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
-                              title="Reset saldo demo ke 10,000 USDT"
+                              title={isId ? 'Reset saldo demo ke 10,000 USDT' : 'Reset demo balance to 10,000 USDT'}
                             >
                               <RefreshCw className="w-2.5 h-2.5 shrink-0" />
                               <span>Reset 10k</span>
                             </button>
                           ) : (
                             <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-0.5 shrink-0">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Wallet
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> {isId ? 'Dompet' : 'Wallet'}
                             </span>
                           )}
                         </div>
@@ -2121,7 +2143,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       {/* Collateral quick switch chips for On-Chain, or quick demo amounts */}
                       {tradingAccountMode === 'real' ? (
                         <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
-                          <span>Jaminan On-Chain:</span>
+                          <span>{isId ? 'Jaminan On-Chain:' : 'On-Chain Collateral:'}</span>
                           <div className="flex items-center gap-1">
                             {['USDT', 'USDC', 'ETH'].map(sym => (
                               <button
@@ -2141,7 +2163,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         </div>
                       ) : (
                         <div className="flex items-center justify-between pt-0.5 text-[10px] text-neutral-400">
-                          <span className="text-amber-400/80 font-sans">Top-up Demo:</span>
+                          <span className="text-amber-400/80 font-sans">{isId ? 'Isi Ulang Demo:' : 'Top-up Demo:'}</span>
                           <div className="flex items-center gap-1.5">
                             {[500, 1000, 5000].map(amt => (
                               <button
@@ -2151,8 +2173,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                   claimDemoFuturesFunds(amt);
                                   showToast({
                                     type: 'success',
-                                    title: `+${amt} Demo USDT Ditambahkan!`,
-                                    message: `Saldo demo Anda bertambah $${amt} USDT.`
+                                    title: isId ? `+${amt} Demo USDT Ditambahkan!` : `+${amt} Demo USDT Added!`,
+                                    message: isId ? `Saldo demo Anda bertambah $${amt} USDT.` : `Your demo balance increased by $${amt} USDT.`
                                   });
                                 }}
                                 className="px-1.5 py-0.2 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-mono text-[9px]"
@@ -2166,7 +2188,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between text-neutral-400">
-                      <span>Max position value</span>
+                      <span>{isId ? 'Nilai maks posisi' : 'Max position value'}</span>
                       <span className="text-white font-semibold">
                         {maxPositionValueBase.toFixed(1)} {currentPairMeta.baseSymbol}
                       </span>
@@ -2178,7 +2200,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between text-neutral-400">
-                      <span className="border-b border-dashed border-neutral-600">Est. liq. price</span>
+                      <span className="border-b border-dashed border-neutral-600">{isId ? 'Est. harga likuidasi' : 'Est. liq. price'}</span>
                       <span className="text-neutral-300 font-semibold font-mono">
                         {estimatedLiqPrice > 0 ? `$${formatCryptoPrice(estimatedLiqPrice)}` : '--'}
                       </span>
@@ -2214,10 +2236,10 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       }`}
                     >
                       {isSubmitting
-                        ? 'Memproses Order...'
+                        ? (isId ? 'Memproses Order...' : 'Submitting Order...')
                         : orderSide === 'long'
-                        ? 'Buy long'
-                        : 'Sell short'}
+                        ? (isId ? 'Beli / Long' : 'Buy long')
+                        : (isId ? 'Jual / Short' : 'Sell short')}
                     </button>
                   </div>
 
@@ -2238,7 +2260,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         tradeBottomTab === 'positions' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                       }`}
                     >
-                      Positions
+                      {isId ? 'Posisi' : 'Positions'}
                       {openPositions.length > 0 && (
                         <span className="ml-1 px-1.5 py-0.2 bg-[#00e5ff] text-black text-[10px] font-black rounded-full">
                           {openPositions.length}
@@ -2256,7 +2278,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         tradeBottomTab === 'orders' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                       }`}
                     >
-                      Orders
+                      {isId ? 'Pesanan' : 'Orders'}
                       {openOrders.length > 0 && (
                         <span className="ml-1 px-1.5 py-0.2 bg-amber-400 text-black text-[10px] font-black rounded-full">
                           {openOrders.length}
@@ -2284,8 +2306,8 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       <div className="py-8 text-center text-xs text-neutral-500 space-y-1">
                         <p className="font-semibold text-neutral-400">
                           {availableCollateralBalanceUsd <= 0
-                            ? 'Insufficient balance. Please add funds.'
-                            : 'Tidak ada posisi aktif.'}
+                            ? (isId ? 'Saldo tidak mencukupi. Silakan isi saldo.' : 'Insufficient balance. Please add funds.')
+                            : (isId ? 'Tidak ada posisi aktif.' : 'No active positions.')}
                         </p>
                       </div>
                     ) : (
@@ -2431,7 +2453,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                     onClick={() => handleClosePosition(pos.id)}
                                     className="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white rounded-lg text-[11px] font-bold transition-colors"
                                   >
-                                    {closingPositionId === pos.id ? 'Menutup...' : 'Market Close'}
+                                    {closingPositionId === pos.id ? (isId ? 'Menutup...' : 'Closing...') : (isId ? 'Tutup Posisi' : 'Market Close')}
                                   </button>
                                 </div>
                               </div>
@@ -2566,7 +2588,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                         <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-neutral-400" />
                         <input
                           type="text"
-                          placeholder="Cari (BTC, ETH, BROCK...)"
+                          placeholder={isId ? 'Cari (BTC, ETH, BROCK...)' : 'Search (BTC, ETH, BROCK...)'}
                           value={pairSearchQuery}
                           onChange={e => setPairSearchQuery(e.target.value)}
                           className="w-full pl-8 pr-3 py-1.5 bg-[#0c0e12] border border-neutral-700/80 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00e5ff]"
@@ -2638,7 +2660,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     setBotModalTab('memecoin');
                     setIsBotModalOpen(true);
                   }}
-                  title="Buka Bot Trading Memecoin"
+                  title={isId ? 'Buka Bot Trading Memecoin' : 'Open Memecoin Trading Bot'}
                   className="px-2.5 py-1 bg-[#181528] hover:bg-[#251f3d] border border-[#7000ff]/40 text-[#a855f7] rounded-lg text-xs font-bold flex items-center gap-1 transition-colors"
                 >
                   <Bot className="w-3.5 h-3.5" />
@@ -2782,7 +2804,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     type="button"
                     onClick={() => setIsTimeframeModalOpen(true)}
                     className="p-1 px-1.5 rounded-lg text-neutral-400 hover:text-[#00e5ff] hover:bg-neutral-800/80 transition-colors flex items-center gap-1 cursor-pointer"
-                    title="Buka Pengaturan Waktu & Kerangka Waktu"
+                    title={isId ? 'Buka Pengaturan Waktu & Kerangka Waktu' : 'Open Timeframe Settings'}
                   >
                     <SlidersHorizontal className="w-4 h-4 text-[#00e5ff]" />
                   </button>
@@ -3209,7 +3231,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <div className="min-w-0">
                   <h2 className="text-lg font-extrabold text-white truncate">
-                    {currentPairMeta.baseSymbol} Order Book & Trades
+                    {isId ? `${currentPairMeta.baseSymbol} Buku Pesanan & Transaksi` : `${currentPairMeta.baseSymbol} Order Book & Trades`}
                   </h2>
                   <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
@@ -3246,7 +3268,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       orderBookSubTab === 'orderbook' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                     }`}
                   >
-                    Order book
+                    {isId ? 'Buku pesanan' : 'Order book'}
                     {orderBookSubTab === 'orderbook' && (
                       <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
                     )}
@@ -3258,7 +3280,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       orderBookSubTab === 'trades' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
                     }`}
                   >
-                    <span>Latest trades</span>
+                    <span>{isId ? 'Transaksi terbaru' : 'Latest trades'}</span>
                     {mergedLatestTrades.length > 0 && (
                       <span className="px-1.5 py-0.2 text-[10px] font-mono rounded-full bg-neutral-800 text-[#00e5ff]">
                         {mergedLatestTrades.length}
@@ -3336,14 +3358,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                         {/* Buy Price (Cyan) */}
                         <span className="text-[#00e5ff] font-bold text-right z-10 pr-1 flex items-center justify-end gap-1">
-                          {bid?.isWhale && <span className="text-[9px]" title="Order Besar">●</span>}
+                          {bid?.isWhale && <span className="text-[9px]" title={isId ? 'Order Besar' : 'Large Order'}>●</span>}
                           {bid ? formatOrderBookPrice(bid.price, precision) : '--'}
                         </span>
 
                         {/* Sell Price (Pink) */}
                         <span className="text-[#fa3481] font-bold text-left pl-3 z-10 flex items-center gap-1">
                           {ask ? formatOrderBookPrice(ask.price, precision) : '--'}
-                          {ask?.isWhale && <span className="text-[9px] text-amber-300" title="Order Besar">●</span>}
+                          {ask?.isWhale && <span className="text-[9px] text-amber-300" title={isId ? 'Order Besar' : 'Large Order'}>●</span>}
                         </span>
 
                         {/* Sell Size */}
@@ -3458,7 +3480,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                 </span>
                                 {trade.isWhale && (
                                   <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[8px] font-sans font-bold">
-                                    BESAR
+                                    {isId ? 'BESAR' : 'WHALE'}
                                   </span>
                                 )}
                               </div>
@@ -3518,7 +3540,9 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
           <div className="absolute inset-0 z-50 bg-black/95 flex flex-col justify-end">
             <div className="w-full bg-[#141820] border-t border-neutral-800 rounded-t-3xl p-5 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between border-b border-neutral-800 pb-3">
-                <h3 className="text-base font-extrabold text-white">Adjust Leverage & Margin Mode</h3>
+                <h3 className="text-base font-extrabold text-white">
+                  {isId ? 'Atur Leverage & Mode Margin' : 'Adjust Leverage & Margin Mode'}
+                </h3>
                 <button
                   type="button"
                   onClick={() => setIsLeverageModalOpen(false)}
@@ -3553,7 +3577,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               {/* Leverage Slider */}
               <div className="space-y-3 pt-2">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs text-neutral-400">Leverage Multiplier</span>
+                  <span className="text-xs text-neutral-400">{isId ? 'Pengali Leverage' : 'Leverage Multiplier'}</span>
                   <span className="text-xl font-extrabold font-mono text-[#00e5ff]">{leverage}x</span>
                 </div>
 
@@ -3590,7 +3614,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 onClick={() => setIsLeverageModalOpen(false)}
                 className="w-full py-3 bg-[#00e5ff] text-black font-extrabold text-sm rounded-full shadow-lg mt-2"
               >
-                Confirm
+                {isId ? 'Konfirmasi' : 'Confirm'}
               </button>
             </div>
           </div>
@@ -3615,10 +3639,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
               <div className="space-y-3 font-mono text-xs">
                 <div>
-                  <label className="text-neutral-400 block mb-1">Take Profit (TP Price USD)</label>
+                  <label className="text-neutral-400 block mb-1">
+                    {isId ? 'Take Profit (Harga TP USD)' : 'Take Profit (TP Price USD)'}
+                  </label>
                   <input
                     type="number"
-                    placeholder={`e.g. ${(currentPrice * (orderSide === 'long' ? 1.05 : 0.95)).toFixed(1)}`}
+                    placeholder={`${isId ? 'Contoh:' : 'e.g.'} ${(currentPrice * (orderSide === 'long' ? 1.05 : 0.95)).toFixed(1)}`}
                     value={takeProfitInput}
                     onChange={e => {
                       setTakeProfitInput(e.target.value);
@@ -3629,10 +3655,12 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-neutral-400 block mb-1">Stop Loss (SL Price USD)</label>
+                  <label className="text-neutral-400 block mb-1">
+                    {isId ? 'Stop Loss (Harga SL USD)' : 'Stop Loss (SL Price USD)'}
+                  </label>
                   <input
                     type="number"
-                    placeholder={`e.g. ${(currentPrice * (orderSide === 'long' ? 0.97 : 1.03)).toFixed(1)}`}
+                    placeholder={`${isId ? 'Contoh:' : 'e.g.'} ${(currentPrice * (orderSide === 'long' ? 0.97 : 1.03)).toFixed(1)}`}
                     value={stopLossInput}
                     onChange={e => {
                       setStopLossInput(e.target.value);
@@ -3648,7 +3676,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 onClick={() => setIsTpSlModalOpen(false)}
                 className="w-full py-3 bg-[#00e5ff] text-black font-extrabold text-sm rounded-full shadow-lg"
               >
-                Set TP / SL
+                {isId ? 'Atur TP / SL' : 'Set TP / SL'}
               </button>
             </div>
           </div>

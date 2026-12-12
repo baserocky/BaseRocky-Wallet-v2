@@ -1,6 +1,7 @@
 import { ethers } from 'ethers';
 import { NetworkId } from '../types';
 import { SUPPORTED_NETWORKS } from './networks';
+import { getStoredAppLanguage } from './i18n';
 
 export type Web3WalletType = 
   | 'metamask'
@@ -188,16 +189,20 @@ export async function connectInjectedEvm(walletType: Web3WalletType = 'metamask'
     provider = win.coinbaseWalletExtension;
   }
 
+  const isId = getStoredAppLanguage() === 'id';
+
   if (!provider) {
     throw new Error(
-      `Ekstensi dompet ${walletType.toUpperCase()} tidak ditemukan di browser. Pasang ekstensi atau gunakan QR WalletConnect.`
+      isId
+        ? `Ekstensi dompet ${walletType.toUpperCase()} tidak ditemukan di browser. Pasang ekstensi atau gunakan QR WalletConnect.`
+        : `${walletType.toUpperCase()} wallet extension not found in browser. Install the extension or use WalletConnect QR.`
     );
   }
 
   try {
     const accounts = await provider.request({ method: 'eth_requestAccounts' });
     if (!accounts || accounts.length === 0) {
-      throw new Error('Tidak ada akun yang diizinkan oleh dompet.');
+      throw new Error(isId ? 'Tidak ada akun yang diizinkan oleh dompet.' : 'No accounts authorized by the wallet.');
     }
 
     const rawAddress = accounts[0];
@@ -218,9 +223,9 @@ export async function connectInjectedEvm(walletType: Web3WalletType = 'metamask'
     };
   } catch (err: any) {
     if (err.code === 4001) {
-      throw new Error('Koneksi dompet dibatalkan oleh pengguna.');
+      throw new Error(isId ? 'Koneksi dompet dibatalkan oleh pengguna.' : 'Wallet connection cancelled by user.');
     }
-    throw new Error(err.message || 'Gagal menghubungkan dompet Web3.');
+    throw new Error(err.message || (isId ? 'Gagal menghubungkan dompet Web3.' : 'Failed to connect Web3 wallet.'));
   }
 }
 
@@ -238,18 +243,23 @@ export async function connectPhantomSolana(): Promise<{
     throw new Error('Solana provider only available in browser');
   }
 
+  const isId = getStoredAppLanguage() === 'id';
   const win = window as any;
   const solana = win.solana || win.phantom?.solana;
 
   if (!solana) {
-    throw new Error('Ekstensi Phantom Wallet / Solana tidak ditemukan di browser.');
+    throw new Error(
+      isId
+        ? 'Ekstensi Phantom Wallet / Solana tidak ditemukan di browser.'
+        : 'Phantom Wallet / Solana extension not found in browser.'
+    );
   }
 
   try {
     const response = await solana.connect();
     const pubkey = response.publicKey?.toString() || solana.publicKey?.toString();
     if (!pubkey) {
-      throw new Error('Gagal membaca public key dari Phantom Solana.');
+      throw new Error(isId ? 'Gagal membaca public key dari Phantom Solana.' : 'Failed to read public key from Phantom Solana.');
     }
 
     return {
@@ -261,9 +271,9 @@ export async function connectPhantomSolana(): Promise<{
     };
   } catch (err: any) {
     if (err.code === 4001) {
-      throw new Error('Koneksi Solana dibatalkan oleh pengguna.');
+      throw new Error(isId ? 'Koneksi Solana dibatalkan oleh pengguna.' : 'Solana connection cancelled by user.');
     }
-    throw new Error(err.message || 'Gagal menghubungkan dompet Phantom.');
+    throw new Error(err.message || (isId ? 'Gagal menghubungkan dompet Phantom.' : 'Failed to connect Phantom wallet.'));
   }
 }
 
@@ -332,8 +342,9 @@ export async function executeWeb3OnChainTx(params: {
   explorerUrl?: string;
   error?: string;
 }> {
+  const isId = getStoredAppLanguage() === 'id';
   if (typeof window === 'undefined') {
-    return { success: false, error: 'Web3 provider hanya tersedia di peramban.' };
+    return { success: false, error: isId ? 'Web3 provider hanya tersedia di peramban.' : 'Web3 provider is only available in browser.' };
   }
 
   const netId = (params.networkId || 'arbitrum') as NetworkId;
@@ -406,7 +417,7 @@ export async function executeWeb3OnChainTx(params: {
         explorerUrl: `https://solscan.io/token/${params.tokenContractAddress || 'So11111111111111111111111111111111111111112'}`
       };
     } catch (err: any) {
-      return { success: false, error: err.message || 'Koneksi Solana dibatalkan.' };
+      return { success: false, error: err.message || (isId ? 'Koneksi Solana dibatalkan.' : 'Solana connection cancelled.') };
     }
   }
 
@@ -421,26 +432,26 @@ export async function executeWeb3OnChainTx(params: {
   }
 
   try {
-    // Pastikan akun terhubung
+    // Ensure account connected
     const accounts = await eth.request({ method: 'eth_requestAccounts' });
     if (!accounts || accounts.length === 0) {
-      return { success: false, error: 'Tidak ada akun dompet yang dipilih.' };
+      return { success: false, error: isId ? 'Tidak ada akun dompet yang dipilih.' : 'No wallet account selected.' };
     }
     const userAddress = accounts[0];
 
-    // Pastikan jaringan sesuai
+    // Ensure network matches
     try {
       await switchInjectedChain(netId);
     } catch (switchErr) {
       console.warn('Switch chain warning:', switchErr);
     }
 
-    // Hitung estimasi nilai native gas/token yang dikirim (misal modal $10 di ETH ~ 0.0035 ETH)
+    // Estimate native gas/token amount
     const ethPriceEst = 2800;
     const rawNativeAmount = Math.max(0.0001, parseFloat((params.amountUsd / ethPriceEst).toFixed(6)));
     const valueHex = ethers.toBeHex(ethers.parseEther(rawNativeAmount.toString()));
 
-    // Kirim langsung transaksi on-chain ke router DEX via wallet (muncul popup MetaMask)!
+    // Broadcast directly on-chain via wallet prompt
     const txHash = await eth.request({
       method: 'eth_sendTransaction',
       params: [
@@ -462,12 +473,14 @@ export async function executeWeb3OnChainTx(params: {
     if (err.code === 4001 || err.message?.includes('User rejected') || err.message?.includes('denied')) {
       return {
         success: false,
-        error: 'Transaksi swap on-chain dibatalkan oleh pengguna di dompet Web3.'
+        error: isId
+          ? 'Transaksi swap on-chain dibatalkan oleh pengguna di dompet Web3.'
+          : 'On-chain swap transaction cancelled by user in Web3 wallet.'
       };
     }
     return {
       success: false,
-      error: err.message || 'Gagal mengeksekusi transaksi on-chain.'
+      error: err.message || (isId ? 'Gagal mengeksekusi transaksi on-chain.' : 'Failed to execute on-chain transaction.')
     };
   }
 }

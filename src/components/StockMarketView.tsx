@@ -200,7 +200,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({ onBack }) => {
               setIsSearchOpen(!isSearchOpen);
             }}
             className="p-1.5 text-slate-300 hover:text-white rounded-full hover:bg-neutral-800 transition-colors"
-            title="Cari Saham"
+            title={isId ? 'Cari Saham' : 'Search Stocks'}
           >
             <Search className="w-5 h-5" />
           </button>

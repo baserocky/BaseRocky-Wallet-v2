@@ -14,6 +14,7 @@ import {
   isAdminSessionActiveSync,
   ADMIN_AUTH_CHANGED_EVENT
 } from './adminAuthService';
+import { getStoredAppLanguage } from './i18n';
 
 export const STORAGE_CS_CONFIG_KEY = 'tapdex_customer_support_config_v2';
 export const STORAGE_CS_TICKETS_KEY = 'tapdex_customer_support_tickets_v2';
@@ -694,11 +695,15 @@ export const customerSupportService = {
       cleanNumber = '62' + cleanNumber.slice(1);
     }
 
-    let message = params?.customMessage || config.supportDefaultMessage || 'Halo tim support, saya butuh bantuan.';
+    const isId = getStoredAppLanguage() === 'id';
+    let message =
+      params?.customMessage ||
+      config.supportDefaultMessage ||
+      (isId ? 'Halo tim support, saya butuh bantuan.' : 'Hello support team, I need assistance.');
     const metadataLines: string[] = [];
-    if (params?.ticketId) metadataLines.push(`ID Tiket: ${params.ticketId}`);
-    if (params?.category) metadataLines.push(`Kategori: ${params.category.toUpperCase()}`);
-    if (params?.userAddress) metadataLines.push(`Alamat Dompet: ${params.userAddress}`);
+    if (params?.ticketId) metadataLines.push(`${isId ? 'ID Tiket' : 'Ticket ID'}: ${params.ticketId}`);
+    if (params?.category) metadataLines.push(`${isId ? 'Kategori' : 'Category'}: ${params.category.toUpperCase()}`);
+    if (params?.userAddress) metadataLines.push(`${isId ? 'Alamat Dompet' : 'Wallet Address'}: ${params.userAddress}`);
 
     if (metadataLines.length > 0) {
       message = `${message}\n\n---\n${metadataLines.join('\n')}`;

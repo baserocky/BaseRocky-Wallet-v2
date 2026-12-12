@@ -202,7 +202,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
                   {isId ? 'Node Solana Terbagus' : 'Top Solana Node'}
                 </span>
                 <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-[#14F195]/20 text-[#14F195] border border-[#14F195]/30">
-                  100% On-Chain Asli
+                  {isId ? '100% On-Chain Asli' : '100% Native On-Chain'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-400 font-mono truncate mt-0.5">
@@ -269,7 +269,7 @@ export const WalletDashboard: React.FC<WalletDashboardProps> = ({
           <div className="w-8 h-8 rounded-full bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition-transform">
             <ArrowUpDown className="w-4 h-4" />
           </div>
-          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">Rekber</span>
+          <span className="text-[11px] font-bold text-slate-200 group-hover:text-white">{isId ? 'Rekber' : 'P2P'}</span>
         </button>
       </div>
 

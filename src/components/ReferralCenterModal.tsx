@@ -35,8 +35,11 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
     referralRewards,
     bindReferrerCode,
     updateReferralCode,
-    unlockRebates
+    unlockRebates,
+    language,
+    settings
   } = useWallet();
+  const isId = (language || settings?.language) === 'id';
 
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -75,17 +78,21 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
 
   const handleBindCode = async () => {
     if (!inputBindCode.trim()) {
-      setBindError('Silakan masukkan kode referral teman');
+      setBindError(isId ? 'Silakan masukkan kode referral teman' : "Please enter your friend's referral code");
       return;
     }
     setBindError(null);
     setBindLoading(true);
     try {
       const bonus = await bindReferrerCode(inputBindCode);
-      setBindSuccess(`Berhasil! +${bonus.toFixed(2)} USDT telah langsung ditambahkan ke saldo dompet Anda.`);
+      setBindSuccess(
+        isId
+          ? `Berhasil! +${bonus.toFixed(2)} USDT telah langsung ditambahkan ke saldo dompet Anda.`
+          : `Success! +${bonus.toFixed(2)} USDT has been credited directly to your wallet balance.`
+      );
       setInputBindCode('');
     } catch (err: any) {
-      setBindError(err.message || 'Gagal mengikat kode referral');
+      setBindError(err.message || (isId ? 'Gagal mengikat kode referral' : 'Failed to bind referral code'));
     } finally {
       setBindLoading(false);
     }
@@ -116,12 +123,14 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
               </div>
               <div>
                 <h2 className="text-base font-black text-white tracking-wide flex items-center gap-1.5">
-                  BaseRocky Referral Center
+                  {isId ? 'Pusat Referral BaseRocky' : 'BaseRocky Referral Center'}
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-400/30">
                     VIP
                   </span>
                 </h2>
-                <p className="text-[11px] text-gray-400">Refer friends & earn up to 60% live rebates</p>
+                <p className="text-[11px] text-gray-400">
+                  {isId ? 'Undang teman & raih rabat langsung hingga 60%' : 'Refer friends & earn up to 60% live rebates'}
+                </p>
               </div>
             </div>
 
@@ -131,7 +140,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                 className="px-3 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-gray-200 flex items-center gap-1.5 transition-colors border border-gray-700"
               >
                 <History className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Rewards history</span>
+                <span>{isId ? 'Riwayat hadiah' : 'Rewards history'}</span>
                 <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
               </button>
 
@@ -171,7 +180,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                     $
                   </div>
                   <span className="text-xs font-black text-emerald-400">+5.00 USDT</span>
-                  <span className="text-[9px] text-gray-400">Welcome</span>
+                  <span className="text-[9px] text-gray-400">{isId ? 'Bonus' : 'Welcome'}</span>
                 </motion.div>
 
                 {/* Right Floating Bubble */}
@@ -181,7 +190,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   className="absolute right-4 top-1 px-3 py-1.5 rounded-2xl bg-gray-900/90 border border-cyan-500/40 shadow-lg flex items-center gap-1.5 backdrop-blur-sm"
                 >
                   <Zap className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="text-xs font-black text-cyan-300">60% Rebate</span>
+                  <span className="text-xs font-black text-cyan-300">{isId ? 'Rabat 60%' : '60% Rebate'}</span>
                   <span className="text-[9px] text-gray-400">Live</span>
                 </motion.div>
               </div>
@@ -189,31 +198,43 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
               {/* Banner Headline */}
               <div className="text-center mt-3">
                 <h3 className="text-xl font-black text-white tracking-tight">
-                  Refer Friends & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Earn Together</span>
+                  {isId ? (
+                    <>Undang Teman & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Cuan Bersama</span></>
+                  ) : (
+                    <>Refer Friends & <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Earn Together</span></>
+                  )}
                 </h3>
                 <p className="text-xs text-gray-400 mt-1 max-w-sm mx-auto">
-                  Earn up to 60% instant swap trading rebates plus 5 USDT direct cash bonus for every friend you invite.
+                  {isId
+                    ? 'Dapatkan rabat swap instan hingga 60% ditambah bonus tunai langsung 5 USDT untuk setiap teman yang Anda undang.'
+                    : 'Earn up to 60% instant swap trading rebates plus 5 USDT direct cash bonus for every friend you invite.'}
                 </p>
               </div>
 
               {/* Stats Counters */}
               <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-gray-800/80 text-center">
                 <div className="p-2 rounded-xl bg-black/40 border border-gray-800">
-                  <span className="text-[10px] text-gray-400 block font-medium">Total Earned</span>
+                  <span className="text-[10px] text-gray-400 block font-medium">
+                    {isId ? 'Total Didapat' : 'Total Earned'}
+                  </span>
                   <span className="text-sm font-black text-cyan-400">
                     ${(referralProfile?.totalRewardsEarnedUsd || 0).toFixed(2)}
                   </span>
                 </div>
                 <div className="p-2 rounded-xl bg-black/40 border border-gray-800">
-                  <span className="text-[10px] text-gray-400 block font-medium">Invited Friends</span>
+                  <span className="text-[10px] text-gray-400 block font-medium">
+                    {isId ? 'Teman Diundang' : 'Invited Friends'}
+                  </span>
                   <span className="text-sm font-black text-white">
                     {referralProfile?.totalInvitedCount || 0}
                   </span>
                 </div>
                 <div className="p-2 rounded-xl bg-black/40 border border-gray-800">
-                  <span className="text-[10px] text-gray-400 block font-medium">Rebate Tier</span>
+                  <span className="text-[10px] text-gray-400 block font-medium">
+                    {isId ? 'Tingkat Rabat' : 'Rebate Tier'}
+                  </span>
                   <span className="text-sm font-black text-emerald-400">
-                    {referralProfile?.swapRebateRate || 60}% Max
+                    {referralProfile?.swapRebateRate || 60}% {isId ? 'Maks' : 'Max'}
                   </span>
                 </div>
               </div>
@@ -222,13 +243,15 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
             {/* "Your Referral Code" Card */}
             <div className="p-4 rounded-2xl bg-gray-900/80 border border-gray-800 hover:border-gray-700 transition-colors">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-gray-300">Your referral code</span>
+                <span className="text-xs font-semibold text-gray-300">
+                  {isId ? 'Kode referral Anda' : 'Your referral code'}
+                </span>
                 <button
                   onClick={() => setIsEditingCode(true)}
                   className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-medium transition-colors"
                 >
                   <Edit2 className="w-3 h-3" />
-                  <span>Customize</span>
+                  <span>{isId ? 'Ubah Kode' : 'Customize'}</span>
                 </button>
               </div>
 
@@ -242,14 +265,14 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                     className="px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-200 flex items-center gap-1.5 transition-colors border border-gray-700"
                   >
                     {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+                    <span>{copiedCode ? (isId ? 'Disalin' : 'Copied') : (isId ? 'Salin Kode' : 'Copy Code')}</span>
                   </button>
                   <button
                     onClick={handleCopyLink}
                     className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-xs font-bold text-black flex items-center gap-1.5 transition-colors shadow-sm"
                   >
                     {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
-                    <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+                    <span>{copiedLink ? (isId ? 'Disalin' : 'Copied') : (isId ? 'Salin Tautan' : 'Copy Link')}</span>
                   </button>
                 </div>
               </div>
@@ -260,9 +283,13 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-1.5">
                   <Gift className="w-4 h-4 text-purple-400" />
-                  <span className="text-xs font-semibold text-gray-200">Invited by a friend?</span>
+                  <span className="text-xs font-semibold text-gray-200">
+                    {isId ? 'Diundang oleh teman?' : 'Invited by a friend?'}
+                  </span>
                 </div>
-                <span className="text-[11px] text-emerald-400 font-semibold">+5 USDT Instant Welcome Bonus</span>
+                <span className="text-[11px] text-emerald-400 font-semibold">
+                  {isId ? '+5 USDT Bonus Sambutan Instan' : '+5 USDT Instant Welcome Bonus'}
+                </span>
               </div>
 
               {referralProfile?.boundReferrerCode ? (
@@ -271,13 +298,16 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                     <div>
                       <div className="text-xs font-bold text-white">
-                        Bound to referrer: <span className="text-emerald-300 font-mono">{referralProfile.boundReferrerCode}</span>
+                        {isId ? 'Terhubung dengan pengundang:' : 'Bound to referrer:'}{' '}
+                        <span className="text-emerald-300 font-mono">{referralProfile.boundReferrerCode}</span>
                       </div>
-                      <div className="text-[10px] text-emerald-400/80">Welcome bonus (+5.00 USDT) credited to your balance</div>
+                      <div className="text-[10px] text-emerald-400/80">
+                        {isId ? 'Bonus sambutan (+5.00 USDT) telah dikreditkan ke saldo Anda' : 'Welcome bonus (+5.00 USDT) credited to your balance'}
+                      </div>
                     </div>
                   </div>
                   <span className="text-xs font-bold text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                    Active
+                    {isId ? 'Aktif' : 'Active'}
                   </span>
                 </div>
               ) : (
@@ -291,7 +321,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                         setBindError(null);
                         setBindSuccess(null);
                       }}
-                      placeholder="Enter friend's referral code (e.g. ROCKY888)"
+                      placeholder={isId ? 'Masukkan kode referral teman (mis. ROCKY888)' : "Enter friend's referral code (e.g. ROCKY888)"}
                       className="flex-1 px-3.5 py-2.5 rounded-xl bg-black/60 border border-gray-800 text-white placeholder-gray-500 text-xs font-mono focus:outline-none focus:border-cyan-500 transition-colors uppercase"
                     />
                     <button
@@ -304,7 +334,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                       ) : (
                         <Check className="w-3.5 h-3.5" />
                       )}
-                      <span>Bind & Claim</span>
+                      <span>{isId ? 'Kaitkan & Klaim' : 'Bind & Claim'}</span>
                     </button>
                   </div>
 
@@ -327,7 +357,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
             {/* "Referral promotions" Feature Cards (Bitget-style cards) */}
             <div className="space-y-2">
               <div className="text-xs font-bold text-gray-300 uppercase tracking-wider px-1">
-                Referral promotions
+                {isId ? 'Promo referral' : 'Referral promotions'}
               </div>
 
               {/* Promo Card 1: Card & Activity Rebate */}
@@ -338,13 +368,17 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
-                      Card rebate / Friend referral
+                      {isId ? 'Rabat kartu / Referral teman' : 'Card rebate / Friend referral'}
                       <span className="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/20 text-purple-300 font-semibold">
                         Hot
                       </span>
                     </h4>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      Earn <span className="text-emerald-400 font-bold">5 USD</span> per friend who joins BaseRocky
+                      {isId ? (
+                        <>Dapatkan <span className="text-emerald-400 font-bold">5 USD</span> per teman yang bergabung ke BaseRocky</>
+                      ) : (
+                        <>Earn <span className="text-emerald-400 font-bold">5 USD</span> per friend who joins BaseRocky</>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -364,13 +398,13 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
-                      Trading rebate
+                      {isId ? 'Rabat trading' : 'Trading rebate'}
                       <span className="px-1.5 py-0.2 rounded text-[10px] bg-cyan-500/20 text-cyan-300 font-semibold">
-                        Up to 60%
+                        {isId ? 'Hingga 60%' : 'Up to 60%'}
                       </span>
                     </h4>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      Get instant live cashback on every swap and trade
+                      {isId ? 'Dapatkan cashback langsung pada setiap swap dan trade' : 'Get instant live cashback on every swap and trade'}
                     </p>
                   </div>
                 </div>
@@ -391,14 +425,14 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
               className="flex-1 py-3 px-4 rounded-2xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
             >
               <Zap className="w-4 h-4 text-cyan-400" />
-              <span>Unlock Trading Rebates</span>
+              <span>{isId ? 'Buka Rabat Trading' : 'Unlock Trading Rebates'}</span>
             </button>
             <button
               onClick={() => setIsPosterOpen(true)}
               className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-black text-xs flex items-center justify-center gap-2 transition-all shadow-lg shadow-cyan-500/25"
             >
               <Share2 className="w-4 h-4 text-black" />
-              <span>Invite Friends</span>
+              <span>{isId ? 'Undang Teman' : 'Invite Friends'}</span>
             </button>
           </div>
 
@@ -406,8 +440,12 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
           {isEditingCode && (
             <div className="absolute inset-0 bg-black/80 backdrop-blur-sm z-30 flex items-center justify-center p-4">
               <div className="w-full max-w-xs bg-gray-900 border border-gray-700 rounded-2xl p-5 shadow-2xl">
-                <h4 className="text-sm font-bold text-white mb-1">Customize Referral Code</h4>
-                <p className="text-[11px] text-gray-400 mb-3">Choose a personalized code (4-12 alphanumeric characters)</p>
+                <h4 className="text-sm font-bold text-white mb-1">
+                  {isId ? 'Ubah Kode Referral' : 'Customize Referral Code'}
+                </h4>
+                <p className="text-[11px] text-gray-400 mb-3">
+                  {isId ? 'Pilih kode pribadi Anda (4-12 karakter alfanumerik)' : 'Choose a personalized code (4-12 alphanumeric characters)'}
+                </p>
 
                 <input
                   type="text"
@@ -422,13 +460,13 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                     onClick={() => setIsEditingCode(false)}
                     className="flex-1 py-2 rounded-xl bg-gray-800 text-gray-300 text-xs font-semibold hover:bg-gray-700"
                   >
-                    Cancel
+                    {isId ? 'Batal' : 'Cancel'}
                   </button>
                   <button
                     onClick={handleSaveCustomCode}
                     className="flex-1 py-2 rounded-xl bg-cyan-500 text-black text-xs font-bold hover:bg-cyan-400"
                   >
-                    Save Code
+                    {isId ? 'Simpan Kode' : 'Save Code'}
                   </button>
                 </div>
               </div>
@@ -447,7 +485,9 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                 <div className="flex items-center justify-between pb-3 border-b border-gray-800">
                   <div className="flex items-center gap-2">
                     <Zap className="w-5 h-5 text-cyan-400" />
-                    <h3 className="text-base font-bold text-white">Unlock Trading Rebates</h3>
+                    <h3 className="text-base font-bold text-white">
+                      {isId ? 'Buka Rabat Trading' : 'Unlock Trading Rebates'}
+                    </h3>
                   </div>
                   <button
                     onClick={() => setIsRebateDetailOpen(false)}
@@ -460,20 +500,28 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                 <div className="py-4 space-y-3">
                   <div className="p-3.5 rounded-2xl bg-cyan-950/30 border border-cyan-500/30 flex items-center justify-between">
                     <div>
-                      <div className="text-xs text-gray-400">Swap Rebate Rate</div>
-                      <div className="text-xl font-black text-cyan-300">60% Instant Rebate</div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">Credited directly to live USDT balance on every swap</div>
+                      <div className="text-xs text-gray-400">{isId ? 'Rasio Rabat Swap' : 'Swap Rebate Rate'}</div>
+                      <div className="text-xl font-black text-cyan-300">
+                        {isId ? 'Rabat Instan 60%' : '60% Instant Rebate'}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5">
+                        {isId ? 'Dikreditkan langsung ke saldo USDT aktif setiap swap' : 'Credited directly to live USDT balance on every swap'}
+                      </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-bold border border-cyan-400/30">
-                      Active
+                      {isId ? 'Aktif' : 'Active'}
                     </span>
                   </div>
 
                   <div className="p-3.5 rounded-2xl bg-purple-950/30 border border-purple-500/30 flex items-center justify-between">
                     <div>
-                      <div className="text-xs text-gray-400">Futures & Perps Rebate</div>
-                      <div className="text-xl font-black text-purple-300">20% Fee Rebate</div>
-                      <div className="text-[10px] text-gray-400 mt-0.5">Applies across supported decentralized perps</div>
+                      <div className="text-xs text-gray-400">{isId ? 'Rabat Futures & Perps' : 'Futures & Perps Rebate'}</div>
+                      <div className="text-xl font-black text-purple-300">
+                        {isId ? 'Rabat Biaya 20%' : '20% Fee Rebate'}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5">
+                        {isId ? 'Berlaku di seluruh pasar perpetual terdesentralisasi' : 'Applies across supported decentralized perps'}
+                      </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-300 text-xs font-bold border border-purple-400/30">
                       Tier 1
@@ -488,7 +536,7 @@ export const ReferralCenterModal: React.FC<ReferralCenterModalProps> = ({ isOpen
                   }}
                   className="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-black font-black text-xs hover:from-cyan-400 hover:to-blue-500 transition-all shadow-md"
                 >
-                  Activate All VIP Rebate Perks
+                  {isId ? 'Aktifkan Semua Keuntungan Rabat VIP' : 'Activate All VIP Rebate Perks'}
                 </button>
               </motion.div>
             </div>

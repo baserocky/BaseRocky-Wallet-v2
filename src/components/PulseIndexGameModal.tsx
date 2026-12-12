@@ -151,7 +151,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
     language
   } = useWallet();
 
-  const isId = language === 'id' || settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const idrPerUsd = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
 
   // Admin-controlled Pulse Index Config & Per-User RTP rules
@@ -1390,7 +1390,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 showToast({
                   type: 'success',
                   title: isId ? 'Saldo Demo Diisi Ulang' : 'Demo Balance Reset',
-                  message: 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
+                  message: isId
+                    ? 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
+                    : 'DEMO balance reset to Rp 1,000,000.'
                 });
               } else if (onOpenDeposit) {
                 onClose();
@@ -1406,7 +1408,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
             <button
               type="button"
               onClick={() => setSoundEnabled(s => !s)}
-              aria-label="Toggle Sound"
+              aria-label={isId ? 'Ubah Suara' : 'Toggle Sound'}
               className="w-9 h-9 rounded-xl bg-[#0e1f26] hover:bg-[#152d36] border border-[#1a323c] flex items-center justify-center text-slate-300 transition-colors cursor-pointer"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4 text-[#5ce1e6]" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
@@ -1418,7 +1420,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 playFx('click');
                 setBottomTab(t => (t === 'ranks' ? 'play' : 'ranks'));
               }}
-              aria-label="Leaderboard"
+              aria-label={isId ? 'Papan Peringkat' : 'Leaderboard'}
               className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                 bottomTab === 'ranks'
                   ? 'bg-[#173642] border-[#5ce1e6]/50 text-[#5ce1e6]'
@@ -1434,7 +1436,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 playFx('click');
                 onClose();
               }}
-              aria-label="Tutup Permainan"
+              aria-label={isId ? 'Tutup Permainan' : 'Close Game'}
               className="w-9 h-9 rounded-xl bg-[#0e1f26] hover:bg-[#1d2e36] border border-[#1a323c] flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -1623,7 +1625,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                   >
                     {lastOutcomeBanner.outcome === 'bust'
                       ? `BUST · -100%`
-                      : `${lastOutcomeBanner.pnl >= 0 ? 'WIN' : 'LOSS'} · ${lastOutcomeBanner.pnl >= 0 ? '+' : ''}${formatMoneyWithUnit(lastOutcomeBanner.pnl, lastOutcomeBanner.currency)} (${lastOutcomeBanner.roePct >= 0 ? '+' : ''}${lastOutcomeBanner.roePct.toFixed(1)}%)`}
+                      : `${lastOutcomeBanner.pnl >= 0 ? (isId ? 'MENANG' : 'WIN') : (isId ? 'KALAH' : 'LOSS')} · ${lastOutcomeBanner.pnl >= 0 ? '+' : ''}${formatMoneyWithUnit(lastOutcomeBanner.pnl, lastOutcomeBanner.currency)} (${lastOutcomeBanner.roePct >= 0 ? '+' : ''}${lastOutcomeBanner.roePct.toFixed(1)}%)`}
                   </div>
                 )}
 
@@ -1657,7 +1659,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                     className="h-12 rounded-xl bg-[#00c46c] hover:bg-[#00d878] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#00c46c]/15 transition-all cursor-pointer"
                   >
                     <ArrowUp className="w-4 h-4 stroke-[2.7]" />
-                    <span>Up</span>
+                    <span>{isId ? 'Naik' : 'Up'}</span>
                   </button>
 
                   <button
@@ -1667,7 +1669,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                     className="h-12 rounded-xl bg-[#ef234d] hover:bg-[#ff335c] disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-[#ef234d]/15 transition-all cursor-pointer"
                   >
                     <ArrowDown className="w-4 h-4 stroke-[2.7]" />
-                    <span>Down</span>
+                    <span>{isId ? 'Turun' : 'Down'}</span>
                   </button>
                 </div>
               ) : (
@@ -1758,7 +1760,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-200">Leverage</span>
                   <span className="font-mono tabular-nums text-slate-400">
-                    Bust at a {bustMovePct.toFixed(2)}% move
+                    {isId
+                      ? `Bust pada gerak ${bustMovePct.toFixed(2)}%`
+                      : `Bust at a ${bustMovePct.toFixed(2)}% move`}
                   </span>
                 </div>
 
@@ -1771,7 +1775,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                       setLeverage(v => Math.max(10, v - 10));
                     }}
                     className="w-11 h-11 rounded-xl bg-[#091418] hover:bg-[#11252d] border border-[#182f39] flex items-center justify-center text-slate-200 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
-                    aria-label="Kurangi Leverage"
+                    aria-label={isId ? 'Kurangi Leverage' : 'Decrease Leverage'}
                   >
                     <Minus className="w-4 h-4" />
                   </button>
@@ -1801,7 +1805,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                       setLeverage(v => Math.min(Math.max(50, pulseConfig.maxLeverage || 500), v + 10));
                     }}
                     className="w-11 h-11 rounded-xl bg-[#091418] hover:bg-[#11252d] border border-[#182f39] flex items-center justify-center text-slate-200 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
-                    aria-label="Tambah Leverage"
+                    aria-label={isId ? 'Tambah Leverage' : 'Increase Leverage'}
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -1892,7 +1896,7 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                   <div className="text-base font-extrabold text-white font-mono tabular-nums mt-0.5">{sessionStats.total}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#091418] border border-[#162c35] text-center">
-                  <div className="text-[11px] text-slate-400">Win Rate</div>
+                  <div className="text-[11px] text-slate-400">{isId ? 'Rasio Menang' : 'Win Rate'}</div>
                   <div className="text-base font-extrabold text-[#1ee088] font-mono tabular-nums mt-0.5">{sessionStats.winRate}%</div>
                 </div>
                 <div className="p-3 rounded-xl bg-[#091418] border border-[#162c35] text-center">
@@ -2074,7 +2078,9 @@ export const PulseIndexGameModal: React.FC<PulseIndexGameModalProps> = ({
                     showToast({
                       type: 'success',
                       title: isId ? 'Saldo Demo Siap' : 'Demo Ready',
-                      message: 'Saldo Demo diatur ke Rp 1.000.000.'
+                      message: isId
+                        ? 'Saldo Demo diatur ke Rp 1.000.000.'
+                        : 'Demo balance set to Rp 1,000,000.'
                     });
                   }}
                   className="h-11 rounded-xl bg-[#091418] hover:bg-[#132933] border border-[#1d3945] text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"

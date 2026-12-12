@@ -7,6 +7,7 @@ import {
   TimeframeConfig
 } from '../services/chartData';
 import { NativeBridge } from '../services/nativeBridge';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface ChartTimeframeModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
   customTimeframes = DEFAULT_CUSTOM_TIMEFRAMES,
   onUpdateCustomTimeframes
 }) => {
+  const { isId } = useAppLanguage();
   const [isEditingCustom, setIsEditingCustom] = useState<boolean>(false);
   const [selectedCustomKeys, setSelectedCustomKeys] = useState<ChartTimeframe[]>(() => {
     try {
@@ -98,7 +100,7 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between pb-1">
           <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight flex items-center gap-2">
-            Pengaturan waktu
+            {isId ? 'Pengaturan waktu' : 'Time Settings'}
           </h3>
           <button
             type="button"
@@ -113,7 +115,7 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs sm:text-sm font-semibold text-neutral-300">
-              Kerangka waktu kustom
+              {isId ? 'Kerangka waktu kustom' : 'Custom timeframes'}
             </span>
             <button
               type="button"
@@ -121,12 +123,12 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
               className={`text-neutral-400 hover:text-white p-1 rounded-lg transition-colors flex items-center gap-1 text-xs ${
                 isEditingCustom ? 'text-[#00e5ff] font-bold' : ''
               }`}
-              title="Atur pin kerangka waktu kustom"
+              title={isId ? 'Atur pin kerangka waktu kustom' : 'Configure custom timeframe pins'}
             >
               {isEditingCustom ? (
                 <>
                   <Check className="w-4 h-4 text-[#00e5ff]" />
-                  <span className="text-[#00e5ff]">Selesai</span>
+                  <span className="text-[#00e5ff]">{isId ? 'Selesai' : 'Done'}</span>
                 </>
               ) : (
                 <Edit3 className="w-4 h-4 text-neutral-400 hover:text-white" />
@@ -154,7 +156,7 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
                       : 'bg-[#131922] text-white hover:bg-[#1a2330] border border-transparent'
                   }`}
                 >
-                  {cfg.labelId}
+                  {isId ? cfg.labelId : cfg.labelEn}
                   {isEditingCustom && (
                     <span
                       onClick={(e) => handleToggleCustomPin(tfKey, e)}
@@ -173,11 +175,11 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs sm:text-sm font-semibold text-neutral-300">
-              Kerangka waktu
+              {isId ? 'Kerangka waktu' : 'Timeframes'}
             </span>
             {isEditingCustom && (
               <span className="text-[11px] text-[#00e5ff] font-mono animate-pulse">
-                Pilih hingga 6 pin kustom
+                {isId ? 'Pilih hingga 6 pin kustom' : 'Select up to 6 custom pins'}
               </span>
             )}
           </div>
@@ -204,7 +206,7 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
                       : 'bg-[#131922] text-white hover:bg-[#1a2330] border border-transparent'
                   }`}
                 >
-                  {tfConfig.labelId}
+                  {isId ? tfConfig.labelId : tfConfig.labelEn}
 
                   {isEditingCustom && (
                     <span
@@ -223,7 +225,11 @@ export const ChartTimeframeModal: React.FC<ChartTimeframeModalProps> = ({
 
         {/* Helper Note */}
         <div className="pt-2 text-center text-xs text-neutral-500 font-sans">
-          <span>Candle dan pergerakan harga diperbarui secara real-time mengikuti interval waktu yang dipilih.</span>
+          <span>
+            {isId
+              ? 'Candle dan pergerakan harga diperbarui secara real-time mengikuti interval waktu yang dipilih.'
+              : 'Candles and price action update in real-time based on the selected interval.'}
+          </span>
         </div>
       </div>
     </div>

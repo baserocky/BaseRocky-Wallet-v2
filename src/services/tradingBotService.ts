@@ -28,6 +28,7 @@ import {
 } from './liveMarket';
 import { MASTER_DEVELOPER_WALLET } from './developerAuth';
 import { NotificationService } from './notificationService';
+import { getStoredAppLanguage } from './i18n';
 import { broadcastDeveloperControlGlobally } from './globalDeveloperSyncService';
 import { deriveSolanaAddress } from './crypto';
 import { persistAuxDataToDurableStore } from './vaultPersistence';
@@ -1038,7 +1039,9 @@ export function executeBotManualSell(
     netPnlUsd,
     txHash: sellTxHash,
     walletCreditedAmount: walletCreditedStr || undefined,
-    reason: `Jual Manual ${sellPercent}% (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%)`
+    reason: getStoredAppLanguage() === 'id'
+      ? `Jual Manual ${sellPercent}% (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%)`
+      : `Manual Sell ${sellPercent}% (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%)`
   });
 
   if (sellPercent >= 100 || !pos) {
@@ -1050,9 +1053,12 @@ export function executeBotManualSell(
 
   saveMemecoinBots(bots);
 
+  const isIdSell = getStoredAppLanguage() === 'id';
   NotificationService.addNotification({
-    title: `⚡ Penjualan Token Berhasil: $${bot.tokenSymbol}`,
-    body: `Berhasil menjual posisi bot (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%). Dana senilai $${(initialCostUsd + netPnlUsd).toFixed(2)} masuk ke dompet Anda.`,
+    title: isIdSell ? `⚡ Penjualan Token Berhasil: $${bot.tokenSymbol}` : `⚡ Token Sold Successfully: $${bot.tokenSymbol}`,
+    body: isIdSell
+      ? `Berhasil menjual posisi bot (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%). Dana senilai $${(initialCostUsd + netPnlUsd).toFixed(2)} masuk ke dompet Anda.`
+      : `Sold bot position (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%). $${(initialCostUsd + netPnlUsd).toFixed(2)} credited to your wallet.`,
     category: 'tx',
     type: 'tx_incoming',
     amount: `+$${(initialCostUsd + netPnlUsd).toFixed(2)}`,
@@ -1062,7 +1068,9 @@ export function executeBotManualSell(
   return {
     success: true,
     netPnlUsd,
-    message: `Berhasil menjual $${bot.tokenSymbol} (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%). Dana $${(initialCostUsd + netPnlUsd).toFixed(2)} masuk ke dompet.`,
+    message: isIdSell
+      ? `Berhasil menjual $${bot.tokenSymbol} (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%). Dana $${(initialCostUsd + netPnlUsd).toFixed(2)} masuk ke dompet.`
+      : `Successfully sold $${bot.tokenSymbol} (${priceDiffPct >= 0 ? '+' : ''}${priceDiffPct.toFixed(1)}%). $${(initialCostUsd + netPnlUsd).toFixed(2)} added to wallet.`,
     txHash: sellTxHash
   };
 }
@@ -1575,7 +1583,9 @@ export function deductWalletBalanceForBotTrade(params: {
       networkId: netId,
       isOnChain: true,
       settlementType: 'dex_swap',
-      settlementNote: `⚡ SNIPE ON-CHAIN: Beli $${params.tokenBoughtSymbol} (${params.botName})`
+      settlementNote: getStoredAppLanguage() === 'id'
+        ? `⚡ SNIPE ON-CHAIN: Beli $${params.tokenBoughtSymbol} (${params.botName})`
+        : `⚡ ON-CHAIN SNIPE: Buy $${params.tokenBoughtSymbol} (${params.botName})`
     };
 
     const rawTxs = localStorage.getItem('baserocky_txs_v2');
@@ -1779,11 +1789,16 @@ export function executeAutoReinvestCycle(
   setTimeout(() => {
     snipeAlphaSignal(nextTarget.id, capitalToInvest);
 
+    const isIdReinvest = getStoredAppLanguage() === 'id';
     NotificationService.addNotification({
       type: 'memecoin_signal',
       category: 'signal',
-      title: `🔄 AUTO-REINVEST: Beli $${nextTarget.tokenSymbol} (${nextTarget.networkName})`,
-      body: `Target TP +${tpPercent}% berhasil dicapai! Bot otomatis menggunakan saldo $${capitalToInvest} untuk membeli koin potensial baru $${nextTarget.tokenSymbol} guna memburu target profit +${tpPercent}% berikutnya.`,
+      title: isIdReinvest
+        ? `🔄 AUTO-REINVEST: Beli $${nextTarget.tokenSymbol} (${nextTarget.networkName})`
+        : `🔄 AUTO-REINVEST: Buy $${nextTarget.tokenSymbol} (${nextTarget.networkName})`,
+      body: isIdReinvest
+        ? `Target TP +${tpPercent}% berhasil dicapai! Bot otomatis menggunakan saldo $${capitalToInvest} untuk membeli koin potensial baru $${nextTarget.tokenSymbol} guna memburu target profit +${tpPercent}% berikutnya.`
+        : `TP target +${tpPercent}% reached! Bot automatically reinvested $${capitalToInvest} into promising token $${nextTarget.tokenSymbol} to target the next +${tpPercent}% gain.`,
       tokenSymbol: nextTarget.tokenSymbol,
       signalData: nextTarget
     });
@@ -2010,7 +2025,9 @@ export async function executeServerSwap(params: {
     amountIn: params.amountIn,
     amountOut: '0',
     explorerUrl: '',
-    message: 'Transaksi belum dikonfirmasi ke blockchain. Memerlukan koneksi node RPC aktif.'
+    message: getStoredAppLanguage() === 'id'
+      ? 'Transaksi belum dikonfirmasi ke blockchain. Memerlukan koneksi node RPC aktif.'
+      : 'Transaction not yet confirmed on the blockchain. Requires an active RPC node connection.'
   };
 }
 
@@ -3235,11 +3252,14 @@ export function triggerAlphaSignal(signal: MemecoinAlphaSignal, notifyUser = tru
 
   // Send app notification ONLY for real memecoin
   if (notifyUser) {
+    const isIdSig = getStoredAppLanguage() === 'id';
     NotificationService.addNotification({
       type: 'memecoin_signal',
       category: 'signal',
       title: `🎯 Real Memecoin: $${signal.tokenSymbol} (${signal.networkName})`,
-      body: `Koin nyata listing di DEX ${signal.dexPlatform}! Likuiditas $${Number(Math.round(signal.liquidityUsd || 0)).toLocaleString()} | Harga: $${signal.currentPriceUsd}. LP 100% Terkunci.`,
+      body: isIdSig
+        ? `Koin nyata listing di DEX ${signal.dexPlatform}! Likuiditas $${Number(Math.round(signal.liquidityUsd || 0)).toLocaleString()} | Harga: $${signal.currentPriceUsd}. LP 100% Terkunci.`
+        : `Live token listed on ${signal.dexPlatform}! Liquidity $${Number(Math.round(signal.liquidityUsd || 0)).toLocaleString()} | Price: $${signal.currentPriceUsd}. 100% LP Locked.`,
       tokenSymbol: signal.tokenSymbol,
       signalData: signal
     });
@@ -3273,7 +3293,7 @@ export function snipeAlphaSignal(
   }
 
   if (!target) {
-    return { success: false, message: 'Sinyal tidak ditemukan.' };
+    return { success: false, message: getStoredAppLanguage() === 'id' ? 'Sinyal tidak ditemukan.' : 'Signal not found.' };
   }
 
   const cfg = getAutoSniperConfig();
@@ -3327,6 +3347,7 @@ export function snipeAlphaSignal(
   }).catch(() => {});
 
   // Catat transaksi BUY nyata ke log transaksi bot
+  const isIdSnipeSig = getStoredAppLanguage() === 'id';
   addBotTradeLog({
     id: 'snipe-sig-buy-' + Date.now(),
     botId: 'auto-sniper-engine',
@@ -3340,12 +3361,16 @@ export function snipeAlphaSignal(
     amountUsd: capitalUsd,
     txHash,
     walletDeductedAmount: walletDeductedStr || undefined,
-    reason: `⚡ SNIPE ON-CHAIN: Eksekusi order beli $${capitalUsd} ($${target.tokenSymbol}) via DEX Router ${target.dexPlatform}. Target TP: +${tpTargetPercent}%.`
+    reason: isIdSnipeSig
+      ? `⚡ SNIPE ON-CHAIN: Eksekusi order beli $${capitalUsd} ($${target.tokenSymbol}) via DEX Router ${target.dexPlatform}. Target TP: +${tpTargetPercent}%.`
+      : `⚡ ON-CHAIN SNIPE: Executed $${capitalUsd} buy order ($${target.tokenSymbol}) via ${target.dexPlatform} DEX Router. TP Target: +${tpTargetPercent}%.`
   });
 
   return {
     success: true,
-    message: `Berhasil mengeksekusi Snipe $${target.tokenSymbol} ($${capitalUsd})! Transaksi on-chain telah dikirim ke DEX Router.`,
+    message: isIdSnipeSig
+      ? `Berhasil mengeksekusi Snipe $${target.tokenSymbol} ($${capitalUsd})! Transaksi on-chain telah dikirim ke DEX Router.`
+      : `Successfully executed Snipe for $${target.tokenSymbol} ($${capitalUsd})! On-chain transaction sent to DEX Router.`,
     txHash
   };
 }
@@ -3557,11 +3582,14 @@ export async function checkAndNotifyNewRealMemecoins(): Promise<void> {
     lastRealNotificationTimestamp = now;
 
     // Kirim notifikasi HANYA untuk koin memecoin nyata
+    const isIdFresh = getStoredAppLanguage() === 'id';
     NotificationService.addNotification({
       type: 'memecoin_signal',
       category: 'signal',
       title: `🎯 Real Memecoin: $${freshRealToken.tokenSymbol} (${freshRealToken.networkName})`,
-      body: `Listing koin riil di ${freshRealToken.dexPlatform}! Likuiditas $${Number(Math.round(freshRealToken.liquidityUsd || 0)).toLocaleString()} | Harga: $${freshRealToken.currentPriceUsd}. LP 100% Locked.`,
+      body: isIdFresh
+        ? `Listing koin riil di ${freshRealToken.dexPlatform}! Likuiditas $${Number(Math.round(freshRealToken.liquidityUsd || 0)).toLocaleString()} | Harga: $${freshRealToken.currentPriceUsd}. LP 100% Locked.`
+        : `Live token listed on ${freshRealToken.dexPlatform}! Liquidity $${Number(Math.round(freshRealToken.liquidityUsd || 0)).toLocaleString()} | Price: $${freshRealToken.currentPriceUsd}. 100% LP Locked.`,
       tokenSymbol: freshRealToken.tokenSymbol,
       signalData: freshRealToken
     });
@@ -3736,11 +3764,16 @@ export function registerNewLiquidityCoin(params: {
   }
 
   // 4. Push In-App Notification
+  const isIdLiqNotif = getStoredAppLanguage() === 'id';
   NotificationService.addNotification({
     type: 'memecoin_signal',
     category: 'signal',
-    title: `💧 Baru Add Liquidity: $${signal.tokenSymbol} (${signal.networkName})`,
-    body: `Likuiditas pool baru di-add sebesar $${Number(params.initialLiquidityUsd).toLocaleString()}! Klik untuk melihat grafik FOMO realtime langsung.`,
+    title: isIdLiqNotif
+      ? `💧 Baru Add Liquidity: $${signal.tokenSymbol} (${signal.networkName})`
+      : `💧 New Liquidity Added: $${signal.tokenSymbol} (${signal.networkName})`,
+    body: isIdLiqNotif
+      ? `Likuiditas pool baru di-add sebesar $${Number(params.initialLiquidityUsd).toLocaleString()}! Klik untuk melihat grafik FOMO realtime langsung.`
+      : `New liquidity pool added with $${Number(params.initialLiquidityUsd).toLocaleString()}! Click to open the live FOMO chart.`,
     tokenSymbol: signal.tokenSymbol,
     signalData: signal
   });
@@ -3822,15 +3855,23 @@ let autoSniperInterval: ReturnType<typeof setInterval> | null = null;
 let alphaSignalInterval: ReturnType<typeof setInterval> | null = null;
 
 export function snipeTokenManually(tokenId: string, amountUsd: number = 50): { success: boolean; message: string } {
+  const isIdManual = getStoredAppLanguage() === 'id';
   const tokens = getOnChainTokens();
   const target = tokens.find(t => t.id === tokenId);
-  if (!target) return { success: false, message: 'Token tidak ditemukan di on-chain scanner!' };
+  if (!target) {
+    return {
+      success: false,
+      message: isIdManual ? 'Token tidak ditemukan di on-chain scanner!' : 'Token not found in on-chain scanner!'
+    };
+  }
 
   const cfg = getAutoSniperConfig();
   if (cfg.autoFilterRugs && (target.safetyStatus === 'RUGPULL_DETECTED' || target.safetyScore < 60)) {
     return {
       success: false,
-      message: `Peringatan Rugpull! Dev ${target.devAddress.slice(0, 8)}... terdeteksi berbahaya dengan riwayat rugpull.`
+      message: isIdManual
+        ? `Peringatan Rugpull! Dev ${target.devAddress.slice(0, 8)}... terdeteksi berbahaya dengan riwayat rugpull.`
+        : `Rugpull Warning! Dev ${target.devAddress.slice(0, 8)}... flagged as malicious with rugpull history.`
     };
   }
 
@@ -3860,12 +3901,16 @@ export function snipeTokenManually(tokenId: string, amountUsd: number = 50): { s
     amountUsd,
     txHash,
     walletDeductedAmount: walletDeductedStr || undefined,
-    reason: `Instant Snipe via ${target.dexPlatform} (Dev Skor: ${target.safetyScore}/100)`
+    reason: isIdManual
+      ? `Instant Snipe via ${target.dexPlatform} (Dev Skor: ${target.safetyScore}/100)`
+      : `Instant Snipe via ${target.dexPlatform} (Dev Score: ${target.safetyScore}/100)`
   });
 
   return {
     success: true,
-    message: `Berhasil melakukan Snipe token $${target.symbol} ($${amountUsd})! Transaksi on-chain telah dikirim ke DEX Router.`
+    message: isIdManual
+      ? `Berhasil melakukan Snipe token $${target.symbol} ($${amountUsd})! Transaksi on-chain telah dikirim ke DEX Router.`
+      : `Successfully sniped $${target.symbol} ($${amountUsd})! On-chain transaction sent to DEX Router.`
   };
 }
 
@@ -4069,9 +4114,14 @@ export function initTradingBotEngines() {
             bot.activePosition = null;
             botsModified = true;
 
+            const isIdBotSell = getStoredAppLanguage() === 'id';
             NotificationService.addNotification({
-              title: `🎯 Bot Cerdas: ${bot.name} Otomatis Jual (${exitReason})`,
-              body: `Eksekusi SELL $${bot.tokenSymbol} berhasil! Hasil: +$${(pos.amountUsd + netPnlUsd).toFixed(2)} USD dikreditkan ke dompet.`,
+              title: isIdBotSell
+                ? `🎯 Bot Cerdas: ${bot.name} Otomatis Jual (${exitReason})`
+                : `🎯 Smart Bot: ${bot.name} Auto-Sold (${exitReason})`,
+              body: isIdBotSell
+                ? `Eksekusi SELL $${bot.tokenSymbol} berhasil! Hasil: +$${(pos.amountUsd + netPnlUsd).toFixed(2)} USD dikreditkan ke dompet.`
+                : `SELL $${bot.tokenSymbol} executed! Proceeds: +$${(pos.amountUsd + netPnlUsd).toFixed(2)} USD credited to wallet.`,
               category: 'tx',
               type: isWin ? 'tx_incoming' : 'tx_outgoing',
               amount: `+$${(pos.amountUsd + netPnlUsd).toFixed(2)}`,

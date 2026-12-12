@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 import { NetworkConfig, NetworkId } from '../types';
+import { getStoredAppLanguage } from './i18n';
 
 export interface OnChainFeeData {
   gasPrice?: string;
@@ -457,12 +458,19 @@ export async function executeWithRpcFallback<T>(
   }
 
   const rawErrMsg = String(lastErr?.shortMessage || lastErr?.message || '');
+  const isId = getStoredAppLanguage() === 'id';
   if (rawErrMsg.toLowerCase().includes('not valid json') || rawErrMsg.toLowerCase().includes('unexpected token')) {
     throw new Error(
-      `Node RPC jaringan ${config.name} tidak memberikan respons JSON yang valid atau sedang sibuk. Silakan coba kirim ulang dalam beberapa detik.`
+      isId
+        ? `Node RPC jaringan ${config.name} tidak memberikan respons JSON yang valid atau sedang sibuk. Silakan coba kirim ulang dalam beberapa detik.`
+        : `The RPC node for ${config.name} did not return valid JSON or is currently busy. Please retry in a few seconds.`
     );
   }
-  throw lastErr || new Error(`Semua endpoint RPC gagal merespons untuk jaringan ${config.name}`);
+  throw lastErr || new Error(
+    isId
+      ? `Semua endpoint RPC gagal merespons untuk jaringan ${config.name}`
+      : `All RPC endpoints failed to respond for ${config.name}`
+  );
 }
 
 export function getExplorerTokenUrl(networkId: NetworkId, contractAddress: string): string {

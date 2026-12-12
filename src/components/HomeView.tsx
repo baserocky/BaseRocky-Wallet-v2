@@ -838,7 +838,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <ArrowUpDown className="w-5 h-5" />
                 </div>
                 <span className="text-[11px] font-medium text-slate-200 leading-tight">
-                  Rekber P2P
+                  {isId ? 'Rekber P2P' : 'P2P Escrow'}
                 </span>
               </button>
 

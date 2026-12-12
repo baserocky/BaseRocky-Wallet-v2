@@ -877,8 +877,9 @@ export const ShatterParticleExplosion: React.FC<{
 export const ZeusOlympusMascot: React.FC<{
   isStriking: boolean;
   isWinning: boolean;
+  isId?: boolean;
   onPoseClick?: () => void;
-}> = ({ isStriking, isWinning, onPoseClick }) => {
+}> = ({ isStriking, isWinning, isId = true, onPoseClick }) => {
   return (
     <div
       onClick={onPoseClick}
@@ -902,7 +903,7 @@ export const ZeusOlympusMascot: React.FC<{
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent flex items-end justify-center pb-2">
             <span className="text-[11px] sm:text-xs font-black tracking-wider text-emerald-300 drop-shadow-md uppercase">
-              {isStriking ? '⚡ PETIR 500x!' : isWinning ? '🏆 MAXWIN!' : 'ROCKY HERO 3D'}
+              {isStriking ? (isId ? '⚡ PETIR 500x!' : '⚡ 500x THUNDER!') : isWinning ? '🏆 MAXWIN!' : 'ROCKY HERO 3D'}
             </span>
           </div>
         </div>
@@ -1176,7 +1177,7 @@ export const PragmaticWinCelebration: React.FC<PragmaticWinCelebrationProps> = (
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent flex items-end justify-center pb-1.5">
             <span className="text-[10px] font-black tracking-widest text-yellow-300 uppercase drop-shadow">
-              ⚡ {multiplier}x PENGALI ⚡
+              ⚡ {multiplier}x {isId ? 'PENGALI' : 'MULTIPLIER'} ⚡
             </span>
           </div>
         </div>
@@ -1218,7 +1219,7 @@ export const PragmaticWinCelebration: React.FC<PragmaticWinCelebrationProps> = (
           </div>
           <div className="text-[11px] font-mono text-emerald-400 font-bold flex items-center justify-center gap-1">
             <Zap className="w-3.5 h-3.5" />
-            <span>PENGALI ROUND: {multiplier}x</span>
+            <span>{isId ? 'PENGALI PUTARAN' : 'ROUND MULTIPLIER'}: {multiplier}x</span>
           </div>
         </div>
 

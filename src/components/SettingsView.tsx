@@ -185,7 +185,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
     // Re-verifikasi alamat wallet developer
     const isDevWallet = isAuthorizedDeveloperWallet(activeAccount?.address, settings.protocolFee?.feeRecipientAddress);
     if (!isDevWallet) {
-      setDevPinError('Akses Ditolak: Alamat dompet tidak terdaftar dalam whitelist pengembang.');
+      setDevPinError(
+        isId
+          ? 'Akses Ditolak: Alamat dompet tidak terdaftar dalam whitelist pengembang.'
+          : 'Access Denied: Wallet address is not registered in developer whitelist.'
+      );
       NativeBridge.hapticFeedback('error');
       return;
     }
@@ -296,11 +300,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
 
   const handleAddContact = () => {
     if (!contactName.trim()) {
-      setError('Nama kontak tidak boleh kosong.');
+      setError(isId ? 'Nama kontak tidak boleh kosong.' : 'Contact name cannot be empty.');
       return;
     }
     if (!isValidEVMAddress(contactAddress)) {
-      setError('Alamat EVM kontak tidak valid.');
+      setError(isId ? 'Alamat EVM kontak tidak valid.' : 'Invalid EVM contact address.');
       return;
     }
     addContact(contactName.trim(), contactAddress.trim());
@@ -982,7 +986,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                       onClick={() => {
                         NativeBridge.hapticFeedback('light');
                         setAppLanguage(l.code as any);
-                        updateSettings({ language: l.code as any });
                       }}
                       className={`p-3 rounded-2xl border text-xs font-semibold transition-all ${
                         settings.language === l.code

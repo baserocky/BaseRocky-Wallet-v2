@@ -4,6 +4,7 @@
  * deterministic address derivation, and SPL token balance queries.
  */
 import { Connection, PublicKey, Transaction, TransactionInstruction, SystemProgram, Keypair, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { getStoredAppLanguage } from './i18n';
 
 // Base58 Alphabet for Solana
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -753,7 +754,7 @@ export async function sendRealSolanaTransaction(
   const toPubkey = new PublicKey(cleanTo);
   const lamports = Math.round(amountSol * LAMPORTS_PER_SOL);
   if (!Number.isFinite(lamports) || lamports <= 0) {
-    throw new Error('Nominal lamports SOL tidak valid.');
+    throw new Error(getStoredAppLanguage() === 'id' ? 'Nominal lamports SOL tidak valid.' : 'Invalid SOL lamports amount.');
   }
 
   let lastErr: any = null;
@@ -790,7 +791,11 @@ export async function sendRealSolanaTransaction(
       continue;
     }
   }
-  throw lastErr || new Error('Gagal menyiarkan transaksi ke RPC Solana Mainnet.');
+  throw lastErr || new Error(
+    getStoredAppLanguage() === 'id'
+      ? 'Gagal menyiarkan transaksi ke RPC Solana Mainnet.'
+      : 'Failed to broadcast transaction to Solana Mainnet RPC.'
+  );
 }
 
 /**
@@ -819,7 +824,7 @@ export async function sendRealSolanaSplTransaction(
   const safeDec = Math.max(0, Math.min(9, Math.floor(decimals)));
   const rawAmount = BigInt(Math.round(amountUi * Math.pow(10, safeDec)));
   if (rawAmount <= 0n) {
-    throw new Error('Nominal token SPL tidak valid.');
+    throw new Error(getStoredAppLanguage() === 'id' ? 'Nominal token SPL tidak valid.' : 'Invalid SPL token amount.');
   }
 
   // SPL Token TransferChecked instruction: discriminator = 12, amount u64 LE, decimals u8
@@ -896,7 +901,11 @@ export async function sendRealSolanaSplTransaction(
     }
   }
 
-  throw lastErr || new Error('Gagal menyiarkan transaksi SPL Token ke RPC Solana Mainnet.');
+  throw lastErr || new Error(
+    getStoredAppLanguage() === 'id'
+      ? 'Gagal menyiarkan transaksi SPL Token ke RPC Solana Mainnet.'
+      : 'Failed to broadcast SPL Token transaction to Solana Mainnet RPC.'
+  );
 }
 
 const SPL_TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
@@ -966,16 +975,23 @@ export interface DeploySolanaSplTokenResult {
 export async function deployRealSolanaSplToken(
   params: DeploySolanaSplTokenParams
 ): Promise<DeploySolanaSplTokenResult> {
+  const isId = getStoredAppLanguage() === 'id';
   const cleanSupplyStr = params.totalSupply.replace(/,/g, '').trim();
   if (!/^\d+$/.test(cleanSupplyStr) || BigInt(cleanSupplyStr) <= 0n) {
-    throw new Error('Total pasokan SPL Token Solana harus berupa bilangan bulat positif.');
+    throw new Error(
+      isId
+        ? 'Total pasokan SPL Token Solana harus berupa bilangan bulat positif.'
+        : 'Solana SPL Token total supply must be a positive whole number.'
+    );
   }
   const decimals = Math.max(0, Math.min(9, Math.floor(Number(params.decimals) || 9)));
   const rawUnits = BigInt(cleanSupplyStr) * (10n ** BigInt(decimals));
   const MAX_U64 = 18446744073709551615n;
   if (rawUnits > MAX_U64) {
     throw new Error(
-      `Total pasokan (${cleanSupplyStr}) dengan ${decimals} desimal melebihi batas maksimum uint64 SPL Token Solana (~18.44 Miliar jika desimal 9). Kurangi jumlah pasokan atau gunakan desimal 6.`
+      isId
+        ? `Total pasokan (${cleanSupplyStr}) dengan ${decimals} desimal melebihi batas maksimum uint64 SPL Token Solana (~18.44 Miliar jika desimal 9). Kurangi jumlah pasokan atau gunakan desimal 6.`
+        : `Total supply (${cleanSupplyStr}) with ${decimals} decimals exceeds Solana SPL uint64 maximum (~18.44 Billion at 9 decimals). Reduce supply or use 6 decimals.`
     );
   }
 
@@ -990,18 +1006,26 @@ export async function deployRealSolanaSplToken(
     const win = window as any;
     const solProvider = win.solana || win.phantom?.solana;
     if (!solProvider) {
-      throw new Error('Dompet Solana eksternal (Phantom) tidak ditemukan dan kunci privat internal belum terbuka.');
+      throw new Error(
+        isId
+          ? 'Dompet Solana eksternal (Phantom) tidak ditemukan dan kunci privat internal belum terbuka.'
+          : 'External Solana wallet (Phantom) not found and internal private key is not unlocked.'
+      );
     }
     if (!solProvider.isConnected) {
       await solProvider.connect();
     }
     if (!solProvider.publicKey) {
-      throw new Error('Gagal mendapatkan alamat publik dari dompet Phantom.');
+      throw new Error(isId ? 'Gagal mendapatkan alamat publik dari dompet Phantom.' : 'Failed to retrieve public address from Phantom wallet.');
     }
     externalSolanaProvider = solProvider;
     payerPubkey = new PublicKey(solProvider.publicKey.toString());
   } else {
-    throw new Error('Kunci dompet Solana tidak tersedia. Harap buka kunci dompet dengan PIN atau sambungkan Phantom Wallet.');
+    throw new Error(
+      isId
+        ? 'Kunci dompet Solana tidak tersedia. Harap buka kunci dompet dengan PIN atau sambungkan Phantom Wallet.'
+        : 'Solana wallet key unavailable. Please unlock your wallet with PIN or connect Phantom Wallet.'
+    );
   }
 
   const creatorSolAddress = payerPubkey.toBase58();
@@ -1031,7 +1055,12 @@ export async function deployRealSolanaSplToken(
     });
 
   // 1. Check live on-chain SOL balance and rent requirements across redundant RPCs
-  params.onProgress?.('checking_balance', `Memeriksa saldo SOL on-chain untuk ${creatorSolAddress.slice(0, 6)}...${creatorSolAddress.slice(-4)}...`);
+  params.onProgress?.(
+    'checking_balance',
+    isId
+      ? `Memeriksa saldo SOL on-chain untuk ${creatorSolAddress.slice(0, 6)}...${creatorSolAddress.slice(-4)}...`
+      : `Checking on-chain SOL balance for ${creatorSolAddress.slice(0, 6)}...${creatorSolAddress.slice(-4)}...`
+  );
 
   let connection: Connection | null = null;
   let balanceLamports = 0;
@@ -1059,7 +1088,11 @@ export async function deployRealSolanaSplToken(
   }
 
   if (!balanceCheckSucceeded || !connection) {
-    throw new Error('Gagal terhubung ke node RPC Solana Mainnet untuk memeriksa saldo SOL on-chain. Silakan periksa koneksi atau pilih node RPC Solana lainnya.');
+    throw new Error(
+      isId
+        ? 'Gagal terhubung ke node RPC Solana Mainnet untuk memeriksa saldo SOL on-chain. Silakan periksa koneksi atau pilih node RPC Solana lainnya.'
+        : 'Failed to connect to Solana Mainnet RPC node to check on-chain SOL balance. Please check your connection or select another Solana RPC node.'
+    );
   }
 
   const feeSol = Math.max(0, Number(params.creationFeeSol) || 0);
@@ -1072,15 +1105,25 @@ export async function deployRealSolanaSplToken(
 
   if (balanceLamports < totalRequiredLamports) {
     throw new Error(
-      `Saldo SOL On-Chain tidak mencukupi untuk mendaftarkan SPL Token Mint di Solana Mainnet. ` +
-      `Saldo Anda (${creatorSolAddress}): ${balanceSol.toFixed(6)} SOL, dibutuhkan minimal ${requiredSol.toFixed(6)} SOL ` +
-      `(biaya pembuatan ${feeSol} SOL + sewa akun Mint/ATA ~0.0035 SOL + gas). ` +
-      `Silakan deposit SOL ke alamat Solana Anda sebelum melanjutkan.`
+      isId
+        ? `Saldo SOL On-Chain tidak mencukupi untuk mendaftarkan SPL Token Mint di Solana Mainnet. ` +
+          `Saldo Anda (${creatorSolAddress}): ${balanceSol.toFixed(6)} SOL, dibutuhkan minimal ${requiredSol.toFixed(6)} SOL ` +
+          `(biaya pembuatan ${feeSol} SOL + sewa akun Mint/ATA ~0.0035 SOL + gas). ` +
+          `Silakan deposit SOL ke alamat Solana Anda sebelum melanjutkan.`
+        : `Insufficient on-chain SOL balance to register SPL Token Mint on Solana Mainnet. ` +
+          `Your balance (${creatorSolAddress}): ${balanceSol.toFixed(6)} SOL, minimum required ${requiredSol.toFixed(6)} SOL ` +
+          `(creation fee ${feeSol} SOL + Mint/ATA rent ~0.0035 SOL + gas). ` +
+          `Please deposit SOL to your Solana address before continuing.`
     );
   }
 
   // 2. Construct atomic SPL Token creation transaction
-  params.onProgress?.('deploying_contract', 'Menyiapkan transaksi SPL Token Mint + Associated Token Account di Solana Mainnet...');
+  params.onProgress?.(
+    'deploying_contract',
+    isId
+      ? 'Menyiapkan transaksi SPL Token Mint + Associated Token Account di Solana Mainnet...'
+      : 'Preparing SPL Token Mint + Associated Token Account transaction on Solana Mainnet...'
+  );
   const mintKeypair = Keypair.generate();
   const mintPubkey = mintKeypair.publicKey;
   const [ataPubkey] = PublicKey.findProgramAddressSync(
@@ -1185,11 +1228,20 @@ export async function deployRealSolanaSplToken(
   }
 
   if (!signature) {
-    throw new Error(`Gagal menyiarkan transaksi SPL Token ke jaringan Solana: ${lastBroadcastErr?.message || lastBroadcastErr || 'RPC error'}`);
+    throw new Error(
+      isId
+        ? `Gagal menyiarkan transaksi SPL Token ke jaringan Solana: ${lastBroadcastErr?.message || lastBroadcastErr || 'RPC error'}`
+        : `Failed to broadcast SPL Token transaction to Solana: ${lastBroadcastErr?.message || lastBroadcastErr || 'RPC error'}`
+    );
   }
 
   // 3. Poll RPC for finality confirmation & verify on-chain Mint account
-  params.onProgress?.('verifying_onchain', `Menunggu konfirmasi finalitas blok Solana (${signature.slice(0, 8)}...)...`);
+  params.onProgress?.(
+    'verifying_onchain',
+    isId
+      ? `Menunggu konfirmasi finalitas blok Solana (${signature.slice(0, 8)}...)...`
+      : `Awaiting Solana block finality confirmation (${signature.slice(0, 8)}...)...`
+  );
 
   let confirmedSlot: number | undefined;
   let isConfirmed = false;
@@ -1203,7 +1255,11 @@ export async function deployRealSolanaSplToken(
       const st = statuses?.value?.[0];
       if (st) {
         if (st.err) {
-          throw new Error(`Transaksi Solana ditolak on-chain: ${JSON.stringify(st.err)}`);
+          throw new Error(
+            isId
+              ? `Transaksi Solana ditolak on-chain: ${JSON.stringify(st.err)}`
+              : `Solana transaction rejected on-chain: ${JSON.stringify(st.err)}`
+          );
         }
         if (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized') {
           confirmedSlot = st.slot;
@@ -1212,7 +1268,7 @@ export async function deployRealSolanaSplToken(
         }
       }
     } catch (err: any) {
-      if (err?.message?.includes('ditolak on-chain')) throw err;
+      if (err?.message?.includes('ditolak on-chain') || err?.message?.includes('rejected on-chain')) throw err;
     }
     await new Promise(r => setTimeout(r, 1500));
   }
@@ -1233,7 +1289,9 @@ export async function deployRealSolanaSplToken(
 
   if (!isConfirmed && !mintVerified) {
     throw new Error(
-      `Transaksi dikirim (${signature}) namun belum terverifikasi di validator Solana. Periksa status transaksi di Solscan sebelum mengulang.`
+      isId
+        ? `Transaksi dikirim (${signature}) namun belum terverifikasi di validator Solana. Periksa status transaksi di Solscan sebelum mengulang.`
+        : `Transaction sent (${signature}) but not yet verified by Solana validators. Check status on Solscan before retrying.`
     );
   }
 

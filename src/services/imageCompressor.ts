@@ -4,6 +4,8 @@
  * and providing quota-safe storage fallback mechanisms.
  */
 
+import { getStoredAppLanguage } from './i18n';
+
 export const compressImageFile = (
   file: File,
   maxWidth: number = 960,
@@ -15,15 +17,16 @@ export const compressImageFile = (
   const effectiveMaxHeight = maxHeight > 4 ? maxHeight : effectiveMaxWidth;
 
   return new Promise((resolve, reject) => {
+    const isId = getStoredAppLanguage() === 'id';
     if (!file || !file.type.startsWith('image/')) {
-      return reject(new Error('File yang dipilih bukan gambar yang valid.'));
+      return reject(new Error(isId ? 'File yang dipilih bukan gambar yang valid.' : 'Selected file is not a valid image.'));
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onerror = () => reject(new Error(isId ? 'Gagal membaca file gambar.' : 'Failed to read image file.'));
     reader.onload = (event) => {
       const src = event.target?.result as string;
-      if (!src) return reject(new Error('File gambar kosong.'));
+      if (!src) return reject(new Error(isId ? 'File gambar kosong.' : 'Image file is empty.'));
 
       // Preserve lightweight vector SVG logos directly without rasterization loss
       if (file.type === 'image/svg+xml' && src.length <= 24000) {
@@ -31,7 +34,7 @@ export const compressImageFile = (
       }
 
       const img = new Image();
-      img.onerror = () => reject(new Error('Format file gambar tidak dapat diproses.'));
+      img.onerror = () => reject(new Error(isId ? 'Format file gambar tidak dapat diproses.' : 'Image file format cannot be processed.'));
       img.onload = () => {
         try {
           let width = img.naturalWidth || img.width || effectiveMaxWidth;

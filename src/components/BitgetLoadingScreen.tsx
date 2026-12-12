@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BaseRockyLogo } from './BaseRockyLogo';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface BitgetLoadingScreenProps {
   statusMessage?: string;
@@ -8,14 +9,22 @@ interface BitgetLoadingScreenProps {
 export const BitgetLoadingScreen: React.FC<BitgetLoadingScreenProps> = ({
   statusMessage
 }) => {
+  const { isId } = useAppLanguage();
   const [currentStep, setCurrentStep] = useState<number>(0);
 
-  const steps = [
-    'Memuat Keystore Terenkripsi...',
-    'Menghubungkan ke Node Base L2...',
-    'Sinkronisasi Live Smart Radar & DEX...',
-    'Memverifikasi Keamanan Multi-Chain...'
-  ];
+  const steps = isId
+    ? [
+        'Memuat Keystore Terenkripsi...',
+        'Menghubungkan ke Node Base L2...',
+        'Sinkronisasi Live Smart Radar & DEX...',
+        'Memverifikasi Keamanan Multi-Chain...'
+      ]
+    : [
+        'Loading Encrypted Keystore...',
+        'Connecting to Base L2 Nodes...',
+        'Syncing Live Smart Radar & DEX...',
+        'Verifying Multi-Chain Security...'
+      ];
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -95,10 +104,12 @@ export const BitgetLoadingScreen: React.FC<BitgetLoadingScreenProps> = ({
           <svg className="w-3.5 h-3.5 text-[#00f0ff]" fill="currentColor" viewBox="0 0 20 20">
             <path fillRule="evenodd" d="M10 1.944A11.954 11.954 0 012.166 5C2.056 5.649 2 6.319 2 7c0 5.225 3.34 9.67 8 11.317C14.66 16.67 18 12.225 18 7c0-.682-.057-1.35-.166-2.001A11.954 11.954 0 0110 1.944zM11 14a1 1 0 11-2 0 1 1 0 012 0zm0-7a1 1 0 10-2 0v3a1 1 0 102 0V7z" clipRule="evenodd" />
           </svg>
-          <span>Secured with Hardware-Grade Cryptography</span>
+          <span>
+            {isId ? 'Diamankan dengan Kriptografi Kelas Perangkat Keras' : 'Secured with Hardware-Grade Cryptography'}
+          </span>
         </div>
         <span className="text-[10px] text-slate-500 font-mono tracking-widest uppercase">
-          BaseRocky Foundation • Audited Open Source
+          {isId ? 'BaseRocky Foundation • Sumber Terbuka Teraudit' : 'BaseRocky Foundation • Audited Open Source'}
         </span>
       </div>
 

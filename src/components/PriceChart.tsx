@@ -21,6 +21,7 @@ import {
 import { ChartTimeframeModal } from './ChartTimeframeModal';
 import { NativeBridge } from '../services/nativeBridge';
 import { isTokenPriceLocked } from '../services/liveMarket';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 export interface BuySellBubble {
   id: string;
@@ -146,6 +147,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   isAdminControlled = false,
   quoteSource
 }) => {
+  const { isId } = useAppLanguage();
   const [internalTimeframe, setInternalTimeframe] = useState<ChartTimeframe>('5m');
   const activeTimeframe = externalTimeframe || internalTimeframe;
 
@@ -1456,7 +1458,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                 setIsTimeframeModalOpen(true);
               }}
               className="p-1 px-1.5 rounded-lg text-[10px] font-bold font-mono text-neutral-400 hover:text-[#00e5ff] hover:bg-[#151d2a] transition-colors flex items-center gap-1 cursor-pointer"
-              title="Pengaturan waktu kustom & kerangka waktu lengkap"
+              title={isId ? 'Pengaturan waktu kustom & kerangka waktu lengkap' : 'Custom timeframes & intervals'}
             >
               <SlidersHorizontal className="w-3 h-3 text-[#00e5ff]" />
             </button>
@@ -1475,7 +1477,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                     ? 'bg-purple-600 text-white shadow-sm'
                     : 'text-purple-300 bg-purple-500/15 border border-purple-500/30 hover:bg-purple-500/25'
                 }`}
-                title="Buka live chart DexScreener"
+                title={isId ? 'Buka live chart DexScreener' : 'Open live DexScreener chart'}
               >
                 <ExternalLink className="w-3 h-3" />
                 <span>{showDexEmbed ? 'Native' : 'DexScreener'}</span>
@@ -1493,14 +1495,14 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-white'
               }`}
-              title="Ganti tipe grafik: Candle vs Line"
+              title={isId ? 'Ganti tipe grafik: Candle vs Line' : 'Switch chart type: Candle vs Line'}
             >
               {chartType === 'candle' ? (
                 <BarChart2 className="w-3.5 h-3.5" />
               ) : (
                 <LineChartIcon className="w-3.5 h-3.5" />
               )}
-              <span>{chartType === 'candle' ? 'Candles' : 'Line'}</span>
+              <span>{chartType === 'candle' ? (isId ? 'Candle' : 'Candles') : (isId ? 'Garis' : 'Line')}</span>
             </button>
 
             {isPumpToken && (
@@ -1515,9 +1517,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                     ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
-                title="Tampilkan Harga vs Market Cap"
+                title={isId ? 'Tampilkan Harga vs Market Cap' : 'Toggle Price vs Market Cap'}
               >
-                <span>{priceMode === 'mcap' ? 'MCap' : 'Price'}</span>
+                <span>{priceMode === 'mcap' ? 'MCap' : (isId ? 'Harga' : 'Price')}</span>
               </button>
             )}
 
@@ -1542,10 +1544,10 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                   ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
                   : 'text-slate-400 hover:text-white'
               }`}
-              title="Pilih indikator teknikal"
+              title={isId ? 'Pilih indikator teknikal' : 'Select technical indicator'}
             >
               <Activity className="w-3 h-3" />
-              <span>{activeIndicator === 'none' ? 'No Ind' : activeIndicator}</span>
+              <span>{activeIndicator === 'none' ? (isId ? 'Tanpa Ind' : 'No Ind') : activeIndicator}</span>
             </button>
           </div>
         </div>
@@ -1627,10 +1629,16 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
                 <Loader2 className="w-4 h-4 text-[#00f0ff] animate-spin shrink-0" />
                 <span className="text-xs font-mono font-bold text-slate-200 tracking-tight">
                   {marketType === 'futures'
-                    ? `Memuat Chart Futures ${(symbol || '').toUpperCase()}...`
+                    ? isId
+                      ? `Memuat Chart Futures ${(symbol || '').toUpperCase()}...`
+                      : `Loading ${(symbol || '').toUpperCase()} Futures Chart...`
                     : marketType === 'stock'
-                      ? `Memuat Chart Saham ${(symbol || '').toUpperCase()}...`
-                      : `Memuat Grafik ${(symbol || '').toUpperCase()}...`}
+                      ? isId
+                        ? `Memuat Chart Saham ${(symbol || '').toUpperCase()}...`
+                        : `Loading ${(symbol || '').toUpperCase()} Stock Chart...`
+                      : isId
+                        ? `Memuat Grafik ${(symbol || '').toUpperCase()}...`
+                        : `Loading ${(symbol || '').toUpperCase()} Chart...`}
                 </span>
               </div>
             </div>

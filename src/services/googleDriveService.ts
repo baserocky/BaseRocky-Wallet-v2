@@ -8,6 +8,7 @@ import {
   signOut
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { getStoredAppLanguage } from './i18n';
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
@@ -38,7 +39,8 @@ export const signInWithGoogle = async (): Promise<{ user: User; accessToken: str
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Gagal mendapatkan token akses Google Drive');
+      const isId = getStoredAppLanguage() === 'id';
+      throw new Error(isId ? 'Gagal mendapatkan token akses Google Drive' : 'Failed to retrieve Google Drive access token');
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
@@ -69,7 +71,8 @@ export const backupVaultToDrive = async (
 ): Promise<string> => {
   const token = cachedAccessToken;
   if (!token) {
-    throw new Error('Silakan Masuk dengan Google terlebih dahulu.');
+    const isId = getStoredAppLanguage() === 'id';
+    throw new Error(isId ? 'Silakan Masuk dengan Google terlebih dahulu.' : 'Please sign in with Google first.');
   }
 
   const fileName = `baserocky_wallet_backup_${Date.now()}.json`;
@@ -116,7 +119,8 @@ export const backupVaultToDrive = async (
 export const listVaultBackupsFromDrive = async (): Promise<DriveBackupFile[]> => {
   const token = cachedAccessToken;
   if (!token) {
-    throw new Error('Silakan Masuk dengan Google terlebih dahulu.');
+    const isId = getStoredAppLanguage() === 'id';
+    throw new Error(isId ? 'Silakan Masuk dengan Google terlebih dahulu.' : 'Please sign in with Google first.');
   }
 
   const query = encodeURIComponent("name contains 'baserocky_wallet_backup_' and trashed = false");
@@ -146,7 +150,8 @@ export const listVaultBackupsFromDrive = async (): Promise<DriveBackupFile[]> =>
 export const downloadVaultBackupFromDrive = async (fileId: string): Promise<string> => {
   const token = cachedAccessToken;
   if (!token) {
-    throw new Error('Silakan Masuk dengan Google terlebih dahulu.');
+    const isId = getStoredAppLanguage() === 'id';
+    throw new Error(isId ? 'Silakan Masuk dengan Google terlebih dahulu.' : 'Please sign in with Google first.');
   }
 
   const response = await fetch(

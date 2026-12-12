@@ -63,8 +63,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
     repayCryptoLoan,
     addLoanCollateral,
     qrisConfig,
-    formatCurrency
+    formatCurrency,
+    language,
+    settings
   } = useWallet();
+  const isId = (language || settings?.language) === 'id';
 
   const [viewTab, setViewTab] = useState<'borrow' | 'positions'>('borrow');
   const [collateralSymbol, setCollateralSymbol] = useState<LoanCollateralSymbol>('BTC');
@@ -197,7 +200,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
     setErrorMsg(null);
     const colAmt = parseFloat(collateralAmountInput);
     if (!Number.isFinite(colAmt) || colAmt <= 0) {
-      setErrorMsg(`Masukkan jumlah jaminan ${collateralSymbol} terlebih dahulu.`);
+      setErrorMsg(
+        isId
+          ? `Masukkan jumlah jaminan ${collateralSymbol} terlebih dahulu.`
+          : `Please enter the ${collateralSymbol} collateral amount first.`
+      );
       return;
     }
     setIsSubmitting(true);
@@ -212,7 +219,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
       setCollateralAmountInput('');
       setViewTab('positions');
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Gagal mengajukan pinjaman.');
+      setErrorMsg(err?.message || (isId ? 'Gagal mengajukan pinjaman.' : 'Failed to submit loan request.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -229,7 +236,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
     setErrorMsg(null);
     const amt = parseFloat(activeActionCard.amountInput);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setErrorMsg('Masukkan nominal yang valid.');
+      setErrorMsg(isId ? 'Masukkan nominal yang valid.' : 'Please enter a valid amount.');
       return;
     }
     setIsProcessingCard(true);
@@ -241,7 +248,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
       }
       setActiveActionCard(null);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Gagal memproses transaksi.');
+      setErrorMsg(err?.message || (isId ? 'Gagal memproses transaksi.' : 'Failed to process transaction.'));
     } finally {
       setIsProcessingCard(false);
     }
@@ -258,10 +265,12 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-extrabold text-white tracking-tight truncate">
-                Pinjaman Kripto (Crypto Loan)
+                {isId ? 'Pinjaman Kripto (Crypto Loan)' : 'Crypto Loan'}
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Jaminkan BTC / ETH / BNB / SOL / BROCK · Cairkan USDT, USDC & IDR
+                {isId
+                  ? 'Jaminkan BTC / ETH / BNB / SOL / BROCK · Cairkan USDT, USDC & IDR'
+                  : 'Pledge BTC / ETH / BNB / SOL / BROCK · Borrow USDT, USDC & IDR'}
               </p>
             </div>
           </div>
@@ -273,7 +282,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                 setIsRefreshing(false);
               }}
               className="p-2 rounded-xl bg-[#18202c] hover:bg-[#222d3d] text-slate-400 hover:text-white transition-colors"
-              title="Refresh Data Pinjaman"
+              title={isId ? 'Refresh Data Pinjaman' : 'Refresh Loan Data'}
             >
               <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
             </button>
@@ -290,19 +299,19 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
         <div className="px-4 sm:px-5 pt-3 pb-2 bg-[#0d1118] border-b border-[#1b2230] space-y-3 shrink-0">
           <div className="grid grid-cols-3 gap-2">
             <div className="bg-[#131924] border border-[#1f2937] rounded-2xl p-2.5">
-              <p className="text-[10px] text-slate-400 font-medium">Jaminan Terkunci</p>
+              <p className="text-[10px] text-slate-400 font-medium">{isId ? 'Jaminan Terkunci' : 'Locked Collateral'}</p>
               <p className="text-xs sm:text-sm font-black text-white font-mono mt-0.5 truncate">
                 {formatCurrency(summaryStats.totalLockedCollateralUsd)}
               </p>
             </div>
             <div className="bg-[#131924] border border-[#1f2937] rounded-2xl p-2.5">
-              <p className="text-[10px] text-slate-400 font-medium">Total Hutang Aktif</p>
+              <p className="text-[10px] text-slate-400 font-medium">{isId ? 'Total Hutang Aktif' : 'Active Debt'}</p>
               <p className="text-xs sm:text-sm font-black text-amber-300 font-mono mt-0.5 truncate">
                 {formatCurrency(summaryStats.totalDebtUsd)}
               </p>
             </div>
             <div className="bg-[#131924] border border-[#1f2937] rounded-2xl p-2.5">
-              <p className="text-[10px] text-slate-400 font-medium">Batas Likuidasi</p>
+              <p className="text-[10px] text-slate-400 font-medium">{isId ? 'Batas Likuidasi' : 'Liquidation Limit'}</p>
               <p className="text-xs sm:text-sm font-black text-cyan-300 font-mono mt-0.5">
                 {loanConfig.liquidationLtvPercent}% LTV
               </p>
@@ -321,7 +330,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Ajukan Pinjaman
+              {isId ? 'Ajukan Pinjaman' : 'Borrow Funds'}
             </button>
             <button
               onClick={() => {
@@ -334,7 +343,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <span>Pinjaman Saya</span>
+              <span>{isId ? 'Pinjaman Saya' : 'My Loans'}</span>
               {activeOrPendingPositions.length > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-black/30">
                   {activeOrPendingPositions.length}
@@ -349,7 +358,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
           {!loanConfig.enabled && (
             <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-              <span>Layanan Pinjaman / Loan sedang dinonaktifkan sementara oleh Admin.</span>
+              <span>
+                {isId
+                  ? 'Layanan Pinjaman / Loan sedang dinonaktifkan sementara oleh Admin.'
+                  : 'Crypto Loan service is temporarily disabled by Admin.'}
+              </span>
             </div>
           )}
 
@@ -365,7 +378,9 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
               {/* Step 1: Collateral Selection */}
               <div className="bg-[#121721] border border-[#1f2937] rounded-2xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-white">1. Aset Jaminan (Collateral)</span>
+                  <span className="text-xs font-extrabold text-white">
+                    {isId ? '1. Aset Jaminan (Collateral)' : '1. Collateral Asset'}
+                  </span>
                   <button
                     onClick={() => {
                       if (onOpenDeposit) {
@@ -376,7 +391,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     className="text-[11px] font-bold text-[#00f0ff] hover:underline flex items-center gap-1"
                   >
                     <Wallet className="w-3 h-3" />
-                    Saldo: {formatLoanAmount(colBalanceInfo.totalAvailable, collateralSymbol)}
+                    {isId ? 'Saldo:' : 'Balance:'} {formatLoanAmount(colBalanceInfo.totalAvailable, collateralSymbol)}
                   </button>
                 </div>
 
@@ -424,7 +439,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                         setCollateralAmountInput(e.target.value);
                         setErrorMsg(null);
                       }}
-                      placeholder={`Masukkan jumlah ${collateralSymbol} (Min: ${colConfig?.minCollateral || 0.001})`}
+                      placeholder={
+                        isId
+                          ? `Masukkan jumlah ${collateralSymbol} (Min: ${colConfig?.minCollateral || 0.001})`
+                          : `Enter ${collateralSymbol} amount (Min: ${colConfig?.minCollateral || 0.001})`
+                      }
                       className="w-full bg-[#090c11] border border-[#232d3f] focus:border-amber-400 rounded-xl pl-3.5 pr-20 py-3 text-sm font-mono font-bold text-white outline-none"
                     />
                     <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-extrabold text-amber-300">
@@ -434,7 +453,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
 
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-400 font-mono">
-                      Nilai Jaminan: ≈ ${previewCalculations.colValueUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD
+                      {isId ? 'Nilai Jaminan:' : 'Collateral Value:'} ≈ ${previewCalculations.colValueUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD
                     </span>
                     <div className="flex items-center gap-1">
                       {[0.25, 0.5, 1].map((pct) => (
@@ -455,9 +474,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
               {/* Step 2: Borrow Asset & LTV Slider */}
               <div className="bg-[#121721] border border-[#1f2937] rounded-2xl p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-white">2. Aset Pinjaman & Rasio LTV</span>
+                  <span className="text-xs font-extrabold text-white">
+                    {isId ? '2. Aset Pinjaman & Rasio LTV' : '2. Borrow Asset & LTV Ratio'}
+                  </span>
                   <span className="text-[11px] font-mono text-emerald-400 font-bold">
-                    APR {borConfig?.aprPercent || 0}% / thn
+                    APR {borConfig?.aprPercent || 0}% / {isId ? 'thn' : 'yr'}
                   </span>
                 </div>
 
@@ -499,7 +520,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                 {/* LTV Slider */}
                 <div className="space-y-2 pt-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-400">Rasio Pinjaman (LTV)</span>
+                    <span className="text-slate-400">{isId ? 'Rasio Pinjaman (LTV)' : 'Loan-to-Value (LTV)'}</span>
                     <span
                       className={`font-mono font-black ${
                         ltvPercent >= maxAllowedLtv - 5
@@ -520,15 +541,17 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     className="w-full accent-[#00f0ff] cursor-pointer"
                   />
                   <div className="flex justify-between text-[10px] font-mono text-slate-500">
-                    <span>15% (Sangat Aman)</span>
-                    <span>50% (Standar)</span>
-                    <span>{maxAllowedLtv}% (Maksimal)</span>
+                    <span>{isId ? '15% (Sangat Aman)' : '15% (Very Safe)'}</span>
+                    <span>{isId ? '50% (Standar)' : '50% (Standard)'}</span>
+                    <span>{isId ? `${maxAllowedLtv}% (Maksimal)` : `${maxAllowedLtv}% (Max)`}</span>
                   </div>
                 </div>
 
                 {/* Tenor Selection */}
                 <div className="space-y-1.5 pt-1">
-                  <span className="text-xs text-slate-400">Tenor Pinjaman (Bebas dilunasi kapan saja)</span>
+                  <span className="text-xs text-slate-400">
+                    {isId ? 'Tenor Pinjaman (Bebas dilunasi kapan saja)' : 'Loan Term (Repay anytime with no penalty)'}
+                  </span>
                   <div className="grid grid-cols-4 gap-1.5">
                     {LOAN_TERM_OPTIONS.map((days) => (
                       <button
@@ -541,7 +564,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                             : 'bg-[#0d1118] border-[#1f2937] text-slate-400 hover:text-white'
                         }`}
                       >
-                        {days} Hari
+                        {days} {isId ? 'Hari' : 'Days'}
                       </button>
                     ))}
                   </div>
@@ -551,7 +574,9 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
               {/* Preview Box */}
               <div className="bg-gradient-to-br from-[#131c29] to-[#0f1520] border border-cyan-500/25 rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-400 font-semibold">Nominal Pinjaman Diterima</span>
+                  <span className="text-xs text-slate-400 font-semibold">
+                    {isId ? 'Nominal Pinjaman Diterima' : 'Loan Amount Received'}
+                  </span>
                   <span className="text-lg font-black text-emerald-400 font-mono">
                     {formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}
                   </span>
@@ -573,21 +598,25 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Harga Likuidasi</span>
+                    <span className="text-slate-400">{isId ? 'Harga Likuidasi' : 'Liquidation Price'}</span>
                     <span className="font-mono font-bold text-rose-300">
                       ${previewCalculations.liquidationPriceUsd.toLocaleString('en-US', { maximumFractionDigits: 4 })}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Estimasi Bunga ({termDays}H)</span>
+                    <span className="text-slate-400">
+                      {isId ? `Estimasi Bunga (${termDays}H)` : `Est. Interest (${termDays}D)`}
+                    </span>
                     <span className="font-mono font-bold text-amber-300">
                       {formatLoanAmount(previewCalculations.estimatedInterest, borrowSymbol)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Proses Pencairan</span>
+                    <span className="text-slate-400">{isId ? 'Proses Pencairan' : 'Disbursement'}</span>
                     <span className="font-bold text-cyan-300">
-                      {loanConfig.autoApproveInstantLoan ? 'Cair Instan' : 'Review Admin'}
+                      {loanConfig.autoApproveInstantLoan
+                        ? isId ? 'Cair Instan' : 'Instant'
+                        : isId ? 'Review Admin' : 'Admin Review'}
                     </span>
                   </div>
                 </div>
@@ -604,7 +633,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     className="text-cyan-300 hover:text-white flex items-center gap-1 shrink-0"
                   >
                     {copiedWallet === targetDevWallet ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedWallet === targetDevWallet ? 'Tersalin' : 'Salin'}</span>
+                    <span>{copiedWallet === targetDevWallet ? (isId ? 'Tersalin' : 'Copied') : (isId ? 'Salin' : 'Copy')}</span>
                   </button>
                 </div>
               </div>
@@ -618,13 +647,15 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                 {isSubmitting ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Mengunci Jaminan & Memproses...</span>
+                    <span>{isId ? 'Mengunci Jaminan & Memproses...' : 'Locking Collateral & Processing...'}</span>
                   </>
                 ) : (
                   <>
                     <ShieldCheck className="w-4 h-4" />
                     <span>
-                      Kunci {collateralSymbol} & Pinjam {formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}
+                      {isId
+                        ? `Kunci ${collateralSymbol} & Pinjam ${formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}`
+                        : `Lock ${collateralSymbol} & Borrow ${formatLoanAmount(previewCalculations.borrowAmount, borrowSymbol)}`}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
@@ -637,9 +668,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                 <div className="py-12 text-center space-y-3 bg-[#11161f] rounded-2xl border border-[#1d2534]">
                   <Landmark className="w-10 h-10 text-slate-600 mx-auto" />
                   <div className="space-y-1">
-                    <p className="text-sm font-bold text-slate-300">Belum Ada Pinjaman</p>
+                    <p className="text-sm font-bold text-slate-300">{isId ? 'Belum Ada Pinjaman' : 'No Active Loans'}</p>
                     <p className="text-xs text-slate-500">
-                      Jaminkan aset kripto Anda untuk mendapatkan dana USDT, USDC, atau IDR secara instan.
+                      {isId
+                        ? 'Jaminkan aset kripto Anda untuk mendapatkan dana USDT, USDC, atau IDR secara instan.'
+                        : 'Use your crypto assets as collateral to borrow USDT, USDC, or IDR instantly.'}
                     </p>
                   </div>
                   <button
@@ -647,7 +680,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                     onClick={() => setViewTab('borrow')}
                     className="px-4 py-2 rounded-xl bg-[#00f0ff] text-black text-xs font-black"
                   >
-                    Ajukan Pinjaman Sekarang
+                    {isId ? 'Ajukan Pinjaman Sekarang' : 'Apply for a Loan Now'}
                   </button>
                 </div>
               ) : (
@@ -668,7 +701,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-xs font-black text-white">
-                                Jaminan {formatLoanAmount(pos.collateralAmount, pos.collateralSymbol)}
+                                {isId ? 'Jaminan' : 'Collateral'} {formatLoanAmount(pos.collateralAmount, pos.collateralSymbol)}
                               </span>
                               <span className="text-slate-500">→</span>
                               <span className="text-xs font-black text-[#00f0ff]">
@@ -676,7 +709,8 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                               </span>
                             </div>
                             <p className="text-[10px] text-slate-400 font-mono">
-                              APR {pos.aprPercent}% · Tenor {pos.termDays}H · {pos.settlementType === 'onchain' ? 'On-Chain Escrow' : 'Vault Ledger'}
+                              APR {pos.aprPercent}% · {isId ? `Tenor ${pos.termDays}H` : `${pos.termDays}D Term`} ·{' '}
+                              {pos.settlementType === 'onchain' ? 'On-Chain Escrow' : 'Vault Ledger'}
                             </p>
                           </div>
                         </div>
@@ -697,14 +731,14 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           {pos.status === 'active'
                             ? metrics.isMarginCall
                               ? 'Margin Call'
-                              : 'Aktif'
+                              : isId ? 'Aktif' : 'Active'
                             : pos.status === 'pending_approval'
-                            ? 'Menunggu Admin'
+                            ? isId ? 'Menunggu Admin' : 'Pending Admin'
                             : pos.status === 'repaid'
-                            ? 'Lunas'
+                            ? isId ? 'Lunas' : 'Repaid'
                             : pos.status === 'liquidated'
-                            ? 'Terlikuidasi'
-                            : 'Ditolak'}
+                            ? isId ? 'Terlikuidasi' : 'Liquidated'
+                            : isId ? 'Ditolak' : 'Rejected'}
                         </span>
                       </div>
 
@@ -712,7 +746,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                       {(pos.status === 'active' || pos.status === 'pending_approval') && (
                         <div className="space-y-1.5 bg-[#0d1118] border border-[#1b2230] rounded-xl p-2.5">
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-slate-400">LTV Saat Ini</span>
+                            <span className="text-slate-400">{isId ? 'LTV Saat Ini' : 'Current LTV'}</span>
                             <span
                               className={`font-mono font-black ${
                                 metrics.isLiquidatable
@@ -722,7 +756,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                                   : 'text-emerald-400'
                               }`}
                             >
-                              {metrics.currentLtvPercent.toFixed(1)}% (Likuidasi {pos.liquidationLtvPercent}%)
+                              {metrics.currentLtvPercent.toFixed(1)}% ({isId ? 'Likuidasi' : 'Liquidation'} {pos.liquidationLtvPercent}%)
                             </span>
                           </div>
                           <div className="w-full h-2 rounded-full bg-[#1a2230] overflow-hidden">
@@ -739,13 +773,13 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           </div>
                           <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] pt-1 font-mono">
                             <div className="flex justify-between">
-                              <span className="text-slate-500">Sisa Hutang + Bunga:</span>
+                              <span className="text-slate-500">{isId ? 'Sisa Hutang + Bunga:' : 'Total Debt + Interest:'}</span>
                               <span className="text-white font-bold">
                                 {formatLoanAmount(metrics.totalDebt, pos.borrowSymbol)}
                               </span>
                             </div>
                             <div className="flex justify-between">
-                              <span className="text-slate-500">Bunga Berjalan:</span>
+                              <span className="text-slate-500">{isId ? 'Bunga Berjalan:' : 'Accrued Interest:'}</span>
                               <span className="text-amber-300 font-bold">
                                 +{formatLoanAmount(metrics.accruedInterest, pos.borrowSymbol)}
                               </span>
@@ -757,7 +791,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                               </span>
                             </div>
                             <div className="flex justify-between">
-                              <span className="text-slate-500">Harga Likuidasi:</span>
+                              <span className="text-slate-500">{isId ? 'Harga Likuidasi:' : 'Liquidation Price:'}</span>
                               <span className="text-rose-300 font-bold">
                                 ${metrics.liquidationPriceUsd.toLocaleString('en-US', { maximumFractionDigits: 4 })}
                               </span>
@@ -769,7 +803,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                       {pos.status === 'pending_approval' && (
                         <div className="flex items-center gap-2 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl p-2.5">
                           <Clock className="w-4 h-4 shrink-0" />
-                          <span>Jaminan Anda sudah dikunci aman. Dana pinjaman akan dicairkan setelah disetujui Admin.</span>
+                          <span>
+                            {isId
+                              ? 'Jaminan Anda sudah dikunci aman. Dana pinjaman akan dicairkan setelah disetujui Admin.'
+                              : 'Your collateral is safely locked. Loan funds will be disbursed upon Admin approval.'}
+                          </span>
                         </div>
                       )}
 
@@ -777,10 +815,12 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                         <div className="flex items-center justify-between text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-400/25 rounded-xl p-2.5">
                           <span className="flex items-center gap-1.5">
                             <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            <span>Pinjaman Lunas · Jaminan dikembalikan</span>
+                            <span>
+                              {isId ? 'Pinjaman Lunas · Jaminan dikembalikan' : 'Loan Repaid · Collateral returned'}
+                            </span>
                           </span>
                           <span className="font-mono font-bold">
-                            Total Bayar: {formatLoanAmount(pos.totalRepaidAmount, pos.borrowSymbol)}
+                            {isId ? 'Total Bayar:' : 'Total Repaid:'} {formatLoanAmount(pos.totalRepaidAmount, pos.borrowSymbol)}
                           </span>
                         </div>
                       )}
@@ -794,7 +834,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                           className="inline-flex items-center gap-1 text-[10px] font-bold text-[#00f0ff] hover:underline"
                         >
                           <ExternalLink className="w-3 h-3" />
-                          Lihat Bukti Escrow On-Chain
+                          {isId ? 'Lihat Bukti Escrow On-Chain' : 'View On-Chain Escrow Proof'}
                         </a>
                       )}
 
@@ -815,7 +855,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                               className="py-2 px-3 rounded-xl bg-[#182130] hover:bg-[#222f44] border border-[#2a384f] text-xs font-extrabold text-amber-300 flex items-center justify-center gap-1.5"
                             >
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Tambah Jaminan</span>
+                              <span>{isId ? 'Tambah Jaminan' : 'Add Collateral'}</span>
                             </button>
                             <button
                               type="button"
@@ -834,7 +874,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                               className="py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-400 to-[#00f0ff] text-black text-xs font-extrabold flex items-center justify-center gap-1.5"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Bayar / Lunasi</span>
+                              <span>{isId ? 'Bayar / Lunasi' : 'Repay Loan'}</span>
                             </button>
                           </div>
 
@@ -843,11 +883,11 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                               <div className="flex items-center justify-between text-[11px]">
                                 <span className="font-bold text-white">
                                   {activeActionCard.mode === 'repay'
-                                    ? `Nominal Bayar (${pos.borrowSymbol})`
-                                    : `Tambah Jaminan (${pos.collateralSymbol})`}
+                                    ? isId ? `Nominal Bayar (${pos.borrowSymbol})` : `Repay Amount (${pos.borrowSymbol})`
+                                    : isId ? `Tambah Jaminan (${pos.collateralSymbol})` : `Add Collateral (${pos.collateralSymbol})`}
                                 </span>
                                 <span className="text-slate-400 font-mono">
-                                  Saldo:{' '}
+                                  {isId ? 'Saldo:' : 'Balance:'}{' '}
                                   {formatLoanAmount(
                                     getLoanAvailableBalance(
                                       activeActionCard.mode === 'repay' ? pos.borrowSymbol : pos.collateralSymbol
@@ -882,7 +922,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                                     }
                                     className="px-2.5 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 text-[10px] font-black"
                                   >
-                                    LUNAS 100%
+                                    {isId ? 'LUNAS 100%' : 'REPAY 100%'}
                                   </button>
                                 )}
                               </div>
@@ -893,7 +933,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                                   onClick={() => setActiveActionCard(null)}
                                   className="flex-1 py-2 rounded-xl bg-[#18202c] text-slate-300 text-xs font-bold"
                                 >
-                                  Batal
+                                  {isId ? 'Batal' : 'Cancel'}
                                 </button>
                                 <button
                                   type="button"
@@ -901,7 +941,9 @@ export const LoanModal: React.FC<LoanModalProps> = ({ isOpen, onClose, onOpenDep
                                   onClick={() => handleCardActionSubmit(pos)}
                                   className="flex-1 py-2 rounded-xl bg-[#00f0ff] text-black text-xs font-black disabled:opacity-50"
                                 >
-                                  {isProcessingCard ? 'Memproses...' : 'Konfirmasi'}
+                                  {isProcessingCard
+                                    ? isId ? 'Memproses...' : 'Processing...'
+                                    : isId ? 'Konfirmasi' : 'Confirm'}
                                 </button>
                               </div>
                             </div>

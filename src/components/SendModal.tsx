@@ -375,8 +375,8 @@ export const SendModal: React.FC<SendModalProps> = ({
     const cleanTo = toAddress.trim();
     if (!cleanTo) {
       const errText = isSolana
-        ? 'Alamat penerima Solana belum diisi.'
-        : 'Alamat penerima belum diisi.';
+        ? (isId ? 'Alamat penerima Solana belum diisi.' : 'Solana recipient address is empty.')
+        : (isId ? 'Alamat penerima belum diisi.' : 'Recipient address is empty.');
       setError(errText);
       setFailReason(errText);
       setTxFailed(true);
@@ -485,13 +485,17 @@ export const SendModal: React.FC<SendModalProps> = ({
               <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-3xl space-y-2.5 text-xs text-left shadow-lg">
                 <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Mengapa Saldo Belum Masuk ke Bitget?</span>
+                  <span>{isId ? 'Mengapa Saldo Belum Masuk ke Bitget?' : 'Why Has Balance Not Arrived on Bitget?'}</span>
                 </div>
                 <p className="text-slate-300 text-[11px] leading-relaxed">
-                  Bursa pertukaran seperti <strong>Bitget</strong> hanya menerima deposit dari transaksi blockchain <strong>Solana Mainnet On-Chain yang Asli</strong>. Jika akun pengirim belum didanai dengan SOL asli (masih saldo simulasi awal), transaksi on-chain tidak dapat diselesaikan oleh validator.
+                  {isId ? (
+                    <>Bursa pertukaran seperti <strong>Bitget</strong> hanya menerima deposit dari transaksi blockchain <strong>Solana Mainnet On-Chain yang Asli</strong>. Jika akun pengirim belum didanai dengan SOL asli (masih saldo simulasi awal), transaksi on-chain tidak dapat diselesaikan oleh validator.</>
+                  ) : (
+                    <>Exchanges like <strong>Bitget</strong> only accept deposits from genuine <strong>Solana Mainnet On-Chain</strong> transactions. If the sender wallet has not been funded with real SOL, validators cannot settle the transaction on-chain.</>
+                  )}
                 </p>
                 <div className="p-3 bg-[#0e1218] rounded-2xl border border-[#212835] space-y-1">
-                  <div className="text-[11px] text-slate-400">Alamat Solana Dompet Anda (Gunakan ini untuk Deposit dari Bitget):</div>
+                  <div className="text-[11px] text-slate-400">{isId ? 'Alamat Solana Dompet Anda (Gunakan ini untuk Deposit dari Bitget):' : 'Your Wallet Solana Address (Use this to Deposit from Bitget):'}</div>
                   <div className="font-mono text-white break-all text-xs font-bold">{effectiveSenderAddress}</div>
                 </div>
                 <div className="flex items-center gap-2 pt-1">
@@ -500,7 +504,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                     className="flex-1 py-2.5 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-300 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    <span>Salin Alamat Dompet Anda</span>
+                    <span>{isId ? 'Salin Alamat Dompet Anda' : 'Copy Your Wallet Address'}</span>
                   </button>
                   <a
                     href={`https://solscan.io/account/${effectiveSenderAddress}`}
@@ -509,7 +513,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                     className="flex-1 py-2.5 bg-[#1c2430] hover:bg-[#252e3e] active:scale-95 text-slate-200 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition-all"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Periksa di Solscan</span>
+                    <span>{isId ? 'Periksa di Solscan' : 'Check on Solscan'}</span>
                   </a>
                 </div>
               </div>
@@ -692,7 +696,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                   <span className="text-slate-300 font-semibold">Solana Mainnet On-Chain</span>
                 </div>
                 <div className="text-slate-400 font-mono text-[11px]">
-                  Saldo On-Chain: <span className="text-[#00f0ff] font-bold">{realOnChainSolBalance !== null ? `${realOnChainSolBalance.toFixed(4)} SOL` : 'Memeriksa...'}</span>
+                  {isId ? 'Saldo On-Chain:' : 'On-Chain Balance:'} <span className="text-[#00f0ff] font-bold">{realOnChainSolBalance !== null ? `${realOnChainSolBalance.toFixed(4)} SOL` : (isId ? 'Memeriksa...' : 'Checking...')}</span>
                 </div>
               </div>
             )}
@@ -795,7 +799,7 @@ export const SendModal: React.FC<SendModalProps> = ({
               {(addressTab === 'my'
                 ? [
                     {
-                      label: `${activeAccount?.name || 'Dompet Utama'} (${isSolana ? 'Solana' : 'EVM'})`,
+                      label: `${activeAccount?.name || (isId ? 'Dompet Utama' : 'Main Wallet')} (${isSolana ? 'Solana' : 'EVM'})`,
                       address: isSolana ? effectiveSenderAddress : userAddress,
                       date: isId ? 'Dompet Anda' : 'Your Wallet'
                     }
@@ -962,10 +966,14 @@ export const SendModal: React.FC<SendModalProps> = ({
               <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-1 text-xs text-left">
                 <div className="flex items-center gap-1.5 text-amber-300 font-bold text-[11px]">
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Info Pengiriman ke Bursa (Bitget):</span>
+                  <span>{isId ? 'Info Pengiriman ke Bursa (Bitget):' : 'Exchange Transfer Info (Bitget):'}</span>
                 </div>
                 <p className="text-slate-300 text-[11px] leading-relaxed">
-                  Bursa Bitget hanya dapat menerima transaksi dari saldo <strong>SOL On-Chain Asli</strong> di blockchain Solana Mainnet (Saldo on-chain Anda: <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>).
+                  {isId ? (
+                    <>Bursa Bitget hanya dapat menerima transaksi dari saldo <strong>SOL On-Chain Asli</strong> di blockchain Solana Mainnet (Saldo on-chain Anda: <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>).</>
+                  ) : (
+                    <>Bitget exchange can only receive transactions from genuine <strong>On-Chain SOL</strong> balance on Solana Mainnet (Your on-chain balance: <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>).</>
+                  )}
                 </p>
               </div>
             )}
@@ -1085,10 +1093,14 @@ export const SendModal: React.FC<SendModalProps> = ({
               <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-2 text-xs text-left">
                 <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Perhatian: Transaksi ke Exchange (Bitget)</span>
+                  <span>{isId ? 'Perhatian: Transaksi ke Exchange (Bitget)' : 'Notice: Exchange Transfer (Bitget)'}</span>
                 </div>
                 <p className="text-slate-300 text-[11px] leading-relaxed">
-                  Saldo On-Chain akun Solana Anda di blockchain adalah <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>. Bitget hanya menerima deposit yang disiarkan di blockchain publik Solana Mainnet.
+                  {isId ? (
+                    <>Saldo On-Chain akun Solana Anda di blockchain adalah <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>. Bitget hanya menerima deposit yang disiarkan di blockchain publik Solana Mainnet.</>
+                  ) : (
+                    <>Your Solana account on-chain balance is <strong>{realOnChainSolBalance.toFixed(4)} SOL</strong>. Bitget only accepts deposits broadcast on Solana Mainnet.</>
+                  )}
                 </p>
                 <div className="flex items-center gap-2 pt-1">
                   <button
@@ -1097,7 +1109,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                     className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-colors"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    <span>Salin Alamat Solana Anda</span>
+                    <span>{isId ? 'Salin Alamat Solana Anda' : 'Copy Your Solana Address'}</span>
                   </button>
                   <a
                     href={`https://solscan.io/account/${effectiveSenderAddress}`}
@@ -1106,7 +1118,7 @@ export const SendModal: React.FC<SendModalProps> = ({
                     className="px-3 py-1.5 bg-[#1c2430] hover:bg-[#252e3e] text-slate-300 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Cek Solscan</span>
+                    <span>{isId ? 'Cek Solscan' : 'Check Solscan'}</span>
                   </a>
                 </div>
               </div>

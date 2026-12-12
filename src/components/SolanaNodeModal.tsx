@@ -106,7 +106,7 @@ export const SolanaNodeModal: React.FC<SolanaNodeModalProps> = ({ isOpen, onClos
       url: cleanUrl,
       tier: 'Custom Private Node',
       badge: 'Custom',
-      description: 'Node RPC khusus yang ditambahkan pengguna',
+      description: isId ? 'Node RPC khusus yang ditambahkan pengguna' : 'Custom RPC node added by user',
       isCustom: true
     };
 

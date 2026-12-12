@@ -108,7 +108,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 onClose();
                 window.dispatchEvent(new CustomEvent('open_customer_support'));
               }}
-              title="Customer Support & Telegram CS"
+              title={settings.language === 'id' ? 'Layanan Pelanggan & Telegram CS' : 'Customer Support & Telegram CS'}
               className="p-2 rounded-full hover:bg-[#161c24] hover:text-[#229ED9] transition-colors"
             >
               <Headphones className="w-5 h-5 text-[#229ED9]" />
@@ -120,7 +120,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 onClose();
                 onOpenSettings();
               }}
-              title="Settings"
+              title={settings.language === 'id' ? 'Pengaturan' : 'Settings'}
               className="p-2 rounded-full hover:bg-[#161c24] hover:text-white transition-colors"
             >
               <Settings className="w-5 h-5" />
@@ -313,7 +313,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 <Users className="w-5 h-5" />
               </div>
               <span className="text-xs font-semibold text-slate-300 group-hover:text-white">
-                Referrals
+                {settings.language === 'id' ? 'Referral' : 'Referrals'}
               </span>
             </button>
 
@@ -330,7 +330,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 <CandlestickChart className="w-5 h-5" />
               </div>
               <span className="text-xs font-semibold text-slate-300 group-hover:text-white">
-                Stocks
+                {settings.language === 'id' ? 'Saham' : 'Stocks'}
               </span>
             </button>
           </div>
@@ -540,22 +540,54 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 className="w-full py-3 bg-gradient-to-r from-emerald-400 via-cyan-400 to-teal-400 text-black font-black text-xs rounded-2xl shadow-lg hover:opacity-90 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Smartphone className="w-4 h-4" />
-                <span>{installSuccess ? 'Berhasil Terpasang!' : 'Pasang Sekarang ke Layar Utama'}</span>
+                <span>
+                  {installSuccess
+                    ? (settings.language === 'id' ? 'Berhasil Terpasang!' : 'Successfully Installed!')
+                    : (settings.language === 'id' ? 'Pasang Sekarang ke Layar Utama' : 'Install to Home Screen Now')}
+                </span>
               </button>
 
               {showInstallHint && (
                 <div className="p-3 rounded-2xl bg-emerald-950/50 border border-emerald-500/40 text-[11px] text-emerald-200 leading-relaxed space-y-1">
                   {isIOS ? (
                     <>
-                      <div className="font-bold text-emerald-300">Panduan iPhone / iPad (Safari):</div>
-                      <div>1. Ketuk tombol <b>Bagikan (Share)</b> di bilah bawah Safari.</div>
-                      <div>2. Pilih <b>&quot;Tambahkan ke Layar Utama&quot;</b> lalu tekan Tambah.</div>
+                      <div className="font-bold text-emerald-300">
+                        {settings.language === 'id' ? 'Panduan iPhone / iPad (Safari):' : 'iPhone / iPad Guide (Safari):'}
+                      </div>
+                      <div>
+                        {settings.language === 'id' ? (
+                          <>1. Ketuk tombol <b>Bagikan (Share)</b> di bilah bawah Safari.</>
+                        ) : (
+                          <>1. Tap the <b>Share</b> button on Safari&apos;s bottom bar.</>
+                        )}
+                      </div>
+                      <div>
+                        {settings.language === 'id' ? (
+                          <>2. Pilih <b>&quot;Tambahkan ke Layar Utama&quot;</b> lalu tekan Tambah.</>
+                        ) : (
+                          <>2. Select <b>&quot;Add to Home Screen&quot;</b> and tap Add.</>
+                        )}
+                      </div>
                     </>
                   ) : (
                     <>
-                      <div className="font-bold text-emerald-300">Panduan Browser Android (Chrome/Edge):</div>
-                      <div>1. Ketuk ikon <b>titik tiga (⋮)</b> di pojok kanan atas browser.</div>
-                      <div>2. Pilih <b>&quot;Instal aplikasi&quot;</b> atau <b>&quot;Tambahkan ke Layar Utama&quot;</b>.</div>
+                      <div className="font-bold text-emerald-300">
+                        {settings.language === 'id' ? 'Panduan Browser Android (Chrome/Edge):' : 'Android Browser Guide (Chrome/Edge):'}
+                      </div>
+                      <div>
+                        {settings.language === 'id' ? (
+                          <>1. Ketuk ikon <b>titik tiga (⋮)</b> di pojok kanan atas browser.</>
+                        ) : (
+                          <>1. Tap the <b>three-dots (⋮)</b> menu icon at the top-right corner.</>
+                        )}
+                      </div>
+                      <div>
+                        {settings.language === 'id' ? (
+                          <>2. Pilih <b>&quot;Instal aplikasi&quot;</b> atau <b>&quot;Tambahkan ke Layar Utama&quot;</b>.</>
+                        ) : (
+                          <>2. Select <b>&quot;Install app&quot;</b> or <b>&quot;Add to Home screen&quot;</b>.</>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>
@@ -566,7 +598,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
                 onClick={() => setShowApkModal(false)}
                 className="w-full py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-2xl transition-colors cursor-pointer"
               >
-                Tutup
+                {settings.language === 'id' ? 'Tutup' : 'Close'}
               </button>
             </div>
           </div>

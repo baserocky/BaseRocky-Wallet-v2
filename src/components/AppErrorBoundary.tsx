@@ -1,6 +1,7 @@
 import React from 'react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { RotateCcw, Home, Trash2, AlertTriangle } from 'lucide-react';
+import { getStoredAppLanguage } from '../services/i18n';
 
 interface AppErrorBoundaryProps {
   children: React.ReactNode;
@@ -62,9 +63,10 @@ export class AppErrorBoundary extends ReactComponentBase<
   }
 
   static getDerivedStateFromError(error: Error): Partial<AppErrorBoundaryState> {
+    const isId = getStoredAppLanguage() === 'id';
     return {
       hasError: true,
-      errorMessage: error?.message || 'Terjadi kesalahan saat merender tampilan.'
+      errorMessage: error?.message || (isId ? 'Terjadi kesalahan saat merender tampilan.' : 'An error occurred while rendering the view.')
     };
   }
 
@@ -109,6 +111,8 @@ export class AppErrorBoundary extends ReactComponentBase<
       return this.props.children;
     }
 
+    const isId = getStoredAppLanguage() === 'id';
+
     return (
       <div className="min-h-screen bg-[#0c0e12] text-slate-100 flex items-center justify-center p-5 select-none">
         <div className="w-full max-w-md bg-[#141922] border border-[#252e3e] rounded-3xl p-6 shadow-2xl space-y-5">
@@ -116,13 +120,15 @@ export class AppErrorBoundary extends ReactComponentBase<
             <BaseRockyLogo size={64} showGlow={true} />
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold">
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>Pemulihan Tampilan Otomatis</span>
+              <span>{isId ? 'Pemulihan Tampilan Otomatis' : 'Automatic Display Recovery'}</span>
             </div>
             <h1 className="text-xl font-extrabold text-white tracking-tight">
-              Aplikasi Mengalami Kendala Tampilan
+              {isId ? 'Aplikasi Mengalami Kendala Tampilan' : 'Display Rendering Issue'}
             </h1>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Jangan khawatir — data dompet &amp; seed phrase terenkripsi Anda tetap aman di perangkat. Tekan tombol di bawah untuk menyegarkan cache dan memuat ulang tampilan.
+              {isId
+                ? 'Jangan khawatir — data dompet & seed phrase terenkripsi Anda tetap aman di perangkat. Tekan tombol di bawah untuk menyegarkan cache dan memuat ulang tampilan.'
+                : 'Do not worry — your wallet data and encrypted seed phrase remain safe on your device. Tap below to clear cached UI assets and reload.'}
             </p>
           </div>
 
@@ -139,7 +145,11 @@ export class AppErrorBoundary extends ReactComponentBase<
               className="w-full py-3.5 px-4 rounded-2xl bg-[#0052fe] hover:bg-[#1a66ff] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <RotateCcw className={`w-4 h-4 ${this.state.isCleaning ? 'animate-spin' : ''}`} />
-              <span>{this.state.isCleaning ? 'Menyegarkan...' : 'Muat Ulang & Segarkan Cache'}</span>
+              <span>
+                {this.state.isCleaning
+                  ? (isId ? 'Menyegarkan...' : 'Refreshing...')
+                  : (isId ? 'Muat Ulang & Segarkan Cache' : 'Reload & Refresh Cache')}
+              </span>
             </button>
 
             <button
@@ -148,7 +158,9 @@ export class AppErrorBoundary extends ReactComponentBase<
               className="w-full py-3 px-4 rounded-2xl bg-[#1b2230] hover:bg-[#232c3d] border border-[#2b364a] text-slate-200 font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <Trash2 className="w-3.5 h-3.5 text-[#00f0ff]" />
-              <span>Reset Cache Tampilan (Aman untuk Dompet)</span>
+              <span>
+                {isId ? 'Reset Cache Tampilan (Aman untuk Dompet)' : 'Reset UI Cache (Safe for Wallet)'}
+              </span>
             </button>
 
             <button
@@ -157,7 +169,7 @@ export class AppErrorBoundary extends ReactComponentBase<
               className="w-full py-3 px-4 rounded-2xl bg-transparent hover:bg-white/5 text-slate-400 hover:text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Home className="w-3.5 h-3.5" />
-              <span>Kembali ke Halaman Utama</span>
+              <span>{isId ? 'Kembali ke Halaman Utama' : 'Back to Home Page'}</span>
             </button>
           </div>
         </div>

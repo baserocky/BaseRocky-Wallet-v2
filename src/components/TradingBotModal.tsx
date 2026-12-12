@@ -99,7 +99,7 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
   onOpenFomoChart
 }) => {
   const { activeNetworkId, showToast, activeAccount, settings, updateSettings, language, t, refreshBalances, saveAccountTokenBalance, tokens, totalPortfolioUsd, livePrices } = useWallet();
-  const isId = language === 'id' || settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   const isDev =
@@ -349,10 +349,16 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     setAutoSniperConfig(getAutoSniperConfig());
     showToast({
       type: 'info',
-      title: nextState ? '⚡ Auto-Sniper On-Chain Aktif' : 'Auto-Sniper Dijeda',
-      message: nextState
-        ? 'Mesin autonomous sedang memindai mempool DEX (Solana, Robinhood/Arbitrum, Base, BSC) untuk koin baru listing dengan dev aman!'
-        : 'Auto-Sniper dijeda sementara.'
+      title: isId
+        ? (nextState ? '⚡ Auto-Sniper On-Chain Aktif' : 'Auto-Sniper Dijeda')
+        : (nextState ? '⚡ On-Chain Auto-Sniper Active' : 'Auto-Sniper Paused'),
+      message: isId
+        ? (nextState
+            ? 'Mesin autonomous sedang memindai mempool DEX (Solana, Robinhood/Arbitrum, Base, BSC) untuk koin baru listing dengan dev aman!'
+            : 'Auto-Sniper dijeda sementara.')
+        : (nextState
+            ? 'Autonomous engine is scanning DEX mempools (Solana, Robinhood/Arbitrum, Base, BSC) for safe new listings!'
+            : 'Auto-Sniper temporarily paused.')
     });
   };
 
@@ -373,7 +379,11 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
     let current = [...autoSniperConfig.selectedNetworks];
     if (current.includes(netId)) {
       if (current.length === 1) {
-        showToast({ type: 'warning', title: 'Minimal 1 Jaringan', message: 'Pilih minimal satu jaringan untuk auto-sniper.' });
+        showToast({
+          type: 'warning',
+          title: isId ? 'Minimal 1 Jaringan' : 'Minimum 1 Network',
+          message: isId ? 'Pilih minimal satu jaringan untuk auto-sniper.' : 'Select at least one network for auto-sniper.'
+        });
         return;
       }
       current = current.filter(id => id !== netId);
@@ -392,13 +402,15 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       showToast({
         type: 'success',
         title: '📡 Radar DexScreener Live',
-        message: 'Koin nyata on-chain berhasil disinkronkan langsung dari DEX live pool!'
+        message: isId
+          ? 'Koin nyata on-chain berhasil disinkronkan langsung dari DEX live pool!'
+          : 'Authentic on-chain coins synced directly from live DEX pools!'
       });
     } catch (e: any) {
       showToast({
         type: 'error',
-        title: 'Gagal Sinkron DEX',
-        message: 'Tidak dapat menghubungkan ke API DexScreener.'
+        title: isId ? 'Gagal Sinkron DEX' : 'DEX Sync Failed',
+        message: isId ? 'Tidak dapat menghubungkan ke API DexScreener.' : 'Could not connect to DexScreener API.'
       });
     } finally {
       setIsScanningNewPair(false);
@@ -461,7 +473,9 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
         showToast({
           type: 'info',
           title: `⚡ Auto-Signing On-Chain: $${sig.tokenSymbol}`,
-          message: `Sub-Vault Bot (${subVaultCreds.address.slice(0, 6)}...${subVaultCreds.address.slice(-4)}) sedang menandatangani transaksi swap ke DEX Router...`
+          message: isId
+            ? `Sub-Vault Bot (${subVaultCreds.address.slice(0, 6)}...${subVaultCreds.address.slice(-4)}) sedang menandatangani transaksi swap ke DEX Router...`
+            : `Bot Sub-Vault (${subVaultCreds.address.slice(0, 6)}...${subVaultCreds.address.slice(-4)}) is signing the DEX Router swap transaction...`
         });
 
         const autoResult = await executeSubVaultAutonomousTrade({
@@ -480,8 +494,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
           refreshBalances(true);
           showToast({
             type: 'success',
-            title: `⚡ Transaksi Ditandatangani Otomatis On-Chain!`,
-            message: `Koin: $${sig.tokenSymbol} | TxHash: ${autoResult.txHash.slice(0, 10)}... Saldo on-chain terpotong -$${capitalUsd}.00 USD.`
+            title: isId ? '⚡ Transaksi Ditandatangani Otomatis On-Chain!' : '⚡ Transaction Auto-Signed On-Chain!',
+            message: isId
+              ? `Koin: $${sig.tokenSymbol} | TxHash: ${autoResult.txHash.slice(0, 10)}... Saldo on-chain terpotong -$${capitalUsd}.00 USD.`
+              : `Token: $${sig.tokenSymbol} | TxHash: ${autoResult.txHash.slice(0, 10)}... Wallet balance debited -$${capitalUsd}.00 USD.`
           });
           return;
         }
@@ -490,8 +506,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       // 2. JIKA SUB-VAULT AUTO-SIGN NONAKTIF: Gunakan pop-up dompet Web3 manual (MetaMask / Rabby)
       showToast({
         type: 'info',
-        title: `⚡ Memulai Transaksi On-Chain: $${sig.tokenSymbol}`,
-        message: `Menghubungi DEX Router ${sig.networkName}... Buka dompet Web3 Anda jika muncul permintaan konfirmasi.`
+        title: isId ? `⚡ Memulai Transaksi On-Chain: $${sig.tokenSymbol}` : `⚡ Starting On-Chain Tx: $${sig.tokenSymbol}`,
+        message: isId
+          ? `Menghubungi DEX Router ${sig.networkName}... Buka dompet Web3 Anda jika muncul permintaan konfirmasi.`
+          : `Connecting to ${sig.networkName} DEX Router... Open your Web3 wallet if prompted.`
       });
 
       const onchainResult = await executeWeb3OnChainTx({
@@ -510,8 +528,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
         refreshBalances(true);
         showToast({
           type: 'success',
-          title: `⚡ Transaksi On-Chain Terkonfirmasi: $${sig.tokenSymbol}`,
-          message: `TxHash: ${onchainResult.txHash?.slice(0, 10)}... Saldo on-chain terpotong $${capitalUsd}.`
+          title: isId ? `⚡ Transaksi On-Chain Terkonfirmasi: $${sig.tokenSymbol}` : `⚡ On-Chain Tx Confirmed: $${sig.tokenSymbol}`,
+          message: isId
+            ? `TxHash: ${onchainResult.txHash?.slice(0, 10)}... Saldo on-chain terpotong $${capitalUsd}.`
+            : `TxHash: ${onchainResult.txHash?.slice(0, 10)}... On-chain balance debited $${capitalUsd}.`
         });
         if (onchainResult.explorerUrl) {
           window.open(onchainResult.explorerUrl, '_blank');
@@ -520,10 +540,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       }
 
       // 2. Jika pengguna menolak transaksi di dompet
-      if (onchainResult.error?.includes('dibatalkan')) {
+      if (onchainResult.error?.includes('dibatalkan') || onchainResult.error?.toLowerCase().includes('cancelled') || onchainResult.error?.toLowerCase().includes('rejected')) {
         showToast({
           type: 'error',
-          title: 'Transaksi On-Chain Dibatalkan',
+          title: isId ? 'Transaksi On-Chain Dibatalkan' : 'On-Chain Transaction Cancelled',
           message: onchainResult.error
         });
         return;
@@ -533,8 +553,10 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       if (onchainResult.error === 'NO_WEB3_WALLET' || onchainResult.error === 'NO_SOLANA_WALLET') {
         showToast({
           type: 'info',
-          title: 'Membuka DEX Resmi...',
-          message: `Dompet browser tidak terdeteksi. Mengarahkan Anda ke portal DEX resmi agar transaksi swap 100% terjadi on-chain.`
+          title: isId ? 'Membuka DEX Resmi...' : 'Opening Official DEX...',
+          message: isId
+            ? 'Dompet browser tidak terdeteksi. Mengarahkan Anda ke portal DEX resmi agar transaksi swap 100% terjadi on-chain.'
+            : 'Browser wallet extension not detected. Redirecting to the official DEX portal for 100% on-chain swap.'
         });
         const dexUrl = getDexSwapUrl(sig);
         window.open(dexUrl, '_blank');
@@ -550,14 +572,14 @@ export const TradingBotModal: React.FC<TradingBotModalProps> = ({
       // 4. Jika terjadi error on-chain lain
       showToast({
         type: 'error',
-        title: 'Eksekusi On-Chain Gagal',
-        message: onchainResult.error || 'Gagal mengirim transaksi ke jaringan.'
+        title: isId ? 'Eksekusi On-Chain Gagal' : 'On-Chain Execution Failed',
+        message: onchainResult.error || (isId ? 'Gagal mengirim transaksi ke jaringan.' : 'Failed to broadcast transaction.')
       });
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Eksekusi On-Chain Gagal',
-        message: err.message || 'Kesalahan koneksi blockchain.'
+        title: isId ? 'Eksekusi On-Chain Gagal' : 'On-Chain Execution Failed',
+        message: err.message || (isId ? 'Kesalahan koneksi blockchain.' : 'Blockchain connection error.')
       });
     }
   };

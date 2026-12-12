@@ -44,8 +44,8 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
   initialSymbol,
   initialPairSymbol
 }) => {
-  const { livePrices, showToast, settings } = useWallet();
-  const isId = settings?.language !== 'en';
+  const { livePrices, showToast, settings, language } = useWallet();
+  const isId = (language || settings?.language || 'id') === 'id';
 
   const [marketType, setMarketType] = useState<'futures' | 'stock'>(initialMarketType);
   const [futuresPairs, setFuturesPairs] = useState<FuturesMarketPair[]>(() => getAllFuturesPairs());
@@ -223,9 +223,9 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
 
     showToast({
       type: 'success',
-      badgeLabel: marketType === 'stock' ? 'Saham Alert' : 'Futures Alert',
+      badgeLabel: marketType === 'stock' ? (isId ? 'Saham Alert' : 'Stock Alert') : 'Futures Alert',
       title: isId ? 'Peringatan Harga Dipasang' : 'Price Alert Created',
-      message: `${rule.pairSymbol} (${rule.condition === 'above' ? 'Naik ≥' : 'Turun ≤'} $${formatAlertPrice(rule.targetPrice)})`
+      message: `${rule.pairSymbol} (${rule.condition === 'above' ? (isId ? 'Naik ≥' : 'Above ≥') : (isId ? 'Turun ≤' : 'Below ≤')} $${formatAlertPrice(rule.targetPrice)})`
     });
   };
 
@@ -261,7 +261,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
             type="button"
             onClick={onClose}
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-neutral-400 hover:text-white hover:bg-neutral-800/80 transition-colors"
-            aria-label="Tutup"
+            aria-label={isId ? 'Tutup' : 'Close'}
           >
             <X className="w-5 h-5" />
           </button>
@@ -337,7 +337,11 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                       type="text"
                       value={assetSearch}
                       onChange={e => setAssetSearch(e.target.value)}
-                      placeholder={marketType === 'stock' ? 'Cari saham (NVDA, BBCA, BBRI, TLKM...)' : 'Cari coin futures (BTC, ETH, WOJ...)'}
+                      placeholder={
+                        marketType === 'stock'
+                          ? (isId ? 'Cari saham (NVDA, BBCA, BBRI, TLKM...)' : 'Search stocks (NVDA, AAPL, MSFT...)')
+                          : (isId ? 'Cari coin futures (BTC, ETH, WOJ...)' : 'Search futures coins (BTC, ETH, SOL...)')
+                      }
                       className="w-full bg-[#141820] border border-neutral-800 rounded-xl py-2 pl-8 pr-3 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#00e5ff]"
                     />
                   </div>
@@ -563,11 +567,11 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
 
                         <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
                           <span className={rule.condition === 'above' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                            {rule.condition === 'above' ? 'Naik ≥' : 'Turun ≤'} ${formatAlertPrice(rule.targetPrice)}
+                            {rule.condition === 'above' ? (isId ? 'Naik ≥' : 'Above ≥') : (isId ? 'Turun ≤' : 'Below ≤')} ${formatAlertPrice(rule.targetPrice)}
                           </span>
                           {livePrice > 0 && (
                             <span className="text-[11px] text-neutral-500">
-                              (Sekarang ${formatAlertPrice(livePrice)} · {diffPct >= 0 ? '+' : ''}{diffPct.toFixed(2)}%)
+                              ({isId ? 'Sekarang' : 'Now'} ${formatAlertPrice(livePrice)} · {diffPct >= 0 ? '+' : ''}{diffPct.toFixed(2)}%)
                             </span>
                           )}
                         </div>

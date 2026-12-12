@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { NativeBridge } from '../../services/nativeBridge';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
 
 interface RockyFighterProps {
   size?: number;
@@ -12,6 +13,8 @@ export const RockyFighter: React.FC<RockyFighterProps> = ({
   className = '',
   onClick
 }) => {
+  const { language } = useLandingLanguage();
+  const isId = language === 'id';
   const containerRef = useRef<HTMLDivElement>(null);
   const [rotation, setRotation] = useState({ x: 0, y: 0 });
   const [isHovered, setIsHovered] = useState(false);
@@ -66,7 +69,6 @@ export const RockyFighter: React.FC<RockyFighterProps> = ({
   useEffect(() => {
     const interval = setInterval(() => {
       if (punchState === 'idle') {
-        // Occasional light bobbing jab
         setPunchState('jab');
         setTimeout(() => setPunchState('idle'), 260);
       }
@@ -80,13 +82,13 @@ export const RockyFighter: React.FC<RockyFighterProps> = ({
     const nextCombo = comboCount + 1;
     setComboCount(nextCombo);
 
-    // Alternate punch moves
     const moves: ('jab' | 'hook' | 'uppercut')[] = ['jab', 'hook', 'uppercut'];
     const chosenMove = moves[nextCombo % moves.length];
     setPunchState(chosenMove);
 
-    // Spark callout
-    const sparks = ['POW! 💥', 'ROCKY! 🥊', 'K.O! ⚡', 'BOOM! 🔥', 'BULL RUN! 🚀'];
+    const sparks = isId
+      ? ['POW! 💥', 'ROCKY! 🥊', 'K.O! ⚡', 'DUAR! 🔥', 'CUAN GAS! 🚀']
+      : ['POW! 💥', 'ROCKY! 🥊', 'K.O! ⚡', 'BOOM! 🔥', 'BULL RUN! 🚀'];
     const text = sparks[(nextCombo - 1) % sparks.length];
     setShowSpark({
       x: chosenMove === 'jab' ? 35 : chosenMove === 'hook' ? 65 : 50,
@@ -133,7 +135,7 @@ export const RockyFighter: React.FC<RockyFighterProps> = ({
       {/* Combo Counter Badge */}
       {comboCount > 0 && (
         <div className="absolute -top-4 right-2 z-20 px-2 py-0.5 rounded-full bg-amber-400 text-black font-black text-[10px] sm:text-xs shadow-lg animate-pulse border border-black/20">
-          COMBO x{comboCount}! 🔥
+          {isId ? `KOMBO x${comboCount}! 🔥` : `COMBO x${comboCount}! 🔥`}
         </div>
       )}
 

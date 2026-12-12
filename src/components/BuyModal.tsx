@@ -845,7 +845,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                     type="text"
                     value={userAccountNumber}
                     onChange={e => setUserAccountNumber(e.target.value)}
-                    placeholder="Contoh: 8038009200 / 08123456789"
+                    placeholder={isId ? 'Contoh: 8038009200 / 08123456789' : 'e.g.: 8038009200 / 08123456789'}
                     className="w-full px-3 py-2 bg-[#141b27] border border-[#222e40] rounded-xl text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
                   />
                 </div>
@@ -856,7 +856,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                     type="text"
                     value={userAccountHolder}
                     onChange={e => setUserAccountHolder(e.target.value)}
-                    placeholder="Contoh: BUDI SANTOSO"
+                    placeholder={isId ? 'Contoh: BUDI SANTOSO' : 'e.g.: JOHN DOE'}
                     className="w-full px-3 py-2 bg-[#141b27] border border-[#222e40] rounded-xl text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
                   />
                 </div>
@@ -870,9 +870,11 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   <QrCode className="w-9 h-9 text-black" />
                 </div>
                 <div className="min-w-0">
-                  <span className="text-xs font-bold text-white block">QRIS Standar Bank Indonesia</span>
+                  <span className="text-xs font-bold text-white block">{isId ? 'QRIS Standar Bank Indonesia' : 'QRIS Bank Indonesia Standard'}</span>
                   <p className="text-[10.5px] text-slate-400 leading-relaxed">
-                    Kode QRIS dinamis akan muncul di langkah berikutnya untuk discan lewat BCA, Mandiri, GoPay, OVO, Dana, dll.
+                    {isId
+                      ? 'Kode QRIS dinamis akan muncul di langkah berikutnya untuk discan lewat BCA, Mandiri, GoPay, OVO, Dana, dll.'
+                      : 'A dynamic QRIS code will appear in the next step for scanning via BCA, Mandiri, GoPay, OVO, Dana, etc.'}
                   </p>
                 </div>
               </div>
@@ -940,7 +942,9 @@ export const BuyModal: React.FC<BuyModalProps> = ({
               <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
                 <div className="text-left">
                   <span className="text-[11px] font-black tracking-tight text-neutral-900 block leading-none">QRIS</span>
-                  <span className="text-[7.5px] font-semibold text-neutral-500 uppercase tracking-wider block">Standar Pembayaran Nasional</span>
+                  <span className="text-[7.5px] font-semibold text-neutral-500 uppercase tracking-wider block">
+                    {isId ? 'Standar Pembayaran Nasional' : 'National Payment Standard'}
+                  </span>
                 </div>
                 <div className="px-1.5 py-0.5 rounded bg-red-600 text-white font-black text-[9px] tracking-wider">
                   GPN
@@ -1052,7 +1056,7 @@ export const BuyModal: React.FC<BuyModalProps> = ({
                   <span>{currentBank.name}</span>
                 </span>
                 <span className="text-[10px] font-mono text-cyan-400 bg-cyan-400/10 px-2 py-0.5 rounded">
-                  Kode Bank: {currentBank.code}
+                  {isId ? 'Kode Bank:' : 'Bank Code:'} {currentBank.code}
                 </span>
               </div>
 

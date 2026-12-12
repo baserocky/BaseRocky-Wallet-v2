@@ -1518,17 +1518,17 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Kunci Transaksi:</span>
-                  <span className="text-emerald-400 font-bold">Dompet Mandiri (No MetaMask)</span>
+                  <span>{isId ? 'Kunci Transaksi:' : 'Tx Signing:'}</span>
+                  <span className="text-emerald-400 font-bold">{isId ? 'Dompet Mandiri (No MetaMask)' : 'In-App Wallet (No MetaMask)'}</span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Alokasi Per Wallet:</span>
+                  <span>{isId ? 'Alokasi Per Wallet:' : 'Allocation Per Wallet:'}</span>
                   <span className="text-white font-bold">{airdropAmount.toLocaleString()} ${campaign.tokenSymbol}</span>
                 </div>
 
                 <div className="flex items-center justify-between text-slate-400">
-                  <span>Gas On-Chain Validator:</span>
+                  <span>{isId ? 'Gas On-Chain Validator:' : 'On-Chain Validator Gas:'}</span>
                   <span className="text-amber-400 font-bold">
                     {airdropFeeEth > 0 ? `${airdropFeeEth} ${nativeCurrency}` : (isId ? 'Gratis' : 'Free')}
                   </span>
@@ -2141,7 +2141,7 @@ export const PresaleModal: React.FC<PresaleModalProps> = ({ isOpen, onClose, ini
                 </div>
                 <div className="flex items-center justify-between text-slate-400">
                   <span>{isId ? 'Metode Eksekusi:' : 'Execution Method:'}</span>
-                  <span className="text-[#00f0ff] font-bold">Dompet Mandiri (On-Chain)</span>
+                  <span className="text-[#00f0ff] font-bold">{isId ? 'Dompet Mandiri (On-Chain)' : 'In-App Wallet (On-Chain)'}</span>
                 </div>
               </div>
 

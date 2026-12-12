@@ -11,6 +11,7 @@ import {
   Check
 } from 'lucide-react';
 import { NativeBridge } from '../services/nativeBridge';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface ToastContainerProps {
   toasts: ToastNotification[];
@@ -18,6 +19,7 @@ interface ToastContainerProps {
 }
 
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismiss }) => {
+  const { isId } = useAppLanguage();
   const [copiedHash, setCopiedHash] = React.useState<string | null>(null);
 
   if (toasts.length === 0) return null;
@@ -105,22 +107,22 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
                   </h4>
                   {isPending && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 animate-pulse">
-                      {toast.badgeLabel || 'Pending'}
+                      {toast.badgeLabel || (isId ? 'Menunggu' : 'Pending')}
                     </span>
                   )}
                   {isSuccess && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      {toast.badgeLabel || 'Confirmed'}
+                      {toast.badgeLabel || (isId ? 'Terkonfirmasi' : 'Confirmed')}
                     </span>
                   )}
                   {isWarning && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                      {toast.badgeLabel || 'Warning'}
+                      {toast.badgeLabel || (isId ? 'Peringatan' : 'Warning')}
                     </span>
                   )}
                   {isError && (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-mono font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">
-                      {toast.badgeLabel || 'Failed'}
+                      {toast.badgeLabel || (isId ? 'Gagal' : 'Failed')}
                     </span>
                   )}
                   {isInfo && toast.badgeLabel && (
@@ -145,7 +147,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
                     <button
                       onClick={(e) => handleCopy(toast.txHash!, e)}
                       className="p-1 text-slate-400 hover:text-white rounded hover:bg-white/10 transition-colors"
-                      title="Salin Hash Transaksi"
+                      title={isId ? 'Salin Hash Transaksi' : 'Copy Transaction Hash'}
                     >
                       {copiedHash === toast.txHash ? (
                         <Check className="w-3 h-3 text-emerald-400" />
@@ -190,7 +192,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
                   onDismiss(toast.id);
                 }}
                 className="absolute top-2.5 right-2.5 p-1 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors"
-                title="Tutup Notifikasi"
+                title={isId ? 'Tutup Notifikasi' : 'Close Notification'}
               >
                 <X className="w-3.5 h-3.5" />
               </button>

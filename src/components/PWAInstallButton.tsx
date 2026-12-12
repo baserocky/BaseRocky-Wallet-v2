@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, Smartphone, Share, PlusSquare, X, CheckCircle2, MoreVertical } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { NativeBridge } from '../services/nativeBridge';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface PWAInstallButtonProps {
   variant?: 'pill' | 'compact';
@@ -15,6 +16,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   onOpenApkModal,
 }) => {
   const { isInstallable, isInstalled, isIOS, isAndroid, install } = usePWAInstall();
+  const { isId } = useAppLanguage();
   const [showGuide, setShowGuide] = useState(false);
 
   // Never show install prompt when already running inside standalone PWA or Capacitor APK
@@ -52,7 +54,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         ) : (
           <Smartphone className="w-3.5 h-3.5 stroke-[2.5]" />
         )}
-        <span>{isIOS ? 'Pasang di iPhone' : 'Pasang App'}</span>
+        <span>{isIOS ? (isId ? 'Pasang di iPhone' : 'Install on iPhone') : (isId ? 'Pasang App' : 'Install App')}</span>
       </button>
 
       {showGuide && (
@@ -62,7 +64,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               type="button"
               onClick={() => setShowGuide(false)}
               className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#18202d] hover:bg-[#222c3e] text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
-              aria-label="Tutup"
+              aria-label={isId ? 'Tutup' : 'Close'}
             >
               <X className="w-4 h-4" />
             </button>
@@ -75,10 +77,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               />
               <div>
                 <h3 className="text-base font-extrabold text-white">
-                  {isIOS ? 'Pasang di iPhone / iPad' : 'Pasang di HP Android'}
+                  {isIOS
+                    ? (isId ? 'Pasang di iPhone / iPad' : 'Install on iPhone / iPad')
+                    : (isId ? 'Pasang di HP Android' : 'Install on Android Phone')}
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Gratis, aman, &amp; bebas blokir Play Protect
+                  {isId ? 'Gratis, aman, & bebas blokir Play Protect' : 'Free, secure & no Play Protect blocks'}
                 </p>
               </div>
             </div>
@@ -90,7 +94,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     1
                   </span>
                   <p className="text-slate-300 leading-relaxed">
-                    Buka halaman ini menggunakan browser <b>Safari</b> di iPhone/iPad Anda.
+                    {isId ? (
+                      <>Buka halaman ini menggunakan browser <b>Safari</b> di iPhone/iPad Anda.</>
+                    ) : (
+                      <>Open this page using the <b>Safari</b> browser on your iPhone/iPad.</>
+                    )}
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#141b26] border border-[#212b3d] flex items-start gap-2.5">
@@ -98,11 +106,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     2
                   </span>
                   <p className="text-slate-300 leading-relaxed flex items-center gap-1 flex-wrap">
-                    <span>Ketuk ikon</span>
+                    <span>{isId ? 'Ketuk ikon' : 'Tap the'}</span>
                     <strong className="text-white inline-flex items-center gap-1">
-                      Bagikan / Share <Share className="w-3.5 h-3.5 text-[#00f0ff]" />
+                      {isId ? 'Bagikan / Share' : 'Share'} <Share className="w-3.5 h-3.5 text-[#00f0ff]" />
                     </strong>
-                    <span>di bilah bawah Safari.</span>
+                    <span>{isId ? 'di bilah bawah Safari.' : "icon on Safari's bottom bar."}</span>
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#141b26] border border-[#212b3d] flex items-start gap-2.5">
@@ -110,11 +118,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     3
                   </span>
                   <p className="text-slate-300 leading-relaxed flex items-center gap-1 flex-wrap">
-                    <span>Pilih</span>
+                    <span>{isId ? 'Pilih' : 'Select'}</span>
                     <strong className="text-emerald-300 inline-flex items-center gap-1">
-                      Tambahkan ke Layar Utama <PlusSquare className="w-3.5 h-3.5" />
+                      {isId ? 'Tambahkan ke Layar Utama' : 'Add to Home Screen'} <PlusSquare className="w-3.5 h-3.5" />
                     </strong>
-                    <span>lalu ketuk <b>Tambah</b>.</span>
+                    <span>{isId ? <>lalu ketuk <b>Tambah</b>.</> : <>then tap <b>Add</b>.</>}</span>
                   </p>
                 </div>
               </div>
@@ -125,7 +133,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     1
                   </span>
                   <p className="text-slate-300 leading-relaxed">
-                    Buka alamat website ini di browser <b>Google Chrome</b> atau <b>Edge</b>.
+                    {isId ? (
+                      <>Buka alamat website ini di browser <b>Google Chrome</b> atau <b>Edge</b>.</>
+                    ) : (
+                      <>Open this website in <b>Google Chrome</b> or <b>Edge</b>.</>
+                    )}
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#141b26] border border-[#212b3d] flex items-start gap-2.5">
@@ -133,11 +145,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     2
                   </span>
                   <p className="text-slate-300 leading-relaxed flex items-center gap-1 flex-wrap">
-                    <span>Ketuk ikon menu</span>
+                    <span>{isId ? 'Ketuk ikon menu' : 'Tap the menu icon'}</span>
                     <strong className="text-white inline-flex items-center">
-                      Titik Tiga <MoreVertical className="w-3.5 h-3.5 text-[#00f0ff]" />
+                      {isId ? 'Titik Tiga' : 'Three Dots'} <MoreVertical className="w-3.5 h-3.5 text-[#00f0ff]" />
                     </strong>
-                    <span>di pojok kanan atas browser.</span>
+                    <span>{isId ? 'di pojok kanan atas browser.' : 'at the top-right corner of your browser.'}</span>
                   </p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#141b26] border border-[#212b3d] flex items-start gap-2.5">
@@ -145,8 +157,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                     3
                   </span>
                   <p className="text-slate-300 leading-relaxed">
-                    Pilih <strong className="text-emerald-300">"Instal aplikasi"</strong> atau{' '}
-                    <strong className="text-emerald-300">"Tambahkan ke Layar Utama"</strong>.
+                    {isId ? (
+                      <>
+                        Pilih <strong className="text-emerald-300">&quot;Instal aplikasi&quot;</strong> atau{' '}
+                        <strong className="text-emerald-300">&quot;Tambahkan ke Layar Utama&quot;</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Choose <strong className="text-emerald-300">&quot;Install app&quot;</strong> or{' '}
+                        <strong className="text-emerald-300">&quot;Add to Home screen&quot;</strong>.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -154,7 +175,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
             <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 flex items-center gap-2 text-[11px] text-emerald-300">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>Aplikasi terpasang penuh layar tanpa bilah browser!</span>
+              <span>
+                {isId
+                  ? 'Aplikasi terpasang penuh layar tanpa bilah browser!'
+                  : 'App installs full-screen without the browser address bar!'}
+              </span>
             </div>
 
             <div className="flex flex-col gap-2 pt-1">
@@ -167,7 +192,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   }}
                   className="w-full py-2.5 rounded-xl bg-[#182333] hover:bg-[#202e42] border border-[#2e405a] text-xs font-bold text-[#00f0ff] cursor-pointer"
                 >
-                  Atau Unduh File APK Android (.apk)
+                  {isId ? 'Atau Unduh File APK Android (.apk)' : 'Or Download Android APK (.apk)'}
                 </button>
               )}
               <button
@@ -175,7 +200,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 onClick={() => setShowGuide(false)}
                 className="w-full py-2.5 rounded-xl bg-[#1e2736] hover:bg-[#283447] text-xs font-bold text-white cursor-pointer"
               >
-                Mengerti
+                {isId ? 'Mengerti' : 'Got it'}
               </button>
             </div>
           </div>

@@ -337,7 +337,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   onOpenFomoChart
 }) => {
   const { activeAccount, tokens, activeNetworkId, totalPortfolioUsd, web3Connection, settings, language, t } = useWallet();
-  const isId = language === 'id' || settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const [networkFilter, setNetworkFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'new_liquidity' | 'low_mc' | 'moonshot_100x' | 'audit_safe'>('all');
   const [snipedSignalIds, setSnipedSignalIds] = useState<Record<string, boolean>>({});
@@ -381,8 +381,12 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     setSubVaultCreds(prev => ({ ...prev, autoSignEnabled: nextState }));
     setVaultActionMsg(
       nextState
-        ? '⚡ Auto-Signing AKTIF: Bot akan menandatangani setiap transaksi on-chain otomatis tanpa pop-up browser!'
-        : '🟡 Auto-Signing NONAKTIF: Bot akan meminta konfirmasi manual dompet untuk setiap transaksi.'
+        ? (isId
+            ? '⚡ Auto-Signing AKTIF: Bot akan menandatangani setiap transaksi on-chain otomatis tanpa pop-up browser!'
+            : '⚡ Auto-Signing ACTIVE: Bot will automatically sign on-chain transactions without browser pop-ups!')
+        : (isId
+            ? '🟡 Auto-Signing NONAKTIF: Bot akan meminta konfirmasi manual dompet untuk setiap transaksi.'
+            : '🟡 Auto-Signing INACTIVE: Bot will request manual wallet confirmation for every transaction.')
     );
     setTimeout(() => setVaultActionMsg(''), 4000);
   };
@@ -396,11 +400,15 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
       setShowImportModal(false);
       setCustomKeyInput('');
       setImportKeyError('');
-      setVaultActionMsg(`✅ Private Key Sub-Vault berhasil diperbarui! Alamat: ${res.address}`);
+      setVaultActionMsg(
+        isId
+          ? `✅ Private Key Sub-Vault berhasil diperbarui! Alamat: ${res.address}`
+          : `✅ Sub-Vault Private Key updated! Address: ${res.address}`
+      );
       refreshGasBalance();
       setTimeout(() => setVaultActionMsg(''), 4000);
     } else {
-      setImportKeyError(res.error || 'Format Private Key tidak valid.');
+      setImportKeyError(res.error || (isId ? 'Format Private Key tidak valid.' : 'Invalid Private Key format.'));
     }
   };
 
@@ -409,13 +417,25 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
 
   const handleManualSyncOnChain = async () => {
     setIsSyncingOnChain(true);
-    setOnChainSyncMsg('Mengambil data live on-chain langsung dari DexScreener...');
+    setOnChainSyncMsg(
+      isId
+        ? 'Mengambil data live on-chain langsung dari DexScreener...'
+        : 'Fetching live on-chain data directly from DexScreener...'
+    );
     NativeBridge.hapticFeedback('selection');
     try {
       await refreshOnChainAlphaSignals();
-      setOnChainSyncMsg('✅ Data on-chain real-time berhasil disinkronkan langsung dari DexScreener & RPC Nodes!');
+      setOnChainSyncMsg(
+        isId
+          ? '✅ Data on-chain real-time berhasil disinkronkan langsung dari DexScreener & RPC Nodes!'
+          : '✅ Real-time on-chain data synced directly from DexScreener & RPC Nodes!'
+      );
     } catch (err) {
-      setOnChainSyncMsg('⚠️ DexScreener sedang sibuk, menggunakan data on-chain terverifikasi.');
+      setOnChainSyncMsg(
+        isId
+          ? '⚠️ DexScreener sedang sibuk, menggunakan data on-chain terverifikasi.'
+          : '⚠️ DexScreener is busy, using verified on-chain cached data.'
+      );
     } finally {
       setIsSyncingOnChain(false);
       setTimeout(() => setOnChainSyncMsg(''), 4500);
@@ -460,7 +480,11 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     try {
       localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(updated));
     } catch {}
-    setVaultActionMsg(nextState ? '🟢 Eksekusi Otomatis 24/7 di latar belakang server diaktifkan!' : '🟡 Eksekusi 24/7 dijeda.');
+    setVaultActionMsg(
+      nextState
+        ? (isId ? '🟢 Eksekusi Otomatis 24/7 di latar belakang server diaktifkan!' : '🟢 24/7 Background Server Execution enabled!')
+        : (isId ? '🟡 Eksekusi 24/7 dijeda.' : '🟡 24/7 Execution paused.')
+    );
     toggleServerBotAutonomous(nextState).catch(() => {});
     setTimeout(() => setVaultActionMsg(''), 3500);
   };
@@ -473,7 +497,11 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     try {
       localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(updated));
     } catch {}
-    setVaultActionMsg(nextState ? '🛡️ Perlindungan Anti-MEV (Flashbots Private Mempool) Aktif!' : '🛡️ Anti-MEV dinonaktifkan.');
+    setVaultActionMsg(
+      nextState
+        ? (isId ? '🛡️ Perlindungan Anti-MEV (Flashbots Private Mempool) Aktif!' : '🛡️ Anti-MEV Protection (Flashbots Private Mempool) Active!')
+        : (isId ? '🛡️ Anti-MEV dinonaktifkan.' : '🛡️ Anti-MEV disabled.')
+    );
     toggleServerBotAntiMev(nextState).catch(() => {});
     setTimeout(() => setVaultActionMsg(''), 3500);
   };
@@ -489,7 +517,11 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     try {
       localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(updated));
     } catch {}
-    setVaultActionMsg('💰 Berhasil mengalokasikan modal $10.00 ke Sub-Vault Bot!');
+    setVaultActionMsg(
+      isId
+        ? '💰 Berhasil mengalokasikan modal $10.00 ke Sub-Vault Bot!'
+        : '💰 Successfully allocated $10.00 capital to Bot Sub-Vault!'
+    );
     allocateServerBotVault(10).catch(() => {});
     setTimeout(() => setVaultActionMsg(''), 3500);
   };
@@ -497,7 +529,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   const handleWithdrawAllVault = async () => {
     NativeBridge.hapticFeedback('light');
     if (botVault.availableBalanceUsd <= 0) {
-      setVaultActionMsg('ℹ️ Saldo Sub-Vault saat ini $0.00.');
+      setVaultActionMsg(isId ? 'ℹ️ Saldo Sub-Vault saat ini $0.00.' : 'ℹ️ Current Sub-Vault balance is $0.00.');
       setTimeout(() => setVaultActionMsg(''), 3000);
       return;
     }
@@ -510,7 +542,11 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     try {
       localStorage.setItem('baserocky_bot_vault_cache', JSON.stringify(updated));
     } catch {}
-    setVaultActionMsg(`✅ Berhasil menarik $${currentBal.toFixed(2)} kembali ke dompet utama Anda!`);
+    setVaultActionMsg(
+      isId
+        ? `✅ Berhasil menarik $${currentBal.toFixed(2)} kembali ke dompet utama Anda!`
+        : `✅ Successfully withdrew $${currentBal.toFixed(2)} back to your main wallet!`
+    );
     withdrawServerBotVault(currentBal).catch(() => {});
     setTimeout(() => setVaultActionMsg(''), 3500);
   };
@@ -518,20 +554,38 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   const handleTriggerTestPushAlert = async () => {
     NativeBridge.hapticFeedback('success');
     playSignalAudioChime();
-    setPushStatusMsg('🔔 Uji Push Terkirim! Memeriksa notifikasi status bar...');
+    setPushStatusMsg(
+      isId
+        ? '🔔 Uji Push Terkirim! Memeriksa notifikasi status bar...'
+        : '🔔 Test Push Sent! Checking status bar notifications...'
+    );
     try {
       const perm = await NativeBridge.requestNotificationPermission();
       if (perm === 'granted') {
         NativeBridge.sendSystemNotification(
-          '🎯 BaseRocky Push: $PEPEAI Sinyal 100x!',
-          'Solana Raydium • Skor Dev 98/100 (0 Rug) • Modal $10 ➔ Target $1,000'
+          isId ? '🎯 BaseRocky Push: $PEPEAI Sinyal 100x!' : '🎯 BaseRocky Push: $PEPEAI 100x Signal!',
+          isId
+            ? 'Solana Raydium • Skor Dev 98/100 (0 Rug) • Modal $10 ➔ Target $1,000'
+            : 'Solana Raydium • Dev Score 98/100 (0 Rug) • Capital $10 ➔ Target $1,000'
         );
-        setPushStatusMsg('✅ Push alert berhasil dikirim ke Status Bar HP & Layar Anda!');
+        setPushStatusMsg(
+          isId
+            ? '✅ Push alert berhasil dikirim ke Status Bar HP & Layar Anda!'
+            : '✅ Push alert delivered to your Status Bar & Screen!'
+        );
       } else {
-        setPushStatusMsg('🔔 Uji Push Berhasil (Simulasi Audio & Haptic aktif di aplikasi)');
+        setPushStatusMsg(
+          isId
+            ? '🔔 Uji Push Berhasil (Simulasi Audio & Haptic aktif di aplikasi)'
+            : '🔔 Test Push Succeeded (In-app Audio & Haptic alert active)'
+        );
       }
     } catch {
-      setPushStatusMsg('🔔 Uji Push Berhasil (Audio & Haptic aktif)');
+      setPushStatusMsg(
+        isId
+          ? '🔔 Uji Push Berhasil (Audio & Haptic aktif)'
+          : '🔔 Test Push Succeeded (Audio & Haptic active)'
+      );
     }
     setTimeout(() => setPushStatusMsg(''), 4000);
   };
@@ -578,7 +632,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   });
 
   const displayWalletAddress = useMemo(() => {
-    if (!activeAccount?.address) return isSolanaActive ? 'Dompet Solana' : '0x...';
+    if (!activeAccount?.address) return isSolanaActive ? (isId ? 'Dompet Solana' : 'Solana Wallet') : '0x...';
     if (isSolanaActive) {
       const sol = isValidSolanaAddress(activeAccount.address)
         ? activeAccount.address
@@ -586,7 +640,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
       return `${sol.slice(0, 4)}...${sol.slice(-4)}`;
     }
     return `${activeAccount.address.slice(0, 4)}...${activeAccount.address.slice(-4)}`;
-  }, [activeAccount?.address, isSolanaActive]);
+  }, [activeAccount?.address, isSolanaActive, isId]);
 
   // Sync real on-chain balance dynamically for active network
   useEffect(() => {
@@ -822,7 +876,11 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
   const handleRunTestCycleRobinhood = () => {
     if (cycleRunning) return;
     setCycleRunning(true);
-    setCycleStepMsg('1. Memindai sinyal 100x koin baru di DEX Robinhood Chain (Blockscout Explorer)...');
+    setCycleStepMsg(
+      isId
+        ? '1. Memindai sinyal 100x koin baru di DEX Robinhood Chain (Blockscout Explorer)...'
+        : '1. Scanning new 100x token signals on Robinhood Chain DEX (Blockscout Explorer)...'
+    );
 
     const robinhoodSignal: MemecoinAlphaSignal = {
       id: 'robin-cycle-' + Date.now(),
@@ -843,14 +901,23 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
       safetyStatus: 'VERIFIED_AUDIT',
       liquidityVelocity: 'EXPLOSIVE',
       smartMoneyInflowUsd: 185000,
-      signalsTriggered: [
-        'Robinhood Chain Blockscout Explorer Terverifikasi',
-        'Whale Smart Money Inflow (+$185k)',
-        'LP 100% Burned on Camelot DEX',
-        'Mint Authority Permanently Revoked',
-        'Dev Audit: 0 Rugpulls Recorded (Safe)',
-        'Pump Speed: 1,800+ Tx/Menit'
-      ],
+      signalsTriggered: isId
+        ? [
+            'Robinhood Chain Blockscout Explorer Terverifikasi',
+            'Whale Smart Money Inflow (+$185k)',
+            'LP 100% Burned di Camelot DEX',
+            'Otoritas Mint Dicabut Permanen',
+            'Audit Dev: 0 Rugpull Tercatat (Aman)',
+            'Kecepatan Pump: 1,800+ Tx/Menit'
+          ]
+        : [
+            'Robinhood Chain Blockscout Explorer Verified',
+            'Whale Smart Money Inflow (+$185k)',
+            'LP 100% Burned on Camelot DEX',
+            'Mint Authority Permanently Revoked',
+            'Dev Audit: 0 Rugpulls Recorded (Safe)',
+            'Pump Speed: 1,800+ Tx/Min'
+          ],
       status: 'ACTIVE_CALL',
       gainPercent: 15,
       peakMultiplierReached: 1.15,
@@ -873,15 +940,27 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
     window.dispatchEvent(new CustomEvent('alpha-signal-triggered', { detail: robinhoodSignal }));
 
     setTimeout(() => {
-      setCycleStepMsg(`2. Mengirim transaksi swap $10 on-chain (${displayWalletAddress}) ke router Robinhood Chain untuk $${robinhoodSignal.tokenSymbol}...`);
+      setCycleStepMsg(
+        isId
+          ? `2. Mengirim transaksi swap $10 on-chain (${displayWalletAddress}) ke router Robinhood Chain untuk $${robinhoodSignal.tokenSymbol}...`
+          : `2. Sending $10 on-chain swap tx (${displayWalletAddress}) to Robinhood Chain router for $${robinhoodSignal.tokenSymbol}...`
+      );
       onSnipeSignal(robinhoodSignal, 10);
       setSnipedSignalIds(prev => ({ ...prev, [robinhoodSignal.id]: true }));
 
       setTimeout(() => {
-        setCycleStepMsg(`3. Target TP +${currentTpPercent}% tercapai on-chain! Mengkreditkan modal ($10) + profit ($${(10 * (currentTpPercent / 100)).toFixed(2)}) kembali ke wallet on-chain...`);
+        setCycleStepMsg(
+          isId
+            ? `3. Target TP +${currentTpPercent}% tercapai on-chain! Mengkreditkan modal ($10) + profit ($${(10 * (currentTpPercent / 100)).toFixed(2)}) kembali ke wallet on-chain...`
+            : `3. Target TP +${currentTpPercent}% hit on-chain! Crediting capital ($10) + profit ($${(10 * (currentTpPercent / 100)).toFixed(2)}) back to on-chain wallet...`
+        );
         
         setTimeout(() => {
-          setCycleStepMsg(`4. Berhasil on-chain! Bot otomatis memindai koin alpha berikutnya di Robinhood Chain untuk re-invest.`);
+          setCycleStepMsg(
+            isId
+              ? '4. Berhasil on-chain! Bot otomatis memindai koin alpha berikutnya di Robinhood Chain untuk re-invest.'
+              : '4. Confirmed on-chain! Bot is automatically scanning the next alpha token on Robinhood Chain for re-invest.'
+          );
           setCycleRunning(false);
         }, 2200);
       }, 2600);
@@ -1194,17 +1273,19 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h5 className="text-sm font-black text-white tracking-tight flex items-center gap-2">
-                  <span>Sub-Wallet Bot Mandiri 24/7 & Anti-MEV Shield</span>
+                  <span>{isId ? 'Sub-Wallet Bot Mandiri 24/7 & Anti-MEV Shield' : '24/7 Autonomous Bot Sub-Wallet & Anti-MEV Shield'}</span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
-                    {botVault?.isAutonomous24h ? '🟢 24/7 AUTONOMOUS ON' : '🟡 MANUAL CONFIRMATION'}
+                    {botVault?.isAutonomous24h ? (isId ? '🟢 24/7 OTONOM AKTIF' : '🟢 24/7 AUTONOMOUS ON') : (isId ? '🟡 KONFIRMASI MANUAL' : '🟡 MANUAL CONFIRMATION')}
                   </span>
                 </h5>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-purple-500/10 text-purple-300 border border-purple-500/30">
-                  {botVault?.antiMevEnabled ? '🛡️ Anti-MEV: Active' : 'Anti-MEV: Inactive'}
+                  {botVault?.antiMevEnabled ? (isId ? '🛡️ Anti-MEV: Aktif' : '🛡️ Anti-MEV: Active') : (isId ? 'Anti-MEV: Nonaktif' : 'Anti-MEV: Inactive')}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                Dompet sub-vault terisolasi khusus bot. Mengeksekusi swap otomatis di server 24/7 tanpa menyentuh aset utama Anda dan terlindungi dari frontrunning sandwich bot.
+                {isId
+                  ? 'Dompet sub-vault terisolasi khusus bot. Mengeksekusi swap otomatis di server 24/7 tanpa menyentuh aset utama Anda dan terlindungi dari frontrunning sandwich bot.'
+                  : 'Isolated bot-only sub-vault wallet. Executes automated 24/7 server swaps without touching your main assets while protected against sandwich frontrunning bots.'}
               </p>
             </div>
           </div>
@@ -1218,19 +1299,23 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                   ? 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
                   : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
               }`}
-              title="Matikan atau hidupkan popup banner di atas layar aplikasi"
+              title={isId ? 'Matikan atau hidupkan popup banner di atas layar aplikasi' : 'Toggle top in-app popup alert banner'}
             >
-              <span>{autoSniperConfig.showInAppPopupBanner !== false ? '🔔 Banner Layar: Aktif' : '🔕 Banner Layar: Senyap'}</span>
+              <span>
+                {autoSniperConfig.showInAppPopupBanner !== false
+                  ? (isId ? '🔔 Banner Layar: Aktif' : '🔔 Screen Banner: On')
+                  : (isId ? '🔕 Banner Layar: Senyap' : '🔕 Screen Banner: Muted')}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={handleTriggerTestPushAlert}
               className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-cyan-400 border border-cyan-500/30 flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
-              title="Kirim uji notifikasi ke status bar HP"
+              title={isId ? 'Kirim uji notifikasi ke status bar HP' : 'Send test notification to device status bar'}
             >
               <Smartphone className="w-3.5 h-3.5" />
-              <span>Uji Push HP</span>
+              <span>{isId ? 'Uji Push HP' : 'Test Push Alert'}</span>
             </button>
           </div>
         </div>
@@ -1248,8 +1333,8 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           {/* Card 1: Saldo Sub-Vault Bot */}
           <div className="p-3 rounded-xl bg-[#060b14]/90 border border-slate-800 space-y-1.5">
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Alokasi Modal Sub-Vault:</span>
-              <span className="text-[10px] text-emerald-400 font-mono">Siap Swap</span>
+              <span>{isId ? 'Alokasi Modal Sub-Vault:' : 'Sub-Vault Capital:'}</span>
+              <span className="text-[10px] text-emerald-400 font-mono">{isId ? 'Siap Swap' : 'Swap Ready'}</span>
             </div>
             <div className="text-lg font-black text-emerald-400 font-mono">
               ${(botVault?.availableBalanceUsd || 100).toFixed(2)} <span className="text-xs text-slate-400">USD</span>
@@ -1260,15 +1345,15 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 onClick={handleAllocate10Usd}
                 className="flex-1 py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold transition-all active:scale-95 text-center"
               >
-                + Isi $10
+                {isId ? '+ Isi $10' : '+ Add $10'}
               </button>
               <button
                 type="button"
                 onClick={handleWithdrawAllVault}
                 className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px] font-medium transition-all active:scale-95 text-center"
-                title="Tarik seluruh sisa saldo kembali ke dompet utama"
+                title={isId ? 'Tarik seluruh sisa saldo kembali ke dompet utama' : 'Withdraw remaining balance to main wallet'}
               >
-                Tarik Semua
+                {isId ? 'Tarik Semua' : 'Withdraw All'}
               </button>
             </div>
           </div>
@@ -1276,13 +1361,13 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           {/* Card 2: Switch Eksekusi 24/7 Otomatis */}
           <div className="p-3 rounded-xl bg-[#060b14]/90 border border-slate-800 space-y-1.5">
             <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Bot Otonom 24/7 di Server:</span>
+              <span>{isId ? 'Bot Otonom 24/7 di Server:' : '24/7 Server Autonomous Bot:'}</span>
               <span className={`w-2 h-2 rounded-full ${botVault?.isAutonomous24h ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'}`} />
             </div>
             <div className="text-xs font-semibold text-slate-200 leading-snug">
               {botVault?.isAutonomous24h
-                ? 'Bot aktif swap otomatis saat sinyal 100x dev aman muncul, walau HP mati.'
-                : 'Bot dijeda, memerlukan konfirmasi manual di aplikasi.'}
+                ? (isId ? 'Bot aktif swap otomatis saat sinyal 100x dev aman muncul, walau HP mati.' : 'Bot swaps automatically when safe 100x dev signals trigger, even offline.')
+                : (isId ? 'Bot dijeda, memerlukan konfirmasi manual di aplikasi.' : 'Bot paused, requires manual confirmation in app.')}
             </div>
             <button
               type="button"
@@ -1293,7 +1378,9 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                   : 'bg-gradient-to-r from-emerald-500 to-[#00f0ff] text-black font-black'
               }`}
             >
-              {botVault?.isAutonomous24h ? 'Jeda Eksekusi Otomatis' : '⚡ Aktifkan Mode 24/7'}
+              {botVault?.isAutonomous24h
+                ? (isId ? 'Jeda Eksekusi Otomatis' : 'Pause Auto Execution')
+                : (isId ? '⚡ Aktifkan Mode 24/7' : '⚡ Enable 24/7 Mode')}
             </button>
           </div>
 
@@ -1305,8 +1392,8 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             </div>
             <div className="text-xs font-semibold text-slate-200 leading-snug">
               {botVault?.antiMevEnabled
-                ? 'Order diarahkan via private RPC agar tidak disandwich bot frontrunner.'
-                : 'MEV blocker nonaktif (transaksi masuk mempool publik biasa).'}
+                ? (isId ? 'Order diarahkan via private RPC agar tidak disandwich bot frontrunner.' : 'Orders routed via private RPC to prevent sandwich frontrunning.')
+                : (isId ? 'MEV blocker nonaktif (transaksi masuk mempool publik biasa).' : 'MEV blocker inactive (transactions use standard public mempool).')}
             </div>
             <button
               type="button"
@@ -1317,7 +1404,9 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                   : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200'
               }`}
             >
-              {botVault?.antiMevEnabled ? 'Anti-MEV Aktif (Proteksi On)' : 'Aktifkan Anti-MEV Shield'}
+              {botVault?.antiMevEnabled
+                ? (isId ? 'Anti-MEV Aktif (Proteksi On)' : 'Anti-MEV Active (Shield On)')
+                : (isId ? 'Aktifkan Anti-MEV Shield' : 'Enable Anti-MEV Shield')}
             </button>
           </div>
         </div>
@@ -1337,13 +1426,15 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                       ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 animate-pulse'
                       : 'bg-slate-800 text-slate-400 border-slate-700'
                   }`}>
-                    {subVaultCreds.autoSignEnabled ? '🟢 AUTO-SIGN AKTIF (Tanpa Pop-up)' : '🟡 KONFIRMASI MANUAL'}
+                    {subVaultCreds.autoSignEnabled
+                      ? (isId ? '🟢 AUTO-SIGN AKTIF (Tanpa Pop-up)' : '🟢 AUTO-SIGN ACTIVE (No Pop-up)')
+                      : (isId ? '🟡 KONFIRMASI MANUAL' : '🟡 MANUAL CONFIRMATION')}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400">
                   {subVaultCreds.autoSignEnabled
-                    ? 'Bot langsung menandatangani swap on-chain dengan kunci Sub-Vault tanpa perlu klik manual MetaMask.'
-                    : 'Bot menunggu konfirmasi tanda tangan manual di browser untuk setiap transaksi.'}
+                    ? (isId ? 'Bot langsung menandatangani swap on-chain dengan kunci Sub-Vault tanpa perlu klik manual MetaMask.' : 'Bot signs on-chain swaps directly with the Sub-Vault key without manual MetaMask pop-ups.')
+                    : (isId ? 'Bot menunggu konfirmasi tanda tangan manual di browser untuk setiap transaksi.' : 'Bot waits for manual browser signature confirmation on each transaction.')}
                 </p>
               </div>
             </div>
@@ -1358,27 +1449,27 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                     : 'bg-cyan-500 text-black font-black hover:bg-cyan-400'
                 }`}
               >
-                {subVaultCreds.autoSignEnabled ? '⚡ Auto-Sign: ON' : 'Aktifkan Auto-Sign'}
+                {subVaultCreds.autoSignEnabled ? '⚡ Auto-Sign: ON' : (isId ? 'Aktifkan Auto-Sign' : 'Enable Auto-Sign')}
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowPrivateKey(prev => !prev)}
                 className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 transition-all active:scale-95"
-                title="Lihat atau salin private key untuk diimpor ke MetaMask"
+                title={isId ? 'Lihat atau salin private key untuk diimpor ke MetaMask' : 'View or copy private key to import into MetaMask'}
               >
                 {showPrivateKey ? <EyeOff className="w-3.5 h-3.5 text-amber-400" /> : <Eye className="w-3.5 h-3.5 text-cyan-400" />}
-                <span>{showPrivateKey ? 'Sembunyikan Key' : 'Ekspor Key'}</span>
+                <span>{showPrivateKey ? (isId ? 'Sembunyikan Key' : 'Hide Key') : (isId ? 'Ekspor Key' : 'Export Key')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setShowImportModal(prev => !prev); setImportKeyError(''); }}
                 className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1.5 transition-all active:scale-95"
-                title="Gunakan private key Anda sendiri untuk bot"
+                title={isId ? 'Gunakan private key Anda sendiri untuk bot' : 'Use your own private key for the bot'}
               >
                 <Download className="w-3.5 h-3.5 text-slate-400" />
-                <span>Import Key</span>
+                <span>{isId ? 'Impor Key' : 'Import Key'}</span>
               </button>
             </div>
           </div>
@@ -1387,7 +1478,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
               <Lock className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="text-slate-400">Alamat Sub-Vault Bot (EVM):</span>
+              <span className="text-slate-400">{isId ? 'Alamat Sub-Vault Bot (EVM):' : 'Bot Sub-Vault Address (EVM):'}</span>
               <span className="font-mono text-cyan-300 text-[11px] font-bold">
                 {subVaultCreds.address}
               </span>
@@ -1395,7 +1486,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 type="button"
                 onClick={() => copyAddress(subVaultCreds.address)}
                 className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer active:scale-95"
-                title="Salin alamat bot EVM"
+                title={isId ? 'Salin alamat bot EVM' : 'Copy EVM bot address'}
               >
                 {copiedAddress === subVaultCreds.address ? (
                   <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1413,7 +1504,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 type="button"
                 onClick={() => copyAddress(botVault.solanaAddress || '8F7sL2F7x9XbPump100xBotVaultBaseRocky')}
                 className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer active:scale-95"
-                title="Salin alamat vault Solana"
+                title={isId ? 'Salin alamat vault Solana' : 'Copy Solana vault address'}
               >
                 {copiedAddress === (botVault.solanaAddress || '8F7sL2F7x9XbPump100xBotVaultBaseRocky') ? (
                   <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1433,12 +1524,14 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div className="flex items-center gap-2">
               <div className={`w-2.5 h-2.5 rounded-full ${subVaultGas.hasSufficientGas ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'}`} />
               <span className="font-bold">
-                Saldo Gas On-Chain Sub-Vault: <span className="font-mono text-white">{subVaultGas.formatted} {subVaultGas.symbol}</span>
+                {isId ? 'Saldo Gas On-Chain Sub-Vault:' : 'Sub-Vault On-Chain Gas Balance:'} <span className="font-mono text-white">{subVaultGas.formatted} {subVaultGas.symbol}</span>
               </span>
               <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
                 subVaultGas.hasSufficientGas ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
               }`}>
-                {subVaultGas.hasSufficientGas ? '🟢 SIAP ON-CHAIN LIVE' : '⚠️ BUTUH GAS FEE UNTUK BROADCAST LANGSUNG'}
+                {subVaultGas.hasSufficientGas
+                  ? (isId ? '🟢 SIAP ON-CHAIN LIVE' : '🟢 ON-CHAIN LIVE READY')
+                  : (isId ? '⚠️ BUTUH GAS FEE UNTUK BROADCAST LANGSUNG' : '⚠️ GAS FEE NEEDED FOR DIRECT BROADCAST')}
               </span>
             </div>
             
@@ -1499,20 +1592,20 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           {showImportModal && (
             <form onSubmit={handleImportKeySubmit} className="p-3 rounded-xl bg-slate-900 border border-slate-700 space-y-2 animate-fadeIn">
               <div className="text-xs font-bold text-white flex items-center justify-between">
-                <span>Impor Private Key Sub-Vault Sendiri:</span>
+                <span>{isId ? 'Impor Private Key Sub-Vault Sendiri:' : 'Import Custom Sub-Vault Private Key:'}</span>
                 <button
                   type="button"
                   onClick={() => setShowImportModal(false)}
                   className="text-slate-400 hover:text-white text-xs"
                 >
-                  Tutup
+                  {isId ? 'Tutup' : 'Close'}
                 </button>
               </div>
               <input
                 type="password"
                 value={customKeyInput}
                 onChange={e => setCustomKeyInput(e.target.value)}
-                placeholder="0x... atau 64 karakter hex private key"
+                placeholder={isId ? '0x... atau 64 karakter hex private key' : '0x... or 64 hex character private key'}
                 className="w-full px-3 py-2 rounded-lg bg-black border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
               />
               {importKeyError && (
@@ -1524,13 +1617,13 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                   onClick={() => setShowImportModal(false)}
                   className="px-3 py-1.5 rounded-lg text-xs bg-slate-800 text-slate-300 hover:bg-slate-700"
                 >
-                  Batal
+                  {isId ? 'Batal' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   className="px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500 hover:bg-cyan-400 text-black active:scale-95"
                 >
-                  Simpan & Terapkan Key
+                  {isId ? 'Simpan & Terapkan Key' : 'Save & Apply Key'}
                 </button>
               </div>
             </form>
@@ -1550,7 +1643,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h5 className="text-sm font-black text-white tracking-tight">
-                  Integrasi Saldo Wallet On-Chain & Siklus Auto-Reinvest
+                  {isId ? 'Integrasi Saldo Wallet On-Chain & Siklus Auto-Reinvest' : 'On-Chain Wallet Balance Integration & Auto-Reinvest'}
                 </h5>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3 text-emerald-400" />
@@ -1558,7 +1651,9 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                Setiap kali bot mengeksekusi trade, saldo wallet Anda otomatis terpotong secara on-chain. Saat target TP tercapai, modal + profit langsung dikreditkan dan bot dapat otomatis membeli koin potensial serupa.
+                {isId
+                  ? 'Setiap kali bot mengeksekusi trade, saldo wallet Anda otomatis terpotong secara on-chain. Saat target TP tercapai, modal + profit langsung dikreditkan dan bot dapat otomatis membeli koin potensial serupa.'
+                  : 'Every bot trade automatically deducts from your wallet balance on-chain. Once TP hits, capital + profit are credited back and the bot can auto-buy similar moonshots.'}
               </p>
             </div>
           </div>
@@ -1585,7 +1680,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div className="flex items-center justify-between">
               <label className="text-xs font-black text-white flex items-center gap-1.5">
                 <Target className="w-3.5 h-3.5 text-[#00f0ff]" />
-                <span>Target Take Profit (TP) Bot</span>
+                <span>{isId ? 'Target Take Profit (TP) Bot' : 'Bot Take Profit (TP) Target'}</span>
               </label>
               <span className="text-xs font-extrabold text-emerald-400 font-mono">
                 +{currentTpPercent}%
@@ -1610,16 +1705,16 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                     <span className="text-[8px] opacity-80 uppercase tracking-tighter">Target</span>
                   )}
                   {tpVal === 50 && (
-                    <span className="text-[8px] opacity-80 uppercase tracking-tighter">Cepat</span>
+                    <span className="text-[8px] opacity-80 uppercase tracking-tighter">{isId ? 'Cepat' : 'Fast'}</span>
                   )}
                 </button>
               ))}
             </div>
 
             <div className="text-[11px] text-slate-400 flex items-center justify-between pt-1">
-              <span>Target Eksekusi Modal $10:</span>
+              <span>{isId ? 'Target Eksekusi Modal $10:' : 'Target Execution for $10:'}</span>
               <span className="font-mono text-white font-bold">
-                Modal $10 ➔ TP Menjadi <strong className="text-emerald-400">${(10 * ((currentTpPercent / 100) + 1)).toFixed(2)}</strong> (+{currentTpPercent}%)
+                {isId ? 'Modal $10 ➔ TP Menjadi' : '$10 ➔ TP Target'} <strong className="text-emerald-400">${(10 * ((currentTpPercent / 100) + 1)).toFixed(2)}</strong> (+{currentTpPercent}%)
               </span>
             </div>
           </div>
@@ -1629,7 +1724,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             <div className="flex items-center justify-between">
               <label className="text-xs font-black text-white flex items-center gap-1.5">
                 <Repeat className="w-3.5 h-3.5 text-purple-400" />
-                <span>Auto-Reinvest Saat TP Tercapai</span>
+                <span>{isId ? 'Auto-Reinvest Saat TP Tercapai' : 'Auto-Reinvest When TP Hits'}</span>
               </label>
               
               <button
@@ -1650,25 +1745,25 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             {/* Mode and Preferred Network */}
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="space-y-1">
-                <div className="text-[10px] text-slate-400">Mode Re-investasi:</div>
+                <div className="text-[10px] text-slate-400">{isId ? 'Mode Re-investasi:' : 'Re-invest Mode:'}</div>
                 <select
                   value={autoSniperConfig.reinvestMode || 'PROFIT_AND_CAPITAL'}
                   onChange={e => onUpdateConfig({ reinvestMode: e.target.value as any })}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-purple-400 font-bold"
                 >
-                  <option value="PROFIT_AND_CAPITAL">Modal + Profit (Compound)</option>
-                  <option value="PROFIT_ONLY">Hanya Profit (Amankan Modal)</option>
+                  <option value="PROFIT_AND_CAPITAL">{isId ? 'Modal + Profit (Compound)' : 'Capital + Profit (Compound)'}</option>
+                  <option value="PROFIT_ONLY">{isId ? 'Hanya Profit (Amankan Modal)' : 'Profit Only (Protect Capital)'}</option>
                 </select>
               </div>
 
               <div className="space-y-1">
-                <div className="text-[10px] text-slate-400">Prioritas Jaringan:</div>
+                <div className="text-[10px] text-slate-400">{isId ? 'Prioritas Jaringan:' : 'Network Priority:'}</div>
                 <select
                   value={autoSniperConfig.preferredReinvestNetwork || 'ALL'}
                   onChange={e => onUpdateConfig({ preferredReinvestNetwork: e.target.value as any })}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:border-purple-400 font-bold"
                 >
-                  <option value="ALL">Semua Jaringan</option>
+                  <option value="ALL">{isId ? 'Semua Jaringan' : 'All Networks'}</option>
                   <option value="robinhood-chain">Robinhood Chain (Blockscout Explorer)</option>
                   <option value="arbitrum">Arbitrum One (Camelot DEX)</option>
                   <option value="solana">Solana (Raydium CPMM)</option>
@@ -1678,8 +1773,8 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
 
             <div className="text-[11px] text-slate-400 truncate">
               {isAutoReinvest
-                ? '✅ Aktif: Begitu token menyentuh TP, bot langsung membeli koin alpha baru berpotensi sama.'
-                : '⏸️ Nonaktif: Keuntungan tetap tersimpan di saldo wallet tanpa membeli token berikutnya.'}
+                ? (isId ? '✅ Aktif: Begitu token menyentuh TP, bot langsung membeli koin alpha baru berpotensi sama.' : '✅ Active: Once TP hits, bot immediately buys the next high-potential alpha token.')
+                : (isId ? '⏸️ Nonaktif: Keuntungan tetap tersimpan di saldo wallet tanpa membeli token berikutnya.' : '⏸️ Inactive: Profits remain in your wallet without buying the next token.')}
             </div>
           </div>
         </div>
@@ -1689,10 +1784,16 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           <div className="space-y-1 text-xs text-left w-full sm:w-auto">
             <div className="font-extrabold text-white flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-[#00f0ff]" />
-              <span>⚡ Eksekusi On-Chain: Robinhood (Camelot DEX) ➔ Target TP +{currentTpPercent}% ➔ Auto Re-invest</span>
+              <span>
+                {isId
+                  ? `⚡ Eksekusi On-Chain: Robinhood (Camelot DEX) ➔ Target TP +${currentTpPercent}% ➔ Auto Re-invest`
+                  : `⚡ On-Chain Execution: Robinhood (Camelot DEX) ➔ Target TP +${currentTpPercent}% ➔ Auto Re-invest`}
+              </span>
             </div>
             <div className="text-[11px] text-slate-300">
-              {cycleStepMsg || 'Klik tombol di samping untuk menguji eksekusi transaksi on-chain nyata, pencapaian target TP, dan auto-reinvest koin baru.'}
+              {cycleStepMsg || (isId
+                ? 'Klik tombol di samping untuk menguji eksekusi transaksi on-chain nyata, pencapaian target TP, dan auto-reinvest koin baru.'
+                : 'Click the button to test real on-chain transaction execution, TP milestone achievement, and auto-reinvest.')}
             </div>
           </div>
 
@@ -1709,12 +1810,12 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             {cycleRunning ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Transaksi On-Chain Diproses...</span>
+                <span>{isId ? 'Transaksi On-Chain Diproses...' : 'Processing On-Chain Tx...'}</span>
               </>
             ) : (
               <>
                 <Zap className="w-4 h-4 fill-black" />
-                <span>⚡ Eksekusi On-Chain Robinhood (TP +{currentTpPercent}%)</span>
+                <span>{isId ? `⚡ Eksekusi On-Chain Robinhood (TP +${currentTpPercent}%)` : `⚡ Run Robinhood On-Chain (TP +${currentTpPercent}%)`}</span>
               </>
             )}
           </button>
@@ -1729,13 +1830,15 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-black text-white">Radar Data On-Chain Sungguhan</span>
+              <span className="text-xs font-black text-white">{isId ? 'Radar Data On-Chain Sungguhan' : 'Authentic On-Chain Data Radar'}</span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                 🟢 100% REAL DEX & EXPLORER
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Data pasangan koin disinkronkan langsung dari <strong>api.dexscreener.com</strong> & RPC Nodes. Link DEX dan Explorer mengarah ke kontrak asli.
+              {isId
+                ? <>Data pasangan koin disinkronkan langsung dari <strong>api.dexscreener.com</strong> &amp; RPC Nodes. Link DEX dan Explorer mengarah ke kontrak asli.</>
+                : <>Pair data is synced directly from <strong>api.dexscreener.com</strong> &amp; RPC Nodes. DEX and Explorer links point to verified on-chain contracts.</>}
             </p>
           </div>
         </div>
@@ -1746,20 +1849,24 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
             onClick={handleManualSyncOnChain}
             disabled={isSyncingOnChain}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#0d1e34] hover:bg-[#132c4d] text-cyan-300 border border-cyan-500/40 flex items-center gap-1.5 transition-all shadow-sm active:scale-95 disabled:opacity-60"
-            title="Tarik data harga, likuiditas, dan volume live terkini dari DexScreener"
+            title={isId ? 'Tarik data harga, likuiditas, dan volume live terkini dari DexScreener' : 'Fetch live price, liquidity, and volume directly from DexScreener'}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOnChain ? 'animate-spin text-cyan-400' : ''}`} />
-            <span>{isSyncingOnChain ? 'Sinkronisasi Live...' : '🔄 Sinkron DexScreener'}</span>
+            <span>
+              {isSyncingOnChain
+                ? (isId ? 'Sinkronisasi Live...' : 'Syncing Live...')
+                : (isId ? '🔄 Sinkron DexScreener' : '🔄 Sync DexScreener')}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={onSimulateSignal}
             className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#141b27] hover:bg-[#1f2a3c] text-white border border-slate-700 flex items-center gap-1.5 transition-all active:scale-95 shadow-sm"
-            title="Pindai koin nyata on-chain yang terverifikasi aman"
+            title={isId ? 'Pindai koin nyata on-chain yang terverifikasi aman' : 'Scan verified safe real on-chain tokens'}
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>⚡ Pindai Real Memecoin</span>
+            <span>{isId ? '⚡ Pindai Real Memecoin' : '⚡ Scan Real Memecoins'}</span>
           </button>
 
           <button
@@ -1807,10 +1914,10 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
               }
             }}
             className="px-3.5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-cyan-500/25 via-teal-500/25 to-emerald-500/25 hover:from-cyan-500/35 hover:to-emerald-500/35 text-cyan-300 border border-cyan-400/50 flex items-center gap-1.5 transition-all active:scale-95 shadow-sm cursor-pointer"
-            title="Deteksi koin baru yang baru saja menambahkan likuiditas pool di DEX & otomatis buka grafik FOMO"
+            title={isId ? 'Deteksi koin baru yang baru saja menambahkan likuiditas pool di DEX & otomatis buka grafik FOMO' : 'Detect newly added DEX liquidity pools & open FOMO chart'}
           >
             <Droplets className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-            <span>💧 Baru Add LP & Buka Grafik</span>
+            <span>{isId ? '💧 Baru Add LP & Buka Grafik' : '💧 New LP & Open Chart'}</span>
           </button>
         </div>
       </div>
@@ -1962,7 +2069,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                         {sig.isNewlyAddedLiquidity && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 flex items-center gap-1 animate-pulse">
                             <Droplets className="w-2.5 h-2.5 text-cyan-400" />
-                            <span>{t('justAddedLiquidity')} ({formatTimeAgo(sig.liquidityAddedAt || sig.detectedAt, settings?.language)})</span>
+                            <span>{t('justAddedLiquidity')} ({formatTimeAgo(sig.liquidityAddedAt || sig.detectedAt, isId ? 'id' : 'en')})</span>
                           </span>
                         )}
                         {sig.marketCapUsd && (
@@ -2103,7 +2210,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                     <div className="text-[11px] font-black text-white uppercase tracking-wider mb-2 flex items-center justify-between">
                       <span className="flex items-center gap-1 text-emerald-400">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{isId ? 'Audit Dev On-Chain' : 'On-Chain Dev Audit'} (Skor {sig.safetyScore}/100)</span>
+                        <span>{isId ? 'Audit Dev On-Chain' : 'On-Chain Dev Audit'} ({isId ? 'Skor' : 'Score'} {sig.safetyScore}/100)</span>
                       </span>
                       <span className="px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300">
                         {isId ? 'AMAN (0 RUG)' : 'SAFE (0 RUG)'}
@@ -2262,7 +2369,7 @@ export const AlphaSignalsRadarTab: React.FC<AlphaSignalsRadarTabProps> = ({
                       ) : (
                         <>
                           <Zap className="w-4 h-4 fill-black" />
-                          <span>⚡ {t('instantSnipe')} ${currentCap} ({isId ? 'POTONG SALDO' : 'DEBIT SALDO'} ➔ TP +{currentTpPercent}%)</span>
+                          <span>⚡ {t('instantSnipe')} ${currentCap} ({isId ? 'POTONG SALDO' : 'DEBIT BALANCE'} ➔ TP +{currentTpPercent}%)</span>
                         </>
                       )}
                     </button>

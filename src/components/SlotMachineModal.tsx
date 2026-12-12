@@ -153,7 +153,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
     language
   } = useWallet();
 
-  const isId = language === 'id' || settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const idrPerUsd = Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000 ? Number(qrisConfig.exchangeRateIdrPerUsd) : 16350;
 
   // Config synced with service & admin panel
@@ -1390,7 +1390,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 setSoundEnabled(!soundEnabled);
               }}
               className="p-2 rounded-xl bg-black/60 hover:bg-black/90 border border-amber-500/40 text-amber-300 hover:text-white transition-all shadow-lg active:scale-95 cursor-pointer backdrop-blur-md"
-              title={soundEnabled ? 'Mute' : 'Unmute'}
+              title={soundEnabled ? (isId ? 'Bisukan' : 'Mute') : (isId ? 'Suarakan' : 'Unmute')}
             >
               {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
             </button>
@@ -1436,7 +1436,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="px-2.5 py-1 rounded-full bg-purple-600/90 border-2 border-purple-300 text-white font-black font-mono text-xs shadow-[0_0_20px_rgba(168,85,247,0.9)] animate-pulse">
                 ⚡ 250x
               </div>
-              <span className="text-[8px] font-mono text-purple-200 mt-1 uppercase">Winged Orb</span>
+              <span className="text-[8px] font-mono text-purple-200 mt-1 uppercase">
+                {isId ? 'Bola Bersayap' : 'Winged Orb'}
+              </span>
             </div>
 
             {/* Right Floating Multiplier Orb (500x) */}
@@ -1444,7 +1446,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="px-2.5 py-1 rounded-full bg-red-600/90 border-2 border-red-300 text-white font-black font-mono text-xs shadow-[0_0_25px_rgba(239,68,68,1)] animate-bounce">
                 🔥 500x
               </div>
-              <span className="text-[8px] font-mono text-red-200 mt-1 uppercase">Max Multiplier</span>
+              <span className="text-[8px] font-mono text-red-200 mt-1 uppercase">
+                {isId ? 'Pengali Maks' : 'Max Multiplier'}
+              </span>
             </div>
 
             {/* Central Mascot */}
@@ -1564,7 +1568,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           <span>•</span>
           <span className="text-amber-300 font-bold">RTP: {config.rtpPercent}%</span>
           <span>•</span>
-          <span className="text-rose-400 font-bold">VOLATILITAS TINGGI ⚡⚡⚡⚡⚡</span>
+          <span className="text-rose-400 font-bold">
+            {isId ? 'VOLATILITAS TINGGI ⚡⚡⚡⚡⚡' : 'HIGH VOLATILITY ⚡⚡⚡⚡⚡'}
+          </span>
         </div>
       </div>
     );
@@ -1623,7 +1629,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   )}
                 </div>
                 <span className="text-[9px] text-slate-400 font-mono block truncate">
-                  Pay Anywhere 6×5 · Orb hingga 500× · Maxwin 10.000× · Min $0.01
+                  {isId
+                    ? 'Pay Anywhere 6×5 · Orb hingga 500× · Maxwin 10.000× · Min $0.01'
+                    : 'Pay Anywhere 6×5 · Orbs up to 500× · Max Win 10,000× · Min $0.01'}
                 </span>
               </div>
             </div>
@@ -1708,7 +1716,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <button
                 onClick={() => setSoundEnabled(!soundEnabled)}
                 className="p-1.5 sm:p-2 rounded-xl bg-[#131b2e] border border-[#243048] text-slate-400 hover:text-white transition-colors"
-                title={soundEnabled ? 'Mute' : 'Unmute'}
+                title={soundEnabled ? (isId ? 'Bisukan' : 'Mute') : (isId ? 'Suarakan' : 'Unmute')}
               >
                 {soundEnabled ? (
                   <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
@@ -1720,7 +1728,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <button
                 onClick={() => setShowPaytableModal(true)}
                 className="p-1.5 sm:p-2 rounded-xl bg-[#131b2e] border border-[#243048] text-slate-400 hover:text-amber-300 transition-colors"
-                title="Paytable Info"
+                title={isId ? 'Info Tabel Pembayaran' : 'Paytable Info'}
               >
                 <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
@@ -1790,13 +1798,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
             <div className="text-right flex items-center gap-3">
               <div className={`transition-all duration-300 ${collectingOrbs ? 'scale-110 animate-pulse' : ''}`}>
-                <span className="text-[9px] text-amber-300 font-mono block">PENGALI TOTAL</span>
+                <span className="text-[9px] text-amber-300 font-mono block">
+                  {isId ? 'PENGALI TOTAL' : 'TOTAL MULTIPLIER'}
+                </span>
                 <span className={`text-base font-black font-mono transition-all ${collectingOrbs ? 'text-white drop-shadow-[0_0_12px_rgba(250,204,21,1)]' : 'text-yellow-300'}`}>
                   ⚡ {totalMultiplier}x
                 </span>
               </div>
               <div className="border-l border-amber-400/40 pl-3">
-                <span className="text-[9px] text-amber-300 font-mono block">TOTAL MENANG</span>
+                <span className="text-[9px] text-amber-300 font-mono block">
+                  {isId ? 'TOTAL MENANG' : 'TOTAL WIN'}
+                </span>
                 <span className="text-xs sm:text-sm font-black font-mono text-emerald-400">
                   {formatMoney(accumulatedBonusWin)}
                 </span>
@@ -1809,7 +1821,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         {showRetriggerBanner && (
           <div className="p-2 rounded-xl bg-gradient-to-r from-yellow-400 via-amber-300 to-yellow-400 text-black font-black text-xs sm:text-sm text-center shadow-2xl border-2 border-white animate-bounce flex items-center justify-center gap-2">
             <span>⚡⚡</span>
-            <span>SELAMAT! +5 PUTARAN GRATIS TAMBAHAN DIDAPATKAN!</span>
+            <span>
+              {isId ? 'SELAMAT! +5 PUTARAN GRATIS TAMBAHAN DIDAPATKAN!' : 'CONGRATS! +5 EXTRA FREE SPINS AWARDED!'}
+            </span>
             <span>⚡⚡</span>
           </div>
         )}
@@ -1839,7 +1853,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 {formatMoney(baseBetAmount * (config.freeSpinBuyCostMultiplier || 100))}
               </span>
               <span className="text-[8px] text-amber-400 font-bold bg-amber-950/80 px-1.5 py-0.2 rounded border border-amber-500/40">
-                15 PUTARAN
+                {isId ? '15 PUTARAN' : '15 SPINS'}
               </span>
             </button>
 
@@ -1863,9 +1877,11 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </span>
               </div>
               <span className="text-[10px] font-mono font-bold">
-                {hasAnteBet ? '+25% AKTIF' : 'NONAKTIF'}
+                {hasAnteBet ? (isId ? '+25% AKTIF' : '+25% ACTIVE') : (isId ? 'NONAKTIF' : 'OFF')}
               </span>
-              <span className="text-[8px] text-slate-400">Peluang Scatter 2x</span>
+              <span className="text-[8px] text-slate-400">
+                {isId ? 'Peluang Scatter 2x' : '2x Scatter Chance'}
+              </span>
             </button>
 
             {/* Global Multiplier Indicator */}
@@ -1990,7 +2006,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </span>
                 {roundMultiplier > 1 && (
                   <span className="bg-black/20 px-2 py-0.5 rounded text-xs font-mono font-black">
-                    ⚡ ({roundMultiplier}x Perkalian)
+                    ⚡ ({roundMultiplier}x {isId ? 'Perkalian' : 'Multiplier'})
                   </span>
                 )}
               </div>
@@ -2041,6 +2057,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             <ZeusOlympusMascot
               isStriking={zeusStriking}
               isWinning={zeusWinning}
+              isId={isId}
               onPoseClick={() => {
                 const randomTargets: LightningTarget[] = [
                   {
@@ -2067,7 +2084,13 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               }}
             />
             <span className="text-[10px] font-black text-amber-300 uppercase tracking-widest mt-1 text-center">
-              {zeusStriking ? '⚡ PETIR MULTIPLIER!' : zeusWinning ? '🏆 MAXWIN!' : 'LORD ZEUS'}
+              {zeusStriking
+                ? isId
+                  ? '⚡ PETIR MULTIPLIER!'
+                  : '⚡ LIGHTNING MULTIPLIER!'
+                : zeusWinning
+                ? '🏆 MAXWIN!'
+                : 'LORD ZEUS'}
             </span>
           </div>
         </div>
@@ -2139,7 +2162,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
             <button
               onClick={() => setShowSettingsModal(true)}
               className="p-2 rounded-xl bg-[#131b2e] border border-[#243048] text-slate-300 hover:text-white cursor-pointer"
-              title="Pengaturan Sistem"
+              title={isId ? 'Pengaturan Sistem' : 'System Settings'}
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -2172,7 +2195,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               </div>
             ) : (
               <div className="px-2.5 py-1 rounded-xl bg-[#131b2e] border border-amber-500/40 text-[10px] font-mono text-amber-300">
-                Sisa Gratis: <b>{remainingFreeSpins}</b>
+                {isId ? 'Sisa Gratis:' : 'Free Left:'} <b>{remainingFreeSpins}</b>
               </div>
             )}
           </div>
@@ -2183,12 +2206,17 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="flex items-center justify-center gap-1">
                 <span className="text-[9px] text-slate-400 uppercase tracking-wider block">
                   {selectedTokenSymbol === 'DEMO'
-                    ? 'SALDO DEMO'
+                    ? isId
+                      ? 'SALDO DEMO'
+                      : 'DEMO BALANCE'
                     : isId
                     ? 'DOMPET MULTI-CHAIN'
                     : 'MULTI-CHAIN WALLET'}
                 </span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" title="Saldo Dompet Multi-Jaringan" />
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block"
+                  title={isId ? 'Saldo Dompet Multi-Jaringan' : 'Multi-Chain Wallet Balance'}
+                />
                 {selectedTokenSymbol !== 'DEMO' && (
                   <button
                     onClick={handleOpenDepositModal}
@@ -2241,7 +2269,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 <button
                   onClick={handleStopAutoRoll}
                   className="w-14 h-14 rounded-full border-2 border-red-400 bg-gradient-to-b from-red-600 via-rose-700 to-red-900 text-white shadow-2xl flex flex-col items-center justify-center transition-all hover:scale-105 active:scale-95 animate-pulse cursor-pointer group"
-                  title="Hentikan Auto Roll"
+                  title={isId ? 'Hentikan Auto Roll' : 'Stop Auto Roll'}
                 >
                   <span className="text-[10px] font-black leading-none uppercase">STOP</span>
                   <span className="text-[11px] font-black font-mono mt-0.5">{autoSpinsLeft}</span>
@@ -2374,8 +2402,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               <div className="space-y-2.5 pt-2 border-t border-[#243048]">
                 <div className="flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-slate-200 font-bold block">Putaran Turbo (Turbo Spin)</span>
-                    <span className="text-[10px] text-slate-400">Putaran instan tanpa jeda animasi</span>
+                    <span className="text-slate-200 font-bold block">
+                      {isId ? 'Putaran Turbo (Turbo Spin)' : 'Turbo Spin'}
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      {isId ? 'Putaran instan tanpa jeda animasi' : 'Instant spin without animation delay'}
+                    </span>
                   </div>
                   <input
                     type="checkbox"
@@ -2386,8 +2418,12 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-slate-200 font-bold block">Putaran Cepat (Quick Spin)</span>
-                    <span className="text-[10px] text-slate-400">Mempercepat jatuh dan runtuhan simbol</span>
+                    <span className="text-slate-200 font-bold block">
+                      {isId ? 'Putaran Cepat (Quick Spin)' : 'Quick Spin'}
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      {isId ? 'Mempercepat jatuh dan runtuhan simbol' : 'Speeds up symbol drops and cascades'}
+                    </span>
                   </div>
                   <input
                     type="checkbox"
@@ -2445,7 +2481,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   {formatMoney(finalBonusWinRecorded)}
                 </div>
                 <div className="text-xs font-mono text-amber-300 font-bold">
-                  ⚡ PENGALI AKHIR: {totalMultiplier}x
+                  ⚡ {isId ? 'PENGALI AKHIR' : 'FINAL MULTIPLIER'}: {totalMultiplier}x
                 </div>
               </div>
               <button
@@ -2542,37 +2578,57 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
               ) : (
                 <div className="space-y-3 text-xs text-slate-300">
                   <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
-                    <span className="font-bold text-amber-300 uppercase block">FITUR TUMBLE (RUNTUHAN)</span>
+                    <span className="font-bold text-amber-300 uppercase block">
+                      {isId ? 'FITUR TUMBLE (RUNTUHAN)' : 'TUMBLE FEATURE'}
+                    </span>
                     <p className="text-[11px] leading-relaxed">
-                      Setelah setiap putaran, kombinasi kemenangan dibayarkan dan semua simbol kemenangan menghilang. Simbol di atasnya akan runtuh dan simbol baru berjatuhan dari atas.
+                      {isId
+                        ? 'Setelah setiap putaran, kombinasi kemenangan dibayarkan dan semua simbol kemenangan menghilang. Simbol di atasnya akan runtuh dan simbol baru berjatuhan dari atas.'
+                        : 'After every spin, winning combinations are paid and all winning symbols disappear. Remaining symbols fall to the bottom and new symbols cascade from above.'}
                     </p>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
-                    <span className="font-bold text-amber-300 uppercase block">SIMBOL PENGALI (BOLA PETIR ZEUS)</span>
+                    <span className="font-bold text-amber-300 uppercase block">
+                      {isId ? 'SIMBOL PENGALI (BOLA PETIR ZEUS)' : 'MULTIPLIER SYMBOLS (ZEUS ORBS)'}
+                    </span>
                     <p className="text-[11px] leading-relaxed">
-                      Dewa Zeus dapat melontarkan bola perkalian bersayap dengan nilai 2x, 5x, 10x, 25x, 50x, 100x, 250x, 500x, hingga 10.000x Maxwin!
+                      {isId
+                        ? 'Dewa Zeus dapat melontarkan bola perkalian bersayap dengan nilai 2x, 5x, 10x, 25x, 50x, 100x, 250x, 500x, hingga 10.000x Maxwin!'
+                        : 'Zeus can strike winged multiplier orbs valued at 2x, 5x, 10x, 25x, 50x, 100x, 250x, 500x, up to 10,000x Max Win!'}
                     </p>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-[#131b2e] border border-amber-500/30 space-y-1">
-                    <span className="font-bold text-amber-300 uppercase block">15 PUTARAN GRATIS OTOMATIS</span>
+                    <span className="font-bold text-amber-300 uppercase block">
+                      {isId ? '15 PUTARAN GRATIS OTOMATIS' : '15 AUTO FREE SPINS'}
+                    </span>
                     <p className="text-[11px] leading-relaxed">
-                      4 atau lebih Scatter Rocky memicu 15 Putaran Gratis otomatis. Setiap kali bola perkalian mendarat pada kemenangan, nilainya ditambahkan ke Pengali Total permanen! 3+ Scatter tambahan saat free spin menambah +5 putaran!
+                      {isId
+                        ? '4 atau lebih Scatter Rocky memicu 15 Putaran Gratis otomatis. Setiap kali bola perkalian mendarat pada kemenangan, nilainya ditambahkan ke Pengali Total permanen! 3+ Scatter tambahan saat free spin menambah +5 putaran!'
+                        : '4 or more Rocky Scatters trigger 15 Auto Free Spins. Whenever a multiplier orb lands on a win, its value is added to the persistent Total Multiplier! 3+ Scatters during free spins award +5 extra spins!'}
                     </p>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-950/60 via-yellow-950/40 to-amber-950/60 border border-amber-400/50 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-amber-200 to-yellow-400 uppercase text-xs">
-                        🏆 VISUAL BIG WIN & SENSASIONAL
+                        {isId ? '🏆 VISUAL BIG WIN & SENSASIONAL' : '🏆 BIG WIN & SENSATIONAL VISUALS'}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-amber-400 text-black text-[9px] font-black">
                         PRAGMATIC
                       </span>
                     </div>
                     <p className="text-[11px] leading-relaxed">
-                      Kemenangan beruntun memicu visual spektakuler: <b>BIG WIN</b> (15x+), <b>MEGA WIN</b> (35x+), <b>SUPER WIN</b> (80x+), dan <b>SENSASIONAL!</b> (150x+ ke atas) dengan hitungan koin emas bergulir dan efek koin hujan.
+                      {isId ? (
+                        <>
+                          Kemenangan beruntun memicu visual spektakuler: <b>BIG WIN</b> (15x+), <b>MEGA WIN</b> (35x+), <b>SUPER WIN</b> (80x+), dan <b>SENSASIONAL!</b> (150x+ ke atas) dengan hitungan koin emas bergulir dan efek koin hujan.
+                        </>
+                      ) : (
+                        <>
+                          Consecutive wins trigger spectacular visuals: <b>BIG WIN</b> (15x+), <b>MEGA WIN</b> (35x+), <b>SUPER WIN</b> (80x+), and <b>SENSATIONAL!</b> (150x+) with rolling gold counters and coin showers.
+                        </>
+                      )}
                     </p>
                     <button
                       onClick={() => {
@@ -2588,7 +2644,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                       className="w-full py-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-black font-black text-[11px] uppercase tracking-wider hover:brightness-110 shadow-md cursor-pointer flex items-center justify-center gap-1.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>UJI COBA VISUAL SENSASIONAL (DEMO)</span>
+                      <span>{isId ? 'UJI COBA VISUAL SENSASIONAL (DEMO)' : 'PREVIEW SENSATIONAL VISUAL (DEMO)'}</span>
                     </button>
                   </div>
                 </div>
@@ -2602,7 +2658,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <span className="text-xs font-mono text-slate-400">Halaman {paytablePage} dari 2</span>
+                <span className="text-xs font-mono text-slate-400">
+                  {isId ? `Halaman ${paytablePage} dari 2` : `Page ${paytablePage} of 2`}
+                </span>
                 <button
                   disabled={paytablePage === 2}
                   onClick={() => setPaytablePage(2)}
@@ -2620,7 +2678,9 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
           <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
             <div className="w-full max-w-sm bg-[#0e1526] border-2 border-amber-400/50 rounded-3xl p-5 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between border-b border-[#243048] pb-2">
-                <span className="text-xs font-black uppercase text-amber-300">PENGATURAN SISTEM</span>
+                <span className="text-xs font-black uppercase text-amber-300">
+                  {isId ? 'PENGATURAN SISTEM' : 'SYSTEM SETTINGS'}
+                </span>
                 <button onClick={() => setShowSettingsModal(false)} className="cursor-pointer">
                   <X className="w-4 h-4 text-slate-400" />
                 </button>
@@ -2628,7 +2688,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
 
               <div className="space-y-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-300 font-bold">Tema Game</span>
+                  <span className="text-slate-300 font-bold">{isId ? 'Tema Game' : 'Game Theme'}</span>
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => setActiveTheme('olympus')}
@@ -2654,7 +2714,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                 </div>
 
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-300 font-bold">Efek Suara Game</span>
+                  <span className="text-slate-300 font-bold">{isId ? 'Efek Suara Game' : 'Game Sound Effects'}</span>
                   <input
                     type="checkbox"
                     checked={soundEnabled}
@@ -2663,7 +2723,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   />
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-300 font-bold">Putaran Cepat (Quick Spin)</span>
+                  <span className="text-slate-300 font-bold">{isId ? 'Putaran Cepat (Quick Spin)' : 'Quick Spin'}</span>
                   <input
                     type="checkbox"
                     checked={isQuickSpin}
@@ -2672,7 +2732,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   />
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-300 font-bold">Putaran Turbo (Turbo Spin)</span>
+                  <span className="text-slate-300 font-bold">{isId ? 'Putaran Turbo (Turbo Spin)' : 'Turbo Spin'}</span>
                   <input
                     type="checkbox"
                     checked={isTurbo}
@@ -2733,11 +2793,13 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
         {showHistory && (
           <div className="p-3 bg-[#0d1424] rounded-2xl border border-purple-500/30 text-[10px] font-mono text-slate-300 space-y-2 animate-fadeIn max-h-48 overflow-y-auto">
             <div className="flex items-center justify-between text-purple-400 font-bold border-b border-[#243048] pb-1">
-              <span>RIWAYAT PUTARAN TERAKHIR</span>
-              <span>{historyList.length} REKOR</span>
+              <span>{isId ? 'RIWAYAT PUTARAN TERAKHIR' : 'RECENT SPIN HISTORY'}</span>
+              <span>{historyList.length} {isId ? 'REKOR' : 'RECORDS'}</span>
             </div>
             {historyList.length === 0 ? (
-              <div className="text-slate-500 text-center py-2">Belum ada riwayat putaran</div>
+              <div className="text-slate-500 text-center py-2">
+                {isId ? 'Belum ada riwayat putaran' : 'No spin history yet'}
+              </div>
             ) : (
               <div className="space-y-1.5">
                 {historyList.slice(0, 20).map((h, idx) => (
@@ -2832,7 +2894,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   MAX WIN 10.000x!
                 </h2>
                 <div className="text-sm font-mono text-emerald-400 font-bold">
-                  TOTAL KEMENANGAN: {formatMoney(roundWinAmount)}
+                  {isId ? 'TOTAL KEMENANGAN' : 'TOTAL WIN'}: {formatMoney(roundWinAmount)}
                 </div>
                 <p className="text-xs text-slate-300">
                   {isId
@@ -2843,7 +2905,7 @@ export const SlotMachineModal: React.FC<SlotMachineModalProps> = ({ isOpen, onCl
                   onClick={() => setIsMaxWinScreen(false)}
                   className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 text-black font-black text-xs uppercase tracking-widest hover:brightness-110 cursor-pointer"
                 >
-                  KLAIM HADIAH SEKARANG
+                  {isId ? 'KLAIM HADIAH SEKARANG' : 'CLAIM PRIZE NOW'}
                 </button>
               </div>
             </div>

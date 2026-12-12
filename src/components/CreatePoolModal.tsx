@@ -46,10 +46,11 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
     createLiquidityPool,
     verifyOnChainTokenContract,
     t,
+    language,
     currentLanguage
   } = useWallet();
 
-  const isId = currentLanguage === 'id';
+  const isId = (language || currentLanguage || 'id') === 'id';
 
   // Network selection
   const [selectedNetworkId, setSelectedNetworkId] = useState<NetworkId>(activeNetworkId || 'base-mainnet');
@@ -371,7 +372,7 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
                   <div className="p-2.5 bg-[#09111c] border border-[#1b283b] rounded-xl space-y-1">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-[#00f0ff]">
                       <Coins className="w-3.5 h-3.5" />
-                      <span>1. Token Kontrak</span>
+                      <span>{isId ? '1. Token Kontrak' : '1. Token Contract'}</span>
                     </div>
                     <p className="text-[10px] text-slate-400 leading-relaxed">
                       {isId ? 'Token yang Anda buat (ERC-20/BEP-20/SPL) harus memiliki bytecode on-chain agar dapat ditransfer ke pool.' : 'Your created token must have on-chain bytecode to be transferred into the pool.'}
@@ -572,7 +573,7 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="0x... atau alamat SPL Token Mint"
+                    placeholder={isId ? '0x... atau alamat SPL Token Mint' : '0x... or SPL Token Mint address'}
                     value={customContractAddress}
                     onChange={e => setCustomContractAddress(e.target.value)}
                     className="flex-1 bg-[#09111c] border border-[#212f42] rounded-xl px-3 py-2 text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-[#00f0ff]"
@@ -684,7 +685,7 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
                     onClick={() => setReserveA(balA > 0 ? (balA * 0.8).toString() : '1000000')}
                     className="text-[#00f0ff] font-bold hover:underline text-[10px]"
                   >
-                    80% Saldo
+                    {isId ? '80% Saldo' : '80% Balance'}
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
@@ -708,7 +709,7 @@ export const CreatePoolModal: React.FC<CreatePoolModalProps> = ({
                     onClick={() => setReserveB(balB > 0 ? (balB * 0.5).toFixed(4) : '0.1')}
                     className="text-emerald-400 font-bold hover:underline text-[10px]"
                   >
-                    50% Saldo
+                    {isId ? '50% Saldo' : '50% Balance'}
                   </button>
                 </div>
                 <div className="flex items-center gap-2">

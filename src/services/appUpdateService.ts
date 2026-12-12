@@ -5,6 +5,7 @@
  */
 
 import { resolveApiUrl } from './adminAuthService';
+import { getStoredAppLanguage } from './i18n';
 
 export interface UpdateInfo {
   hasUpdate: boolean;
@@ -102,10 +103,11 @@ class AppUpdateService {
       return this.getStatus();
     }
 
+    const isId = getStoredAppLanguage() === 'id';
     try {
       this.isChecking = true;
       this.lastChecked = Date.now();
-      this.statusMessage = 'Memeriksa pembaruan live server...';
+      this.statusMessage = isId ? 'Memeriksa pembaruan live server...' : 'Checking live server updates...';
       this.notifyListeners();
 
       let detectedNewVersion = false;
@@ -179,13 +181,13 @@ class AppUpdateService {
       if (detectedNewVersion) {
         this.latestBuildId = newBuild;
         this.hasUpdate = true;
-        this.statusMessage = 'Pembaruan fitur baru terdeteksi dari server!';
+        this.statusMessage = isId ? 'Pembaruan fitur baru terdeteksi dari server!' : 'New feature update detected from server!';
       } else {
         this.hasUpdate = false;
-        this.statusMessage = 'Aplikasi sudah dalam versi terbaru (Live Sync OK).';
+        this.statusMessage = isId ? 'Aplikasi sudah dalam versi terbaru (Live Sync OK).' : 'App is up to date (Live Sync OK).';
       }
     } catch {
-      this.statusMessage = 'Gagal memeriksa pembaruan (offline / koneksi terputus).';
+      this.statusMessage = isId ? 'Gagal memeriksa pembaruan (offline / koneksi terputus).' : 'Failed to check updates (offline / connection lost).';
     } finally {
       this.isChecking = false;
       this.notifyListeners();

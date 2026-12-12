@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { X, Copy, Check, Share2, Sparkles, Shield, Gift, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface ReferralPosterModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
   onClose,
   referralCode
 }) => {
+  const { isId } = useAppLanguage();
   const [copied, setCopied] = useState(false);
   const inviteUrl = `${window.location.origin}?ref=${referralCode}`;
 
@@ -28,13 +30,17 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
   };
 
   const handleShareTwitter = () => {
-    const text = `Join me on BaseRocky Wallet — the premier Web3 wallet for the Base ecosystem! Use my referral code ${referralCode} to get a 5 USDT welcome bonus and up to 60% swap rebates! 🚀`;
+    const text = isId
+      ? `Gabung bersamaku di BaseRocky Wallet — dompet Web3 terbaik untuk ekosistem Base! Pakai kode referralku ${referralCode} untuk dapat bonus sambutan 5 USDT dan rabat swap hingga 60%! 🚀`
+      : `Join me on BaseRocky Wallet — the premier Web3 wallet for the Base ecosystem! Use my referral code ${referralCode} to get a 5 USDT welcome bonus and up to 60% swap rebates! 🚀`;
     const twitterUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(inviteUrl)}`;
     window.open(twitterUrl, '_blank');
   };
 
   const handleShareTelegram = () => {
-    const text = `Join BaseRocky Wallet with my code: ${referralCode} and get 5 USDT bonus!`;
+    const text = isId
+      ? `Gabung BaseRocky Wallet dengan kode saya: ${referralCode} dan dapatkan bonus 5 USDT!`
+      : `Join BaseRocky Wallet with my code: ${referralCode} and get 5 USDT bonus!`;
     const tgUrl = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(text)}`;
     window.open(tgUrl, '_blank');
   };
@@ -54,7 +60,9 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
               <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-black font-black text-xs">
                 BR
               </div>
-              <span className="text-sm font-bold text-white tracking-wide">BaseRocky Invite Card</span>
+              <span className="text-sm font-bold text-white tracking-wide">
+                {isId ? 'Kartu Undangan BaseRocky' : 'BaseRocky Invite Card'}
+              </span>
             </div>
             <button
               onClick={onClose}
@@ -76,7 +84,7 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
                 <div className="flex items-center gap-2">
                   <div className="px-2.5 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/40 flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
                     <Sparkles className="w-3 h-3 text-cyan-400" />
-                    <span>VIP Referral</span>
+                    <span>{isId ? 'Referral VIP' : 'VIP Referral'}</span>
                   </div>
                 </div>
                 <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">BaseRocky</span>
@@ -84,21 +92,33 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
 
               {/* Promo Pitch */}
               <div className="mb-4">
-                <div className="text-xs text-cyan-400 font-semibold uppercase tracking-wider">Exclusive Invitation</div>
+                <div className="text-xs text-cyan-400 font-semibold uppercase tracking-wider">
+                  {isId ? 'Undangan Eksklusif' : 'Exclusive Invitation'}
+                </div>
                 <h3 className="text-lg font-black text-white leading-snug mt-0.5">
-                  Get <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">+5 USDT Bonus</span> & 60% Swap Rebates
+                  {isId ? (
+                    <>Dapatkan <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">Bonus +5 USDT</span> & Rabat Swap 60%</>
+                  ) : (
+                    <>Get <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">+5 USDT Bonus</span> & 60% Swap Rebates</>
+                  )}
                 </h3>
                 <p className="text-[11px] text-gray-400 mt-1">
-                  Fast, secure non-custodial Web3 wallet on Base and multi-chain networks.
+                  {isId
+                    ? 'Dompet Web3 non-kustodial yang cepat dan aman di jaringan Base dan multi-chain.'
+                    : 'Fast, secure non-custodial Web3 wallet on Base and multi-chain networks.'}
                 </p>
               </div>
 
               {/* QR Code + Referral Code Section */}
               <div className="flex items-center justify-between gap-3 bg-black/60 p-3 rounded-xl border border-gray-800">
                 <div className="flex-1">
-                  <div className="text-[10px] text-gray-400 uppercase font-medium">Your Referral Code</div>
+                  <div className="text-[10px] text-gray-400 uppercase font-medium">
+                    {isId ? 'Kode Referral Anda' : 'Your Referral Code'}
+                  </div>
                   <div className="text-lg font-black text-cyan-300 tracking-wider mt-0.5">{referralCode}</div>
-                  <div className="text-[10px] text-gray-400 mt-0.5">Scan or enter code to claim</div>
+                  <div className="text-[10px] text-gray-400 mt-0.5">
+                    {isId ? 'Pindai atau masukkan kode untuk klaim' : 'Scan or enter code to claim'}
+                  </div>
                 </div>
 
                 <div className="p-1.5 bg-white rounded-lg shadow-md">
@@ -115,7 +135,7 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
                 className="px-3 py-1.5 rounded-lg bg-cyan-500 text-black font-bold flex items-center gap-1 hover:bg-cyan-400 transition-colors shrink-0"
               >
                 {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Copied!' : 'Copy'}</span>
+                <span>{copied ? (isId ? 'Disalin!' : 'Copied!') : (isId ? 'Salin' : 'Copy')}</span>
               </button>
             </div>
 
@@ -126,7 +146,7 @@ export const ReferralPosterModal: React.FC<ReferralPosterModalProps> = ({
                 className="py-2.5 px-3 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-white font-medium text-xs flex items-center justify-center gap-2 transition-colors"
               >
                 <Share2 className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Share on X</span>
+                <span>{isId ? 'Bagikan ke X' : 'Share on X'}</span>
               </button>
               <button
                 onClick={handleShareTelegram}

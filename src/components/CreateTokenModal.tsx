@@ -56,6 +56,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
     showToast,
     updateToast,
     deployTokenOnChain,
+    language,
     t
   } = useWallet();
 
@@ -170,7 +171,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
     { label: 'AI Cyber', url: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=120&auto=format&fit=crop&q=80' }
   ];
 
-  const isId = settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
 
   const handleCreateToken = async () => {
     if (!tokenName.trim() || !tokenSymbol.trim() || !totalSupply.trim()) {
@@ -339,7 +340,9 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                   <ShieldCheck className="w-3 h-3" />
                   <span>
                     {createdToken.blockNumber
-                      ? (selectedNetworkId === 'solana' ? `Slot #${createdToken.blockNumber} Terverifikasi` : `Block #${createdToken.blockNumber} Terverifikasi`)
+                      ? (selectedNetworkId === 'solana'
+                          ? (isId ? `Slot #${createdToken.blockNumber} Terverifikasi` : `Slot #${createdToken.blockNumber} Verified`)
+                          : (isId ? `Block #${createdToken.blockNumber} Terverifikasi` : `Block #${createdToken.blockNumber} Verified`))
                       : (isId ? 'Bytecode / Mint Aktif On-Chain' : 'On-Chain Verified')}
                   </span>
                 </div>
@@ -489,7 +492,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                         </div>
                       </div>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
-                        {tok.blockNumber ? `#${tok.blockNumber}` : 'Verified'}
+                        {tok.blockNumber ? `#${tok.blockNumber}` : (isId ? 'Terverifikasi' : 'Verified')}
                       </span>
                     </div>
 
@@ -550,7 +553,7 @@ export const CreateTokenModal: React.FC<CreateTokenModalProps> = ({ onClose, onS
                     >
                       <span className="text-xs font-extrabold truncate max-w-full">{net.shortName || net.name}</span>
                       <span className="text-[10px] text-slate-500 font-mono">
-                        {dynamicFees[netId]?.isEnabled !== false ? `${dynamicFees[netId]?.feeAmount ?? 0.002} ${dynamicFees[netId]?.currencySymbol || 'ETH'}` : 'GRATIS'}
+                        {dynamicFees[netId]?.isEnabled !== false ? `${dynamicFees[netId]?.feeAmount ?? 0.002} ${dynamicFees[netId]?.currencySymbol || 'ETH'}` : (isId ? 'GRATIS' : 'FREE')}
                       </span>
                     </button>
                   );

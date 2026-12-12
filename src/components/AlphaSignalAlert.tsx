@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BaseRockyLogo } from './BaseRockyLogo';
 import { NativeBridge } from '../services/nativeBridge';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface AlphaSignalAlertProps {
   onOpenSignalRadar: () => void;
@@ -30,6 +31,7 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
   onOpenFomoChart,
   disabled = false
 }) => {
+  const { isId } = useAppLanguage();
   const [currentSignal, setCurrentSignal] = useState<MemecoinAlphaSignal | null>(null);
   const [sniped, setSniped] = useState(false);
   const [popupEnabled, setPopupEnabled] = useState(true);
@@ -153,7 +155,7 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
                 {currentSignal.isNewlyAddedLiquidity && (
                   <span className="px-1.5 py-0.2 text-[9px] font-black rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-0.5 animate-pulse">
                     <Droplet className="w-2.5 h-2.5 text-cyan-400" />
-                    <span>Baru Add LP</span>
+                    <span>{isId ? 'Baru Add LP' : 'New LP Added'}</span>
                   </span>
                 )}
                 <span className="text-[9px] text-slate-400 font-medium truncate">
@@ -163,9 +165,13 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
 
               <div className="text-[10px] text-slate-400 truncate flex items-center gap-1 mt-0.5">
                 <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0 inline" />
-                <span className="text-emerald-300 font-medium">Dev Aman ({currentSignal.safetyScore}/100)</span>
+                <span className="text-emerald-300 font-medium">
+                  {isId ? `Dev Aman (${currentSignal.safetyScore}/100)` : `Safe Dev (${currentSignal.safetyScore}/100)`}
+                </span>
                 <span className="text-slate-600">•</span>
-                <span className="text-slate-300 font-mono">Modal $10 ➔ <strong className="text-emerald-400">${currentSignal.projectedProfitUsd}</strong></span>
+                <span className="text-slate-300 font-mono">
+                  {isId ? 'Modal $10' : '$10 Entry'} ➔ <strong className="text-emerald-400">${currentSignal.projectedProfitUsd}</strong>
+                </span>
               </div>
             </div>
           </div>
@@ -205,10 +211,10 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
                 }
               }}
               className="px-2 py-1 rounded-lg text-[10px] font-black bg-gradient-to-r from-cyan-500/25 via-purple-500/25 to-pink-500/25 hover:from-cyan-500/35 hover:to-pink-500/35 text-cyan-300 border border-cyan-400/50 transition-all flex items-center gap-1 shadow-sm active:scale-95 cursor-pointer"
-              title="Buka Grafik FOMO Realtime Langsung"
+              title={isId ? 'Buka Grafik FOMO Realtime Langsung' : 'Open Live Realtime FOMO Chart'}
             >
               <Activity className="w-3 h-3 text-cyan-400 animate-pulse" />
-              <span>📈 Grafik</span>
+              <span>{isId ? '📈 Grafik' : '📈 Chart'}</span>
             </button>
 
             <button
@@ -238,7 +244,7 @@ export const AlphaSignalAlert: React.FC<AlphaSignalAlertProps> = ({
               type="button"
               onClick={handleDismiss}
               className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors"
-              title="Tutup Notifikasi"
+              title={isId ? 'Tutup Notifikasi' : 'Dismiss Notification'}
             >
               <X className="w-3.5 h-3.5" />
             </button>

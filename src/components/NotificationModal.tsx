@@ -789,7 +789,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                         <button
                           onClick={e => handleDeleteItem(e, item.id)}
                           className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-[#ff3b69] transition-all"
-                          title="Delete"
+                          title={isId ? 'Hapus' : 'Delete'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

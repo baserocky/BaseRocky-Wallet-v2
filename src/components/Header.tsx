@@ -44,7 +44,7 @@ export const Header: React.FC<HeaderProps> = ({
             onOpenProfileDrawer();
           }}
           className="relative shrink-0 w-10 h-10 rounded-full bg-[#99e2b4]/20 border border-[#52b788]/40 flex items-center justify-center text-xl shadow-md hover:scale-105 transition-colors group active:scale-95"
-          title="Profile & Settings"
+          title={isId ? 'Profil & Pengaturan' : 'Profile & Settings'}
         >
           🐸
           <span className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-[#ff3b69] border-2 border-[#0d1117] rounded-full" />

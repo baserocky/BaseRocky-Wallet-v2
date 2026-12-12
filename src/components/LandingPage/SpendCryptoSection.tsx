@@ -49,7 +49,7 @@ export const SpendCryptoSection: React.FC<SpendCryptoSectionProps> = ({
               <div>
                 <div className="flex items-center gap-1 text-[10px] text-emerald-200/80 font-mono">
                   <span>📶</span>
-                  <span>Contactless</span>
+                  <span>{t.spend.contactless}</span>
                 </div>
                 <div className="text-xs font-mono font-bold text-white tracking-widest mt-0.5">
                   •••• 7291

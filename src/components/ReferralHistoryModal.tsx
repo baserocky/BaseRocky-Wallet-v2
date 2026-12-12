@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, ArrowDownLeft, Gift, Zap, CheckCircle2, History, Filter } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ReferralRewardRecord } from '../types';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface ReferralHistoryModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
   rewards,
   totalEarnedUsd
 }) => {
+  const { isId } = useAppLanguage();
   const [filter, setFilter] = useState<'all' | 'invite_bonus' | 'trade_rebate' | 'bind_bonus'>('all');
 
   if (!isOpen) return null;
@@ -42,8 +44,10 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                 <History className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">Rewards History</h3>
-                <p className="text-[11px] text-gray-400">All credited bonuses & trading rebates</p>
+                <h3 className="text-base font-bold text-white">{isId ? 'Riwayat Hadiah' : 'Rewards History'}</h3>
+                <p className="text-[11px] text-gray-400">
+                  {isId ? 'Semua bonus & rabat trading yang dikreditkan' : 'All credited bonuses & trading rebates'}
+                </p>
               </div>
             </div>
             <button
@@ -57,14 +61,14 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
           {/* Stats Bar */}
           <div className="p-4 bg-gradient-to-r from-cyan-950/40 via-gray-900 to-blue-950/30 border-b border-gray-800/60 flex items-center justify-between">
             <div>
-              <span className="text-xs text-gray-400">Cumulative Rewards</span>
+              <span className="text-xs text-gray-400">{isId ? 'Total Hadiah Terkumpul' : 'Cumulative Rewards'}</span>
               <div className="text-2xl font-black text-white mt-0.5">
                 +{totalEarnedUsd.toFixed(2)} <span className="text-sm font-semibold text-cyan-400">USDT</span>
               </div>
             </div>
             <div className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Direct Wallet Balance</span>
+              <span>{isId ? 'Langsung ke Saldo Dompet' : 'Direct Wallet Balance'}</span>
             </div>
           </div>
 
@@ -78,7 +82,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                   : 'bg-gray-800/80 text-gray-400 hover:text-white'
               }`}
             >
-              All ({safeRewards.length})
+              {isId ? 'Semua' : 'All'} ({safeRewards.length})
             </button>
             <button
               onClick={() => setFilter('invite_bonus')}
@@ -88,7 +92,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                   : 'bg-gray-800/80 text-gray-400 hover:text-white'
               }`}
             >
-              Invites
+              {isId ? 'Undangan' : 'Invites'}
             </button>
             <button
               onClick={() => setFilter('trade_rebate')}
@@ -98,7 +102,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                   : 'bg-gray-800/80 text-gray-400 hover:text-white'
               }`}
             >
-              Swap Rebates
+              {isId ? 'Rabat Swap' : 'Swap Rebates'}
             </button>
             <button
               onClick={() => setFilter('bind_bonus')}
@@ -108,7 +112,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                   : 'bg-gray-800/80 text-gray-400 hover:text-white'
               }`}
             >
-              Welcome Bonus
+              {isId ? 'Bonus Sambutan' : 'Welcome Bonus'}
             </button>
           </div>
 
@@ -116,7 +120,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
           <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
             {filteredRewards.length === 0 ? (
               <div className="py-12 text-center text-gray-500 text-sm">
-                No reward records found under this filter.
+                {isId ? 'Tidak ada catatan hadiah pada filter ini.' : 'No reward records found under this filter.'}
               </div>
             ) : (
               filteredRewards.map(record => (
@@ -143,9 +147,14 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                     <div>
                       <div className="text-sm font-bold text-white">{record.title}</div>
                       <div className="text-[11px] text-gray-400 flex items-center gap-2 mt-0.5">
-                        <span>{new Date(record.timestamp).toLocaleDateString()} {new Date(record.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span>
+                          {new Date(record.timestamp).toLocaleDateString(isId ? 'id-ID' : 'en-US')}{' '}
+                          {new Date(record.timestamp).toLocaleTimeString(isId ? 'id-ID' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
                         {record.fromUser && (
-                          <span className="font-mono text-cyan-400">via {record.fromUser}</span>
+                          <span className="font-mono text-cyan-400">
+                            {isId ? 'dari' : 'via'} {record.fromUser}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -156,7 +165,7 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
                       +{record.amountUsd.toFixed(2)} USDT
                     </div>
                     <div className="text-[10px] text-emerald-400/80 uppercase font-semibold mt-0.5">
-                      Credited
+                      {isId ? 'Dikreditkan' : 'Credited'}
                     </div>
                   </div>
                 </div>
@@ -165,7 +174,11 @@ export const ReferralHistoryModal: React.FC<ReferralHistoryModalProps> = ({
           </div>
 
           <div className="p-3 border-t border-gray-800/80 bg-gray-950/60 text-center text-xs text-gray-400">
-            Rewards are automatically credited to your live <span className="text-cyan-400 font-semibold">USDT balance</span>.
+            {isId ? (
+              <>Hadiah dikreditkan otomatis ke <span className="text-cyan-400 font-semibold">saldo USDT aktif</span> Anda.</>
+            ) : (
+              <>Rewards are automatically credited to your live <span className="text-cyan-400 font-semibold">USDT balance</span>.</>
+            )}
           </div>
         </motion.div>
       </div>

@@ -3,6 +3,7 @@ import { MonitoredContract, ContractMonitorState, NetworkId } from '../types';
 import { SUPPORTED_NETWORKS, getAllNetworks, getProviderForNetwork } from './networks';
 import { isValidSolanaAddress } from './solana';
 import { fetchTokenMetadata } from './tokens';
+import { getStoredAppLanguage } from './i18n';
 
 const STORAGE_MONITORED_KEY = 'baserocky_monitored_contracts_v2';
 const STORAGE_MONITOR_SETTINGS_KEY = 'baserocky_monitor_settings_v2';
@@ -227,7 +228,11 @@ class ContractMonitorService {
   public async inspectContract(address: string, networkId?: NetworkId): Promise<MonitoredContract> {
     const trimmed = address.trim();
     if (!trimmed) {
-      throw new Error('Alamat smart contract tidak boleh kosong.');
+      throw new Error(
+        getStoredAppLanguage() === 'id'
+          ? 'Alamat smart contract tidak boleh kosong.'
+          : 'Smart contract address cannot be empty.'
+      );
     }
 
     const allNets = getAllNetworks();
@@ -489,7 +494,12 @@ class ContractMonitorService {
       return fallbackMonitored;
     }
 
-    throw new Error(`Tidak dapat menemukan smart contract untuk alamat ${trimmed}. Pastikan format alamat valid (EVM atau Solana).`);
+    const isId = getStoredAppLanguage() === 'id';
+    throw new Error(
+      isId
+        ? `Tidak dapat menemukan smart contract untuk alamat ${trimmed}. Pastikan format alamat valid (EVM atau Solana).`
+        : `Could not find smart contract for address ${trimmed}. Please verify the address format (EVM or Solana).`
+    );
   }
 
   /**
@@ -517,7 +527,12 @@ class ContractMonitorService {
     const bytecodeSize = isContract ? Math.floor((code.length - 2) / 2) : 0;
 
     if (!isContract) {
-      throw new Error(`Alamat ${checksumAddress} bukan merupakan smart contract di ${network.name}`);
+      const isId = getStoredAppLanguage() === 'id';
+      throw new Error(
+        isId
+          ? `Alamat ${checksumAddress} bukan merupakan smart contract di ${network.name}`
+          : `Address ${checksumAddress} is not a smart contract on ${network.name}`
+      );
     }
 
     // 2. Introspect ERC-20 Methods

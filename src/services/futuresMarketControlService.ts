@@ -17,6 +17,7 @@ import {
   setTokenPriceLock
 } from './liveMarket';
 import { getCustomFuturesPairs, stripUndefinedDeep } from './tradingBotService';
+import { getStoredAppLanguage } from './i18n';
 
 export const STORAGE_FUTURES_ADMIN_CONFIG_KEY = 'baserocky_futures_market_admin_config_v1';
 
@@ -798,7 +799,13 @@ export async function lookupExchangeToken(
 ): Promise<{ success: boolean; query: string; bestMatch: ExchangeTokenLookupCandidate | null; candidates: ExchangeTokenLookupCandidate[]; error?: string }> {
   const cleanQ = String(query || '').trim();
   if (!cleanQ) {
-    return { success: false, query: '', bestMatch: null, candidates: [], error: 'Masukkan simbol atau alamat kontrak token.' };
+    return {
+      success: false,
+      query: '',
+      bestMatch: null,
+      candidates: [],
+      error: getStoredAppLanguage() === 'id' ? 'Masukkan simbol atau alamat kontrak token.' : 'Enter a token symbol or contract address.'
+    };
   }
 
   const normalizedHint = normalizeListingNetworkId(networkId);

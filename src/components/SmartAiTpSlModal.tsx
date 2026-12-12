@@ -249,15 +249,15 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
 
             <div className="grid grid-cols-3 gap-2 font-mono text-[10px] bg-[#141820] p-2.5 rounded-xl border border-neutral-800/60">
               <div>
-                <span className="text-neutral-500 block">Entry Price</span>
+                <span className="text-neutral-500 block">{isId ? 'Harga Entry' : 'Entry Price'}</span>
                 <span className="text-white font-bold">${formatCryptoPrice(entryPrice)}</span>
               </div>
               <div>
-                <span className="text-neutral-500 block">Mark Price</span>
+                <span className="text-neutral-500 block">{isId ? 'Harga Mark' : 'Mark Price'}</span>
                 <span className="text-[#00e5ff] font-bold">${formatCryptoPrice(effectiveMark)}</span>
               </div>
               <div>
-                <span className="text-neutral-500 block">Liq Price</span>
+                <span className="text-neutral-500 block">{isId ? 'Harga Likuidasi' : 'Liq Price'}</span>
                 <span className="text-[#fa3481] font-bold">${formatCryptoPrice(liquidationPrice)}</span>
               </div>
             </div>
@@ -268,17 +268,29 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
             <Sparkles className="w-4 h-4 text-purple-400 shrink-0 mt-0.5 animate-pulse" />
             <div className="space-y-1">
               <span className="font-extrabold text-[11px] text-purple-300 block flex items-center gap-1.5">
-                Rekomendasi AI Trading Assistant
+                {isId ? 'Rekomendasi AI Trading Assistant' : 'AI Trading Assistant Recommendation'}
               </span>
               <p className="text-[11px] text-neutral-300 leading-relaxed font-sans">
                 {isCurrentlyInProfit ? (
                   pnlPercent >= 50 ? (
-                    <span>Posisi Anda sedang <strong>profit tinggi (+{pnlPercent}%)</strong>! Disarankan mengaktifkan mode <strong className="text-emerald-400">Lock-in Profit</strong> dengan Stop Loss di atas harga entry agar posisi menjadi <em>100% Risk-Free</em> dan tidak berbalik rugi.</span>
+                    isId ? (
+                      <span>Posisi Anda sedang <strong>profit tinggi (+{pnlPercent}%)</strong>! Disarankan mengaktifkan mode <strong className="text-emerald-400">Lock-in Profit</strong> dengan Stop Loss di atas harga entry agar posisi menjadi <em>100% Risk-Free</em> dan tidak berbalik rugi.</span>
+                    ) : (
+                      <span>Your position has <strong>high profit (+{pnlPercent}%)</strong>! Consider enabling <strong className="text-emerald-400">Lock-in Profit</strong> with a Stop Loss above your entry price so your trade becomes <em>100% Risk-Free</em>.</span>
+                    )
                   ) : (
-                    <span>Posisi sedang berjalan positif (+{pnlPercent}%). Pasang Take Profit di target <strong>+50%</strong> dan amankan modal di titik impas (Break-even).</span>
+                    isId ? (
+                      <span>Posisi sedang berjalan positif (+{pnlPercent}%). Pasang Take Profit di target <strong>+50%</strong> dan amankan modal di titik impas (Break-even).</span>
+                    ) : (
+                      <span>Your position is in profit (+{pnlPercent}%). Set Take Profit at <strong>+50%</strong> and protect capital at break-even.</span>
+                    )
                   )
                 ) : (
-                  <span>Volatilitas wajar. Gunakan rasio <strong>Risk/Reward 1:3</strong> untuk memberi ruang fluktuasi tanpa risiko terkena likuidasi (${formatCryptoPrice(liquidationPrice)}).</span>
+                  isId ? (
+                    <span>Volatilitas wajar. Gunakan rasio <strong>Risk/Reward 1:3</strong> untuk memberi ruang fluktuasi tanpa risiko terkena likuidasi (${formatCryptoPrice(liquidationPrice)}).</span>
+                  ) : (
+                    <span>Normal volatility. Use a <strong>1:3 Risk/Reward ratio</strong> to allow price breathing room without liquidation risk (${formatCryptoPrice(liquidationPrice)}).</span>
+                  )
                 )}
               </p>
             </div>
@@ -286,7 +298,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
 
           {/* AI Strategy Presets */}
           <div className="space-y-1.5">
-            <span className="text-[11px] font-bold text-neutral-300 block">Pilihan Preset Smart AI</span>
+            <span className="text-[11px] font-bold text-neutral-300 block">{isId ? 'Pilihan Preset Smart AI' : 'Smart AI Presets'}</span>
             <div className="grid grid-cols-2 gap-2">
               
               <button
@@ -300,7 +312,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-extrabold text-xs text-emerald-400 flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5" /> Konservatif
+                    <ShieldCheck className="w-3.5 h-3.5" /> {isId ? 'Konservatif' : 'Conservative'}
                   </span>
                   <span className="text-[10px] font-mono text-neutral-500">1:2 R:R</span>
                 </div>
@@ -321,7 +333,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-extrabold text-xs text-[#00e5ff] flex items-center gap-1">
-                    <Zap className="w-3.5 h-3.5" /> Optimal / Mod
+                    <Zap className="w-3.5 h-3.5" /> {isId ? 'Optimal / Mod' : 'Optimal / Balanced'}
                   </span>
                   <span className="text-[10px] font-mono text-neutral-500">1:3 R:R</span>
                 </div>
@@ -363,13 +375,13 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-extrabold text-xs text-emerald-300 flex items-center gap-1">
-                    <Lock className="w-3.5 h-3.5 text-emerald-400" /> Kunci Profit
+                    <Lock className="w-3.5 h-3.5 text-emerald-400" /> {isId ? 'Kunci Profit' : 'Lock-in Profit'}
                   </span>
                   <span className="text-[9px] px-1 bg-emerald-500/20 text-emerald-300 rounded font-bold">Risk-Free</span>
                 </div>
                 <div className="text-[10px] font-mono text-neutral-400 space-y-0.5">
                   <span className="block text-emerald-400">TP: +Max Gain</span>
-                  <span className="block text-emerald-300 font-bold">SL: di atas Entry</span>
+                  <span className="block text-emerald-300 font-bold">{isId ? 'SL: di atas Entry' : 'SL: above Entry'}</span>
                 </div>
               </button>
 
@@ -397,7 +409,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
                 <input
                   type="number"
                   step="any"
-                  placeholder={`Contoh: ${formatCryptoPrice(calculatePriceFromRoe(50))}`}
+                  placeholder={`${isId ? 'Contoh:' : 'e.g.'} ${formatCryptoPrice(calculatePriceFromRoe(50))}`}
                   value={tpInput}
                   onChange={e => {
                     setSelectedPreset('custom');
@@ -430,7 +442,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
                 </span>
                 {parsedSl > 0 && (
                   <span className={`font-mono text-[10px] font-bold ${estimatedSlLossUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {estimatedSlLossUsd >= 0 ? 'Terkunci Profit: +' : 'Est. Risiko: -'}$
+                    {estimatedSlLossUsd >= 0 ? (isId ? 'Terkunci Profit: +' : 'Locked Profit: +') : (isId ? 'Est. Risiko: -' : 'Est. Risk: -')}$
                     {Math.abs(estimatedSlLossUsd).toFixed(2)} ({estimatedSlRoe.toFixed(1)}%)
                   </span>
                 )}
@@ -441,7 +453,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
                 <input
                   type="number"
                   step="any"
-                  placeholder={`Contoh: ${formatCryptoPrice(calculatePriceFromRoe(-15))}`}
+                  placeholder={`${isId ? 'Contoh:' : 'e.g.'} ${formatCryptoPrice(calculatePriceFromRoe(-15))}`}
                   value={slInput}
                   onChange={e => {
                     setSelectedPreset('custom');
@@ -468,7 +480,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
                     type="button"
                     onClick={() => handleQuickSlRoe(0)}
                     className="flex-1 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold transition-all text-center border border-emerald-500/30"
-                    title="Stop Loss di harga Entry (0% Kerugian)"
+                    title={isId ? 'Stop Loss di harga Entry (0% Kerugian)' : 'Stop Loss at Entry price (0% Loss)'}
                   >
                     BE (Entry)
                   </button>
@@ -483,7 +495,9 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
                 <div>
                   <span className="font-extrabold text-white text-xs block">AI Dynamic Trailing Stop</span>
                   <span className="text-[10px] text-neutral-400 block">
-                    SL otomatis ikut naik saat harga melonjak untuk mengamankan profit
+                    {isId
+                      ? 'SL otomatis ikut naik saat harga melonjak untuk mengamankan profit'
+                      : 'SL automatically trails price moves to protect profits'}
                   </span>
                 </div>
               </div>
@@ -513,7 +527,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
               onClick={handleRemove}
               className="py-3 px-4 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 rounded-2xl text-xs font-extrabold transition-all shrink-0"
             >
-              Hapus TP/SL
+              {isId ? 'Hapus TP/SL' : 'Remove TP/SL'}
             </button>
           )}
 
@@ -524,7 +538,7 @@ export const SmartAiTpSlModal: React.FC<SmartAiTpSlModalProps> = ({
             className="flex-1 py-3 px-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-[#00e5ff] hover:from-purple-500 hover:to-[#00e5ff] text-black font-black text-xs sm:text-sm rounded-2xl shadow-xl shadow-purple-600/25 transition-all flex items-center justify-center gap-2 active:scale-98"
           >
             <Sparkles className="w-4 h-4 text-black" />
-            <span>{isSubmitting ? 'Menerapkan...' : 'Terapkan Smart AI TP/SL'}</span>
+            <span>{isSubmitting ? (isId ? 'Menerapkan...' : 'Applying...') : (isId ? 'Terapkan Smart AI TP/SL' : 'Apply Smart AI TP/SL')}</span>
           </button>
         </div>
 

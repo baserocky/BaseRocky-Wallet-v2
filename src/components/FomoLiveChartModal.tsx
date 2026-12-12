@@ -107,8 +107,8 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
   token,
   onBotCreated
 }) => {
-  const { showToast, activeAccount, tokens, transactions, livePrices, settings, updateSettings, getTokenBalance, saveAccountTokenBalance, refreshBalances, t } = useWallet();
-  const isId = settings?.language === 'id';
+  const { showToast, activeAccount, tokens, transactions, livePrices, settings, updateSettings, getTokenBalance, saveAccountTokenBalance, refreshBalances, language, t } = useWallet();
+  const isId = (language || settings?.language || 'id') === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   const [isMobile, setIsMobile] = useState<boolean>(() => (typeof window !== 'undefined' ? window.innerWidth < 640 : false));
@@ -603,21 +603,27 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
 
         showToast({
           type: 'success',
-          title: 'Pair On-Chain Ditemukan!',
-          message: `Pool DEX ${pair.dexId.toUpperCase()} (${pair.baseToken.symbol}/${pair.quoteToken.symbol}) berhasil dimuat.`
+          title: isId ? 'Pair On-Chain Ditemukan!' : 'On-Chain Pair Found!',
+          message: isId
+            ? `Pool DEX ${pair.dexId.toUpperCase()} (${pair.baseToken.symbol}/${pair.quoteToken.symbol}) berhasil dimuat.`
+            : `DEX Pool ${pair.dexId.toUpperCase()} (${pair.baseToken.symbol}/${pair.quoteToken.symbol}) loaded successfully.`
         });
       } else {
         showToast({
           type: 'error',
-          title: 'Pair Tidak Ditemukan',
-          message: 'Pastikan Contract Address / Simbol valid dan terdaftar di DexScreener.'
+          title: isId ? 'Pair Tidak Ditemukan' : 'Pair Not Found',
+          message: isId
+            ? 'Pastikan Contract Address / Simbol valid dan terdaftar di DexScreener.'
+            : 'Make sure the Contract Address / Symbol is valid and listed on DexScreener.'
         });
       }
     } catch {
       showToast({
         type: 'error',
-        title: 'Gagal Memuat Pair',
-        message: 'Koneksi ke DexScreener terganggu. Silakan coba kembali.'
+        title: isId ? 'Gagal Memuat Pair' : 'Failed to Load Pair',
+        message: isId
+          ? 'Koneksi ke DexScreener terganggu. Silakan coba kembali.'
+          : 'Connection to DexScreener interrupted. Please try again.'
       });
     } finally {
       setIsSearchingCustomPair(false);
@@ -1287,7 +1293,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                 {token.isNewlyAddedLiquidity && (
                   <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-0.5 animate-pulse">
                     <Droplet className="w-2.5 h-2.5 text-emerald-400" />
-                    <span>BARU ADD LP</span>
+                    <span>{isId ? 'BARU ADD LP' : 'NEW LP ADDED'}</span>
                   </span>
                 )}
               </div>
@@ -1299,7 +1305,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                     type="button"
                     onClick={() => copyToClipboard(token.contractAddress!, 'ca')}
                     className="flex items-center gap-1 font-mono text-[10px] sm:text-[11px] text-cyan-400 hover:text-cyan-300 hover:underline cursor-pointer shrink-0"
-                    title="Salin Alamat Kontrak CA"
+                    title={isId ? 'Salin Alamat Kontrak CA' : 'Copy Contract Address'}
                   >
                     <span>{token.contractAddress.slice(0, 4)}...{token.contractAddress.slice(-4)}</span>
                     {copiedCA ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
@@ -1854,7 +1860,7 @@ export const FomoLiveChartModal: React.FC<FomoLiveChartModalProps> = ({
                       title={isId ? 'Lihat seluruh swap & pool resmi di DexScreener' : 'View all swaps & official pool on DexScreener'}
                     >
                       <Droplet className="w-3 h-3 text-purple-400" />
-                      <span>{dexPairInfo.dexId.toUpperCase()} di DexScreener</span>
+                      <span>{isId ? `${dexPairInfo.dexId.toUpperCase()} di DexScreener` : `${dexPairInfo.dexId.toUpperCase()} on DexScreener`}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   ) : (

@@ -1,4 +1,5 @@
 import { LiquidityPool, UserLiquidityPosition, NetworkId } from '../types';
+import { getStoredAppLanguage } from './i18n';
 
 export const STORAGE_POOLS_KEY = 'baserocky_dex_pools_v1';
 export const STORAGE_USER_POSITIONS_KEY = 'baserocky_user_lp_positions_v1';
@@ -176,7 +177,8 @@ export async function createPoolOnServer(params: {
   });
   const data = await res.json();
   if (!data.success) {
-    throw new Error(data.message || 'Gagal membuat pool likuiditas di smart contract DEX.');
+    const isId = getStoredAppLanguage() === 'id';
+    throw new Error(data.message || (isId ? 'Gagal membuat pool likuiditas di smart contract DEX.' : 'Failed to create liquidity pool on DEX smart contract.'));
   }
   if (Array.isArray(data.allPools)) {
     saveLocalPools(data.allPools);

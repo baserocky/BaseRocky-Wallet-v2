@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { appUpdateService, UpdateInfo } from '../services/appUpdateService';
 import { NativeBridge } from '../services/nativeBridge';
 import { Sparkles, RefreshCw, X } from 'lucide-react';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 export const AppUpdateBanner: React.FC = () => {
+  const { isId } = useAppLanguage();
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo>(appUpdateService.getStatus());
   const [dismissed, setDismissed] = useState<boolean>(false);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
@@ -39,13 +41,13 @@ export const AppUpdateBanner: React.FC = () => {
             </div>
             <div className="min-w-0">
               <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
-                <span>Pembaruan Siap Dipasang</span>
+                <span>{isId ? 'Pembaruan Siap Dipasang' : 'Update Ready to Install'}</span>
                 <span className="text-[9px] bg-[#00f0ff]/20 text-[#00f0ff] px-1.5 py-0.5 rounded font-mono font-bold">
-                  NEW
+                  {isId ? 'BARU' : 'NEW'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-300 truncate">
-                Fitur terbaru telah tersedia dari server.
+                {isId ? 'Fitur terbaru telah tersedia dari server.' : 'Latest features and improvements are ready.'}
               </p>
             </div>
           </div>
@@ -57,7 +59,7 @@ export const AppUpdateBanner: React.FC = () => {
               className="px-3 py-1.5 bg-[#00f0ff] hover:bg-[#00d0e6] text-black font-extrabold text-xs rounded-xl shadow-md transition-all active:scale-95 flex items-center gap-1"
             >
               <RefreshCw className={`w-3 h-3 ${isUpdating ? 'animate-spin' : ''}`} />
-              <span>{isUpdating ? 'Memuat...' : 'Perbarui'}</span>
+              <span>{isUpdating ? (isId ? 'Memuat...' : 'Loading...') : (isId ? 'Perbarui' : 'Update')}</span>
             </button>
             <button
               onClick={() => {
@@ -65,7 +67,7 @@ export const AppUpdateBanner: React.FC = () => {
                 setDismissed(true);
               }}
               className="p-1 text-slate-400 hover:text-white rounded-lg transition-colors"
-              title="Tutup"
+              title={isId ? 'Tutup' : 'Close'}
             >
               <X className="w-4 h-4" />
             </button>

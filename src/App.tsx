@@ -66,7 +66,8 @@ import {
 type NavTab = 'home' | 'markets' | 'trade' | 'pay' | 'wallet';
 
 const WalletAppContent: React.FC = () => {
-  const { isInitialized, isLocked, encryptedVault, settings, activeAccount, t } = useWallet();
+  const { isInitialized, isLocked, encryptedVault, settings, activeAccount, showToast, t } = useWallet();
+  const isId = settings.language === 'id';
   const { navigate } = useAppRouter();
   const isAdminListingAllowed =
     isAdminSessionActiveSync() ||
@@ -192,7 +193,13 @@ const WalletAppContent: React.FC = () => {
   const handleOpenFutures = (pairSymbol: string = 'BTC/USDT') => {
     if (settings.systemFeatures?.futuresEnabled === false) {
       NativeBridge.hapticFeedback('warning');
-      alert('Fitur Futures Trading 100x sedang dinonaktifkan sementara oleh developer.');
+      showToast({
+        type: 'warning',
+        title: isId ? 'Futures Nonaktif' : 'Futures Disabled',
+        message: isId
+          ? 'Fitur Futures Trading 100x sedang dinonaktifkan sementara oleh developer.'
+          : '100x Futures Trading is temporarily disabled by the developer.'
+      });
       return;
     }
     setFuturesInitialPair(pairSymbol);
@@ -202,7 +209,13 @@ const WalletAppContent: React.FC = () => {
   const handleOpenPresale = (initialTab: 'presale' | 'airdrop' | 'monitor' = 'presale') => {
     if (settings.systemFeatures?.presaleEnabled === false) {
       NativeBridge.hapticFeedback('warning');
-      alert('Fitur Presale Launchpad sedang dinonaktifkan sementara oleh developer.');
+      showToast({
+        type: 'warning',
+        title: isId ? 'Presale Nonaktif' : 'Presale Disabled',
+        message: isId
+          ? 'Fitur Presale Launchpad sedang dinonaktifkan sementara oleh developer.'
+          : 'Presale Launchpad is temporarily disabled by the developer.'
+      });
       return;
     }
     setPresaleInitialTab(initialTab);
@@ -212,7 +225,13 @@ const WalletAppContent: React.FC = () => {
   const handleOpenDApps = () => {
     if (settings.systemFeatures?.dappsEnabled === false) {
       NativeBridge.hapticFeedback('warning');
-      alert('Fitur DApps Web3 Browser sedang dinonaktifkan sementara oleh developer.');
+      showToast({
+        type: 'warning',
+        title: isId ? 'DApps Nonaktif' : 'DApps Disabled',
+        message: isId
+          ? 'Fitur DApps Web3 Browser sedang dinonaktifkan sementara oleh developer.'
+          : 'Web3 DApps Browser is temporarily disabled by the developer.'
+      });
       return;
     }
     setShowDAppsModal(true);
@@ -263,7 +282,7 @@ const WalletAppContent: React.FC = () => {
       {/* Developer Global Maintenance Alert */}
       {settings.systemFeatures?.maintenanceMode && (
         <div className="bg-amber-500/20 border-b border-amber-500/40 py-2.5 px-4 text-center text-xs font-bold text-amber-300 flex items-center justify-center gap-2 select-none">
-          <span>⚠️ {settings.systemFeatures.maintenanceNotice || 'Sistem BaseRocky sedang dalam pemeliharaan terencana.'}</span>
+          <span>⚠️ {settings.systemFeatures.maintenanceNotice || (isId ? 'Sistem BaseRocky sedang dalam pemeliharaan terencana.' : 'BaseRocky system is currently undergoing scheduled maintenance.')}</span>
         </div>
       )}
 

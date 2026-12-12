@@ -1,5 +1,6 @@
 import React from 'react';
 import { AssetVerificationBadge } from '../types';
+import { useAppLanguage } from '../hooks/useAppLanguage';
 
 interface AssetVerifiedBadgeProps {
   badge?: AssetVerificationBadge;
@@ -11,8 +12,10 @@ interface AssetVerifiedBadgeProps {
 const BADGE_META: Record<
   Exclude<AssetVerificationBadge, 'none'>,
   {
-    title: string;
-    shortLabel: string;
+    titleId: string;
+    titleEn: string;
+    shortLabelId: string;
+    shortLabelEn: string;
     fillFrom: string;
     fillTo: string;
     strokeColor: string;
@@ -22,8 +25,10 @@ const BADGE_META: Record<
   }
 > = {
   blue: {
-    title: 'Terverifikasi Resmi (Centang Biru — Koin Direkomendasikan)',
-    shortLabel: 'Verified',
+    titleId: 'Terverifikasi Resmi (Centang Biru — Koin Direkomendasikan)',
+    titleEn: 'Officially Verified (Blue Check — Recommended Token)',
+    shortLabelId: 'Terverifikasi',
+    shortLabelEn: 'Verified',
     fillFrom: '#1DA1F2',
     fillTo: '#00D4FF',
     strokeColor: '#38BDF8',
@@ -32,8 +37,10 @@ const BADGE_META: Record<
     glowClass: 'drop-shadow-[0_0_4px_rgba(29,161,242,0.45)]'
   },
   green: {
-    title: 'Terverifikasi Aman & Likuid (Centang Hijau — Bagus untuk Trader)',
-    shortLabel: 'Safe Pick',
+    titleId: 'Terverifikasi Aman & Likuid (Centang Hijau — Bagus untuk Trader)',
+    titleEn: 'Verified Safe & Liquid (Green Check — Trader Friendly)',
+    shortLabelId: 'Pilihan Aman',
+    shortLabelEn: 'Safe Pick',
     fillFrom: '#10B981',
     fillTo: '#00E59B',
     strokeColor: '#34D399',
@@ -42,8 +49,10 @@ const BADGE_META: Record<
     glowClass: 'drop-shadow-[0_0_4px_rgba(16,185,129,0.45)]'
   },
   gold: {
-    title: 'Rekomendasi Utama Trader (Centang Emas — Top Tier)',
-    shortLabel: 'Top Pick',
+    titleId: 'Rekomendasi Utama Trader (Centang Emas — Top Tier)',
+    titleEn: 'Top Trader Recommendation (Gold Check — Top Tier)',
+    shortLabelId: 'Pilihan Utama',
+    shortLabelEn: 'Top Pick',
     fillFrom: '#F59E0B',
     fillTo: '#FDE047',
     strokeColor: '#FBBF24',
@@ -59,10 +68,13 @@ export const AssetVerifiedBadge: React.FC<AssetVerifiedBadgeProps> = ({
   showLabel = false,
   className = ''
 }) => {
+  const { isId } = useAppLanguage();
   if (!badge || badge === 'none') return null;
   const meta = BADGE_META[badge];
   if (!meta) return null;
 
+  const title = isId ? meta.titleId : meta.titleEn;
+  const shortLabel = isId ? meta.shortLabelId : meta.shortLabelEn;
   const px = size === 'xs' ? 13 : size === 'md' ? 17 : 15;
   const gradId = `avb-${badge}-${size}`;
 
@@ -72,7 +84,7 @@ export const AssetVerifiedBadge: React.FC<AssetVerifiedBadgeProps> = ({
       height={px}
       viewBox="0 0 24 24"
       fill="none"
-      aria-label={meta.title}
+      aria-label={title}
       className={`shrink-0 ${meta.glowClass}`}
     >
       <defs>
@@ -102,7 +114,7 @@ export const AssetVerifiedBadge: React.FC<AssetVerifiedBadgeProps> = ({
     return (
       <span
         className={`inline-flex items-center justify-center shrink-0 select-none ${className}`}
-        title={meta.title}
+        title={title}
       >
         {iconSvg}
       </span>
@@ -112,10 +124,10 @@ export const AssetVerifiedBadge: React.FC<AssetVerifiedBadgeProps> = ({
   return (
     <span
       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9.5px] font-extrabold tracking-tight shrink-0 select-none ${meta.pillClass} ${className}`}
-      title={meta.title}
+      title={title}
     >
       {iconSvg}
-      <span>{meta.shortLabel}</span>
+      <span>{shortLabel}</span>
     </span>
   );
 };

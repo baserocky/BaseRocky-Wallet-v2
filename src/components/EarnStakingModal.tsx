@@ -58,8 +58,11 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
     unstakeEarnPosition,
     formatCurrency,
     qrisConfig,
-    livePrices
+    livePrices,
+    language,
+    settings
   } = useWallet();
+  const isId = (language || settings?.language) === 'id';
 
   const [viewTab, setViewTab] = useState<'pools' | 'positions'>('pools');
   const [selectedSymbol, setSelectedSymbol] = useState<EarnAssetSymbol>('USDT');
@@ -170,21 +173,29 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
     setErrorMessage(null);
 
     if (!earnConfig.enabled || !selectedPool?.enabled) {
-      setErrorMessage(`Pool staking ${selectedSymbol} sedang dinonaktifkan sementara oleh Admin.`);
+      setErrorMessage(
+        isId
+          ? `Pool staking ${selectedSymbol} sedang dinonaktifkan sementara oleh Admin.`
+          : `${selectedSymbol} staking pool is temporarily disabled by Admin.`
+      );
       return;
     }
 
     const amt = parseFloat(stakeAmountInput);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setErrorMessage('Masukkan nominal staking yang valid.');
+      setErrorMessage(isId ? 'Masukkan nominal staking yang valid.' : 'Please enter a valid stake amount.');
       return;
     }
     if (amt < selectedPool.minStake) {
-      setErrorMessage(`Minimal staking ${selectedSymbol} adalah ${formatEarnAssetAmount(selectedPool.minStake, selectedSymbol)}.`);
+      setErrorMessage(
+        isId
+          ? `Minimal staking ${selectedSymbol} adalah ${formatEarnAssetAmount(selectedPool.minStake, selectedSymbol)}.`
+          : `Minimum ${selectedSymbol} stake is ${formatEarnAssetAmount(selectedPool.minStake, selectedSymbol)}.`
+      );
       return;
     }
     if (amt > selectedBalanceInfo.totalAvailable + 1e-8) {
-      setErrorMessage(`Saldo ${selectedSymbol} tidak mencukupi.`);
+      setErrorMessage(isId ? `Saldo ${selectedSymbol} tidak mencukupi.` : `Insufficient ${selectedSymbol} balance.`);
       return;
     }
 
@@ -198,7 +209,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
       setStakeAmountInput('');
       setViewTab('positions');
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Gagal memproses staking.');
+      setErrorMessage(err?.message || (isId ? 'Gagal memproses staking.' : 'Failed to process staking.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -210,7 +221,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
     try {
       await claimEarnReward(pos.id);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Gagal mengklaim bunga.');
+      setErrorMessage(err?.message || (isId ? 'Gagal mengklaim bunga.' : 'Failed to claim yield.'));
     } finally {
       setProcessingPosId(null);
     }
@@ -222,7 +233,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
     try {
       await unstakeEarnPosition(pos.id);
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Gagal menarik dana staking.');
+      setErrorMessage(err?.message || (isId ? 'Gagal menarik dana staking.' : 'Failed to unstake funds.'));
     } finally {
       setProcessingPosId(null);
     }
@@ -244,9 +255,13 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
               <TrendingUp className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-white tracking-tight">Bunga & Earn Vault</h2>
+              <h2 className="text-base font-extrabold text-white tracking-tight">
+                {isId ? 'Bunga & Earn Vault' : 'Yield & Earn Vault'}
+              </h2>
               <p className="text-[11px] text-slate-400">
-                Staking global BNB, SOL, ETH, USDT, USDC & IDR · Bunga dihitung real-time
+                {isId
+                  ? 'Staking global BNB, SOL, ETH, USDT, USDC & IDR · Bunga dihitung real-time'
+                  : 'Global BNB, SOL, ETH, USDT, USDC & IDR staking · Yield accrued real-time'}
               </p>
             </div>
           </div>
@@ -254,7 +269,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
             <button
               onClick={handleManualRefresh}
               className="w-9 h-9 rounded-xl bg-[#161e2b] hover:bg-[#1e293b] border border-[#253145] text-slate-300 flex items-center justify-center transition-colors"
-              title="Sinkronkan Data APY Terbaru"
+              title={isId ? 'Sinkronkan Data APY Terbaru' : 'Sync Latest APY Data'}
             >
               <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#00f0ff]' : ''}`} />
             </button>
@@ -273,14 +288,20 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
           {!earnConfig.enabled && (
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-200">
               <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <span>Program Bunga & Earn sedang dalam penyesuaian Admin. Posisi aktif tetap dapat dipantau.</span>
+              <span>
+                {isId
+                  ? 'Program Bunga & Earn sedang dalam penyesuaian Admin. Posisi aktif tetap dapat dipantau.'
+                  : 'Yield & Earn program is temporarily paused by Admin. Active positions can still be monitored.'}
+              </span>
             </div>
           )}
 
           {/* Summary Metrics Row */}
           <div className="bg-[#131924] border border-[#1f2938] rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-3 gap-4">
             <div>
-              <div className="text-[11px] text-slate-400 font-medium">Total Nilai Staking Anda</div>
+              <div className="text-[11px] text-slate-400 font-medium">
+                {isId ? 'Total Nilai Staking Anda' : 'Total Staked Value'}
+              </div>
               <div className="text-lg font-black text-white font-mono mt-0.5">
                 {formatCurrency(summaryStats.totalStakedUsd)}
               </div>
@@ -289,18 +310,22 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-slate-400 font-medium">Bunga Belum Diklaim</div>
+              <div className="text-[11px] text-slate-400 font-medium">
+                {isId ? 'Bunga Belum Diklaim' : 'Unclaimed Yield'}
+              </div>
               <div className="text-lg font-black text-emerald-400 font-mono mt-0.5">
                 +{formatCurrency(summaryStats.totalPendingRewardUsd)}
               </div>
               <div className="text-[11px] text-emerald-500/80 font-mono">
-                Mengalir per detik
+                {isId ? 'Mengalir per detik' : 'Streaming per second'}
               </div>
             </div>
             <div className="col-span-2 sm:col-span-1 flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 sm:border-l border-[#1f2938] pt-3 sm:pt-0 sm:pl-4">
-              <div className="text-[11px] text-slate-400 font-medium">Posisi Aktif</div>
+              <div className="text-[11px] text-slate-400 font-medium">
+                {isId ? 'Posisi Aktif' : 'Active Positions'}
+              </div>
               <div className="text-base font-extrabold text-[#00f0ff] font-mono">
-                {summaryStats.activeCount} Kontrak
+                {summaryStats.activeCount} {isId ? 'Kontrak' : 'Contracts'}
               </div>
             </div>
           </div>
@@ -317,7 +342,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
               }`}
             >
               <Coins className="w-3.5 h-3.5" />
-              <span>Pool Staking (6 Aset)</span>
+              <span>{isId ? 'Pool Staking (6 Aset)' : 'Staking Pools (6 Assets)'}</span>
             </button>
             <button
               type="button"
@@ -329,7 +354,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              <span>Posisi Saya ({userPositions.length})</span>
+              <span>{isId ? `Posisi Saya (${userPositions.length})` : `My Positions (${userPositions.length})`}</span>
             </button>
           </div>
 
@@ -374,7 +399,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                           <div className="min-w-0">
                             <div className="text-xs font-extrabold text-white truncate">{sym}</div>
                             <div className="text-[10px] text-slate-400 truncate">
-                              {pool.enabled ? 'Aktif' : 'Nonaktif'}
+                              {pool.enabled ? (isId ? 'Aktif' : 'Active') : (isId ? 'Nonaktif' : 'Inactive')}
                             </div>
                           </div>
                         </div>
@@ -383,13 +408,13 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                             {pool.apyPercent}%
                           </div>
                           <div className="text-[9px] text-slate-500 font-mono">
-                            s/d {maxApy}%
+                            {isId ? 's/d' : 'up to'} {maxApy}%
                           </div>
                         </div>
                       </div>
 
                       <div className="pt-1.5 border-t border-[#1e2736] flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                        <span>Saldo:</span>
+                        <span>{isId ? 'Saldo:' : 'Balance:'}</span>
                         <span className="text-slate-200 font-semibold truncate ml-1">
                           {sym === 'IDR'
                             ? `Rp ${Math.round(balInfo.totalAvailable).toLocaleString('id-ID')}`
@@ -415,14 +440,16 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                       </p>
                     </div>
                     <div className="text-right">
-                      <div className="text-[10px] text-slate-400">APY Efektif</div>
+                      <div className="text-[10px] text-slate-400">{isId ? 'APY Efektif' : 'Effective APY'}</div>
                       <div className="text-lg font-black text-emerald-400 font-mono">{effectiveApy}% APY</div>
                     </div>
                   </div>
 
                   {/* Duration Selector */}
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-slate-300">Pilih Tenor Staking</label>
+                    <label className="block text-xs font-bold text-slate-300">
+                      {isId ? 'Pilih Tenor Staking' : 'Select Staking Term'}
+                    </label>
                     <div className="grid grid-cols-3 gap-2">
                       {([0, 30, 90] as const).map((days) => {
                         const isDisabled = days === 0 && !selectedPool.flexibleEnabled;
@@ -441,7 +468,11 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                             } disabled:opacity-40`}
                           >
                             <div className="flex items-center justify-between text-[11px] font-bold">
-                              <span>{days === 0 ? 'Fleksibel' : `${days} Hari`}</span>
+                              <span>
+                                {days === 0
+                                  ? isId ? 'Fleksibel' : 'Flexible'
+                                  : isId ? `${days} Hari` : `${days} Days`}
+                              </span>
                               {days === 0 ? (
                                 <Unlock className="w-3 h-3 text-emerald-400" />
                               ) : (
@@ -460,9 +491,12 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                   {/* Amount Input */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-300">Jumlah Stake ({selectedSymbol})</span>
+                      <span className="font-bold text-slate-300">
+                        {isId ? `Jumlah Stake (${selectedSymbol})` : `Stake Amount (${selectedSymbol})`}
+                      </span>
                       <span className="text-slate-400 font-mono">
-                        Tersedia: <strong className="text-white">{formatEarnAssetAmount(selectedBalanceInfo.totalAvailable, selectedSymbol)}</strong>
+                        {isId ? 'Tersedia:' : 'Available:'}{' '}
+                        <strong className="text-white">{formatEarnAssetAmount(selectedBalanceInfo.totalAvailable, selectedSymbol)}</strong>
                       </span>
                     </div>
 
@@ -510,7 +544,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                           }}
                           className="text-[11px] font-bold text-[#00f0ff] hover:underline flex items-center gap-1"
                         >
-                          <span>Isi Saldo {selectedSymbol}</span>
+                          <span>{isId ? `Isi Saldo ${selectedSymbol}` : `Top Up ${selectedSymbol}`}</span>
                           <ArrowRight className="w-3 h-3" />
                         </button>
                       )}
@@ -520,13 +554,17 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                   {/* Yield Estimator & Dev Receiver Wallet Info */}
                   <div className="bg-[#0b1017] border border-[#1d2736] rounded-xl p-3 space-y-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Estimasi Bunga / Bulan:</span>
+                      <span className="text-slate-400">
+                        {isId ? 'Estimasi Bunga / Bulan:' : 'Est. Monthly Yield:'}
+                      </span>
                       <span className="font-mono font-bold text-emerald-400">
                         +{formatEarnAssetAmount(estimatedMonthlyReward, selectedSymbol)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Estimasi Bunga / Tahun:</span>
+                      <span className="text-slate-400">
+                        {isId ? 'Estimasi Bunga / Tahun:' : 'Est. Yearly Yield:'}
+                      </span>
                       <span className="font-mono font-bold text-emerald-400">
                         +{formatEarnAssetAmount(estimatedYearlyReward, selectedSymbol)}
                       </span>
@@ -535,7 +573,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-400 min-w-0">
                         <ShieldCheck className="w-3.5 h-3.5 text-[#00f0ff] shrink-0" />
                         <span className="truncate">
-                          Dompet Staking Dev ({selectedSymbol === 'SOL' ? 'Solana' : selectedSymbol === 'IDR' ? 'IDR Vault' : 'EVM'}):
+                          {isId ? 'Dompet Staking Vault' : 'Vault Staking Wallet'} ({selectedSymbol === 'SOL' ? 'Solana' : selectedSymbol === 'IDR' ? 'IDR Vault' : 'EVM'}):
                         </span>
                       </div>
                       <button
@@ -564,11 +602,15 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                     {isSubmitting ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Memproses Staking...</span>
+                        <span>{isId ? 'Memproses Staking...' : 'Processing Stake...'}</span>
                       </>
                     ) : (
                       <>
-                        <span>Mulai Stake {selectedSymbol} ({effectiveApy}% APY)</span>
+                        <span>
+                          {isId
+                            ? `Mulai Stake ${selectedSymbol} (${effectiveApy}% APY)`
+                            : `Stake ${selectedSymbol} (${effectiveApy}% APY)`}
+                        </span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
@@ -586,9 +628,13 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                     <Coins className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
-                    <div className="text-sm font-bold text-white">Belum Ada Posisi Staking</div>
+                    <div className="text-sm font-bold text-white">
+                      {isId ? 'Belum Ada Posisi Staking' : 'No Staking Positions Yet'}
+                    </div>
                     <p className="text-xs text-slate-400">
-                      Pilih aset BNB, SOL, ETH, USDT, USDC, atau IDR pada tab Pool Staking untuk mulai menghasilkan bunga pasif.
+                      {isId
+                        ? 'Pilih aset BNB, SOL, ETH, USDT, USDC, atau IDR pada tab Pool Staking untuk mulai menghasilkan bunga pasif.'
+                        : 'Select BNB, SOL, ETH, USDT, USDC, or IDR on the Staking Pools tab to start earning passive yield.'}
                     </p>
                   </div>
                   <button
@@ -596,7 +642,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                     onClick={() => setViewTab('pools')}
                     className="px-4 py-2 rounded-xl bg-[#00f0ff] text-black text-xs font-extrabold hover:bg-[#00d8e6] transition-colors"
                   >
-                    Lihat Pool Staking
+                    {isId ? 'Lihat Pool Staking' : 'Browse Staking Pools'}
                   </button>
                 </div>
               ) : (
@@ -628,15 +674,21 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                               <span>{formatEarnAssetAmount(pos.amount, pos.symbol)}</span>
                             </div>
                             <div className="text-[11px] text-slate-400">
-                              {pos.apyPercent}% APY · {pos.lockDays === 0 ? 'Fleksibel' : `Kunci ${pos.lockDays} Hari`} ·{' '}
-                              {pos.settlementType === 'onchain' ? 'On-Chain Terverifikasi' : 'Vault Ledger'}
+                              {pos.apyPercent}% APY ·{' '}
+                              {pos.lockDays === 0
+                                ? isId ? 'Fleksibel' : 'Flexible'
+                                : isId ? `Kunci ${pos.lockDays} Hari` : `${pos.lockDays}-Day Lock`}{' '}
+                              ·{' '}
+                              {pos.settlementType === 'onchain'
+                                ? isId ? 'On-Chain Terverifikasi' : 'Verified On-Chain'
+                                : 'Vault Ledger'}
                             </div>
                           </div>
                         </div>
 
                         <div className="text-right shrink-0">
                           <div className={`text-xs font-extrabold ${isActive ? 'text-emerald-400' : 'text-slate-400'}`}>
-                            {isActive ? 'Aktif' : 'Selesai'}
+                            {isActive ? (isId ? 'Aktif' : 'Active') : (isId ? 'Selesai' : 'Completed')}
                           </div>
                           {isActive && (
                             <div className="text-[11px] font-mono text-emerald-300">
@@ -648,13 +700,13 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
 
                       <div className="grid grid-cols-2 gap-2 text-[11px] bg-[#0c1118] rounded-xl p-2.5 border border-[#1a2230]">
                         <div>
-                          <span className="text-slate-500">Total Sudah Diklaim:</span>
+                          <span className="text-slate-500">{isId ? 'Total Sudah Diklaim:' : 'Total Claimed:'}</span>
                           <div className="font-mono font-bold text-slate-200 mt-0.5">
                             {formatEarnAssetAmount(pos.claimedReward || 0, pos.symbol)}
                           </div>
                         </div>
                         <div className="text-right">
-                          <span className="text-slate-500">Tujuan Dana Dev:</span>
+                          <span className="text-slate-500">{isId ? 'Dompet Staking:' : 'Vault Address:'}</span>
                           <div className="font-mono text-slate-300 mt-0.5 flex items-center justify-end gap-1">
                             <span>
                               {pos.devWalletAddress
@@ -667,7 +719,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-[#00f0ff] hover:underline"
-                                title="Lihat Transaksi On-Chain"
+                                title={isId ? 'Lihat Transaksi On-Chain' : 'View On-Chain Transaction'}
                               >
                                 <ExternalLink className="w-3 h-3" />
                               </a>
@@ -684,7 +736,7 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                             onClick={() => handleClaim(pos)}
                             className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold transition-all disabled:opacity-40"
                           >
-                            {busy ? 'Memproses...' : 'Klaim Bunga'}
+                            {busy ? (isId ? 'Memproses...' : 'Processing...') : (isId ? 'Klaim Bunga' : 'Claim Yield')}
                           </button>
                           <button
                             type="button"
@@ -692,7 +744,9 @@ export const EarnStakingModal: React.FC<EarnStakingModalProps> = ({
                             onClick={() => handleUnstake(pos)}
                             className="flex-1 py-2.5 px-3 rounded-xl bg-[#1a2232] hover:bg-[#243046] border border-[#2c3a54] text-white text-xs font-extrabold transition-all disabled:opacity-40"
                           >
-                            {isLockedPlan ? `Terkunci (${daysRemaining}H lagi)` : 'Unstake & Tarik'}
+                            {isLockedPlan
+                              ? isId ? `Terkunci (${daysRemaining}H lagi)` : `Locked (${daysRemaining}d left)`
+                              : isId ? 'Unstake & Tarik' : 'Unstake & Withdraw'}
                           </button>
                         </div>
                       )}

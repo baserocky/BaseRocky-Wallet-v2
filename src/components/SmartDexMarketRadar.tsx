@@ -495,7 +495,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                           onSelectTokenForTrade(item, 'auto_buy');
                         }}
                         className="h-8 px-2 flex items-center justify-center bg-emerald-500/15 hover:bg-emerald-500 text-emerald-400 hover:text-black font-extrabold text-[10px] rounded-xl border border-emerald-500/30 transition-colors cursor-pointer"
-                        title="Auto Buy Smart"
+                        title={isId ? 'Auto Buy Cerdas' : 'Auto Buy Smart'}
                       >
                         <Target className="w-3 h-3 mr-0.5" />
                         <span className="hidden sm:inline">Auto Buy</span>
@@ -509,7 +509,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                           onSelectTokenForTrade(item, 'auto_sell');
                         }}
                         className="h-8 px-2 flex items-center justify-center bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white font-extrabold text-[10px] rounded-xl border border-rose-500/30 transition-colors cursor-pointer"
-                        title="Auto Sell Smart"
+                        title={isId ? 'Auto Sell Cerdas' : 'Auto Sell Smart'}
                       >
                         <ShieldCheck className="w-3 h-3 mr-0.5" />
                         <span className="hidden sm:inline">Auto Sell</span>
@@ -525,7 +525,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                         className="h-8 px-2.5 min-w-[54px] flex items-center justify-center bg-gradient-to-r from-[#00f0ff] to-cyan-400 hover:from-[#00d8e6] hover:to-cyan-300 text-black font-black text-xs rounded-xl shadow-md shadow-[#00f0ff]/20 active:scale-95 transition-colors shrink-0 cursor-pointer"
                       >
                         <Zap className="w-3 h-3 fill-black mr-0.5" />
-                        <span>Trade</span>
+                        <span>{isId ? 'Tukar' : 'Trade'}</span>
                       </button>
                     </div>
                   </div>
@@ -548,7 +548,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                     <button
                       onClick={(e) => handleCopyCA(item.address, e)}
                       className="text-slate-400 hover:text-[#00f0ff] font-mono text-[10px] flex items-center gap-1 transition-colors"
-                      title="Salin Contract Address"
+                      title={isId ? 'Salin Contract Address' : 'Copy Contract Address'}
                     >
                       {copiedAddress === item.address ? (
                         <>
@@ -569,7 +569,7 @@ export const SmartDexMarketRadar: React.FC<SmartDexMarketRadarProps> = ({
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
                       className="text-slate-400 hover:text-white transition-colors"
-                      title="Buka di DexScreener"
+                      title={isId ? 'Buka di DexScreener' : 'Open on DexScreener'}
                     >
                       <ExternalLink className="w-3 h-3" />
                     </a>

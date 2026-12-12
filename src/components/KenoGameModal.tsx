@@ -93,7 +93,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
     language
   } = useWallet();
 
-  const isId = language === 'id' || settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const idrPerUsd =
     Number(qrisConfig?.exchangeRateIdrPerUsd) > 1000
       ? Number(qrisConfig.exchangeRateIdrPerUsd)
@@ -874,7 +874,9 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                 showToast({
                   type: 'success',
                   title: isId ? 'Saldo Demo Diisi Ulang' : 'Demo Balance Reset',
-                  message: 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
+                  message: isId
+                    ? 'Saldo DEMO dikembalikan ke Rp 1.000.000.'
+                    : 'DEMO balance reset to Rp 1,000,000.'
                 });
               } else if (onOpenDeposit) {
                 onClose();
@@ -904,7 +906,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
             <button
               type="button"
               onClick={() => setSoundEnabled(s => !s)}
-              aria-label="Toggle Sound"
+              aria-label={isId ? 'Ubah Suara' : 'Toggle Sound'}
               className="w-9 h-9 rounded-xl bg-[#091620] hover:bg-[#152a38] border border-[#1d3444] flex items-center justify-center text-slate-300 transition-colors cursor-pointer"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4 text-[#00f0ff]" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
@@ -916,7 +918,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                 playSound('pick');
                 onClose();
               }}
-              aria-label="Tutup Permainan"
+              aria-label={isId ? 'Tutup Permainan' : 'Close Game'}
               className="w-9 h-9 rounded-xl bg-[#091620] hover:bg-[#1b3140] border border-[#1d3444] flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -1608,7 +1610,7 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                                 {formatMoneyWithUnit(r.pnl, r.currency)}
                               </div>
                               <div className="text-[10px] text-slate-500">
-                                Bet {formatMoneyWithUnit(r.betAmount, r.currency)}
+                                {isId ? 'Taruhan' : 'Bet'} {formatMoneyWithUnit(r.betAmount, r.currency)}
                               </div>
                             </div>
                             <ReceiptText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -1682,7 +1684,9 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
                         {copiedHash ? (
                           <Check className="w-3.5 h-3.5 text-[#00e701] shrink-0" />
                         ) : (
-                          <span className="text-[10px] text-[#00f0ff] shrink-0">Copy</span>
+                          <span className="text-[10px] text-[#00f0ff] shrink-0">
+                            {isId ? 'Salin' : 'Copy'}
+                          </span>
                         )}
                       </button>
                     </div>
@@ -1690,7 +1694,8 @@ export const KenoGameModal: React.FC<KenoGameModalProps> = ({
 
                   {lastRound && (
                     <div className="bg-[#0b161f] border border-[#1a2f3e] rounded-xl p-2.5 font-mono text-[10px] text-slate-400 break-all">
-                      Last Result Hash: <span className="text-slate-200">{lastRound.resultHash}</span>
+                      {isId ? 'Hash Hasil Terakhir:' : 'Last Result Hash:'}{' '}
+                      <span className="text-slate-200">{lastRound.resultHash}</span>
                     </div>
                   )}
                 </div>

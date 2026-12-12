@@ -70,10 +70,11 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
     formatCurrency,
     qrisConfig,
     showToast,
-    settings
+    settings,
+    language
   } = useWallet();
 
-  const isId = settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const [currentStock, setCurrentStock] = useState<StockAsset>(initialStock);
   const [isFav, setIsFav] = useState<boolean>(() => isStockFavorite(initialStock.symbol));
   const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>('1H');
@@ -478,7 +479,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               type="button"
               onClick={() => setChartType(chartType === 'candle' ? 'line' : 'candle')}
               className="p-1.5 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
-              title="Ganti Tipe Grafik"
+              title={isId ? 'Ganti Tipe Grafik' : 'Switch Chart Type'}
             >
               {chartType === 'candle' ? <BarChart2 className="w-4 h-4 text-[#00f0ff]" /> : <LineChartIcon className="w-4 h-4" />}
             </button>
@@ -486,7 +487,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               type="button"
               onClick={() => setIsTimeframeModalOpen(true)}
               className="p-1.5 hover:text-white rounded-lg hover:bg-neutral-800 transition-colors"
-              title="Pengaturan Waktu"
+              title={isId ? 'Pengaturan Waktu' : 'Timeframe Settings'}
             >
               <SlidersHorizontal className="w-4 h-4" />
             </button>
@@ -530,7 +531,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                 </span>
               </div>
               <p className="text-[10px] font-mono text-slate-400 mt-0.5">
-                {isIdxStock ? 'IDX / Bursa Efek Indonesia' : `${currentStock.exchange || 'NASDAQ / NYSE'} · Global`} · Sync {syncedTimeStr}
+                {isIdxStock ? (isId ? 'IDX / Bursa Efek Indonesia' : 'IDX / Indonesia Stock Exchange') : `${currentStock.exchange || 'NASDAQ / NYSE'} · Global`} · Sync {syncedTimeStr}
               </p>
             </div>
 
@@ -774,7 +775,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                 <StockLogo symbol={currentStock.symbol} logoUrl={currentStock.logoUrl} size={28} />
                 <div>
                   <div className="text-sm font-bold text-white flex items-center gap-2">
-                    <span>{tradeSide === 'buy' ? 'Beli (Long)' : 'Jual (Short)'} {currentStock.symbol}</span>
+                    <span>{tradeSide === 'buy' ? (isId ? 'Beli (Long)' : 'Buy (Long)') : (isId ? 'Jual (Short)' : 'Sell (Short)')} {currentStock.symbol}</span>
                     <span className={`text-[10px] font-black px-1.5 py-0.2 rounded uppercase ${
                       tradeSide === 'buy' ? 'bg-[#00d182] text-black' : 'bg-[#ff3b69] text-white'
                     }`}>
@@ -782,7 +783,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                     </span>
                   </div>
                   <div className="text-[10px] text-slate-400 font-mono">
-                    Harga: ${formatStockUsd(currentStock.priceUsd)}{currentStock.region === 'indonesia' ? ` (Rp${idrPrice})` : ''}
+                    {isId ? 'Harga:' : 'Price:'} ${formatStockUsd(currentStock.priceUsd)}{currentStock.region === 'indonesia' ? ` (Rp${idrPrice})` : ''}
                   </div>
                 </div>
               </div>
@@ -814,7 +815,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
                   tradeMode === 'spot' ? 'bg-[#00f0ff] text-black shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Spot Saham
+                {isId ? 'Spot Saham' : 'Spot Stocks'}
               </button>
             </div>
 
@@ -848,7 +849,7 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               <div className="flex justify-between text-xs text-slate-300">
                 <span>{isId ? 'Nominal Transaksi (USDT)' : 'Order Value (USDT)'}</span>
                 <span className="font-mono text-slate-400">
-                  Saldo: {userUsdtBalance.toFixed(2)} USDT
+                  {isId ? 'Saldo:' : 'Balance:'} {userUsdtBalance.toFixed(2)} USDT
                 </span>
               </div>
 
@@ -929,7 +930,9 @@ export const StockDetailModal: React.FC<StockDetailModalProps> = ({
               ) : (
                 <>
                   <span>
-                    {isId ? 'Konfirmasi Order' : 'Confirm Order'} {tradeSide === 'buy' ? 'Beli / Long' : 'Jual / Short'}
+                    {isId
+                      ? `Konfirmasi Order ${tradeSide === 'buy' ? 'Beli / Long' : 'Jual / Short'}`
+                      : `Confirm ${tradeSide === 'buy' ? 'Buy / Long' : 'Sell / Short'} Order`}
                   </span>
                 </>
               )}

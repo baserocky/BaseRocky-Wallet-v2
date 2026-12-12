@@ -72,10 +72,11 @@ export const TradeView: React.FC<TradeViewProps> = ({ initialToken, onOpenDeposi
     formatCurrency,
     showToast,
     addCustomToken,
+    language,
     t
   } = useWallet();
 
-  const isId = settings?.language === 'id';
+  const isId = (language || settings?.language || 'id') === 'id';
   const toggleLanguage = () => updateSettings({ language: isId ? 'en' : 'id' });
 
   // Smart Auto-Detector State

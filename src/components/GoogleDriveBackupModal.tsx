@@ -35,7 +35,8 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { encryptedVault, unlock } = useWallet();
+  const { encryptedVault, unlock, language, settings } = useWallet();
+  const isId = (language || settings?.language) === 'id';
   const [currentUser, setCurrentUser] = useState<User | null>(auth.currentUser);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +64,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
       setCurrentUser(res.user);
       confetti({ particleCount: 40, spread: 50 });
     } catch (err: any) {
-      setError(err.message || 'Gagal masuk dengan Google');
+      setError(err.message || (isId ? 'Gagal masuk dengan Google' : 'Failed to sign in with Google'));
     } finally {
       setLoading(false);
     }
@@ -83,7 +84,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
       const files = await listVaultBackupsFromDrive();
       setBackups(files);
     } catch (err: any) {
-      setError(err.message || 'Gagal memuat daftar backup');
+      setError(err.message || (isId ? 'Gagal memuat daftar cadangan' : 'Failed to load backup list'));
     } finally {
       setLoadingBackups(false);
     }
@@ -91,7 +92,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
 
   const handleBackupNow = async () => {
     if (!encryptedVault) {
-      setError('Tidak ada brankas dompet aktif untuk dicadangkan');
+      setError(isId ? 'Tidak ada brankas dompet aktif untuk dicadangkan' : 'No active wallet vault found to back up');
       return;
     }
     setError(null);
@@ -99,11 +100,15 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
     try {
       const vaultDataString = JSON.stringify(encryptedVault);
       await backupVaultToDrive(vaultDataString, 'BaseRocky Wallet Main Vault');
-      setSuccessMsg('Brankas berhasil dicadangkan ke Google Drive dengan enkripsi aman!');
+      setSuccessMsg(
+        isId
+          ? 'Brankas berhasil dicadangkan ke Google Drive dengan enkripsi aman!'
+          : 'Vault successfully backed up to Google Drive with secure encryption!'
+      );
       confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
       await loadBackupList();
     } catch (err: any) {
-      setError(err.message || 'Gagal mencadangkan brankas');
+      setError(err.message || (isId ? 'Gagal mencadangkan brankas' : 'Failed to back up vault'));
     } finally {
       setLoading(false);
     }
@@ -111,7 +116,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
 
   const handleRestoreBackup = async (fileId: string) => {
     if (!pinForRestore || pinForRestore.length < 6) {
-      setError('Masukkan 6-digit PIN brankas yang dicadangkan');
+      setError(isId ? 'Masukkan 6-digit PIN brankas yang dicadangkan' : 'Enter the 6-digit PIN for the backed up vault');
       return;
     }
     setError(null);
@@ -120,7 +125,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
       const backupJsonStr = await downloadVaultBackupFromDrive(fileId);
       const parsedVault = JSON.parse(backupJsonStr);
       if (!parsedVault.salt || !parsedVault.ciphertext) {
-        throw new Error('Format file cadangan tidak valid');
+        throw new Error(isId ? 'Format file cadangan tidak valid' : 'Invalid backup file format');
       }
 
       // Save to localStorage
@@ -129,15 +134,15 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
       // Attempt unlocking
       const unlocked = await unlock(pinForRestore);
       if (unlocked) {
-        setSuccessMsg('Brankas berhasil dipulihkan dari Google Drive!');
+        setSuccessMsg(isId ? 'Brankas berhasil dipulihkan dari Google Drive!' : 'Vault successfully restored from Google Drive!');
         confetti({ particleCount: 100, spread: 90 });
         setRestoreConfirmFileId(null);
         setPinForRestore('');
       } else {
-        throw new Error('PIN tidak cocok untuk mendekripsi file cadangan ini');
+        throw new Error(isId ? 'PIN tidak cocok untuk mendekripsi file cadangan ini' : 'Incorrect PIN to decrypt this backup file');
       }
     } catch (err: any) {
-      setError(err.message || 'Gagal memulihkan cadangan');
+      setError(err.message || (isId ? 'Gagal memulihkan cadangan' : 'Failed to restore backup'));
     } finally {
       setLoading(false);
     }
@@ -159,8 +164,10 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                 <Cloud className="w-4 h-4 text-black" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-white">Google Drive Backup</h3>
-                <p className="text-[11px] text-gray-400">Encrypted cloud vault backup & sync</p>
+                <h3 className="text-base font-bold text-white">{isId ? 'Cadangan Google Drive' : 'Google Drive Backup'}</h3>
+                <p className="text-[11px] text-gray-400">
+                  {isId ? 'Cadangan & sinkronisasi brankas cloud terenkripsi' : 'Encrypted cloud vault backup & sync'}
+                </p>
               </div>
             </div>
             <button
@@ -189,14 +196,14 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                     </div>
                   )}
                   <div>
-                    <div className="text-sm font-bold text-white">{currentUser.displayName || 'Google User'}</div>
+                    <div className="text-sm font-bold text-white">{currentUser.displayName || (isId ? 'Pengguna Google' : 'Google User')}</div>
                     <div className="text-xs text-gray-400 font-mono">{currentUser.email}</div>
                   </div>
                 </div>
                 <button
                   onClick={handleGoogleLogout}
                   className="p-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-red-400 transition-colors"
-                  title="Sign out"
+                  title={isId ? 'Keluar' : 'Sign out'}
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -206,9 +213,11 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                 <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center mx-auto mb-3">
                   <Cloud className="w-6 h-6" />
                 </div>
-                <h4 className="text-sm font-bold text-white">Connect Google Drive</h4>
+                <h4 className="text-sm font-bold text-white">{isId ? 'Hubungkan Google Drive' : 'Connect Google Drive'}</h4>
                 <p className="text-xs text-gray-400 mt-1 mb-4">
-                  Safely store encrypted AES-256 vault files in your private Google Drive storage.
+                  {isId
+                    ? 'Simpan file brankas terenkripsi AES-256 dengan aman di penyimpanan Google Drive pribadi Anda.'
+                    : 'Safely store encrypted AES-256 vault files in your private Google Drive storage.'}
                 </p>
 
                 <button
@@ -234,7 +243,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                       d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                     />
                   </svg>
-                  <span>Sign in with Google</span>
+                  <span>{isId ? 'Masuk dengan Google' : 'Sign in with Google'}</span>
                 </button>
               </div>
             )}
@@ -262,26 +271,32 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md shadow-cyan-500/20 disabled:opacity-50"
                 >
                   <CloudUpload className="w-4 h-4 text-black" />
-                  <span>{loading ? 'Backing up...' : 'Backup Current Wallet to Google Drive'}</span>
+                  <span>
+                    {loading
+                      ? isId ? 'Mencadangkan...' : 'Backing up...'
+                      : isId ? 'Cadangkan Dompet Sekarang ke Google Drive' : 'Backup Current Wallet to Google Drive'}
+                  </span>
                 </button>
 
                 {/* Backup History List */}
                 <div className="space-y-2 pt-2">
                   <div className="flex items-center justify-between text-xs text-gray-400">
-                    <span className="font-semibold uppercase tracking-wider">Saved Cloud Backups</span>
+                    <span className="font-semibold uppercase tracking-wider">
+                      {isId ? 'Cadangan Cloud Tersimpan' : 'Saved Cloud Backups'}
+                    </span>
                     <button
                       onClick={loadBackupList}
                       disabled={loadingBackups}
                       className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-medium"
                     >
                       <RefreshCw className={`w-3 h-3 ${loadingBackups ? 'animate-spin' : ''}`} />
-                      <span>Refresh</span>
+                      <span>{isId ? 'Segarkan' : 'Refresh'}</span>
                     </button>
                   </div>
 
                   {backups.length === 0 ? (
                     <div className="p-4 rounded-xl bg-gray-900/40 border border-gray-800 text-center text-xs text-gray-500">
-                      No Google Drive backups found for BaseRocky yet.
+                      {isId ? 'Belum ada cadangan Google Drive untuk BaseRocky.' : 'No Google Drive backups found for BaseRocky yet.'}
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-44 overflow-y-auto">
@@ -297,7 +312,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                                 {file.name}
                               </div>
                               <div className="text-[10px] text-gray-400">
-                                {new Date(file.createdTime).toLocaleString()}
+                                {new Date(file.createdTime).toLocaleString(isId ? 'id-ID' : 'en-US')}
                               </div>
                             </div>
                           </div>
@@ -307,7 +322,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                             className="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-cyan-400 text-xs font-semibold flex items-center gap-1 transition-colors border border-gray-700"
                           >
                             <CloudDownload className="w-3.5 h-3.5" />
-                            <span>Restore</span>
+                            <span>{isId ? 'Pulihkan' : 'Restore'}</span>
                           </button>
                         </div>
                       ))}
@@ -322,10 +337,12 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
               <div className="p-4 rounded-2xl bg-gray-900 border border-yellow-500/40 space-y-3">
                 <div className="flex items-center gap-2 text-yellow-400 text-xs font-bold">
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Confirm Vault Restore</span>
+                  <span>{isId ? 'Konfirmasi Pemulihan Brankas' : 'Confirm Vault Restore'}</span>
                 </div>
                 <p className="text-[11px] text-gray-300">
-                  Enter the 6-digit Master PIN associated with this backup to decrypt and restore it.
+                  {isId
+                    ? 'Masukkan 6-digit PIN Master yang terhubung dengan cadangan ini untuk mendekripsi dan memulihkannya.'
+                    : 'Enter the 6-digit Master PIN associated with this backup to decrypt and restore it.'}
                 </p>
 
                 <input
@@ -333,7 +350,7 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                   maxLength={6}
                   value={pinForRestore}
                   onChange={e => setPinForRestore(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Enter 6-digit PIN"
+                  placeholder={isId ? 'Masukkan 6-digit PIN' : 'Enter 6-digit PIN'}
                   className="w-full px-3 py-2 rounded-xl bg-black border border-gray-700 text-white font-mono text-center tracking-widest text-sm focus:border-cyan-500 focus:outline-none"
                 />
 
@@ -345,14 +362,16 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
                     }}
                     className="flex-1 py-2 rounded-xl bg-gray-800 text-gray-300 text-xs font-semibold hover:bg-gray-700"
                   >
-                    Cancel
+                    {isId ? 'Batal' : 'Cancel'}
                   </button>
                   <button
                     onClick={() => handleRestoreBackup(restoreConfirmFileId)}
                     disabled={loading || pinForRestore.length < 6}
                     className="flex-1 py-2 rounded-xl bg-cyan-500 text-black text-xs font-bold hover:bg-cyan-400 disabled:opacity-50"
                   >
-                    {loading ? 'Restoring...' : 'Confirm Restore'}
+                    {loading
+                      ? isId ? 'Memulihkan...' : 'Restoring...'
+                      : isId ? 'Konfirmasi Pulihkan' : 'Confirm Restore'}
                   </button>
                 </div>
               </div>
@@ -362,7 +381,9 @@ export const GoogleDriveBackupModal: React.FC<GoogleDriveBackupModalProps> = ({
             <div className="p-3 rounded-xl bg-gray-950/60 border border-gray-800 text-[11px] text-gray-400 flex items-start gap-2">
               <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
               <span>
-                Your seed phrase and private keys are encrypted locally using AES-256-GCM before uploading. Google cannot read your keys.
+                {isId
+                  ? 'Seed phrase dan private key Anda dienkripsi secara lokal menggunakan AES-256-GCM sebelum diunggah. Google tidak dapat membaca kunci Anda.'
+                  : 'Your seed phrase and private keys are encrypted locally using AES-256-GCM before uploading. Google cannot read your keys.'}
               </span>
             </div>
           </div>

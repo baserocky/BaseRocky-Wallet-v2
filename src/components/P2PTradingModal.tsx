@@ -107,13 +107,13 @@ const savePaymentMethodsForWallet = (address: string | undefined, methods: P2PPa
   } catch {}
 };
 
-const loadMerchantNameForWallet = (address?: string, defaultName?: string): string => {
+const loadMerchantNameForWallet = (address?: string, defaultName?: string, fallbackName = 'Toko Mandiri'): string => {
   try {
     const key = getWalletMerchantNameKey(address);
     const saved = localStorage.getItem(key);
     if (saved && saved.trim()) return saved.trim();
   } catch {}
-  return defaultName || 'Toko Mandiri';
+  return defaultName || fallbackName;
 };
 
 const saveMerchantNameForWallet = (address: string | undefined, name: string): void => {
@@ -252,6 +252,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     getAccountBalances,
     saveAccountTokenBalance,
     showToast,
+    language,
     settings,
     updateSettings
   } = useWallet();
@@ -273,12 +274,13 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   ).trim();
 
   const [modalLang, setModalLang] = useState<Language>(
-    () => (settings?.language as Language) || getStoredAppLanguage() || 'id'
+    () => (language || (settings?.language as Language) || getStoredAppLanguage() || 'id')
   );
 
   useEffect(() => {
-    if (settings?.language) setModalLang(settings.language);
-  }, [settings?.language]);
+    const next = language || settings?.language;
+    if (next === 'id' || next === 'en') setModalLang(next);
+  }, [language, settings?.language]);
 
   useEffect(() => {
     const handleLang = (e: Event) => {
@@ -371,7 +373,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
               ? (isId
                   ? 'URL ini hanya hosting statis tanpa server Node.js BaseRocky.'
                   : 'This URL only serves static files without the BaseRocky Node.js server.')
-              : res.diagnosticHint || 'Pastikan URL Server Node.js BaseRocky benar dan aktif.';
+              : res.diagnosticHint || (isId
+                  ? 'Pastikan URL Server Node.js BaseRocky benar dan aktif.'
+                  : 'Ensure the BaseRocky Node.js Server URL is valid and active.');
         showToast({
           type: 'error',
           title: isId ? 'Gagal Terhubung' : 'Connection Failed',
@@ -543,7 +547,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
 
   // Merchant / Store Name & Saved Payment Methods
   const [merchantNameInput, setMerchantNameInput] = useState<string>(() =>
-    loadMerchantNameForWallet(currentCleanAddress, activeAccount?.name)
+    loadMerchantNameForWallet(currentCleanAddress, activeAccount?.name, isId ? 'Toko Mandiri' : 'Independent Store')
   );
   const [pmMethodType, setPmMethodType] = useState<'bank_transfer' | 'e_wallet' | 'qris'>('bank_transfer');
   const [pmProviderName, setPmProviderName] = useState<string>('BCA');
@@ -559,7 +563,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     description: '',
     deliverables: '',
     productImageUrl: '',
-    unitLabel: 'Akun',
+    unitLabel: isId ? 'Akun' : 'Account',
     warrantyHours: '24',
     settlementMode: 'both' as RekberSettlementOption,
     escrowAsset: 'IDR' as 'IDR' | 'USDT',
@@ -569,14 +573,18 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
     minLimitFiat: '50000',
     maxLimitFiat: '10000000',
     paymentTimeLimitMinutes: 60,
-    terms: 'Wajib menggunakan Rekber Escrow BaseRocky demi keamanan bersama.',
+    terms: isId
+      ? 'Wajib menggunakan Rekber Escrow BaseRocky demi keamanan bersama.'
+      : 'Must use BaseRocky Escrow Vault for mutual safety.',
     paymentMethods: loadPaymentMethodsForWallet(currentCleanAddress)
   });
 
   useEffect(() => {
     const scopedMethods = loadPaymentMethodsForWallet(currentCleanAddress);
     setAdForm(prev => ({ ...prev, paymentMethods: scopedMethods }));
-    setMerchantNameInput(loadMerchantNameForWallet(currentCleanAddress, activeAccount?.name));
+    setMerchantNameInput(
+      loadMerchantNameForWallet(currentCleanAddress, activeAccount?.name, isId ? 'Toko Mandiri' : 'Independent Store')
+    );
     setPmAccountHolder(activeAccount?.name || 'Trader BaseRocky');
   }, [currentCleanAddress, activeAccount?.name]);
 
@@ -660,7 +668,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
   };
 
   const handleAddPaymentMethod = () => {
-    const finalName = pmProviderName === 'LAINNYA' ? pmCustomProvider.trim() || 'Bank Lainnya' : pmProviderName;
+    const finalName = pmProviderName === 'LAINNYA'
+      ? pmCustomProvider.trim() || (isId ? 'Bank Lainnya' : 'Other Bank')
+      : pmProviderName;
     const accNum = pmAccountNumber.trim();
     const accHolder = pmAccountHolder.trim();
 
@@ -745,9 +755,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
           ? {
               id: 'pm-wallet-escrow',
               type: 'wallet_escrow',
-              name: `Brankas Escrow Dompet (${offer.escrowAsset || 'IDR'})`,
+              name: isId
+                ? `Brankas Escrow Dompet (${offer.escrowAsset || 'IDR'})`
+                : `Wallet Escrow Vault (${offer.escrowAsset || 'IDR'})`,
               accountNumber: 'ESCROW-VAULT',
-              accountHolder: 'BaseRocky Rekber Aman'
+              accountHolder: isId ? 'BaseRocky Rekber Aman' : 'BaseRocky Secure Escrow'
             }
           : offer.paymentMethods[0] || null
       );
@@ -827,15 +839,17 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         ? {
             id: 'pm-wallet-escrow',
             type: 'wallet_escrow',
-            name: `Brankas Escrow Dompet (${activeOfferForTrade.escrowAsset || 'IDR'})`,
+            name: isId
+              ? `Brankas Escrow Dompet (${activeOfferForTrade.escrowAsset || 'IDR'})`
+              : `Wallet Escrow Vault (${activeOfferForTrade.escrowAsset || 'IDR'})`,
             accountNumber: 'ESCROW-VAULT',
-            accountHolder: 'BaseRocky Rekber Aman'
+            accountHolder: isId ? 'BaseRocky Rekber Aman' : 'BaseRocky Secure Escrow'
           }
         : selectedPaymentMethod ||
           activeOfferForTrade.paymentMethods[0] || {
             id: 'pm-manual',
             type: 'bank_transfer',
-            name: 'Transfer Manual',
+            name: isId ? 'Transfer Manual' : 'Manual Transfer',
             accountNumber: '-',
             accountHolder: activeOfferForTrade.creatorName
           };
@@ -928,9 +942,9 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       chosenPayment = saved[0] || {
         id: 'pm-rekber-direct',
         type: 'bank_transfer',
-        name: 'Rekening Penjual (Isi di Chat)',
-        accountNumber: 'Konfirmasi di Chat Room',
-        accountHolder: activeAccount?.name || 'Penjual'
+        name: isId ? 'Rekening Penjual (Isi di Chat)' : 'Seller Account (Provide in Chat)',
+        accountNumber: isId ? 'Konfirmasi di Chat Room' : 'Confirm in Chat Room',
+        accountHolder: activeAccount?.name || (isId ? 'Penjual' : 'Seller')
       };
     }
 
@@ -938,14 +952,16 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       setIsSubmitting(true);
       const order = await p2pService.createDirectRekberOrder({
         creatorAddress: userAddress,
-        creatorName: activeAccount?.name || merchantNameInput || 'Pengguna BaseRocky',
+        creatorName: activeAccount?.name || merchantNameInput || (isId ? 'Pengguna BaseRocky' : 'BaseRocky User'),
         creatorRole: rekberForm.creatorRole,
         counterpartyAddress: rekberForm.counterpartyAddress,
         counterpartyName: rekberForm.counterpartyName,
         category: rekberForm.category,
         title: rekberForm.title,
         description: rekberForm.description || rekberForm.title,
-        deliverables: rekberForm.deliverables || 'Serah terima penuh sesuai kesepakatan chat.',
+        deliverables: rekberForm.deliverables || (isId
+          ? 'Serah terima penuh sesuai kesepakatan chat.'
+          : 'Full delivery as agreed in chat.'),
         priceAmount: priceNum,
         currency: rekberForm.currency,
         settlementMode: rekberForm.settlementMode,
@@ -1369,34 +1385,46 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
         NativeBridge.hapticFeedback('warning');
         showToast({
           type: 'error',
-          title: 'Akses Pasang Iklan Kripto Dibatasi',
-          message: 'Whitelist aktif khusus kategori Kripto P2P. Anda tetap bebas membuka Toko / Jasa / Akun!'
+          title: isId ? 'Akses Pasang Iklan Kripto Dibatasi' : 'Crypto Ad Posting Restricted',
+          message: isId
+            ? 'Whitelist aktif khusus kategori Kripto P2P. Anda tetap bebas membuka Toko / Jasa / Akun!'
+            : 'Whitelist applies to Crypto P2P only. You remain free to open Stores / Services / Accounts!'
         });
         return;
       }
 
       if (!userAddress) {
-        throw new Error('Aktifkan atau pilih dompet Anda terlebih dahulu.');
+        throw new Error(isId ? 'Aktifkan atau pilih dompet Anda terlebih dahulu.' : 'Please unlock or select your wallet first.');
       }
 
       const price = parseFloat(adForm.pricePerUnit);
       const amount = Math.max(1, parseFloat(adForm.availableAmount) || 1);
-      if (isNaN(price) || price <= 0) throw new Error('Harga harus lebih dari 0');
+      if (isNaN(price) || price <= 0) {
+        throw new Error(isId ? 'Harga harus lebih dari 0' : 'Price must be greater than 0');
+      }
 
       const min = isCrypto ? parseFloat(adForm.minLimitFiat) || price : price;
       const max = isCrypto ? parseFloat(adForm.maxLimitFiat) || price * amount : price * amount;
-      if (isCrypto && min > max) throw new Error('Batas minimum harus lebih kecil dari maksimum');
-
-      if (!isCrypto && !adForm.title.trim()) {
-        throw new Error('Masukkan judul akun / jasa / produk yang Anda tawarkan.');
+      if (isCrypto && min > max) {
+        throw new Error(isId ? 'Batas minimum harus lebih kecil dari maksimum' : 'Minimum limit must be less than maximum');
       }
 
-      const creatorName = merchantNameInput.trim() || activeAccount?.name || 'Toko Mandiri';
+      if (!isCrypto && !adForm.title.trim()) {
+        throw new Error(
+          isId
+            ? 'Masukkan judul akun / jasa / produk yang Anda tawarkan.'
+            : 'Please enter the title of the account / service / product you offer.'
+        );
+      }
+
+      const creatorName = merchantNameInput.trim() || activeAccount?.name || (isId ? 'Toko Mandiri' : 'Independent Store');
       saveMerchantNameForWallet(currentCleanAddress, creatorName);
 
       let finalPaymentMethods = [...adForm.paymentMethods];
       if (pmAccountNumber.trim()) {
-        const finalName = pmProviderName === 'LAINNYA' ? pmCustomProvider.trim() || 'Bank Lainnya' : pmProviderName;
+        const finalName = pmProviderName === 'LAINNYA'
+          ? pmCustomProvider.trim() || (isId ? 'Bank Lainnya' : 'Other Bank')
+          : pmProviderName;
         if (!finalPaymentMethods.some(m => m.accountNumber === pmAccountNumber.trim())) {
           finalPaymentMethods.push({
             id: 'pm-' + Date.now(),
@@ -1409,7 +1437,11 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       }
 
       if ((isCrypto || adForm.settlementMode === 'manual_transfer') && finalPaymentMethods.length === 0) {
-        throw new Error('Tambahkan minimal 1 metode pembayaran Bank / E-Wallet / QRIS.');
+        throw new Error(
+          isId
+            ? 'Tambahkan minimal 1 metode pembayaran Bank / E-Wallet / QRIS.'
+            : 'Add at least 1 Bank / E-Wallet / QRIS payment method.'
+        );
       }
 
       savePaymentMethodsForWallet(currentCleanAddress, finalPaymentMethods);
@@ -1478,7 +1510,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
       showToast({
         type: 'error',
         title: isId ? 'Gagal Mempublikasikan' : 'Publish Failed',
-        message: err?.message || 'Periksa kembali formulir Anda.'
+        message: err?.message || (isId ? 'Periksa kembali formulir Anda.' : 'Please review your form.')
       });
     } finally {
       setIsSubmitting(false);
@@ -1734,7 +1766,7 @@ export const P2PTradingModal: React.FC<P2PTradingModalProps> = ({
                   type="text"
                   value={joinCodeInput}
                   onChange={e => setJoinCodeInput(e.target.value)}
-                  placeholder={isId ? 'Kode Rekber (RKB-...)' : 'Rekber Code (RKB-...)'}
+                  placeholder={isId ? 'Kode Rekber (RKB-...)' : 'Escrow Code (RKB-...)'}
                   className="flex-1 min-w-0 bg-[#131a25] border border-[#222e42] rounded-xl px-2.5 py-2 text-xs font-mono uppercase text-white placeholder-slate-500 outline-none focus:border-emerald-400"
                 />
                 <button

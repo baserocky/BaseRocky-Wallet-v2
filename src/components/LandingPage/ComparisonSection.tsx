@@ -1,47 +1,65 @@
 import React from 'react';
 import { Check, X, Sparkles } from 'lucide-react';
 import { BaseRockyLogo } from '../BaseRockyLogo';
+import { useLandingLanguage } from '../../context/LandingLanguageContext';
 
 export const ComparisonSection: React.FC = () => {
+  const { language } = useLandingLanguage();
+  const isId = language === 'id';
+
   const features = [
     {
-      title: 'Instant Indonesian QRIS Deposit (BCA, Mandiri, Dana, GoPay)',
+      title: isId
+        ? 'Deposit QRIS Indonesia Instan (BCA, Mandiri, Dana, GoPay)'
+        : 'Instant Indonesian QRIS Deposit (BCA, Mandiri, Dana, GoPay)',
       baserocky: true,
       standardWallet: false,
       cex: false
     },
     {
-      title: 'Integrated Perpetual Futures Trading (up to 100x)',
+      title: isId
+        ? 'Trading Perpetual Futures Terpadu (hingga 100x)'
+        : 'Integrated Perpetual Futures Trading (up to 100x)',
       baserocky: true,
       standardWallet: false,
       cex: true
     },
     {
-      title: 'Self-Custody (You own your private keys & seed phrase)',
+      title: isId
+        ? 'Self-Custody (Anda memegang private key & seed phrase sendiri)'
+        : 'Self-Custody (You own your private keys & seed phrase)',
       baserocky: true,
       standardWallet: true,
       cex: false
     },
     {
-      title: 'Zero KYC / No Identity Document Required',
+      title: isId
+        ? 'Tanpa KYC / Tidak Memerlukan Dokumen Identitas'
+        : 'Zero KYC / No Identity Document Required',
       baserocky: true,
       standardWallet: true,
       cex: false
     },
     {
-      title: 'Automated Google Drive Encrypted Cloud Vault Backup',
+      title: isId
+        ? 'Backup Brankas Cloud Google Drive Terenkripsi Otomatis'
+        : 'Automated Google Drive Encrypted Cloud Vault Backup',
       baserocky: true,
       standardWallet: false,
       cex: false
     },
     {
-      title: 'Ultra-low Gas Fees on Base Mainnet (< $0.01 per tx)',
+      title: isId
+        ? 'Biaya Gas Ultra-Rendah di Base Mainnet (< $0.01 per transaksi)'
+        : 'Ultra-low Gas Fees on Base Mainnet (< $0.01 per tx)',
       baserocky: true,
       standardWallet: true,
       cex: false
     },
     {
-      title: 'Direct Android APK & Progressive Web App Download',
+      title: isId
+        ? 'Unduh APK Android & Progressive Web App Langsung'
+        : 'Direct Android APK & Progressive Web App Download',
       baserocky: true,
       standardWallet: false,
       cex: true
@@ -54,13 +72,15 @@ export const ComparisonSection: React.FC = () => {
         <div className="text-center max-w-2xl mx-auto space-y-3">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-bold text-emerald-400">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Why Choose BaseRocky</span>
+            <span>{isId ? 'Mengapa Memilih BaseRocky' : 'Why Choose BaseRocky'}</span>
           </div>
           <h2 className="text-3xl sm:text-4xl font-black text-white">
-            Built for modern DeFi traders.
+            {isId ? 'Dirancang untuk trader DeFi modern.' : 'Built for modern DeFi traders.'}
           </h2>
           <p className="text-sm text-slate-400">
-            Compare BaseRocky Wallet with legacy wallets and centralized exchanges.
+            {isId
+              ? 'Bandingkan BaseRocky Wallet dengan dompet lama dan bursa terpusat.'
+              : 'Compare BaseRocky Wallet with legacy wallets and centralized exchanges.'}
           </p>
         </div>
 
@@ -69,7 +89,9 @@ export const ComparisonSection: React.FC = () => {
           <table className="w-full text-left border-collapse min-w-[600px]">
             <thead>
               <tr className="border-b border-[#212b3c]">
-                <th className="py-4 px-4 text-xs font-semibold text-slate-400 w-2/5">Capability</th>
+                <th className="py-4 px-4 text-xs font-semibold text-slate-400 w-2/5">
+                  {isId ? 'Kemampuan' : 'Capability'}
+                </th>
                 <th className="py-4 px-4 text-center bg-[#00f0ff]/10 rounded-t-2xl border-t border-x border-[#00f0ff]/30 w-1/5">
                   <div className="flex items-center justify-center gap-2">
                     <BaseRockyLogo size={22} showGlow={false} />
@@ -77,10 +99,10 @@ export const ComparisonSection: React.FC = () => {
                   </div>
                 </th>
                 <th className="py-4 px-4 text-center text-xs font-semibold text-slate-400 w-1/5">
-                  Standard Wallets
+                  {isId ? 'Dompet Standar' : 'Standard Wallets'}
                 </th>
                 <th className="py-4 px-4 text-center text-xs font-semibold text-slate-400 w-1/5">
-                  Centralized Exchanges (CEX)
+                  {isId ? 'Bursa Terpusat (CEX)' : 'Centralized Exchanges (CEX)'}
                 </th>
               </tr>
             </thead>

@@ -1,15 +1,16 @@
 import { ethers } from 'ethers';
 import { normalizeNetworkId, isServerRpcProxyAvailable } from './networks';
 
-const CONTRACT_LOGO_STORAGE_KEY = 'baserocky_contract_logo_cache_v1';
+const CONTRACT_LOGO_STORAGE_KEY = 'baserocky_contract_logo_cache_v2';
 const failedUrls = new Set<string>();
 const validUrlCache = new Map<string, string>();
 const persistentContractCache = new Map<string, { url: string | null; ts: number }>();
 const inFlightLookups = new Map<string, Promise<string | null>>();
 
-// Hydrate persistent contract logo cache from localStorage once
+// Hydrate persistent contract logo cache from localStorage once & purge legacy poisoned v1 cache
 if (typeof window !== 'undefined') {
   try {
+    localStorage.removeItem('baserocky_contract_logo_cache_v1');
     const raw = localStorage.getItem(CONTRACT_LOGO_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -235,8 +236,18 @@ export function getSmartLogoCandidateUrls(params: {
     }
   };
 
-  // 1. Explicit initial logo URL provided by caller / API
-  pushUnique(initialLogoUrl);
+  const canonicalLogo = KNOWN_SYMBOL_LOGOS[sym];
+  const isCanonicalMajorAsset = Boolean(
+    canonicalLogo &&
+    ['BTC', 'WBTC', 'ETH', 'WETH', 'SOL', 'WSOL', 'BNB', 'WBNB', 'USDT', 'USDT.E', 'USDC', 'DAI', 'ARB', 'POL', 'MATIC', 'OP', 'AVAX', 'FTM', 'XAUT', 'UNI', 'AERO', 'CAKE', 'LINK', 'AAVE', 'BGB'].includes(sym)
+  );
+
+  // 1. Explicit initial logo URL provided by caller / API (skip if canonical major asset so pool images never override)
+  if (!isCanonicalMajorAsset) {
+    pushUnique(initialLogoUrl);
+  } else {
+    pushUnique(canonicalLogo);
+  }
 
   // 2. Runtime memory & persistent contract cache
   if (contractCacheKey && validUrlCache.has(contractCacheKey)) {
@@ -247,7 +258,9 @@ export function getSmartLogoCandidateUrls(params: {
   }
 
   // 3. Stored custom/deployed tokens from user wallet
-  pushUnique(getLocalStoredTokenLogoByContract(rawAddr, sym, networkId));
+  if (!isCanonicalMajorAsset) {
+    pushUnique(getLocalStoredTokenLogoByContract(rawAddr, sym, networkId));
+  }
 
   // 4. Contract-based CDN logos across ALL EVM chains & Solana SPL mints
   const hasRealContract = isNonNativeContractAddress(rawAddr);
@@ -311,6 +324,11 @@ export async function resolveTokenLogoFromContract(
 
   const lookupPromise = (async (): Promise<string | null> => {
     try {
+      const symUpper = (symbol || '').toUpperCase().trim();
+      if (KNOWN_SYMBOL_LOGOS[symUpper] && ['BTC', 'WBTC', 'ETH', 'WETH', 'SOL', 'WSOL', 'BNB', 'WBNB', 'USDT', 'USDT.E', 'USDC', 'DAI', 'ARB', 'POL', 'MATIC', 'OP', 'AVAX', 'FTM', 'XAUT', 'UNI', 'AERO', 'CAKE', 'LINK', 'AAVE', 'BGB'].includes(symUpper)) {
+        return KNOWN_SYMBOL_LOGOS[symUpper];
+      }
+
       // 1. Prefer same-origin cached backend resolver (avoids CORS & rate limits)
       if (isServerRpcProxyAvailable()) {
         try {
@@ -326,7 +344,24 @@ export async function resolveTokenLogoFromContract(
         } catch {}
       }
 
-      // 2. Direct DexScreener token endpoint fallback (EVM + Solana all chains)
+      // 2. GeckoTerminal token endpoint (strictly keyed by token contract)
+      try {
+        const geckoSlug = getGeckoNetworkSlug(chainSlug);
+        const geckoToken = isEvmAddressStr(cleanAddr) ? cleanAddr.toLowerCase() : cleanAddr;
+        const res = await fetch(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(geckoSlug)}/tokens/${encodeURIComponent(geckoToken)}`, {
+          signal: AbortSignal.timeout(3500)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const img = data?.data?.attributes?.image_url;
+          if (img && typeof img === 'string' && !img.includes('missing.png') && !failedUrls.has(img)) {
+            saveContractLogoCache(cacheKey, img);
+            return img;
+          }
+        }
+      } catch {}
+
+      // 3. Direct DexScreener token endpoint fallback (ONLY accept imageUrl when cleanAddr is strictly baseToken!)
       try {
         const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(cleanAddr)}`, {
           signal: AbortSignal.timeout(3500)
@@ -334,8 +369,10 @@ export async function resolveTokenLogoFromContract(
         if (res.ok) {
           const data = await res.json();
           const pairs: any[] = Array.isArray(data?.pairs) ? data.pairs : [];
-          if (pairs.length > 0) {
-            const sorted = [...pairs].sort((a, b) => {
+          const cleanAddrLower = cleanAddr.toLowerCase();
+          const basePairs = pairs.filter(p => String(p?.baseToken?.address || '').toLowerCase() === cleanAddrLower);
+          if (basePairs.length > 0) {
+            const sorted = [...basePairs].sort((a, b) => {
               const aMatch = normalizeNetworkId(a?.chainId || '') === normNet ? 1 : 0;
               const bMatch = normalizeNetworkId(b?.chainId || '') === normNet ? 1 : 0;
               if (aMatch !== bMatch) return bMatch - aMatch;
@@ -347,22 +384,6 @@ export async function resolveTokenLogoFromContract(
                 return p.info.imageUrl;
               }
             }
-          }
-        }
-      } catch {}
-
-      // 3. GeckoTerminal token endpoint fallback
-      try {
-        const geckoSlug = getGeckoNetworkSlug(chainSlug);
-        const res = await fetch(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(geckoSlug)}/tokens/${encodeURIComponent(cleanAddr)}`, {
-          signal: AbortSignal.timeout(3500)
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const img = data?.data?.attributes?.image_url;
-          if (img && typeof img === 'string' && !img.includes('missing.png') && !failedUrls.has(img)) {
-            saveContractLogoCache(cacheKey, img);
-            return img;
           }
         }
       } catch {}

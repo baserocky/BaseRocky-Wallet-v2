@@ -8285,8 +8285,12 @@ async function startServer() {
         const data: any = await res.json();
         const pairs: any[] = Array.isArray(data?.pairs) ? data.pairs : [];
         if (pairs.length === 0) return null;
-        // Prefer pair matching target chain, sorted by liquidity
-        const sorted = [...pairs].sort((a, b) => {
+        // Prefer pair matching target chain where queried address is strictly the baseToken, sorted by liquidity
+        const targetAddrLower = checksumAddr.toLowerCase();
+        const baseMatches = pairs.filter(p =>
+          String(p?.baseToken?.address || '').toLowerCase() === targetAddrLower
+        );
+        const sorted = [...baseMatches].sort((a, b) => {
           const aMatch = normalizeServerBotNetworkId(a.chainId) === normNet ? 1 : 0;
           const bMatch = normalizeServerBotNetworkId(b.chainId) === normNet ? 1 : 0;
           if (aMatch !== bMatch) return bMatch - aMatch;
@@ -8318,8 +8322,10 @@ async function startServer() {
       }
     })();
 
-    const twUrl = `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${twFolder}/assets/${checksumAddr}/logo.png`;
-    const twTask = verifyRemoteLogoUrl(twUrl).then(ok => (ok ? twUrl : null));
+    const twUrl = twFolder
+      ? `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${twFolder}/assets/${checksumAddr}/logo.png`
+      : '';
+    const twTask = twUrl ? verifyRemoteLogoUrl(twUrl).then(ok => (ok ? twUrl : null)) : Promise.resolve(null);
 
     const smolTask = smolChainId
       ? (async (): Promise<string | null> => {
@@ -8329,7 +8335,7 @@ async function startServer() {
       : Promise.resolve(null);
 
     const [twRes, smolRes, dexRes, geckoRes] = await Promise.all([twTask, smolTask, dexScreenerTask, geckoTask]);
-    const finalUrl = dexRes || geckoRes || twRes || smolRes || null;
+    const finalUrl = twRes || smolRes || geckoRes || dexRes || null;
     serverContractLogoCache.set(cacheKey, { url: finalUrl, ts: Date.now() });
     return finalUrl;
   }
@@ -8441,6 +8447,10 @@ async function startServer() {
               : `1,000,000,000 ${sym}`;
 
             const isSol = detectedNet === 'solana' || !cleanAddr.startsWith('0x');
+            const isBaseMatch = matchingPair.baseToken?.address?.toLowerCase() === cleanAddr.toLowerCase();
+            const safeLogoUrl = isBaseMatch
+              ? matchingPair.info?.imageUrl
+              : await resolveContractLogoServer(detectedNet, cleanAddr, sym).catch(() => undefined);
 
             return res.json({
               isValid: true,
@@ -8451,7 +8461,7 @@ async function startServer() {
               totalSupply: supplyStr,
               detectedNetworkId: detectedNet,
               priceUsd: price,
-              logoUrl: matchingPair.info?.imageUrl,
+              logoUrl: safeLogoUrl || undefined,
               isERC20: !isSol,
               bytecodeSize: 3450,
               source: 'DexScreener Live'

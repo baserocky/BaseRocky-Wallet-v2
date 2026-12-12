@@ -56,6 +56,44 @@ interface CryptoIconProps {
   alt?: string;
 }
 
+// Canonical protocol coins, stablecoins & network badges that MUST ALWAYS render crisp,
+// uniform built-in official vector SVGs across every network (immune to external CDN/DEX mismatches).
+const CORE_CANONICAL_VECTOR_SYMBOLS = new Set([
+  'ETH', 'WETH',
+  'BTC', 'WBTC',
+  'SOL', 'SOLANA', 'WSOL',
+  'BNB', 'BSC', 'WBNB',
+  'USDT', 'USDT.E',
+  'USDC',
+  'DAI',
+  'USDG',
+  'ARB', 'ARBITRUM',
+  'OP', 'OPTIMISM',
+  'POL', 'MATIC', 'POLYGON',
+  'AVAX',
+  'FTM',
+  'SUI',
+  'TON',
+  'TRX', 'TRON',
+  'XRP',
+  'LINK', 'CHAINLINK',
+  'UNI', 'UNISWAP',
+  'AERO',
+  'CAKE',
+  'BGB',
+  'XAUT', 'PAXG', 'GOLD',
+  'BROCK', 'ROCKY', 'BASEROCKY',
+  'KONG',
+  'BASE', 'MORPH', 'RH', 'ROBINHOOD', 'LINEA', 'SCROLL', 'SEPOLIA', 'ALL', 'GLOBAL', 'MAIN'
+]);
+
+// Built-in vector meme/ecosystem coins: use explicit caller logoUrl if provided, otherwise built-in vector SVG
+const MEME_VECTOR_SYMBOLS = new Set([
+  'HASH', 'NICEHASH', 'PEPE', 'DOGE', 'DOGECOIN', 'SHIB', 'SHIBA',
+  'BONK', 'JUP', 'JUPITER', 'RAY', 'RAYDIUM', 'WIF', 'DOGEWIFHAT',
+  'PYTH', 'RENDER', 'FLOKI'
+]);
+
 const CryptoIconBase: React.FC<CryptoIconProps> = ({
   symbol = '',
   size = 40,
@@ -81,6 +119,9 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
     rawSym = rawSym.replace(/USDC$/, '');
   }
   const sym = rawSym;
+  const isCoreCanonicalVector = CORE_CANONICAL_VECTOR_SYMBOLS.has(sym);
+  const isMemeVector = MEME_VECTOR_SYMBOLS.has(sym);
+  const skipRemoteContractLookup = isCoreCanonicalVector || isMemeVector;
   const normNet = useMemo(() => (networkId ? normalizeNetworkId(networkId) : ''), [networkId]);
   const hasRealContract = isNonNativeContractAddress(address);
 
@@ -88,24 +129,27 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
   const [candidateIdx, setCandidateIdx] = useState<number>(0);
 
   const candidateUrls = useMemo(() => {
+    if (isCoreCanonicalVector) return [];
     const baseList: string[] = [];
-    const storedCustom = getStoredCustomLogo(sym);
     if (logoUrl && logoUrl.trim()) baseList.push(logoUrl.trim());
-    if (contractResolvedUrl && !baseList.includes(contractResolvedUrl)) baseList.push(contractResolvedUrl);
-    if (storedCustom && !baseList.includes(storedCustom)) baseList.push(storedCustom);
-    if (hasRealContract) {
-      const smartCandidates = getSmartLogoCandidateUrls({
-        symbol: sym,
-        address,
-        networkId: normNet || undefined,
-        initialLogoUrl: logoUrl
-      });
-      for (const u of smartCandidates) {
-        if (!baseList.includes(u)) baseList.push(u);
+    if (!skipRemoteContractLookup) {
+      const storedCustom = getStoredCustomLogo(sym);
+      if (contractResolvedUrl && !baseList.includes(contractResolvedUrl)) baseList.push(contractResolvedUrl);
+      if (storedCustom && !baseList.includes(storedCustom)) baseList.push(storedCustom);
+      if (hasRealContract) {
+        const smartCandidates = getSmartLogoCandidateUrls({
+          symbol: sym,
+          address,
+          networkId: normNet || undefined,
+          initialLogoUrl: logoUrl
+        });
+        for (const u of smartCandidates) {
+          if (!baseList.includes(u)) baseList.push(u);
+        }
       }
     }
     return baseList.filter(u => !failedImageUrls.has(u));
-  }, [logoUrl, contractResolvedUrl, sym, hasRealContract, address, normNet]);
+  }, [isCoreCanonicalVector, skipRemoteContractLookup, logoUrl, contractResolvedUrl, sym, hasRealContract, address, normNet]);
 
   const effectiveLogoUrl = candidateUrls[candidateIdx];
   const isUrlFailed = effectiveLogoUrl ? failedImageUrls.has(effectiveLogoUrl) : false;
@@ -119,7 +163,7 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
 
   useEffect(() => {
     let active = true;
-    if (!hasRealContract) return;
+    if (!hasRealContract || skipRemoteContractLookup) return;
     resolveTokenLogoFromContract(address, normNet || undefined, sym)
       .then((resolved) => {
         if (!active || !resolved) return;
@@ -129,7 +173,7 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [hasRealContract, address, normNet, sym]);
+  }, [hasRealContract, skipRemoteContractLookup, address, normNet, sym]);
 
   useEffect(() => {
     if (effectiveLogoUrl) {
@@ -216,8 +260,8 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
       );
     }
 
-    // 2. If a valid custom/contract logo URL is provided and has not errored out, render cleanly
-    if (effectiveLogoUrl && !imageError && !isUrlFailed && effectiveLogoUrl.trim() !== '') {
+    // 2. For non-canonical/custom tokens (or meme tokens with explicit logoUrl), render image cleanly
+    if (!isCoreCanonicalVector && effectiveLogoUrl && !imageError && !isUrlFailed && effectiveLogoUrl.trim() !== '') {
       return (
         <div className="relative w-full h-full rounded-full overflow-hidden border border-[#00f0ff]/40 bg-[#0d141e] shadow-sm flex items-center justify-center">
           <img
@@ -550,24 +594,35 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <circle cx="16" cy="16" r="16" fill="#2775CA" />
             <path
-              d="M16 6a10 10 0 100 20 10 10 0 000-20zm0 18.2A8.2 8.2 0 1124.2 16 8.21 8.21 0 0116 24.2z"
+              d="M13.2 7.8C9.2 9 6.5 12.2 6.5 16s2.7 7 6.7 8.2v-2c-2.8-1.1-4.6-3.4-4.6-6.2s1.8-5.1 4.6-6.2v-2zm5.6 0v2c2.8 1.1 4.6 3.4 4.6 6.2s-1.8 5.1-4.6 6.2v2c4-1.2 6.7-4.4 6.7-8.2s-2.7-7-6.7-8.2z"
               fill="#FFFFFF"
-              fillOpacity="0.4"
             />
             <path
-              d="M14.8 11.2c-1.8.3-2.9 1.4-2.9 3 0 2.8 3.9 2.4 3.9 3.8 0 .6-.6 1-1.5 1-1.3 0-2.3-.5-2.6-.9l-.6 1.4c.5.5 1.8 1 3.2 1v1.5h1.6V20.5c1.8-.3 3.1-1.4 3.1-3.1 0-2.9-3.9-2.5-3.9-3.8 0-.5.5-.9 1.3-.9 1.1 0 1.9.4 2.3.7l.6-1.3c-.6-.5-1.6-.9-2.9-.9V9h-1.6v1.2z"
+              d="M16.7 15.1c-1.5-.4-2-.8-2-1.5 0-.8.7-1.3 1.8-1.3 1 0 1.6.4 1.8 1.1.1.2.2.3.4.3h1.1c.2 0 .4-.2.4-.4-.2-1.3-1.2-2.2-2.8-2.5V9.5c0-.2-.2-.4-.4-.4h-1.1c-.2 0-.4.2-.4.4v1.3c-1.7.3-2.9 1.4-2.9 2.9 0 1.7 1.1 2.6 3.2 3.1 1.6.4 2.1.8 2.1 1.6 0 .8-.8 1.4-1.9 1.4-1.2 0-1.9-.5-2.1-1.3-.1-.2-.2-.3-.4-.3h-1.1c-.2 0-.4.2-.4.4.3 1.4 1.3 2.4 3.2 2.7v1.3c0 .2.2.4.4.4h1.1c.2 0 .4-.2.4-.4v-1.3c1.8-.3 2.9-1.4 2.9-3 0-1.8-1.1-2.7-3.3-3.2z"
               fill="#FFFFFF"
             />
           </svg>
         );
 
       case 'BTC':
-      case 'WBTC':
         return (
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <circle cx="16" cy="16" r="16" fill="#F7931A" />
             <path
               d="M21.5 13.5c.3-2-1.2-3.1-3.3-3.8l.7-2.7-1.7-.4-.7 2.6c-.4-.1-.9-.2-1.4-.3l.7-2.7-1.7-.4-.7 2.7c-.4-.1-.7-.2-1.1-.3l-2.3-.6-.5 1.8s1.2.3 1.2.3c.7.2.8.7.8 1.1l-.8 3.2c.1 0 .1 0 .2.1l-.2-.1-1.1 4.5c-.1.2-.3.6-.8.4 0 0-1.2-.3-1.2-.3l-.8 2 2.2.5c.4.1.8.2 1.2.3l-.7 2.8 1.7.4.7-2.7c.5.1.9.2 1.4.3l-.7 2.7 1.7.4.7-2.8c2.9.5 5.1.3 6-2.3.8-2.1 0-3.3-1.5-4.1 1.1-.3 1.9-1 2.1-2.5zm-3.8 5.6c-.5 2.1-4 1-5.1.7l.9-3.7c1.1.3 4.8.8 4.2 3zm.5-5.8c-.5 1.9-3.4.9-4.3.7l.8-3.3c1 .3 4.1.8 3.5 2.6z"
+              fill="#FFFFFF"
+            />
+          </svg>
+        );
+
+      case 'WBTC':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#FFFFFF" />
+            <circle cx="16" cy="16" r="13.5" fill="#282138" />
+            <circle cx="16" cy="16" r="11.2" fill="#F09242" />
+            <path
+              d="M20.2 14.1c.2-1.6-1-2.5-2.7-3.1l.6-2.2-1.3-.3-.6 2.1c-.4-.1-.7-.2-1.1-.2l.6-2.2-1.3-.3-.6 2.2c-.3-.1-.6-.1-.9-.2l-1.8-.5-.4 1.5s1 .2 1 .2c.5.1.6.5.6.9l-.6 2.6c.1 0 .1 0 .2.1h-.2l-.9 3.6c-.1.2-.2.5-.6.4 0 0-1-.2-1-.2l-.6 1.6 1.8.4c.3.1.6.2 1 .2l-.6 2.3 1.3.3.6-2.2c.4.1.7.2 1.1.3l-.6 2.2 1.3.3.6-2.3c2.3.4 4.1.2 4.8-1.9.6-1.7 0-2.7-1.2-3.3.9-.2 1.5-.8 1.7-2zm-3.1 4.5c-.4 1.7-3.2.8-4.1.6l.7-3c.9.2 3.9.7 3.4 2.4zm.4-4.7c-.4 1.5-2.7.7-3.5.6l.7-2.7c.8.2 3.3.6 2.8 2.1z"
               fill="#FFFFFF"
             />
           </svg>
@@ -640,7 +695,52 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
         return (
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <circle cx="16" cy="16" r="16" fill="#F5AC37" />
-            <path d="M11 9H17C20.5 9 23 11.5 23 16C23 20.5 20.5 23 17 23H11V9ZM13.5 11.5V13.5H19C19.5 13.5 20 14 20.5 14.5H13.5V17.5H20.5C20 18 19.5 18.5 19 18.5H13.5V20.5H17C19.5 20.5 21 18.5 21 16C21 13.5 19.5 11.5 17 11.5H13.5Z" fill="#FFFFFF" />
+            <path
+              fillRule="evenodd"
+              clipRule="evenodd"
+              d="M11 8.5H16.5C20.8 8.5 23.5 11.5 23.5 16C23.5 20.5 20.8 23.5 16.5 23.5H11V8.5ZM13.5 11V21H16.5C19.3 21 21 19 21 16C21 13 19.3 11 16.5 11H13.5Z"
+              fill="#FFFFFF"
+            />
+            <rect x="8.5" y="12.6" width="16" height="2.1" rx="0.6" fill="#FFFFFF" />
+            <rect x="8.5" y="17.3" width="16" height="2.1" rx="0.6" fill="#FFFFFF" />
+          </svg>
+        );
+
+      case 'USDG':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#059669" />
+            <circle cx="16" cy="16" r="11" fill="none" stroke="#6EE7B7" strokeWidth="1.6" />
+            <path
+              d="M16.7 15.1c-1.4-.3-1.9-.7-1.9-1.4 0-.7.6-1.2 1.6-1.2.9 0 1.4.3 1.7.9h1.6c-.3-1.2-1.2-2-2.6-2.3V9.7h-1.4v1.4c-1.5.3-2.5 1.3-2.5 2.6 0 1.5 1 2.3 2.9 2.8 1.4.3 1.9.7 1.9 1.4 0 .7-.7 1.2-1.7 1.2-1 0-1.7-.4-1.9-1.1h-1.6c.2 1.3 1.2 2.2 2.8 2.5v1.5h1.4v-1.5c1.6-.3 2.7-1.3 2.7-2.7 0-1.6-1-2.3-3-2.7z"
+              fill="#FFFFFF"
+            />
+          </svg>
+        );
+
+      case 'CAKE':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#1FC7D4" />
+            <path
+              d="M11 8.5c.9 0 1.6.9 1.9 2.3.9-.3 2-.5 3.1-.5s2.2.2 3.1.5c.3-1.4 1-2.3 1.9-2.3 1.1 0 1.8 1.5 1.5 3.3 1.4 1.1 2.2 2.5 2.2 4.2 0 3.7-3.9 6.5-8.7 6.5s-8.7-2.8-8.7-6.5c0-1.7.8-3.1 2.2-4.2-.3-1.8.4-3.3 1.5-3.3z"
+              fill="#D1884F"
+              stroke="#633001"
+              strokeWidth="1.4"
+            />
+            <circle cx="13" cy="16.5" r="1.4" fill="#633001" />
+            <circle cx="19" cy="16.5" r="1.4" fill="#633001" />
+          </svg>
+        );
+
+      case 'FTM':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#1969FF" />
+            <path
+              d="M16 6.8L22.8 10.7V21.3L16 25.2L9.2 21.3V10.7L16 6.8ZM11.2 12.1V19.9L15 17.7V14.3L11.2 12.1ZM20.8 12.1L17 14.3V17.7L20.8 19.9V12.1ZM16 9.1L12.3 11.2L16 13.3L19.7 11.2L16 9.1ZM16 18.7L12.3 20.8L16 22.9L19.7 20.8L16 18.7Z"
+              fill="#FFFFFF"
+            />
           </svg>
         );
 
@@ -700,8 +800,50 @@ const CryptoIconBase: React.FC<CryptoIconProps> = ({
           </svg>
         );
 
+      case 'RH':
+      case 'ROBINHOOD':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#00C805" />
+            <path
+              d="M22.5 8.5c-4.5 1-8.5 4.2-10.6 8.3l-2.4 5.2 2-.8c1.1-2 2.7-3.6 4.7-4.6l-1.5 3.6c3.7-1.4 6.8-5.7 7.8-11.7z"
+              fill="#FFFFFF"
+            />
+          </svg>
+        );
+
+      case 'LINEA':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#121212" />
+            <path d="M10 9v13h11v-2.8H13V9H10z" fill="#61DFFF" />
+            <circle cx="20.5" cy="10.5" r="2.5" fill="#61DFFF" />
+          </svg>
+        );
+
+      case 'SCROLL':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#EBC28E" />
+            <path
+              d="M11 10h10v3h-7v2h7v7H11v-3h7v-2h-7v-7z"
+              fill="#1C1917"
+            />
+          </svg>
+        );
+
+      case 'SEPOLIA':
+        return (
+          <svg viewBox="0 0 32 32" className="w-full h-full">
+            <circle cx="16" cy="16" r="16" fill="#4F46E5" />
+            <path d="M16 5l7 11.2-7 4-7-4L16 5z" fill="#FFFFFF" fillOpacity="0.9" />
+            <path d="M16 21.5l7-4L16 27l-7-9.5 7 4z" fill="#FFFFFF" fillOpacity="0.7" />
+          </svg>
+        );
+
       case 'ALL':
       case 'GLOBAL':
+      case 'MAIN':
         return (
           <svg viewBox="0 0 32 32" className="w-full h-full">
             <circle cx="16" cy="16" r="16" fill="#1c2430" stroke="#2b3749" />

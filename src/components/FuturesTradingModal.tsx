@@ -1040,6 +1040,17 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   // Execute Futures Position
   // Execute Futures Position
   const handleExecuteFutures = async () => {
+    if (!currentPrice || currentPrice <= 0) {
+      showToast({
+        type: 'info',
+        title: isId ? 'Harga Pasar Sedang Dimuat' : 'Loading Market Price',
+        message: isId
+          ? 'Mohon tunggu sebentar hingga harga live koin/token termuat sebelum membuka posisi.'
+          : 'Please wait for the live market price to load before opening a position.'
+      });
+      return;
+    }
+
     if (numericMargin <= 0) {
       // Auto-fill default 10 USDT if amount was blank
       setAmountUnit('USDT');
@@ -2627,7 +2638,7 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       networkId={currentPairMeta.networkId || matchingDexMeta?.chainId || (basePriceData.source === 'dexscreener' ? basePriceData.chainId : undefined)}
                       contractAddress={currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress}
                       dexEmbedUrl={isAdminControlled ? undefined : matchingDexMeta?.embedUrl}
-                      isPumpToken={Boolean((currentPairMeta.contractAddress || matchingDexMeta?.contractAddress || basePriceData.contractAddress || '').toLowerCase().endsWith('pump'))}
+                      isPumpToken={false}
                       binaryStrikePrice={activeBinaryTrade?.strikePrice || null}
                       binaryPredictionSide={activeBinaryTrade?.side || null}
                       binaryTimeRemaining={activeBinaryTrade?.secondsRemaining || 0}

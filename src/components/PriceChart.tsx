@@ -140,7 +140,7 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   botEntryPrice = null,
   futuresLiquidationPrice = null,
   marketCapUsd: externalMarketCap,
-  isPumpToken = true,
+  isPumpToken = false,
   marketType = 'spot',
   isExternalLoading = false,
   isAdminControlled = false,
@@ -155,7 +155,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
   const setChartType = setInternalChartType;
   const [priceMode, setPriceMode] = useState<'price' | 'mcap'>('price');
   const [showVolume] = useState<boolean>(true);
-  const [showBubbles, setShowBubbles] = useState<boolean>(true);
   const [activeIndicator, setActiveIndicator] = useState<'none' | 'MA' | 'EMA' | 'BOLL' | 'RSI'>('MA');
   const [showDexEmbed, setShowDexEmbed] = useState<boolean>(false);
   const [isFullscreen] = useState<boolean>(false);
@@ -865,40 +864,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     availableHeight
   ]);
 
-  // Pump.fun Signature Buy/Sell Bubbles (only shown on memecoin/pump charts, spaced clear of High/Low/Countdown)
-  const bubbles = useMemo(() => {
-    if (!isPumpToken || !showBubbles || !points.length) return [];
-    const sampleIndices = [
-      Math.max(0, points.length - 3),
-      Math.max(0, points.length - 9),
-      Math.max(0, points.length - 16)
-    ];
-
-    const results: BuySellBubble[] = [];
-    sampleIndices.forEach((idx, i) => {
-      const pt = points[idx];
-      if (!pt) return;
-      const isBuy = i % 2 === 0;
-      const solAmount = (0.2 + ((idx * 0.17) % 3.5)).toFixed(2);
-      let bY = isBuy
-        ? Math.max(topPadding + 4, pt.highY - 22)
-        : Math.min(topPadding + availableHeight - 24, pt.lowY + 6);
-      // Avoid top-right countdown pill area
-      if (pt.x > chartAreaWidth - 175 && bY < 34) {
-        bY = Math.min(topPadding + availableHeight - 24, pt.lowY + 6);
-      }
-      results.push({
-        id: `bubble-${idx}-${i}`,
-        candleIndex: idx,
-        type: isBuy ? 'buy' : 'sell',
-        amount: `${isBuy ? '+' : '-'}${solAmount} SOL`,
-        x: pt.x,
-        y: bY
-      });
-    });
-    return results;
-  }, [points, showBubbles, isPumpToken, topPadding, availableHeight, chartAreaWidth]);
-
   // Current Live Price Y Coordinate
   const currentLiveY = useMemo(() => {
     if (!points.length) return null;
@@ -1539,40 +1504,21 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             </button>
 
             {isPumpToken && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    NativeBridge.hapticFeedback('light');
-                    setPriceMode(prev => (prev === 'price' ? 'mcap' : 'price'));
-                  }}
-                  className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
-                    priceMode === 'mcap'
-                      ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                  title="Tampilkan Harga vs Market Cap"
-                >
-                  <span>{priceMode === 'mcap' ? 'MCap' : 'Price'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    NativeBridge.hapticFeedback('light');
-                    setShowBubbles(!showBubbles);
-                  }}
-                  className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
-                    showBubbles
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : 'text-slate-500 hover:text-white'
-                  }`}
-                  title="Toggle live trade bubbles"
-                >
-                  <span>🫧</span>
-                  <span>Bubbles</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  setPriceMode(prev => (prev === 'price' ? 'mcap' : 'price'));
+                }}
+                className={`p-1 px-2 rounded-lg text-[10px] font-bold font-mono transition-colors flex items-center gap-1 cursor-pointer ${
+                  priceMode === 'mcap'
+                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                title="Tampilkan Harga vs Market Cap"
+              >
+                <span>{priceMode === 'mcap' ? 'MCap' : 'Price'}</span>
+              </button>
             )}
 
             <button
@@ -1794,24 +1740,6 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
             </div>
           )}
 
-          {/* Floating Buy/Sell Bubbles */}
-          {!(isChartLoading || isExternalLoading) && bubbles.map(b => (
-            <div
-              key={b.id}
-              className={`absolute pointer-events-none px-1.5 py-0.5 rounded-full text-[9px] font-mono font-black border shadow-lg flex items-center gap-1 z-20 whitespace-nowrap ${
-                b.type === 'buy'
-                  ? 'bg-emerald-500 text-black border-emerald-300 shadow-emerald-500/20'
-                  : 'bg-rose-500 text-white border-rose-300 shadow-rose-500/20'
-              }`}
-              style={{
-                left: `${Math.max(6, Math.min(chartAreaWidth - 82, b.x - 32))}px`,
-                top: `${Math.max(6, Math.min(chartActualHeight - 24, b.y))}px`
-              }}
-            >
-              <span>{b.type === 'buy' ? '🟢' : '🔴'}</span>
-              <span>{b.amount}</span>
-            </div>
-          ))}
         </div>
       )}
 

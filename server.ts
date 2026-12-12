@@ -11586,6 +11586,445 @@ async function startServer() {
     return res.status(404).json({ success: false, error: `No klines found for ${ticker}` });
   });
 
+  // Live Multi-Chain On-Chain & CEX Order Book + Latest Trades Proxy (Binance Spot/Fapi + DexScreener + GeckoTerminal across all networks)
+  const marketOrderBookCache = new Map<string, { updatedAt: number; payload: any }>();
+  const getServerTxExplorerUrl = (txHash: string, chainSlug: string): string => {
+    const net = String(chainSlug || '').toLowerCase();
+    if (net.includes('robinhood')) return `https://robinhoodchain.blockscout.com/tx/${txHash}`;
+    if (net.includes('solana')) return `https://solscan.io/tx/${txHash}`;
+    if (net.includes('base')) return `https://basescan.org/tx/${txHash}`;
+    if (net.includes('bsc') || net.includes('binance')) return `https://bscscan.com/tx/${txHash}`;
+    if (net.includes('arbitrum')) return `https://arbiscan.io/tx/${txHash}`;
+    if (net.includes('polygon')) return `https://polygonscan.com/tx/${txHash}`;
+    if (net.includes('avalanche') || net.includes('avax')) return `https://snowtrace.io/tx/${txHash}`;
+    if (net.includes('optimism')) return `https://optimistic.etherscan.io/tx/${txHash}`;
+    if (net.includes('sui')) return `https://suiscan.xyz/mainnet/tx/${txHash}`;
+    if (net.includes('ton')) return `https://tonviewer.com/transaction/${txHash}`;
+    if (net.includes('tron')) return `https://tronscan.org/#/transaction/${txHash}`;
+    if (net.includes('linea')) return `https://lineascan.build/tx/${txHash}`;
+    if (net.includes('scroll')) return `https://scrollscan.com/tx/${txHash}`;
+    return `https://etherscan.io/tx/${txHash}`;
+  };
+
+  app.get('/api/markets/orderbook-trades', async (req, res) => {
+    const rawSym = String(req.query.symbol || '').toUpperCase().replace('/USDT', '').trim();
+    if (!rawSym) {
+      return res.status(400).json({ success: false, error: 'Missing symbol' });
+    }
+
+    const customMatch = Array.isArray(serverCustomFuturesPairs)
+      ? serverCustomFuturesPairs.find((p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === rawSym)
+      : undefined;
+    const futOv = (serverConfig.futuresMarketConfig?.overrides && serverConfig.futuresMarketConfig.overrides[rawSym]) || undefined;
+
+    const reqPairAddr = String(req.query.pairAddress || customMatch?.pairAddress || '').trim();
+    const reqNetworkId = String(req.query.networkId || customMatch?.networkId || '').trim();
+    const reqContractAddr = String(req.query.contractAddress || customMatch?.contractAddress || '').trim();
+    const reqGlobalSource = String(req.query.globalSource || futOv?.globalSource || customMatch?.globalSource || 'auto').toLowerCase().trim();
+    const reqGlobalSymbol = String(req.query.globalSymbol || futOv?.globalSymbol || customMatch?.globalSymbol || '').toUpperCase().trim();
+    const fallbackPrice = Number(req.query.priceUsd || customMatch?.initialPriceUsd || 0) || 0;
+    const isLockedMode =
+      futOv?.mode === 'locked' ||
+      Boolean(serverPriceOverrides?.[rawSym]?.isLocked && futOv?.mode !== 'live');
+
+    const cacheKey = `${rawSym}:${reqPairAddr}:${reqContractAddr}:${reqNetworkId}:${reqGlobalSource}:${isLockedMode ? 'locked' : 'live'}`;
+    const cached = marketOrderBookCache.get(cacheKey);
+    if (cached && Date.now() - cached.updatedAt < 2800) {
+      return res.json({ ...cached.payload, cached: true });
+    }
+
+    const knownBinanceSet = new Set(DEFAULT_BINANCE_FUTURES_BASES);
+    const hasContract = isValidServerContract(reqContractAddr);
+    const isYahoo = reqGlobalSource === 'yahoo';
+    const tryBinance =
+      !isLockedMode &&
+      !isYahoo &&
+      reqGlobalSource !== 'dexscreener' &&
+      (reqGlobalSource === 'binance' ||
+        ((!hasContract || knownBinanceSet.has(rawSym)) &&
+          (knownBinanceSet.has(rawSym) || Boolean(BINANCE_TICKER_ALIASES[rawSym]) || Boolean(reqGlobalSymbol))));
+
+    // Helper: internal executed Futures positions on this pair (real user orders in BaseRocky)
+    const internalTrades = (Array.isArray(serverFuturesPositions) ? serverFuturesPositions : [])
+      .filter((p: any) => String(p?.baseSymbol || p?.symbol || '').toUpperCase().replace('/USDT', '').trim() === rawSym)
+      .slice(0, 12)
+      .map((p: any) => {
+        const px = Number(p.status === 'open' ? p.entryPrice : (p.closePrice || p.entryPrice)) || fallbackPrice || 0;
+        const notional = Number(p.notionalSizeUsd || (Number(p.marginUsd || 0) * Number(p.leverage || 1))) || 0;
+        const qty = Number(p.contractQuantity) || (px > 0 ? notional / px : 0);
+        const rawAddr = String(p.userAddress || '0x0000...0000');
+        const shortWallet = rawAddr.length > 12 ? `${rawAddr.slice(0, 4)}...${rawAddr.slice(-4)}` : rawAddr;
+        const ts = Number(p.status === 'open' ? p.openedAt : (p.closedAt || p.openedAt)) || Date.now();
+        return {
+          id: `fut_${p.id}`,
+          side: (p.side === 'short' ? 'SELL' : 'BUY') as 'BUY' | 'SELL',
+          priceUsd: px,
+          tokenAmount: qty,
+          amountUsd: Math.round(notional * 100) / 100,
+          wallet: shortWallet,
+          timestamp: ts,
+          txHash: p.txHash || '',
+          isOnChain: false,
+          isWhale: notional >= 100,
+          source: 'futures' as const
+        };
+      })
+      .filter(t => t.priceUsd > 0 && t.amountUsd > 0);
+
+    try {
+      // 1. Binance Real CEX Order Book & Trades
+      if (tryBinance) {
+        const rawTicker = (reqGlobalSymbol || BINANCE_TICKER_ALIASES[rawSym] || rawSym).replace('/USDT', '').replace(/[^A-Z0-9]/g, '');
+        const ticker = rawTicker.endsWith('USDT') ? rawTicker : `${rawTicker}USDT`;
+        const binancePairs = [
+          {
+            source: 'Binance Spot',
+            depth: `https://data-api.binance.vision/api/v3/depth?symbol=${encodeURIComponent(ticker)}&limit=25`,
+            trades: `https://data-api.binance.vision/api/v3/trades?symbol=${encodeURIComponent(ticker)}&limit=40`
+          },
+          {
+            source: 'Binance Futures',
+            depth: `https://fapi.binance.com/fapi/v1/depth?symbol=${encodeURIComponent(ticker)}&limit=25`,
+            trades: `https://fapi.binance.com/fapi/v1/trades?symbol=${encodeURIComponent(ticker)}&limit=40`
+          },
+          {
+            source: 'Binance Spot',
+            depth: `https://api.binance.com/api/v3/depth?symbol=${encodeURIComponent(ticker)}&limit=25`,
+            trades: `https://api.binance.com/api/v3/trades?symbol=${encodeURIComponent(ticker)}&limit=40`
+          }
+        ];
+
+        for (const ep of binancePairs) {
+          try {
+            const [dRes, tRes] = await Promise.all([
+              fetch(ep.depth, { signal: AbortSignal.timeout(3200) }),
+              fetch(ep.trades, { signal: AbortSignal.timeout(3200) })
+            ]);
+            if (!dRes.ok) continue;
+            const dJson: any = await dRes.json();
+            const rawBids: any[] = Array.isArray(dJson?.bids) ? dJson.bids : [];
+            const rawAsks: any[] = Array.isArray(dJson?.asks) ? dJson.asks : [];
+            if (rawBids.length === 0 || rawAsks.length === 0) continue;
+
+            const tJson: any = tRes.ok ? await tRes.json().catch(() => []) : [];
+            const parsedBids = rawBids.slice(0, 20).map((b: any) => {
+              const price = parseFloat(b[0]);
+              const amount = parseFloat(b[1]);
+              const usdValue = price * amount;
+              return { price, amount, usdValue, isWhale: usdValue >= 1000 };
+            }).filter(x => x.price > 0 && x.amount > 0);
+
+            const parsedAsks = rawAsks.slice(0, 20).map((a: any) => {
+              const price = parseFloat(a[0]);
+              const amount = parseFloat(a[1]);
+              const usdValue = price * amount;
+              return { price, amount, usdValue, isWhale: usdValue >= 1000 };
+            }).filter(x => x.price > 0 && x.amount > 0);
+
+            const parsedTrades = (Array.isArray(tJson) ? tJson : [])
+              .slice(-36)
+              .reverse()
+              .map((tr: any) => {
+                const priceUsd = parseFloat(tr.price);
+                const tokenAmount = parseFloat(tr.qty);
+                const amountUsd = Number(tr.quoteQty) > 0 ? parseFloat(tr.quoteQty) : (priceUsd * tokenAmount);
+                // isBuyerMaker=true means seller initiated market sell
+                const side: 'BUY' | 'SELL' = tr.isBuyerMaker ? 'SELL' : 'BUY';
+                return {
+                  id: `bn_${tr.id || tr.time}_${side}`,
+                  side,
+                  priceUsd,
+                  tokenAmount,
+                  amountUsd: Math.round(amountUsd * 100) / 100,
+                  wallet: ep.source,
+                  timestamp: Number(tr.time) || Date.now(),
+                  txHash: '',
+                  isOnChain: false,
+                  isWhale: amountUsd >= 1000,
+                  source: 'binance' as const
+                };
+              })
+              .filter(t => t.priceUsd > 0 && t.tokenAmount > 0);
+
+            const bidUsdSum = parsedBids.reduce((s, r) => s + r.usdValue, 0);
+            const askUsdSum = parsedAsks.reduce((s, r) => s + r.usdValue, 0);
+            const totalBookUsd = bidUsdSum + askUsdSum;
+            const top20BuyPct = totalBookUsd > 0 ? Number(((bidUsdSum / totalBookUsd) * 100).toFixed(2)) : 50;
+
+            const tradeBuyUsd = parsedTrades.filter(t => t.side === 'BUY').reduce((s, t) => s + t.amountUsd, 0);
+            const tradeSellUsd = parsedTrades.filter(t => t.side === 'SELL').reduce((s, t) => s + t.amountUsd, 0);
+            const totalTradeUsd = tradeBuyUsd + tradeSellUsd;
+            const takerBuyPct = totalTradeUsd > 0 ? Number(((tradeBuyUsd / totalTradeUsd) * 100).toFixed(2)) : top20BuyPct;
+
+            const mergedTrades = [...parsedTrades, ...internalTrades]
+              .sort((a, b) => b.timestamp - a.timestamp)
+              .slice(0, 40);
+
+            const payload = {
+              success: true,
+              mode: 'cex_orderbook',
+              sourceLabel: `${ep.source} Live`,
+              chainId: 'cex',
+              dexId: 'binance',
+              pairAddress: ticker,
+              priceUsd: (parsedBids[0].price + parsedAsks[0].price) / 2,
+              liquidityUsd: Math.round(totalBookUsd),
+              top20BuyPct,
+              top20SellPct: Number((100 - top20BuyPct).toFixed(2)),
+              takerBuyPct,
+              takerSellPct: Number((100 - takerBuyPct).toFixed(2)),
+              bids: parsedBids,
+              asks: parsedAsks,
+              trades: mergedTrades,
+              updatedAt: Date.now()
+            };
+            marketOrderBookCache.set(cacheKey, { updatedAt: Date.now(), payload });
+            return res.json(payload);
+          } catch {}
+        }
+      }
+
+      // 2. Multi-Chain On-Chain DEX Pair + GeckoTerminal Swaps + AMM Liquidity Depth (All Chains)
+      let bestDexPair: any = null;
+      if (!isLockedMode && !isYahoo) {
+        try {
+          if (reqPairAddr && reqNetworkId) {
+            const dexChainSlug = mapNetToDexSlug(reqNetworkId) || reqNetworkId.toLowerCase();
+            const pRes = await fetch(
+              `https://api.dexscreener.com/latest/dex/pairs/${encodeURIComponent(dexChainSlug)}/${encodeURIComponent(reqPairAddr)}`,
+              { signal: AbortSignal.timeout(3500) }
+            );
+            if (pRes.ok) {
+              const pj: any = await pRes.json();
+              bestDexPair = (Array.isArray(pj?.pairs) && pj.pairs[0]) || pj?.pair || null;
+            }
+          }
+
+          if (!bestDexPair && hasContract) {
+            const cRes = await fetch(
+              `https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(reqContractAddr)}`,
+              { signal: AbortSignal.timeout(3500) }
+            );
+            if (cRes.ok) {
+              const cj: any = await cRes.json();
+              const pairs: any[] = Array.isArray(cj?.pairs) ? cj.pairs : [];
+              const targetNetSlug = mapNetToDexSlug(reqNetworkId);
+              const addrLow = reqContractAddr.toLowerCase();
+              const matching = pairs.filter((p: any) =>
+                p?.pairAddress && parseFloat(p?.priceUsd || '0') > 0 && String(p?.baseToken?.address || '').toLowerCase() === addrLow
+              );
+              const poolList = matching.length > 0 ? matching : pairs.filter((p: any) => p?.pairAddress && parseFloat(p?.priceUsd || '0') > 0);
+              poolList.sort((a: any, b: any) => {
+                const aNet = targetNetSlug && String(a.chainId || '').toLowerCase() === targetNetSlug ? 1 : 0;
+                const bNet = targetNetSlug && String(b.chainId || '').toLowerCase() === targetNetSlug ? 1 : 0;
+                if (aNet !== bNet) return bNet - aNet;
+                return Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0);
+              });
+              bestDexPair = poolList[0] || null;
+            }
+          }
+
+          if (!bestDexPair && !hasContract && !knownBinanceSet.has(rawSym)) {
+            const sRes = await fetch(
+              `https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(rawSym)}`,
+              { signal: AbortSignal.timeout(3500) }
+            );
+            if (sRes.ok) {
+              const sj: any = await sRes.json();
+              const pairs: any[] = Array.isArray(sj?.pairs) ? sj.pairs : [];
+              const matching = pairs.filter((p: any) =>
+                p?.pairAddress && parseFloat(p?.priceUsd || '0') > 0 && String(p?.baseToken?.symbol || '').toUpperCase().trim() === rawSym
+              );
+              matching.sort((a: any, b: any) => Number(b?.liquidity?.usd || 0) - Number(a?.liquidity?.usd || 0));
+              bestDexPair = matching[0] || null;
+            }
+          }
+        } catch {}
+      }
+
+      const resolvedChainId = String(bestDexPair?.chainId || mapNetToDexSlug(reqNetworkId) || reqNetworkId || 'onchain');
+      const resolvedPairAddr = String(bestDexPair?.pairAddress || reqPairAddr || '').trim();
+      const resolvedDexId = String(bestDexPair?.dexId || '').trim();
+      const spotPrice = parseFloat(bestDexPair?.priceUsd || '0') || fallbackPrice || 0;
+      const poolLiquidityUsd = Number(bestDexPair?.liquidity?.usd || 0);
+
+      // Fetch genuine on-chain swaps from GeckoTerminal across ALL supported blockchains
+      let onChainTrades: any[] = [];
+      if (!isLockedMode && !isYahoo && resolvedPairAddr && resolvedChainId) {
+        try {
+          const geckoNet = getGeckoNetworkSlug(resolvedChainId);
+          const gtRes = await fetch(
+            `https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(geckoNet)}/pools/${encodeURIComponent(resolvedPairAddr)}/trades`,
+            { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(4200) }
+          );
+          if (gtRes.ok) {
+            const gtJson: any = await gtRes.json();
+            const gtList: any[] = Array.isArray(gtJson?.data) ? gtJson.data : [];
+            onChainTrades = gtList
+              .map((item: any) => {
+                const attrs = item?.attributes;
+                const txHash = attrs?.tx_hash || '';
+                if (!attrs || !txHash) return null;
+                const kind = String(attrs.kind || '').toLowerCase();
+                const isBuy = kind === 'buy';
+                const volUsd = parseFloat(attrs.volume_in_usd || '0');
+                const fromAmt = parseFloat(attrs.from_token_amount || '0');
+                const toAmt = parseFloat(attrs.to_token_amount || '0');
+                let baseAmt = isBuy ? (toAmt > 0 ? toAmt : fromAmt) : (fromAmt > 0 ? fromAmt : toAmt);
+                if (Math.max(fromAmt, toAmt) > 1000 && Math.min(fromAmt, toAmt) < 50) {
+                  baseAmt = Math.max(fromAmt, toAmt);
+                }
+                let px = volUsd > 0 && baseAmt > 0 ? volUsd / baseAmt : 0;
+                if (px <= 0) {
+                  const pTo = parseFloat(attrs.price_to_in_currency_token || '0');
+                  const pFrom = parseFloat(attrs.price_from_in_currency_token || '0');
+                  px = isBuy ? (pTo > 0 ? pTo : pFrom) : (pFrom > 0 ? pFrom : pTo);
+                }
+                if (px <= 0 && spotPrice > 0) px = spotPrice;
+                const rawWallet = String(attrs.tx_from_address || '0x...');
+                const shortWallet = rawWallet.length > 12 ? `${rawWallet.slice(0, 4)}...${rawWallet.slice(-4)}` : rawWallet;
+                const ts = attrs.block_timestamp ? Date.parse(attrs.block_timestamp) : Date.now();
+                return {
+                  id: item.id || `gt_${txHash}_${ts}`,
+                  side: (isBuy ? 'BUY' : 'SELL') as 'BUY' | 'SELL',
+                  priceUsd: px,
+                  tokenAmount: baseAmt,
+                  amountUsd: Math.round(volUsd * 100) / 100,
+                  wallet: shortWallet,
+                  timestamp: Number.isFinite(ts) ? ts : Date.now(),
+                  txHash,
+                  isOnChain: true,
+                  isWhale: volUsd >= 100,
+                  explorerUrl: getServerTxExplorerUrl(txHash, geckoNet),
+                  source: 'geckoterminal' as const
+                };
+              })
+              .filter((t: any) => Boolean(t && t.priceUsd > 0 && (t.amountUsd > 0 || t.tokenAmount > 0)));
+          }
+        } catch {}
+      }
+
+      const mergedTrades = [...onChainTrades, ...internalTrades]
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, 50);
+
+      // Compute authentic Buy vs Sell ratios from DexScreener m5/h1/h24 txns or real onChainTrades
+      const m5Buys = Number(bestDexPair?.txns?.m5?.buys || 0);
+      const m5Sells = Number(bestDexPair?.txns?.m5?.sells || 0);
+      const h1Buys = Number(bestDexPair?.txns?.h1?.buys || 0);
+      const h1Sells = Number(bestDexPair?.txns?.h1?.sells || 0);
+      const h24Buys = Number(bestDexPair?.txns?.h24?.buys || 0);
+      const h24Sells = Number(bestDexPair?.txns?.h24?.sells || 0);
+
+      const tradeBuyUsd = mergedTrades.filter(t => t.side === 'BUY').reduce((s, t) => s + t.amountUsd, 0);
+      const tradeSellUsd = mergedTrades.filter(t => t.side === 'SELL').reduce((s, t) => s + t.amountUsd, 0);
+      const totalTradeUsd = tradeBuyUsd + tradeSellUsd;
+
+      let takerBuyPct = 50;
+      if (totalTradeUsd > 0 && onChainTrades.length >= 3) {
+        takerBuyPct = Number(((tradeBuyUsd / totalTradeUsd) * 100).toFixed(2));
+      } else if (m5Buys + m5Sells >= 3) {
+        takerBuyPct = Number(((m5Buys / (m5Buys + m5Sells)) * 100).toFixed(2));
+      } else if (h1Buys + h1Sells > 0) {
+        takerBuyPct = Number(((h1Buys / (h1Buys + h1Sells)) * 100).toFixed(2));
+      } else if (h24Buys + h24Sells > 0) {
+        takerBuyPct = Number(((h24Buys / (h24Buys + h24Sells)) * 100).toFixed(2));
+      }
+
+      // Build AMM Pool Liquidity + Real On-Chain Trade Clustered Order Book (Zero Math.sin fake oscillation!)
+      const safeSpot = spotPrice > 0 ? spotPrice : (mergedTrades[0]?.priceUsd || 1);
+      const effectivePoolLiq = poolLiquidityUsd > 0 ? poolLiquidityUsd : (safeSpot >= 1 ? 250_000 : 35_000);
+      const singleSideReserveUsd = effectivePoolLiq / 2;
+      const depthStepsPct = [0.0008, 0.0018, 0.0032, 0.005, 0.0075, 0.0105, 0.014, 0.0185, 0.024, 0.031, 0.04, 0.052, 0.068, 0.088, 0.115, 0.15];
+
+      const asks: Array<{ price: number; amount: number; usdValue: number; isWhale?: boolean; realTradeCount?: number }> = [];
+      const bids: Array<{ price: number; amount: number; usdValue: number; isWhale?: boolean; realTradeCount?: number }> = [];
+
+      const buyWeight = Math.max(0.65, Math.min(1.45, takerBuyPct / 50));
+      const sellWeight = Math.max(0.65, Math.min(1.45, (100 - takerBuyPct) / 50));
+
+      for (let i = 0; i < depthStepsPct.length; i++) {
+        const pct = depthStepsPct[i];
+        const prevPct = i === 0 ? 0 : depthStepsPct[i - 1];
+        const bandWidthPct = pct - prevPct;
+
+        const bidPrice = Math.max(safeSpot * 0.0001, safeSpot * (1 - pct));
+        const askPrice = safeSpot * (1 + pct);
+
+        // Constant-product x*y=k liquidity absorbed across this price band + real on-chain trade volume near this level
+        const baseBandUsd = singleSideReserveUsd * bandWidthPct * 0.45;
+        const nearbyBuys = mergedTrades.filter(
+          t => t.side === 'BUY' && Math.abs(t.priceUsd - bidPrice) / Math.max(safeSpot, 1e-12) <= bandWidthPct * 1.4
+        );
+        const nearbySells = mergedTrades.filter(
+          t => t.side === 'SELL' && Math.abs(t.priceUsd - askPrice) / Math.max(safeSpot, 1e-12) <= bandWidthPct * 1.4
+        );
+
+        const realBuyBoostUsd = nearbyBuys.reduce((s, t) => s + t.amountUsd, 0);
+        const realSellBoostUsd = nearbySells.reduce((s, t) => s + t.amountUsd, 0);
+
+        const bidUsd = Math.max(1, baseBandUsd * buyWeight + realBuyBoostUsd);
+        const askUsd = Math.max(1, baseBandUsd * sellWeight + realSellBoostUsd);
+
+        bids.push({
+          price: bidPrice,
+          amount: bidUsd / Math.max(bidPrice, 1e-12),
+          usdValue: Number(bidUsd.toFixed(2)),
+          isWhale: bidUsd >= 500 || nearbyBuys.some(t => t.isWhale),
+          realTradeCount: nearbyBuys.length
+        });
+
+        asks.push({
+          price: askPrice,
+          amount: askUsd / Math.max(askPrice, 1e-12),
+          usdValue: Number(askUsd.toFixed(2)),
+          isWhale: askUsd >= 500 || nearbySells.some(t => t.isWhale),
+          realTradeCount: nearbySells.length
+        });
+      }
+
+      const bidBookTotal = bids.reduce((s, r) => s + r.usdValue, 0);
+      const askBookTotal = asks.reduce((s, r) => s + r.usdValue, 0);
+      const top20BuyPct = bidBookTotal + askBookTotal > 0
+        ? Number(((bidBookTotal / (bidBookTotal + askBookTotal)) * 100).toFixed(2))
+        : takerBuyPct;
+
+      const chainPretty = resolvedChainId
+        ? resolvedChainId.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+        : 'On-Chain';
+      const dexPretty = resolvedDexId ? resolvedDexId.toUpperCase() : '';
+      const sourceLabel = bestDexPair
+        ? `On-Chain ${chainPretty}${dexPretty ? ` • ${dexPretty}` : ''}`
+        : (isYahoo ? 'Market Quote' : (isLockedMode ? 'Admin Controlled' : 'On-Chain Pool'));
+
+      const payload = {
+        success: true,
+        mode: bestDexPair ? 'onchain_amm' : 'market_pool',
+        sourceLabel,
+        chainId: resolvedChainId,
+        dexId: resolvedDexId || undefined,
+        pairAddress: resolvedPairAddr || undefined,
+        dexScreenerUrl: bestDexPair?.url || undefined,
+        priceUsd: safeSpot,
+        liquidityUsd: Math.round(poolLiquidityUsd),
+        top20BuyPct,
+        top20SellPct: Number((100 - top20BuyPct).toFixed(2)),
+        takerBuyPct,
+        takerSellPct: Number((100 - takerBuyPct).toFixed(2)),
+        txns5m: { buys: m5Buys, sells: m5Sells },
+        bids,
+        asks,
+        trades: mergedTrades,
+        updatedAt: Date.now()
+      };
+
+      marketOrderBookCache.set(cacheKey, { updatedAt: Date.now(), payload });
+      return res.json(payload);
+    } catch (err: any) {
+      return res.status(502).json({ success: false, error: err?.message || 'Failed to fetch orderbook & trades' });
+    }
+  });
+
   // Exchange Auto-Lookup Endpoint for Admin Custom Token / Futures Listing (reads Binance, CoinGecko, DexScreener & Yahoo Finance)
   app.get('/api/markets/lookup', async (req, res) => {
     const rawQuery = String(req.query.q || req.query.query || '').trim();

@@ -38,11 +38,13 @@ import {
   Bot,
   Check,
   BellRing,
-  AlertTriangle
+  AlertTriangle,
+  ExternalLink
 } from 'lucide-react';
 import { useWallet, calculateSafeLiquidationPrice } from '../context/WalletContext';
 import { DEFAULT_PRICES, FUTURES_PAIRS_CATALOG, LivePriceData, isTokenPriceLocked, fetchLiveCryptoPrices, upsertRealTimeDexQuote } from '../services/liveMarket';
 import { findDexPair, getPinnedDexPair } from '../services/dexTradesService';
+import { fetchMarketOrderBookAndTrades, MarketLiveTrade, MarketOrderBookTradesSnapshot } from '../services/orderBookTradesService';
 import { LivePriceFlash } from './LivePriceFlash';
 import {
   ChartTimeframe,
@@ -98,10 +100,32 @@ const formatOrderBookAmount = (amt: number): string => {
 };
 
 const formatOrderBookPrice = (price: number, precision: number): string => {
+  if (!price || !Number.isFinite(price)) return '0';
   if (price >= 1000) {
     return price.toLocaleString(undefined, { minimumFractionDigits: precision, maximumFractionDigits: precision });
   }
   return price.toFixed(precision);
+};
+
+const formatCompactUsd = (val: number): string => {
+  if (!Number.isFinite(val) || val <= 0) return '$0';
+  if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(2)}M`;
+  if (val >= 1_000) return `$${(val / 1_000).toFixed(2)}K`;
+  if (val >= 100) return `$${val.toFixed(0)}`;
+  if (val >= 1) return `$${val.toFixed(2)}`;
+  return `$${val.toFixed(3)}`;
+};
+
+const formatTradeTime = (ts: number, isId: boolean): string => {
+  if (!ts || !Number.isFinite(ts)) return '--';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return isId ? `${diffSec}d lalu` : `${diffSec}s ago`;
+  if (diffSec < 3600) return isId ? `${Math.floor(diffSec / 60)}m lalu` : `${Math.floor(diffSec / 60)}m ago`;
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return '--';
+  }
 };
 
 const parseVolumeToNumber = (volStr?: string | number, fallbackPrice: number = 1): number => {
@@ -165,6 +189,9 @@ interface OrderBookRow {
   amount: number;
   total: number;
   depthPct: number;
+  usdValue?: number;
+  isWhale?: boolean;
+  realTradeCount?: number;
 }
 
 // Coin metadata info for the "About [Coin]" section (like Bitget Wallet)
@@ -727,13 +754,13 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     };
   }, [currentPairMeta.baseSymbol]);
 
-  // Real-time animated orderbook generation based on current market price
-  const [orderBookTicks, setOrderBookTicks] = useState<{ asks: OrderBookRow[]; bids: OrderBookRow[] }>({
-    asks: [],
-    bids: []
-  });
+  // Real On-Chain (DexScreener / GeckoTerminal) & Live Exchange (Binance) Order Book + Trades state
+  const [marketSnapshot, setMarketSnapshot] = useState<MarketOrderBookTradesSnapshot | null>(null);
+  const [isLoadingOrderBook, setIsLoadingOrderBook] = useState<boolean>(false);
+  const [orderBookDisplayUnit, setOrderBookDisplayUnit] = useState<'qty' | 'usd'>('usd');
+  const [tradeSizeFilter, setTradeSizeFilter] = useState<'all' | 'small' | 'large'>('all');
 
-  // Helper to determine token circulating/max supply for orderbook depth sizing
+  // Helper to determine token circulating/max supply for fallback depth sizing
   const getEffectiveTokenSupply = (sym: string): number => {
     const about = COIN_ABOUT_DATA[sym];
     if (about?.maxSupply) {
@@ -775,103 +802,164 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
     return getEffectiveTokenSupply(currentPairMeta.baseSymbol);
   }, [currentPairMeta.baseSymbol]);
 
-  // Generate realistic order book depth using refs so interval never tears down on price ticks
   const currentPriceRef = useRef<number>(currentPrice);
   currentPriceRef.current = currentPrice;
   const currentPairMetaRef = useRef(currentPairMeta);
   currentPairMetaRef.current = currentPairMeta;
-  const currentPairTokenSupplyRef = useRef(currentPairTokenSupply);
-  currentPairTokenSupplyRef.current = currentPairTokenSupply;
 
+  // Poll real on-chain / exchange orderbook & live trades for ALL pairs & chains
   useEffect(() => {
-    const generateBook = () => {
-      const priceNow = currentPriceRef.current;
-      if (!priceNow || priceNow <= 0) return;
+    if (!isOpen || !currentPairMeta?.baseSymbol) return;
+    let cancelled = false;
+    const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    const pairAddr = resolvedDexMeta?.symbol === baseSym ? resolvedDexMeta.pairAddress : undefined;
+    const chainId = resolvedDexMeta?.symbol === baseSym ? resolvedDexMeta.chainId : currentPairMeta.networkId;
+    const contractAddr = (resolvedDexMeta?.symbol === baseSym ? resolvedDexMeta.contractAddress : undefined) || currentPairMeta.contractAddress;
 
-      const pairMeta = currentPairMetaRef.current;
-      const tokenSupply = currentPairTokenSupplyRef.current;
-      const precision = pairMeta.pricePrecision ?? (priceNow < 0.0001 ? 7 : priceNow < 0.01 ? 5 : priceNow < 1 ? 4 : 2);
-      
-      const minStep = Math.pow(10, -precision);
-      const rawStep = priceNow * 0.0006;
-      const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
+    setMarketSnapshot(prev => (prev && prev.pairAddress && prev.pairAddress === (pairAddr || prev.pairAddress)) ? prev : null);
 
-      const asks: OrderBookRow[] = [];
-      const bids: OrderBookRow[] = [];
-      let askTotal = 0;
-      let bidTotal = 0;
-      const now = Date.now();
-
-      let maxAskAmt = 0;
-      let maxBidAmt = 0;
-
-      // Generate 7 ask orders (higher than current price)
-      const generatedAsks: { p: number; amt: number }[] = [];
-      for (let i = 6; i >= 0; i--) {
-        const jitter = Math.sin(now / 3000 + i * 1.5) * step * 0.25;
-        const p = Math.max(minStep, priceNow + (i + 1) * step + jitter);
-        
-        const depthNoise = Math.sin(now / 2500 + i * 2.2) * 0.35 + 0.65;
-        const isWall = i === 1 || i === 4;
-        const wallMultiplier = isWall ? 2.6 : 1.0;
-        const targetNotionalUsd = priceTierUsd(priceNow) * depthNoise * wallMultiplier;
-        
-        let amt = targetNotionalUsd / Math.max(minStep, priceNow);
-        const supplyOrderRatio = tokenSupply * 0.0000025 * depthNoise * wallMultiplier;
-        amt = (amt * 0.75) + (supplyOrderRatio * 0.25);
-        amt = Math.max(minStep, amt);
-
-        if (amt > maxAskAmt) maxAskAmt = amt;
-        generatedAsks.push({ p, amt });
-      }
-
-      for (const item of generatedAsks) {
-        askTotal += item.amt;
-        asks.push({
-          price: item.p,
-          amount: item.amt,
-          total: askTotal,
-          depthPct: Math.min(100, Math.max(12, (item.amt / Math.max(0.0001, maxAskAmt)) * 100))
+    const loadSnapshot = async (showSpinner: boolean) => {
+      if (showSpinner) setIsLoadingOrderBook(true);
+      try {
+        const snap = await fetchMarketOrderBookAndTrades({
+          symbol: baseSym,
+          pairAddress: pairAddr,
+          networkId: chainId,
+          contractAddress: contractAddr,
+          globalSource: currentPairMeta.globalSource,
+          globalSymbol: currentPairMeta.globalSymbol,
+          priceUsd: currentPriceRef.current,
+          isAdminControlled
         });
+        if (!cancelled && snap) {
+          setMarketSnapshot(snap);
+        }
+      } finally {
+        if (!cancelled && showSpinner) setIsLoadingOrderBook(false);
       }
-
-      // Generate 7 bid orders (lower than current price)
-      const generatedBids: { p: number; amt: number }[] = [];
-      for (let i = 0; i < 7; i++) {
-        const jitter = Math.cos(now / 3000 + i * 1.5) * step * 0.25;
-        const p = Math.max(minStep * 0.5, priceNow - (i + 1) * step - jitter);
-
-        const depthNoise = Math.cos(now / 2500 + i * 2.2) * 0.35 + 0.65;
-        const isWall = i === 2 || i === 5;
-        const wallMultiplier = isWall ? 2.6 : 1.0;
-        const targetNotionalUsd = priceTierUsd(priceNow) * depthNoise * wallMultiplier;
-
-        let amt = targetNotionalUsd / Math.max(minStep, priceNow);
-        const supplyOrderRatio = tokenSupply * 0.0000025 * depthNoise * wallMultiplier;
-        amt = (amt * 0.75) + (supplyOrderRatio * 0.25);
-        amt = Math.max(minStep, amt);
-
-        if (amt > maxBidAmt) maxBidAmt = amt;
-        generatedBids.push({ p, amt });
-      }
-
-      for (const item of generatedBids) {
-        bidTotal += item.amt;
-        bids.push({
-          price: item.p,
-          amount: item.amt,
-          total: bidTotal,
-          depthPct: Math.min(100, Math.max(12, (item.amt / Math.max(0.0001, maxBidAmt)) * 100))
-        });
-      }
-
-      setOrderBookTicks({ asks, bids });
     };
 
-    generateBook();
-    const interval = setInterval(generateBook, 2000);
-    return () => clearInterval(interval);
-  }, [currentPairMeta.symbol, currentPairMeta.baseSymbol]);
+    void loadSnapshot(true);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadSnapshot(false);
+    }, 3200);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [
+    isOpen,
+    currentPairMeta?.symbol,
+    currentPairMeta?.baseSymbol,
+    currentPairMeta?.networkId,
+    currentPairMeta?.contractAddress,
+    currentPairMeta?.globalSource,
+    currentPairMeta?.globalSymbol,
+    resolvedDexMeta?.symbol,
+    resolvedDexMeta?.pairAddress,
+    resolvedDexMeta?.chainId,
+    resolvedDexMeta?.contractAddress,
+    isAdminControlled
+  ]);
+
+  // Build sorted Order Book levels (bids descending from spread, asks ascending from spread)
+  // Uses authentic Binance / On-Chain AMM + real trade clusters, merged with user's active limit orders
+  const orderBookTicks = useMemo<{ asks: OrderBookRow[]; bids: OrderBookRow[] }>(() => {
+    const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    const userPairOrders = (futuresOrders || []).filter(
+      o => o.status === 'pending' && o.symbol?.toUpperCase().startsWith(`${baseSym}/`)
+    );
+
+    const rawBids = (marketSnapshot?.bids || []).map(b => ({
+      price: b.price,
+      amount: b.amount,
+      usdValue: b.usdValue,
+      isWhale: b.isWhale,
+      realTradeCount: b.realTradeCount
+    }));
+    const rawAsks = (marketSnapshot?.asks || []).map(a => ({
+      price: a.price,
+      amount: a.amount,
+      usdValue: a.usdValue,
+      isWhale: a.isWhale,
+      realTradeCount: a.realTradeCount
+    }));
+
+    // Fallback spread only if real feed hasn't arrived yet or asset is admin-controlled / stock perp
+    if (rawBids.length === 0 || rawAsks.length === 0) {
+      const priceNow = currentPrice > 0 ? currentPrice : 1;
+      const liqBase = Math.max(2500, currentPairMeta.openInterestUsd || priceTierUsd(priceNow) * 10);
+      const pctSteps = [0.0008, 0.0018, 0.0032, 0.005, 0.0075, 0.0105, 0.014, 0.0185, 0.024, 0.031, 0.04, 0.052, 0.068, 0.088, 0.115, 0.15];
+      pctSteps.forEach((pct, i) => {
+        const w = i === 0 ? pct : pct - pctSteps[i - 1];
+        const usdPerSide = Math.max(15, liqBase * w * 0.45);
+        const bidP = Math.max(priceNow * 0.0001, priceNow * (1 - pct));
+        const askP = priceNow * (1 + pct);
+        rawBids.push({ price: bidP, amount: usdPerSide / Math.max(bidP, 1e-12), usdValue: usdPerSide, isWhale: usdPerSide >= 500 });
+        rawAsks.push({ price: askP, amount: usdPerSide / Math.max(askP, 1e-12), usdValue: usdPerSide, isWhale: usdPerSide >= 500 });
+      });
+    }
+
+    // Inject user's active limit orders into visible depth levels
+    userPairOrders.forEach(o => {
+      if (o.limitPrice > 0 && o.marginUsd > 0) {
+        const notional = o.marginUsd * Math.max(1, o.leverage);
+        const amt = notional / o.limitPrice;
+        const entry = {
+          price: o.limitPrice,
+          amount: amt,
+          usdValue: notional,
+          isWhale: notional >= 500,
+          realTradeCount: 1
+        };
+        if (o.side === 'long') rawBids.push(entry);
+        else rawAsks.push(entry);
+      }
+    });
+
+    rawBids.sort((a, b) => b.price - a.price);
+    rawAsks.sort((a, b) => a.price - b.price);
+
+    const slicedBids = rawBids.slice(0, 16);
+    const slicedAsks = rawAsks.slice(0, 16);
+
+    const maxBidUsd = Math.max(1, ...slicedBids.map(b => b.usdValue || (b.price * b.amount)));
+    const maxAskUsd = Math.max(1, ...slicedAsks.map(a => a.usdValue || (a.price * a.amount)));
+
+    let bidCum = 0;
+    const bids: OrderBookRow[] = slicedBids.map(b => {
+      bidCum += b.amount;
+      const usd = b.usdValue || b.price * b.amount;
+      return {
+        price: b.price,
+        amount: b.amount,
+        total: bidCum,
+        usdValue: usd,
+        isWhale: b.isWhale || usd >= 500,
+        realTradeCount: b.realTradeCount || 0,
+        depthPct: Math.min(100, Math.max(10, (usd / maxBidUsd) * 100))
+      };
+    });
+
+    let askCum = 0;
+    const asks: OrderBookRow[] = slicedAsks.map(a => {
+      askCum += a.amount;
+      const usd = a.usdValue || a.price * a.amount;
+      return {
+        price: a.price,
+        amount: a.amount,
+        total: askCum,
+        usdValue: usd,
+        isWhale: a.isWhale || usd >= 500,
+        realTradeCount: a.realTradeCount || 0,
+        depthPct: Math.min(100, Math.max(10, (usd / maxAskUsd) * 100))
+      };
+    });
+
+    return { asks, bids };
+  }, [marketSnapshot, currentPrice, currentPairMeta.baseSymbol, currentPairMeta.openInterestUsd, futuresOrders]);
 
   // Active positions for current user
   const openPositions = useMemo(() => {
@@ -1263,16 +1351,75 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
   const liveHigh24h = Math.max(currentPrice, basePriceData.high24h || currentPrice * 1.025);
   const liveLow24h = Math.min(currentPrice, basePriceData.low24h && basePriceData.low24h > 0 ? basePriceData.low24h : currentPrice * 0.975);
 
-  // Dynamic Volume ratios for Order Book sentiment card (updates with live ticks)
+  // Real Order Book & 5m Taker Buy/Sell Sentiment from live feed (no Math.sin noise)
   const isDrop = basePriceData.change24h < 0;
-  const momentumTilt = basePriceData.direction === 'up' ? 3.4 : basePriceData.direction === 'down' ? -3.4 : 0;
-  const baseBuy = isDrop ? 41.2 : 61.8;
-  const buyRatioNum = Math.max(15, Math.min(88, Number((baseBuy + momentumTilt + Math.sin(currentPrice * 1000) * 2.5).toFixed(2))));
+  const fallbackBuyPct = isDrop ? 42.5 : 57.5;
+  const buyRatioNum =
+    marketSnapshot && Number.isFinite(marketSnapshot.takerBuyPct)
+      ? Math.max(5, Math.min(95, marketSnapshot.takerBuyPct))
+      : fallbackBuyPct;
   const buyRatio = buyRatioNum.toFixed(2);
   const sellRatio = (100 - buyRatioNum).toFixed(2);
-  const top20BuyNum = Math.max(18, Math.min(86, Number((buyRatioNum + (isDrop ? -2.1 : 3.2)).toFixed(2))));
+  const top20BuyNum =
+    marketSnapshot && Number.isFinite(marketSnapshot.top20BuyPct)
+      ? Math.max(5, Math.min(95, marketSnapshot.top20BuyPct))
+      : buyRatioNum;
   const top20Buy = top20BuyNum.toFixed(2);
   const top20Sell = (100 - top20BuyNum).toFixed(2);
+
+  // Merge real on-chain / exchange trades with any real local futures executions on this pair
+  const mergedLatestTrades = useMemo<MarketLiveTrade[]>(() => {
+    const baseSym = currentPairMeta.baseSymbol.toUpperCase().trim();
+    const feedTrades = marketSnapshot?.trades || [];
+    const localExecTrades: MarketLiveTrade[] = (futuresPositions || [])
+      .filter(p => p.baseSymbol?.toUpperCase() === baseSym && p.entryPrice > 0 && p.marginUsd > 0)
+      .slice(0, 12)
+      .map(p => {
+        const notional = p.marginUsd * Math.max(1, p.leverage);
+        const qty = p.contractQuantity > 0 ? p.contractQuantity : notional / p.entryPrice;
+        return {
+          id: `pos_${p.id}`,
+          side: p.side === 'long' ? 'BUY' : 'SELL',
+          priceUsd: p.entryPrice,
+          tokenAmount: qty,
+          amountUsd: Math.round(notional * 100) / 100,
+          wallet: p.userAddress && p.userAddress.length > 10 ? `${p.userAddress.slice(0, 5)}..${p.userAddress.slice(-4)}` : 'Futures',
+          timestamp: Number(p.openedAt) || Date.now(),
+          isOnChain: false,
+          isWhale: notional >= 100,
+          source: 'futures'
+        };
+      });
+
+    const combined = [...feedTrades, ...localExecTrades];
+    const seen = new Set<string>();
+    const deduped: MarketLiveTrade[] = [];
+    for (const tr of combined) {
+      const key = tr.txHash || tr.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push({
+        ...tr,
+        isWhale: tr.amountUsd >= 100
+      });
+    }
+    deduped.sort((a, b) => b.timestamp - a.timestamp);
+    return deduped.slice(0, 60);
+  }, [marketSnapshot?.trades, futuresPositions, currentPairMeta.baseSymbol]);
+
+  const smallTradesCount = useMemo(
+    () => mergedLatestTrades.filter(t => t.amountUsd < 100).length,
+    [mergedLatestTrades]
+  );
+  const largeTradesCount = useMemo(
+    () => mergedLatestTrades.filter(t => t.amountUsd >= 100).length,
+    [mergedLatestTrades]
+  );
+  const filteredLatestTrades = useMemo(() => {
+    if (tradeSizeFilter === 'small') return mergedLatestTrades.filter(t => t.amountUsd < 100);
+    if (tradeSizeFilter === 'large') return mergedLatestTrades.filter(t => t.amountUsd >= 100);
+    return mergedLatestTrades;
+  }, [mergedLatestTrades, tradeSizeFilter]);
 
   if (!isOpen) return null;
 
@@ -1452,83 +1599,135 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
               <div className="grid grid-cols-12 gap-3">
                 
                 {/* -------------------------------------------------------- */}
-                {/* LEFT COLUMN: LIVE ORDER BOOK DEPTH                       */}
+                {/* LEFT COLUMN: LIVE ON-CHAIN / EXCHANGE ORDER BOOK DEPTH   */}
                 {/* -------------------------------------------------------- */}
                 <div className="col-span-5 flex flex-col justify-between text-xs font-mono select-none">
-                  
+
+                  {/* Live Feed Source & Unit Toggle */}
+                  <div className="flex items-center justify-between gap-1 pb-1">
+                    <span className="inline-flex items-center gap-1 text-[9px] font-sans font-bold text-emerald-400 truncate">
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${marketSnapshot?.mode === 'onchain_amm' || marketSnapshot?.mode === 'cex_orderbook' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                      <span className="truncate">
+                        {marketSnapshot?.mode === 'cex_orderbook'
+                          ? 'Live CEX'
+                          : marketSnapshot?.mode === 'onchain_amm'
+                          ? `On-Chain ${(marketSnapshot.chainId || '').slice(0, 6).toUpperCase()}`
+                          : 'Pool'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOrderBookDisplayUnit(prev => (prev === 'usd' ? 'qty' : 'usd'))}
+                      className="px-1.5 py-0.5 rounded bg-[#141820] border border-neutral-800 text-[9px] text-neutral-300 hover:text-white shrink-0"
+                      title={isId ? 'Ubah tampilan Jumlah Token vs Nilai USD' : 'Toggle Qty vs USD'}
+                    >
+                      {orderBookDisplayUnit === 'usd' ? '$ USD' : currentPairMeta.baseSymbol}
+                    </button>
+                  </div>
+
                   {/* Orderbook Column Headers */}
                   <div className="flex items-center justify-between text-[10px] text-neutral-500 pb-1">
                     <span>{isId ? 'Harga ($)' : 'Price ($)'}</span>
-                    <span>{isId ? `Jml (${currentPairMeta.baseSymbol})` : `Qty (${currentPairMeta.baseSymbol})`}</span>
+                    <span>
+                      {orderBookDisplayUnit === 'usd'
+                        ? (isId ? 'Nilai ($)' : 'Total ($)')
+                        : (isId ? `Jml (${currentPairMeta.baseSymbol})` : `Qty (${currentPairMeta.baseSymbol})`)}
+                    </span>
                   </div>
 
-                  {/* Asks (Sell Orders - Pink/Red) */}
+                  {/* Asks (Sell Orders - closest 7 levels, sorted high -> low down toward spread) */}
                   <div className="space-y-0.5">
-                    {orderBookTicks.asks.map((ask, idx) => (
+                    {orderBookTicks.asks.slice(0, 7).reverse().map((ask, idx) => (
                       <div
                         key={`ask-${idx}`}
                         className="relative flex items-center justify-between py-0.5 px-0.5 text-[11px] cursor-pointer hover:bg-neutral-800/40 rounded"
-                        onClick={() => setAmountInput(ask.amount >= 1 ? ask.amount.toFixed(ask.amount >= 100 ? 0 : 2) : ask.amount.toFixed(4))}
+                        onClick={() => {
+                          const prec = currentPairMeta.pricePrecision ?? (ask.price >= 1 ? 2 : ask.price >= 0.01 ? 4 : 6);
+                          if (orderType === 'limit') {
+                            setLimitPriceInput(ask.price.toFixed(prec));
+                          } else {
+                            setAmountInput(ask.amount >= 1 ? ask.amount.toFixed(ask.amount >= 100 ? 0 : 2) : ask.amount.toFixed(4));
+                          }
+                        }}
                       >
                         {/* Background Depth Bar */}
                         <div
                           className="absolute right-0 top-0 bottom-0 bg-[#fa3481]/15 rounded-sm pointer-events-none"
                           style={{ width: `${ask.depthPct}%` }}
                         />
-                        <span className="text-[#fa3481] font-bold z-10">
-                          {formatOrderBookPrice(ask.price, currentPairMeta.pricePrecision ?? (ask.price >= 1 ? 2 : 4))}
+                        <span className="text-[#fa3481] font-bold z-10 flex items-center gap-0.5">
+                          {ask.isWhale && <span className="w-1 h-1 rounded-full bg-amber-400 shrink-0" title="Order Besar / Wall" />}
+                          {formatOrderBookPrice(ask.price, currentPairMeta.pricePrecision ?? (ask.price >= 1 ? 2 : ask.price >= 0.01 ? 4 : 6))}
                         </span>
-                        <span className="text-neutral-400 text-[10px] z-10">
-                          {formatOrderBookAmount(ask.amount)}
+                        <span className={`text-[10px] z-10 ${ask.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-400'}`}>
+                          {orderBookDisplayUnit === 'usd'
+                            ? formatCompactUsd(ask.usdValue || ask.price * ask.amount)
+                            : formatOrderBookAmount(ask.amount)}
                         </span>
                       </div>
                     ))}
                   </div>
 
-                  {/* Mid Price & Index Price Banner */}
+                  {/* Mid Price & Liquidity / Index Banner */}
                   <div className="my-2 py-1 border-y border-neutral-900 text-left">
                     <div className={`text-base font-extrabold font-mono leading-tight ${isPositive ? 'text-[#00d182]' : 'text-[#fa3481]'}`}>
                       <LivePriceFlash price={currentPrice} resetKey={currentPairMeta.baseSymbol}>
-                        {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
+                        {formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : currentPrice >= 0.01 ? 4 : 6))}
                       </LivePriceFlash>
                     </div>
-                    <div className="text-[10px] font-mono text-neutral-500">
-                      {formatOrderBookPrice(currentPrice >= 1 ? currentPrice + 6 : currentPrice * 1.0001, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}
+                    <div className="flex items-center justify-between text-[9px] font-mono text-neutral-500">
+                      <span>
+                        {marketSnapshot && marketSnapshot.liquidityUsd > 0
+                          ? `Liq ${formatVolumeUsd(marketSnapshot.liquidityUsd)}`
+                          : `Mark $${formatOrderBookPrice(currentPrice, currentPairMeta.pricePrecision ?? (currentPrice >= 1 ? 2 : 4))}`}
+                      </span>
+                      <span className="text-[#00e5ff]">{buyRatio}% B</span>
                     </div>
                   </div>
 
-                  {/* Bids (Buy Orders - Cyan/Green) */}
+                  {/* Bids (Buy Orders - closest 7 levels, sorted high -> low) */}
                   <div className="space-y-0.5">
-                    {orderBookTicks.bids.map((bid, idx) => (
+                    {orderBookTicks.bids.slice(0, 7).map((bid, idx) => (
                       <div
                         key={`bid-${idx}`}
                         className="relative flex items-center justify-between py-0.5 px-0.5 text-[11px] cursor-pointer hover:bg-neutral-800/40 rounded"
-                        onClick={() => setAmountInput(bid.amount >= 1 ? bid.amount.toFixed(bid.amount >= 100 ? 0 : 2) : bid.amount.toFixed(4))}
+                        onClick={() => {
+                          const prec = currentPairMeta.pricePrecision ?? (bid.price >= 1 ? 2 : bid.price >= 0.01 ? 4 : 6);
+                          if (orderType === 'limit') {
+                            setLimitPriceInput(bid.price.toFixed(prec));
+                          } else {
+                            setAmountInput(bid.amount >= 1 ? bid.amount.toFixed(bid.amount >= 100 ? 0 : 2) : bid.amount.toFixed(4));
+                          }
+                        }}
                       >
                         {/* Background Depth Bar */}
                         <div
                           className="absolute right-0 top-0 bottom-0 bg-[#00e5ff]/15 rounded-sm pointer-events-none"
                           style={{ width: `${bid.depthPct}%` }}
                         />
-                        <span className="text-[#00e5ff] font-bold z-10">
-                          {formatOrderBookPrice(bid.price, currentPairMeta.pricePrecision ?? (bid.price >= 1 ? 2 : 4))}
+                        <span className="text-[#00e5ff] font-bold z-10 flex items-center gap-0.5">
+                          {bid.isWhale && <span className="w-1 h-1 rounded-full bg-amber-400 shrink-0" title="Order Besar / Wall" />}
+                          {formatOrderBookPrice(bid.price, currentPairMeta.pricePrecision ?? (bid.price >= 1 ? 2 : bid.price >= 0.01 ? 4 : 6))}
                         </span>
-                        <span className="text-neutral-400 text-[10px] z-10">
-                          {formatOrderBookAmount(bid.amount)}
+                        <span className={`text-[10px] z-10 ${bid.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-400'}`}>
+                          {orderBookDisplayUnit === 'usd'
+                            ? formatCompactUsd(bid.usdValue || bid.price * bid.amount)
+                            : formatOrderBookAmount(bid.amount)}
                         </span>
                       </div>
                     ))}
                   </div>
 
-                  {/* Bottom Precision Selector & Full Orderbook Icon */}
+                  {/* Bottom Full Orderbook & Latest Trades Trigger + Precision Selector */}
                   <div className="flex items-center justify-between pt-2 text-[10px] text-neutral-400">
                     <button
                       type="button"
                       onClick={() => setIsOrderBookModalOpen(true)}
-                      className="p-1 hover:text-white"
-                      title="Lihat Orderbook Lengkap"
+                      className="flex items-center gap-1 px-1.5 py-0.5 bg-[#141820] border border-neutral-800 rounded text-neutral-300 hover:text-white"
+                      title={isId ? 'Lihat Orderbook & Latest Trades Lengkap' : 'Open Full Orderbook & Latest Trades'}
                     >
-                      <Layers className="w-3.5 h-3.5" />
+                      <Layers className="w-3 h-3 text-[#00e5ff]" />
+                      <span className="text-[9px] font-sans font-bold">{isId ? 'Book & Trades' : 'Book/Trades'}</span>
                     </button>
 
                     <div className="relative">
@@ -1879,19 +2078,19 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
 
                     {/* Available Balance & Collateral Section */}
                     <div className="flex flex-col gap-1.5 py-2 px-2.5 bg-neutral-900/60 rounded-xl border border-neutral-800/80">
-                      <div className="flex items-center justify-between text-neutral-400">
-                        <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-neutral-400">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <span>Available</span>
-                          <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-bold ${
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-mono font-bold whitespace-nowrap ${
                             tradingAccountMode === 'demo'
                               ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                               : 'bg-neutral-800 text-neutral-300'
                           }`}>
-                            {tradingAccountMode === 'demo' ? 'DEMO USDT' : (selectedCollateral?.symbol || 'USDT')}
+                            {tradingAccountMode === 'demo' ? 'DEMO' : (selectedCollateral?.symbol || 'USDT')}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-white font-semibold">
-                          <span className="font-mono text-xs">
+                        <div className="flex items-center gap-1.5 text-white font-semibold ml-auto">
+                          <span className="font-mono text-xs whitespace-nowrap">
                             ${(tradingAccountMode === 'demo' ? demoFuturesBalance : availableCollateralBalanceUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
                           {tradingAccountMode === 'demo' ? (
@@ -1905,14 +2104,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                                   message: 'Saldo simulasi demo Anda siap digunakan untuk trading Long/Short.'
                                 });
                               }}
-                              className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 transition-colors"
+                              className="px-1.5 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[10px] font-bold flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
                               title="Reset saldo demo ke 10,000 USDT"
                             >
-                              <RefreshCw className="w-2.5 h-2.5" />
+                              <RefreshCw className="w-2.5 h-2.5 shrink-0" />
                               <span>Reset 10k</span>
                             </button>
                           ) : (
-                            <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-0.5">
+                            <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-0.5 shrink-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Wallet
                             </span>
                           )}
@@ -2705,26 +2904,42 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                     </h4>
                   </div>
 
-                  {/* Order book card (Clickable to open Full Order Book Modal!) */}
+                  {/* Order book card (Clickable to open Full Order Book & Latest Trades Modal!) */}
                   <div
                     onClick={() => setIsOrderBookModalOpen(true)}
                     className="p-4 bg-[#141820] hover:bg-[#181d27] border border-neutral-800/80 rounded-2xl space-y-3.5 cursor-pointer transition-colors"
                   >
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold text-white">{isId ? 'Buku Pesanan' : 'Order book'}</h3>
-                      <ChevronRight className="w-4 h-4 text-neutral-500" />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="text-sm font-extrabold text-white">{isId ? 'Buku Pesanan & Trades' : 'Order book & Trades'}</h3>
+                        {marketSnapshot && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono truncate">
+                            {marketSnapshot.sourceLabel}
+                          </span>
+                        )}
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-neutral-500 shrink-0" />
                     </div>
 
                     <p className="text-xs text-neutral-400 leading-relaxed">
-                      {isDrop
-                        ? (isId ? 'Aktivitas jual mendominasi selama 5 menit terakhir (61.63%).' : 'Sell activity dominated over the past 5 minutes, accounting for 61.63%.')
-                        : (isId ? 'Momentum beli mendominasi selama 5 menit terakhir (64.20%).' : 'Buy momentum dominated over the past 5 minutes, accounting for 64.20%.')}
+                      {buyRatioNum < 50
+                        ? (isId
+                            ? `Aktivitas jual mendominasi transaksi terbaru (${sellRatio}%) dari ${mergedLatestTrades.length} order terekam.`
+                            : `Sell activity dominated recent trades (${sellRatio}%) across ${mergedLatestTrades.length} recorded orders.`)
+                        : (isId
+                            ? `Momentum beli mendominasi transaksi terbaru (${buyRatio}%) dari ${mergedLatestTrades.length} order terekam.`
+                            : `Buy momentum dominated recent trades (${buyRatio}%) across ${mergedLatestTrades.length} recorded orders.`)}
                     </p>
 
                     {/* Top 20 Order Volume Dual Progress Bar */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-neutral-400">{isId ? 'Volume 20 pesanan teratas' : 'Top 20 order volume'}</span>
+                        <span className="text-neutral-400">
+                          {isId ? 'Kedalaman 20 level teratas' : 'Top 20 order depth'}
+                        </span>
+                        {marketSnapshot && marketSnapshot.liquidityUsd > 0 && (
+                          <span className="text-neutral-500">Liq {formatVolumeUsd(marketSnapshot.liquidityUsd)}</span>
+                        )}
                       </div>
                       <div className="flex items-center justify-between text-xs font-mono font-bold pb-1">
                         <span className="text-[#00e5ff]">{isId ? 'Beli' : 'Buy'} {top20Buy}%</span>
@@ -2736,10 +2951,14 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                       </div>
                     </div>
 
-                    {/* 5m Taker Volume Dual Progress Bar */}
+                    {/* Recent Taker / On-Chain Swap Volume Dual Progress Bar */}
                     <div className="space-y-1.5 pt-1">
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-neutral-400">{isId ? 'Volume taker 5m' : '5m taker volume'}</span>
+                        <span className="text-neutral-400">
+                          {marketSnapshot?.mode === 'onchain_amm'
+                            ? (isId ? 'Volume Swap On-Chain terbaru' : 'Recent On-Chain Swap volume')
+                            : (isId ? 'Volume Taker terbaru' : 'Recent Taker volume')}
+                        </span>
                       </div>
                       <div className="flex items-center justify-between text-xs font-mono font-bold pb-1">
                         <span className="text-[#00e5ff]">{isId ? 'Beli' : 'Buy'} {buyRatio}%</span>
@@ -2977,53 +3196,89 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
         )}
 
         {/* ============================================================== */}
-        {/* 3. FULL ORDER BOOK DRAWER / MODAL (Screenshot 2)               */}
+        {/* 3. FULL ORDER BOOK & ON-CHAIN LATEST TRADES DRAWER / MODAL     */}
         {/* ============================================================== */}
         {isOrderBookModalOpen && (
           <div className="absolute inset-0 z-50 bg-black/95 flex flex-col justify-end">
-            <div className="w-full bg-[#10141c] border-t border-neutral-800 rounded-t-3xl p-4 space-y-3.5 max-h-[90vh] flex flex-col shadow-2xl">
+            <div className="w-full bg-[#10141c] border-t border-neutral-800 rounded-t-3xl p-4 space-y-3 max-h-[92vh] flex flex-col shadow-2xl">
               
               {/* Drawer Handle */}
               <div className="w-12 h-1 bg-neutral-700 rounded-full mx-auto" />
 
-              {/* Title & Close */}
-              <div className="flex items-center justify-between pt-1">
-                <h2 className="text-xl font-extrabold text-white">Order book</h2>
+              {/* Title, Live Chain Source & Close */}
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-extrabold text-white truncate">
+                    {currentPairMeta.baseSymbol} Order Book & Trades
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                      marketSnapshot?.mode === 'onchain_amm' || marketSnapshot?.mode === 'cex_orderbook'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-neutral-800 text-neutral-300 border-neutral-700'
+                    }`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${isLoadingOrderBook ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
+                      {marketSnapshot?.sourceLabel || (isId ? 'Memuat Feed Pasar...' : 'Loading Market Feed...')}
+                    </span>
+                    {marketSnapshot && marketSnapshot.liquidityUsd > 0 && (
+                      <span className="text-[10px] font-mono text-neutral-400">
+                        Pool Liq: <strong className="text-neutral-200">{formatVolumeUsd(marketSnapshot.liquidityUsd)}</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsOrderBookModalOpen(false)}
-                  className="p-1.5 text-neutral-400 hover:text-white rounded-lg"
+                  className="p-1.5 text-neutral-400 hover:text-white rounded-lg shrink-0"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Subtabs: Order book | Latest trades */}
-              <div className="flex items-center gap-6 border-b border-neutral-800 text-sm font-extrabold">
-                <button
-                  type="button"
-                  onClick={() => setOrderBookSubTab('orderbook')}
-                  className={`pb-2 transition-colors relative ${
-                    orderBookSubTab === 'orderbook' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
-                  }`}
-                >
-                  Order book
-                  {orderBookSubTab === 'orderbook' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOrderBookSubTab('trades')}
-                  className={`pb-2 transition-colors relative ${
-                    orderBookSubTab === 'trades' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
-                  }`}
-                >
-                  Latest trades
-                  {orderBookSubTab === 'trades' && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
-                  )}
-                </button>
+              {/* Subtabs: Order book | Latest trades + Unit / Filter controls */}
+              <div className="flex items-center justify-between border-b border-neutral-800">
+                <div className="flex items-center gap-5 text-sm font-extrabold">
+                  <button
+                    type="button"
+                    onClick={() => setOrderBookSubTab('orderbook')}
+                    className={`pb-2 transition-colors relative ${
+                      orderBookSubTab === 'orderbook' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
+                    }`}
+                  >
+                    Order book
+                    {orderBookSubTab === 'orderbook' && (
+                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrderBookSubTab('trades')}
+                    className={`pb-2 transition-colors relative flex items-center gap-1.5 ${
+                      orderBookSubTab === 'trades' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
+                    }`}
+                  >
+                    <span>Latest trades</span>
+                    {mergedLatestTrades.length > 0 && (
+                      <span className="px-1.5 py-0.2 text-[10px] font-mono rounded-full bg-neutral-800 text-[#00e5ff]">
+                        {mergedLatestTrades.length}
+                      </span>
+                    )}
+                    {orderBookSubTab === 'trades' && (
+                      <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00e5ff] rounded-full" />
+                    )}
+                  </button>
+                </div>
+
+                {orderBookSubTab === 'orderbook' && (
+                  <button
+                    type="button"
+                    onClick={() => setOrderBookDisplayUnit(prev => (prev === 'usd' ? 'qty' : 'usd'))}
+                    className="mb-1.5 px-2 py-0.5 rounded-lg bg-[#141820] border border-neutral-800 text-[10px] font-mono text-neutral-300 hover:text-white"
+                  >
+                    {orderBookDisplayUnit === 'usd' ? '$ USD + Qty' : `Qty (${currentPairMeta.baseSymbol})`}
+                  </button>
+                )}
               </div>
 
               {/* Sentiment Progress Bar */}
@@ -3038,85 +3293,219 @@ export const FuturesTradingModal: React.FC<FuturesTradingModalProps> = ({
                 </div>
               </div>
 
-              {/* 4-Column Order Book Table (Screenshot 2: Buy | Buy Price | Sell Price | Sell) */}
-              <div className="flex-1 overflow-y-auto custom-scrollbar font-mono text-xs space-y-1 pr-1">
-                <div className="grid grid-cols-4 text-[10px] text-neutral-500 pb-1 sticky top-0 bg-[#10141c] z-10">
-                  <span>{isId ? 'Beli (Jml)' : 'Buy (Qty)'}</span>
-                  <span className="text-right">{isId ? 'Harga Beli' : 'Bid Price'}</span>
-                  <span className="text-left pl-3">{isId ? 'Harga Jual' : 'Ask Price'}</span>
-                  <span className="text-right">{isId ? 'Jual (Jml)' : 'Sell (Qty)'}</span>
+              {/* TAB 1: REAL ORDER BOOK DEPTH TABLE */}
+              {orderBookSubTab === 'orderbook' && (
+                <div className="flex-1 overflow-y-auto custom-scrollbar font-mono text-xs space-y-1 pr-1">
+                  <div className="grid grid-cols-4 text-[10px] text-neutral-500 pb-1 sticky top-0 bg-[#10141c] z-10">
+                    <span>{orderBookDisplayUnit === 'usd' ? (isId ? 'Beli ($ / Jml)' : 'Buy ($ / Qty)') : (isId ? 'Beli (Jml)' : 'Buy (Qty)')}</span>
+                    <span className="text-right">{isId ? 'Harga Beli' : 'Bid Price'}</span>
+                    <span className="text-left pl-3">{isId ? 'Harga Jual' : 'Ask Price'}</span>
+                    <span className="text-right">{orderBookDisplayUnit === 'usd' ? (isId ? 'Jual ($ / Jml)' : 'Sell ($ / Qty)') : (isId ? 'Jual (Jml)' : 'Sell (Qty)')}</span>
+                  </div>
+
+                  {Array.from({ length: Math.max(orderBookTicks.bids.length, orderBookTicks.asks.length, 1) }).map((_, i) => {
+                    const bid = orderBookTicks.bids[i];
+                    const ask = orderBookTicks.asks[i];
+                    const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
+                    const bidUsd = bid ? (bid.usdValue || bid.price * bid.amount) : 0;
+                    const askUsd = ask ? (ask.usdValue || ask.price * ask.amount) : 0;
+
+                    return (
+                      <div
+                        key={`full-book-${i}`}
+                        className="grid grid-cols-4 py-1 text-[11px] relative cursor-pointer hover:bg-neutral-800/30 rounded items-center"
+                        onClick={() => {
+                          if (bid) {
+                            if (orderType === 'limit') {
+                              setLimitPriceInput(bid.price.toFixed(precision));
+                            } else {
+                              setAmountInput(bid.amount >= 1 ? bid.amount.toFixed(bid.amount >= 100 ? 0 : 2) : bid.amount.toFixed(4));
+                            }
+                            setIsOrderBookModalOpen(false);
+                          }
+                        }}
+                      >
+                        {/* Buy Size */}
+                        <span className={`z-10 truncate ${bid?.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-300'}`}>
+                          {bid
+                            ? orderBookDisplayUnit === 'usd'
+                              ? formatCompactUsd(bidUsd)
+                              : formatOrderBookAmount(bid.amount)
+                            : '--'}
+                        </span>
+
+                        {/* Buy Price (Cyan) */}
+                        <span className="text-[#00e5ff] font-bold text-right z-10 pr-1 flex items-center justify-end gap-1">
+                          {bid?.isWhale && <span className="text-[9px]" title="Order Besar">●</span>}
+                          {bid ? formatOrderBookPrice(bid.price, precision) : '--'}
+                        </span>
+
+                        {/* Sell Price (Pink) */}
+                        <span className="text-[#fa3481] font-bold text-left pl-3 z-10 flex items-center gap-1">
+                          {ask ? formatOrderBookPrice(ask.price, precision) : '--'}
+                          {ask?.isWhale && <span className="text-[9px] text-amber-300" title="Order Besar">●</span>}
+                        </span>
+
+                        {/* Sell Size */}
+                        <span className={`text-right z-10 truncate ${ask?.isWhale ? 'text-amber-200 font-bold' : 'text-neutral-300'}`}>
+                          {ask
+                            ? orderBookDisplayUnit === 'usd'
+                              ? formatCompactUsd(askUsd)
+                              : formatOrderBookAmount(ask.amount)
+                            : '--'}
+                        </span>
+
+                        {/* Cyan depth bar behind left */}
+                        {bid && (
+                          <div
+                            className="absolute left-0 top-0 bottom-0 bg-[#00e5ff]/10 rounded-sm pointer-events-none"
+                            style={{ width: `${bid.depthPct * 0.45}%` }}
+                          />
+                        )}
+                        {/* Pink depth bar behind right */}
+                        {ask && (
+                          <div
+                            className="absolute right-0 top-0 bottom-0 bg-[#fa3481]/10 rounded-sm pointer-events-none"
+                            style={{ width: `${ask.depthPct * 0.45}%` }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+              )}
 
-                {/* 16 Parallel Bid/Ask Rows synced with supply */}
-                {Array.from({ length: 16 }).map((_, i) => {
-                  const sym = currentPairMeta.baseSymbol;
-                  const tokenSupply = currentPairTokenSupply;
-                  const precision = currentPairMeta.pricePrecision ?? (currentPrice < 0.0001 ? 7 : currentPrice < 0.01 ? 5 : currentPrice < 1 ? 4 : 2);
-                  const minStep = Math.pow(10, -precision);
-                  const rawStep = currentPrice * 0.0006;
-                  const step = Math.max(minStep, Number(rawStep.toFixed(precision)));
-
-                  const tickWave = orderBookTicks.bids[i % Math.max(1, orderBookTicks.bids.length)]?.price ?? currentPrice;
-                  const phaseSeed = (tickWave * 13.7 + i * 1.5);
-                  const jitterBuy = Math.cos(phaseSeed) * step * 0.2;
-                  const buyPrice = Math.max(minStep * 0.5, currentPrice - (i + 1) * step - jitterBuy);
-
-                  const jitterSell = Math.sin(phaseSeed) * step * 0.2;
-                  const sellPrice = Math.max(minStep, currentPrice + (i + 1) * step + jitterSell);
-
-                  const depthNoiseBuy = Math.cos(phaseSeed * 1.3 + i * 2.2) * 0.35 + 0.65;
-                  const depthNoiseSell = Math.sin(phaseSeed * 1.3 + i * 2.2) * 0.35 + 0.65;
-
-                  const targetNotionalUsdBuy = priceTierUsd(currentPrice) * depthNoiseBuy * (i === 3 || i === 8 ? 2.5 : 1.0);
-                  let rawBuyAmt = targetNotionalUsdBuy / Math.max(minStep, currentPrice);
-                  rawBuyAmt = (rawBuyAmt * 0.75) + (tokenSupply * 0.0000025 * depthNoiseBuy * 0.25);
-
-                  const targetNotionalUsdSell = priceTierUsd(currentPrice) * depthNoiseSell * (i === 2 || i === 7 ? 2.5 : 1.0);
-                  let rawSellAmt = targetNotionalUsdSell / Math.max(minStep, currentPrice);
-                  rawSellAmt = (rawSellAmt * 0.75) + (tokenSupply * 0.0000025 * depthNoiseSell * 0.25);
-
-                  const depthBuy = Math.min(100, Math.max(10, depthNoiseBuy * 80));
-                  const depthSell = Math.min(100, Math.max(10, depthNoiseSell * 80));
-
-                  return (
-                    <div
-                      key={`full-book-${i}`}
-                      className="grid grid-cols-4 py-0.5 text-[11px] relative cursor-pointer hover:bg-neutral-800/30 rounded"
-                      onClick={() => {
-                        setAmountInput(rawBuyAmt >= 1 ? rawBuyAmt.toFixed(rawBuyAmt >= 100 ? 0 : 2) : rawBuyAmt.toFixed(4));
-                        setIsOrderBookModalOpen(false);
-                      }}
+              {/* TAB 2: REAL LATEST TRADES (ON-CHAIN & LIVE SPOT/FUTURES, SMALL & LARGE ORDERS) */}
+              {orderBookSubTab === 'trades' && (
+                <div className="flex-1 flex flex-col min-h-0 space-y-2">
+                  {/* Small vs Large Order Filter Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setTradeSizeFilter('all')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                        tradeSizeFilter === 'all'
+                          ? 'bg-[#00e5ff] text-black'
+                          : 'bg-[#141820] text-neutral-400 border border-neutral-800 hover:text-white'
+                      }`}
                     >
-                      {/* Buy Size */}
-                      <span className="text-neutral-300 z-10">{formatOrderBookAmount(rawBuyAmt)}</span>
+                      {isId ? 'Semua' : 'All'} ({mergedLatestTrades.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTradeSizeFilter('small')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                        tradeSizeFilter === 'small'
+                          ? 'bg-[#00e5ff] text-black'
+                          : 'bg-[#141820] text-neutral-400 border border-neutral-800 hover:text-white'
+                      }`}
+                    >
+                      {isId ? 'Order Kecil (<$100)' : 'Small (<$100)'} ({smallTradesCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTradeSizeFilter('large')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                        tradeSizeFilter === 'large'
+                          ? 'bg-amber-400 text-black'
+                          : 'bg-[#141820] text-amber-300/90 border border-amber-500/30 hover:text-amber-200'
+                      }`}
+                    >
+                      {isId ? 'Order Besar (≥$100)' : 'Whale / Large (≥$100)'} ({largeTradesCount})
+                    </button>
+                  </div>
 
-                      {/* Buy Price (Cyan) */}
-                      <span className="text-[#00e5ff] font-bold text-right z-10 pr-1">
-                        {formatOrderBookPrice(buyPrice, precision)}
-                      </span>
-
-                      {/* Sell Price (Pink) */}
-                      <span className="text-[#fa3481] font-bold text-left pl-3 z-10">
-                        {formatOrderBookPrice(sellPrice, precision)}
-                      </span>
-
-                      {/* Sell Size */}
-                      <span className="text-neutral-300 text-right z-10">{formatOrderBookAmount(rawSellAmt)}</span>
-
-                      {/* Cyan depth bar behind left */}
-                      <div
-                        className="absolute left-0 top-0 bottom-0 bg-[#00e5ff]/10 rounded-sm pointer-events-none"
-                        style={{ width: `${depthBuy * 0.45}%` }}
-                      />
-                      {/* Pink depth bar behind right */}
-                      <div
-                        className="absolute right-0 top-0 bottom-0 bg-[#fa3481]/10 rounded-sm pointer-events-none"
-                        style={{ width: `${depthSell * 0.45}%` }}
-                      />
+                  {/* Trades List Table */}
+                  <div className="flex-1 overflow-y-auto custom-scrollbar font-mono text-xs space-y-1 pr-1">
+                    <div className="grid grid-cols-4 text-[10px] text-neutral-500 pb-1 sticky top-0 bg-[#10141c] z-10">
+                      <span>{isId ? 'Sisi / Waktu' : 'Side / Time'}</span>
+                      <span className="text-right">{isId ? 'Harga ($)' : 'Price ($)'}</span>
+                      <span className="text-right">{isId ? `Jml (${currentPairMeta.baseSymbol})` : `Qty (${currentPairMeta.baseSymbol})`}</span>
+                      <span className="text-right">{isId ? 'Nilai & TX' : 'USD & TX'}</span>
                     </div>
-                  );
-                })}
-              </div>
+
+                    {filteredLatestTrades.length === 0 ? (
+                      <div className="py-10 text-center text-xs font-sans text-neutral-400 bg-[#141820]/60 rounded-2xl border border-neutral-800/80 px-4 space-y-1.5">
+                        <p className="font-bold text-neutral-200">
+                          {isLoadingOrderBook
+                            ? (isId ? 'Mengambil transaksi on-chain asli...' : 'Fetching real on-chain trades...')
+                            : (isId ? 'Belum ada transaksi yang cocok dengan filter ini' : 'No matching trades found for this filter')}
+                        </p>
+                        <p className="text-[11px] text-neutral-500">
+                          {isId
+                            ? 'Semua swap on-chain kecil maupun besar dari jaringan token ini akan tampil otomatis saat terdeteksi.'
+                            : 'Both small retail swaps and large whale trades from this network appear automatically as detected.'}
+                        </p>
+                      </div>
+                    ) : (
+                      filteredLatestTrades.map(trade => {
+                        const isBuy = trade.side === 'BUY';
+                        const precision = currentPairMeta.pricePrecision ?? (trade.priceUsd < 0.0001 ? 7 : trade.priceUsd < 0.01 ? 5 : trade.priceUsd < 1 ? 4 : 2);
+                        return (
+                          <div
+                            key={trade.id}
+                            className={`grid grid-cols-4 items-center py-1.5 px-1.5 rounded-lg text-[11px] border ${
+                              trade.isWhale
+                                ? (isBuy ? 'bg-[#00e5ff]/8 border-[#00e5ff]/25' : 'bg-[#fa3481]/8 border-[#fa3481]/25')
+                                : 'bg-[#141820]/50 border-neutral-800/40'
+                            }`}
+                          >
+                            {/* Side + Time */}
+                            <div className="flex flex-col min-w-0">
+                              <div className="flex items-center gap-1">
+                                <span className={`font-sans font-extrabold text-[10px] ${isBuy ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
+                                  {isBuy ? (isId ? 'BELI' : 'BUY') : (isId ? 'JUAL' : 'SELL')}
+                                </span>
+                                {trade.isWhale && (
+                                  <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[8px] font-sans font-bold">
+                                    BESAR
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[9px] text-neutral-500 truncate">
+                                {formatTradeTime(trade.timestamp, isId)}
+                              </span>
+                            </div>
+
+                            {/* Execution Price */}
+                            <span className={`text-right font-bold ${isBuy ? 'text-[#00e5ff]' : 'text-[#fa3481]'}`}>
+                              {formatOrderBookPrice(trade.priceUsd, precision)}
+                            </span>
+
+                            {/* Token Qty */}
+                            <span className="text-right text-neutral-300">
+                              {formatOrderBookAmount(trade.tokenAmount)}
+                            </span>
+
+                            {/* USD Value + On-Chain Explorer Link */}
+                            <div className="flex items-center justify-end gap-1 min-w-0">
+                              <span className={`font-bold ${trade.isWhale ? 'text-amber-300' : 'text-white'}`}>
+                                {formatCompactUsd(trade.amountUsd)}
+                              </span>
+                              {trade.explorerUrl ? (
+                                <a
+                                  href={trade.explorerUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={e => e.stopPropagation()}
+                                  className="p-0.5 text-[#00e5ff] hover:text-white shrink-0"
+                                  title={isId ? 'Lihat TX On-Chain di Explorer' : 'View On-Chain TX in Explorer'}
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              ) : (
+                                <span className="text-[8px] text-neutral-500 uppercase shrink-0">
+                                  {trade.source === 'binance' ? 'CEX' : trade.source === 'futures' ? 'FUT' : 'DEX'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
 
             </div>
           </div>

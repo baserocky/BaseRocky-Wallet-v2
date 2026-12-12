@@ -1290,6 +1290,7 @@ let allMergedStocks: StockAsset[] = [...INITIAL_STOCKS];
 let favoriteSymbols: string[] = ['QQQ', 'SPY', 'NVDA', 'AAPL', 'BBCA', 'BBRI'];
 let activeQuotesSyncPromise: Promise<void> | null = null;
 let lastQuotesSyncedAt = 0;
+const liveSyncedStockTimestamps: Record<string, number> = {};
 
 function rebuildStocksFromConfig(dispatchEvents: boolean = true): StockAsset[] {
   const effectiveRate = getStockMarketUsdIdrRate();
@@ -1718,10 +1719,12 @@ export async function syncStocksFromMarketApi(force: boolean = false): Promise<v
         liveUsdIdrRate = mergedUsdIdrRate;
       }
 
+      const syncedNowTs = Date.now();
       Object.entries(mergedQuotes).forEach(([k, v]) => {
         const upper = k.toUpperCase();
         if (v && Number.isFinite(Number(v.priceUsd)) && Number(v.priceUsd) > 0) {
           lastLiveQuotesCache[upper] = v;
+          liveSyncedStockTimestamps[upper] = syncedNowTs;
         }
         const slugOrUrl = STOCK_TV_SLUG_MAP[upper] || v?.tvSlug || v?.logoUrl;
         if (slugOrUrl) {
@@ -1885,6 +1888,11 @@ export function getAllStocksForAdmin(): StockAsset[] {
 export function getStockBySymbol(symbol: string): StockAsset | undefined {
   const sym = (symbol || '').toUpperCase().trim();
   return allMergedStocks.find(s => s.symbol.toUpperCase() === sym);
+}
+
+export function getStockQuoteSyncedAt(symbol: string): number {
+  const sym = (symbol || '').toUpperCase().trim();
+  return liveSyncedStockTimestamps[sym] || 0;
 }
 
 export function isStockFavorite(symbol: string): boolean {

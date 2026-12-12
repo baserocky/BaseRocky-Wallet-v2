@@ -210,10 +210,13 @@ export const DEFAULT_PRICES: Record<string, LivePriceData> = {
 
 export const STORAGE_CUSTOM_PRICES_KEY = 'baserocky_custom_token_prices';
 export const STORAGE_PRICE_LOCKS_KEY = 'baserocky_token_price_locks_v1';
+export const STORAGE_LIVE_QUOTES_CACHE_KEY = 'baserocky_last_live_quotes_v1';
 const STORAGE_FUTURES_MARKET_CFG_KEY = 'baserocky_futures_market_admin_config_v1';
 
-// In-memory runtime state
-const currentLivePrices: Record<string, LivePriceData> = { ...DEFAULT_PRICES };
+// In-memory runtime state: all DEFAULT_PRICES start strictly tagged as 'baseline' (never verified live)
+const currentLivePrices: Record<string, LivePriceData> = Object.fromEntries(
+  Object.entries(DEFAULT_PRICES).map(([k, v]) => [k, { ...v, source: 'baseline' }])
+);
 const lastGlobalLivePrices: Record<string, LivePriceData> = {};
 const lockedPrices: Record<string, boolean> = {};
 const pairLockedPrices: Record<string, boolean> = {};
@@ -223,6 +226,55 @@ const lastAppliedServerOverrides: Record<string, { priceUsd: number; change24h: 
 let storageInitialized = false;
 let futuresGlobalAutoSyncEnabled = true;
 let activeCryptoFetchPromise: Promise<Record<string, LivePriceData>> | null = null;
+let liveCachePersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersistLiveQuotesCache(): void {
+  if (typeof window === 'undefined' || liveCachePersistTimer) return;
+  liveCachePersistTimer = setTimeout(() => {
+    liveCachePersistTimer = null;
+    try {
+      const compact: Record<string, LivePriceData> = {};
+      Object.entries(lastGlobalLivePrices).forEach(([sym, q]) => {
+        if (q && Number.isFinite(q.priceUsd) && q.priceUsd > 0 && q.source && q.source !== 'baseline') {
+          compact[sym] = q;
+        }
+      });
+      localStorage.setItem(STORAGE_LIVE_QUOTES_CACHE_KEY, JSON.stringify(compact));
+    } catch {}
+  }, 1200);
+}
+
+function hydrateLiveQuotesCache(overwriteBaselineOnly: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(STORAGE_LIVE_QUOTES_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    Object.entries(parsed).forEach(([sym, q]: [string, any]) => {
+      const upper = sym.toUpperCase().trim();
+      const price = Number(q?.priceUsd || 0);
+      const src = typeof q?.source === 'string' ? q.source : '';
+      if (!upper || !Number.isFinite(price) || price <= 0 || !src || src === 'baseline') return;
+      const quoteObj: LivePriceData = {
+        ...q,
+        symbol: upper,
+        priceUsd: price,
+        change24h: Number.isFinite(Number(q?.change24h)) ? Number(q.change24h) : 0,
+        source: src,
+        lastUpdated: Number(q?.lastUpdated || 0)
+      };
+      if (!lastGlobalLivePrices[upper]) {
+        lastGlobalLivePrices[upper] = quoteObj;
+      }
+      const existing = currentLivePrices[upper];
+      if (!lockedPrices[upper] && !pairLockedPrices[upper] && (!existing || existing.source === 'baseline' || overwriteBaselineOnly)) {
+        currentLivePrices[upper] = quoteObj;
+        baseAnchorPrices[upper] = price;
+      }
+    });
+  } catch {}
+}
 
 function syncAutoSyncFlagFromStorage(): boolean {
   if (typeof window === 'undefined') return futuresGlobalAutoSyncEnabled;
@@ -309,6 +361,7 @@ function hasActiveLocalPendingEdit(): boolean {
 function initFromStorage(overwriteExistingPrices: boolean = false): void {
   if (typeof window === 'undefined') return;
   try {
+    hydrateLiveQuotesCache(!storageInitialized);
     let explicitLocks: Record<string, boolean> = {};
     try {
       const rawLocks = localStorage.getItem(STORAGE_PRICE_LOCKS_KEY);
@@ -356,7 +409,9 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
               change24h: change,
               high24h: Math.max(price * 1.02, currentLivePrices[upperSym]?.high24h || price),
               low24h: Math.min(price * 0.98, currentLivePrices[upperSym]?.low24h || price),
-              volume24h: currentLivePrices[upperSym]?.volume24h || 1000000
+              volume24h: currentLivePrices[upperSym]?.volume24h || 1000000,
+              source: isLocked ? 'admin_locked' : 'baseline',
+              lastUpdated: Number(data?.updatedAt || 0) || Date.now()
             };
           }
         });
@@ -387,7 +442,9 @@ function initFromStorage(overwriteExistingPrices: boolean = false): void {
             change24h: typeof ov.change24h === 'number' ? Number(ov.change24h.toFixed(2)) : (currentLivePrices[upperSym]?.change24h || 0),
             high24h: Math.max(ov.manualPriceUsd * 1.01, currentLivePrices[upperSym]?.high24h || ov.manualPriceUsd),
             low24h: Math.min(ov.manualPriceUsd * 0.99, currentLivePrices[upperSym]?.low24h || ov.manualPriceUsd),
-            volume24h: currentLivePrices[upperSym]?.volume24h || 1000000
+            volume24h: currentLivePrices[upperSym]?.volume24h || 1000000,
+            source: 'admin_locked',
+            lastUpdated: Number(ov.updatedAt || 0) || Date.now()
           };
         }
       }
@@ -484,6 +541,7 @@ export function setCustomTokenPrice(
     high24h: Math.max(validPrice * 1.01, (currentLivePrices[sym]?.high24h || validPrice)),
     low24h: Math.min(validPrice * 0.99, (currentLivePrices[sym]?.low24h || validPrice)),
     volume24h: currentLivePrices[sym]?.volume24h || 25000000,
+    source: isLocked ? 'admin_locked' : (currentLivePrices[sym]?.source || 'baseline'),
     lastUpdated: nowTs
   };
 
@@ -545,7 +603,7 @@ export function removeCustomTokenPrice(
   delete pairLockedPrices[sym];
 
   if (DEFAULT_PRICES[sym]) {
-    currentLivePrices[sym] = { ...DEFAULT_PRICES[sym] };
+    currentLivePrices[sym] = { ...DEFAULT_PRICES[sym], source: 'baseline' };
   } else {
     delete currentLivePrices[sym];
   }
@@ -626,7 +684,7 @@ export function applyServerPriceOverrides(
           currentLivePrices[upperK] = { ...lastGlobalLivePrices[upperK] };
           baseAnchorPrices[upperK] = lastGlobalLivePrices[upperK].priceUsd;
         } else if (DEFAULT_PRICES[upperK]) {
-          currentLivePrices[upperK] = { ...DEFAULT_PRICES[upperK] };
+          currentLivePrices[upperK] = { ...DEFAULT_PRICES[upperK], source: 'baseline' };
           baseAnchorPrices[upperK] = DEFAULT_PRICES[upperK].priceUsd;
         } else {
           const pairMatch = storedCustomPairs.find((p: any) =>
@@ -741,7 +799,9 @@ export function applyServerPriceOverrides(
           change24h: validChange,
           high24h: Math.max(priceNum, currentLivePrices[upperSym]?.high24h || priceNum * 1.02),
           low24h: Math.min(priceNum, currentLivePrices[upperSym]?.low24h && currentLivePrices[upperSym].low24h! > 0 ? currentLivePrices[upperSym].low24h! : priceNum * 0.98),
-          volume24h: currentLivePrices[upperSym]?.volume24h || 10000000
+          volume24h: currentLivePrices[upperSym]?.volume24h || 10000000,
+          source: isItemLocked ? 'admin_locked' : 'baseline',
+          lastUpdated: serverItemTs || Date.now()
         };
         changed = true;
       }
@@ -1314,6 +1374,7 @@ export async function fetchLiveCryptoPrices(
       };
 
       lastGlobalLivePrices[upper] = { ...quoteObj, priceUsd: q.priceUsd };
+      schedulePersistLiveQuotesCache();
       if (!autoSync) return;
 
       if (!isIlliquidDexStagnant || !baseAnchorPrices[upper]) {
@@ -1946,7 +2007,7 @@ export function upsertRealTimeDexQuote(
     now - (lastExternalQuoteMeta[upper]?.lastMovedAt || now) > 2000;
 
   if (isIlliquidStagnantDex) {
-    // Keep live micro-ticked price moving while updating liquidity/volume metadata
+    // Keep live micro-ticked price moving while updating liquidity/volume metadata & freshness timestamp
     lastGlobalLivePrices[upper] = quoteObj;
     currentLivePrices[upper] = {
       ...prev,
@@ -1956,8 +2017,10 @@ export function upsertRealTimeDexQuote(
       ...(quoteObj.pairAddress ? { pairAddress: quoteObj.pairAddress } : {}),
       ...(quoteObj.chainId ? { chainId: quoteObj.chainId } : {}),
       ...(quoteObj.contractAddress ? { contractAddress: quoteObj.contractAddress } : {}),
-      source: effSource
+      source: effSource,
+      lastUpdated: now
     };
+    schedulePersistLiveQuotesCache();
     notifySubscribers();
     return;
   }
@@ -1965,6 +2028,7 @@ export function upsertRealTimeDexQuote(
   lastGlobalLivePrices[upper] = quoteObj;
   baseAnchorPrices[upper] = quote.priceUsd;
   currentLivePrices[upper] = quoteObj;
+  schedulePersistLiveQuotesCache();
   notifySubscribers();
 }
 
@@ -2004,6 +2068,7 @@ export function syncExternalStockPricesToLiveMarket(
     updated = true;
   });
   if (updated) {
+    schedulePersistLiveQuotesCache();
     notifySubscribers();
   }
 }

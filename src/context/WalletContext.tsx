@@ -140,6 +140,7 @@ import {
   initStockMarketService,
   getAllStocks,
   getStockBySymbol,
+  getStockQuoteSyncedAt,
   syncStocksFromMarketApi
 } from '../services/stockMarketService';
 import { evaluatePriceAlerts, formatAlertPrice } from '../services/priceAlertService';
@@ -1044,6 +1045,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const closingInFlightRef = useRef<Set<string>>(new Set());
   const liqWarningSentRef = useRef<Map<string, { tier: 1 | 2; ts: number }>>(new Map());
   const autoFillingOrderIdsRef = useRef<Set<string>>(new Set());
+  const executionHoldUntilRef = useRef<number>(Date.now() + 3500);
+  const lastResumeAtRef = useRef<number>(Date.now());
+  const initialCryptoFeedResolvedRef = useRef<boolean>(false);
+  const pendingLiqConfirmRef = useRef<Map<string, { firstAt: number; firstPrice: number }>>(new Map());
   const closeFuturesPositionRef = useRef<((positionId: string, customClosePrice?: number, forceLiquidation?: boolean) => Promise<any>) | null>(null);
   const [contractMonitorState, setContractMonitorState] = useState<ContractMonitorState>(contractMonitorService.getState());
   const [globalKeystoreStatus, setGlobalKeystoreStatus] = useState<GlobalKeystoreStatus>({
@@ -1579,6 +1584,68 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return 0;
   }, []);
 
+  // Strict price resolver for auto-execution (Liquidation / TP / SL / Limit Fill):
+  // NEVER executes on unverified 'baseline' DEFAULT_PRICES or pre-sleep stale cached quotes on app boot/resume.
+  const resolveVerifiedExecutionPrice = useCallback((baseSymbol: string, pricesMap: Record<string, LivePriceData>): number => {
+    const clean = (baseSymbol || '').toUpperCase().trim();
+    if (!clean) return 0;
+
+    const now = Date.now();
+    const locked = isTokenPriceLocked(clean);
+    const lp = pricesMap[clean] || pricesMap[baseSymbol];
+    const stock = getStockBySymbol(clean);
+
+    // Admin-locked prices may trigger immediately on intentional developer price edits
+    if (locked) {
+      if (stock && Number.isFinite(stock.priceUsd) && stock.priceUsd > 0 && lp?.source !== 'admin_locked') {
+        return stock.priceUsd;
+      }
+      if (lp && Number.isFinite(lp.priceUsd) && lp.priceUsd > 0) {
+        return lp.priceUsd;
+      }
+      if (stock && Number.isFinite(stock.priceUsd) && stock.priceUsd > 0) {
+        return stock.priceUsd;
+      }
+      return 0;
+    }
+
+    // Wait for initial boot / foreground resume hold window AND first live feed confirmation
+    if (now < executionHoldUntilRef.current || !initialCryptoFeedResolvedRef.current) {
+      return 0;
+    }
+
+    const minFreshTs = Math.max(0, lastResumeAtRef.current - 1500);
+    const maxStaleAgeMs = 120_000;
+
+    if (stock) {
+      const stockSyncedAt = getStockQuoteSyncedAt(clean);
+      const lpTs = Number(lp?.lastUpdated || 0);
+      const stockIsFresh = stockSyncedAt >= minFreshTs && (now - stockSyncedAt) <= maxStaleAgeMs;
+      const lpYahooFresh = lp?.source === 'yahoo' && lpTs >= minFreshTs && (now - lpTs) <= maxStaleAgeMs;
+      if (!stockIsFresh && !lpYahooFresh) {
+        return 0;
+      }
+      if (Number.isFinite(stock.priceUsd) && stock.priceUsd > 0) {
+        return stock.priceUsd;
+      }
+      if (lpYahooFresh && lp && Number.isFinite(lp.priceUsd) && lp.priceUsd > 0) {
+        return lp.priceUsd;
+      }
+      return 0;
+    }
+
+    if (!lp || !Number.isFinite(lp.priceUsd) || lp.priceUsd <= 0) return 0;
+    const verifiedSources = new Set(['binance', 'dexscreener', 'coingecko', 'yahoo', 'live_entry']);
+    if (!lp.source || lp.source === 'baseline' || !verifiedSources.has(lp.source)) {
+      return 0;
+    }
+    const updatedAt = Number(lp.lastUpdated || 0);
+    if (updatedAt <= 0 || updatedAt < minFreshTs || (now - updatedAt) > maxStaleAgeMs) {
+      return 0;
+    }
+    return lp.priceUsd;
+  }, []);
+
   // 1b. Real-time Futures Mark Price, Unrealized PnL Updater, Near-Liquidation Warnings & Auto-Execution Engine (TP/SL/Liq + Limit Orders)
   useEffect(() => {
     const hasOpenPosition = futuresPositions.some(p => p.status === 'open');
@@ -1588,11 +1655,19 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const safeMmPercent = clampMaintenanceMarginPercent(futuresConfig.maintenanceMarginPercent);
 
     // 1. Update open positions' mark price, unrealized PnL, and auto-repair any invalid liquidationPrice
+    //    (Never overwrite markPrice with stale 'baseline' DEFAULT_PRICES before live feed arrives)
     setFuturesPositions(prev => {
       let hasChanges = false;
       const updated = prev.map(pos => {
         if (pos.status !== 'open') return pos;
-        const resolvedMark = resolveLiveAssetPrice(pos.baseSymbol, livePrices);
+        const clean = (pos.baseSymbol || '').toUpperCase().trim();
+        const lp = livePrices[clean] || livePrices[pos.baseSymbol];
+        const stock = getStockBySymbol(clean);
+        const hasReliableMark =
+          isTokenPriceLocked(clean) ||
+          Boolean(lp && lp.source && lp.source !== 'baseline' && lp.priceUsd > 0) ||
+          Boolean(stock && getStockQuoteSyncedAt(clean) > 0);
+        const resolvedMark = hasReliableMark ? resolveLiveAssetPrice(pos.baseSymbol, livePrices) : 0;
         const currentMarkPrice = resolvedMark > 0 ? resolvedMark : pos.markPrice;
 
         const isLiqInvalid =
@@ -1639,7 +1714,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     futuresPositions.forEach(pos => {
       if (pos.status !== 'open') return;
       if (autoClosingIdsRef.current.has(pos.id) || closingInFlightRef.current.has(pos.id)) return;
-      const price = resolveLiveAssetPrice(pos.baseSymbol, livePrices);
+      const price = resolveVerifiedExecutionPrice(pos.baseSymbol, livePrices);
       if (!price || price <= 0 || !pos.entryPrice || pos.entryPrice <= 0) return;
 
       // Always validate safe directional liquidation boundary
@@ -1665,6 +1740,24 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         : (safeLiqPrice > pos.entryPrice && price >= safeLiqPrice);
 
       if (hitLiqBoundary || isEquityDepleted) {
+        const refMark = pos.markPrice > 0 ? pos.markPrice : pos.entryPrice;
+        const singleTickJumpPct = refMark > 0 ? Math.abs(price - refMark) / refMark : 0;
+        const posAgeMs = nowTs - Number(pos.openedAt || 0);
+        const isLockedAsset = isTokenPriceLocked(pos.baseSymbol);
+
+        // Protect against phantom spikes or immediate post-open jitter by requiring 2-tick confirmation (>=1.8s apart)
+        if (!isLockedAsset && (singleTickJumpPct >= 0.20 || posAgeMs < 3000)) {
+          const pending = pendingLiqConfirmRef.current.get(pos.id);
+          if (!pending) {
+            pendingLiqConfirmRef.current.set(pos.id, { firstAt: nowTs, firstPrice: price });
+            return;
+          }
+          if (nowTs - pending.firstAt < 1800) {
+            return;
+          }
+        }
+
+        pendingLiqConfirmRef.current.delete(pos.id);
         autoClosingIdsRef.current.add(pos.id);
         liqWarningSentRef.current.delete(pos.id);
         closeFuturesPositionRef.current?.(pos.id, price, true)?.catch(() => {
@@ -1672,6 +1765,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
         return;
       }
+      pendingLiqConfirmRef.current.delete(pos.id);
 
       // Check Take Profit
       if (pos.takeProfitPrice && pos.takeProfitPrice > 0) {
@@ -1761,11 +1855,11 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     });
 
-    // 3. Automated Limit Order Matching & Fill Engine
+    // 3. Automated Limit Order Matching & Fill Engine (verified live prices only)
     futuresOrders.forEach(order => {
       if (order.status !== 'pending') return;
       if (autoFillingOrderIdsRef.current.has(order.id)) return;
-      const price = resolveLiveAssetPrice(order.baseSymbol, livePrices);
+      const price = resolveVerifiedExecutionPrice(order.baseSymbol, livePrices);
       if (!price || price <= 0) return;
 
       const isLongFill = order.side === 'long' && price <= order.limitPrice;
@@ -1842,7 +1936,7 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
       }
     });
-  }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent, resolveLiveAssetPrice, settings.notifications, showToast]);
+  }, [livePrices, futuresPositions, futuresOrders, futuresConfig.maintenanceMarginPercent, futuresConfig.tradingFeePercent, resolveLiveAssetPrice, resolveVerifiedExecutionPrice, settings.notifications, showToast]);
 
   useEffect(() => {
     // Initialize Stock 24x7 tick engine & Futures Global/Manual market engine globally
@@ -1864,8 +1958,10 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     };
 
-    // Initial fetch from Binance/CoinGecko
+    // Initial fetch from Binance/CoinGecko/DexScreener
     fetchLiveCryptoPrices().then(prices => {
+      initialCryptoFeedResolvedRef.current = true;
+      executionHoldUntilRef.current = Math.min(executionHoldUntilRef.current, Date.now() + 750);
       if (prices) {
         setLivePrices({ ...prices });
         triggerPriceAlertsEvaluation(prices, getAllStocks());
@@ -1936,7 +2032,9 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // Full external API re-sync every 3.5 seconds while app is visible
     const apiInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      fetchLiveCryptoPrices();
+      fetchLiveCryptoPrices().then(() => {
+        initialCryptoFeedResolvedRef.current = true;
+      });
     }, 3500);
 
     // Immediate full re-sync when exiting & re-entering the app (mobile APK / PWA / browser tab) or reconnecting
@@ -1946,17 +2044,26 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const now = Date.now();
       if (now - lastResumeSyncAt < 800) return;
       lastResumeSyncAt = now;
+      lastResumeAtRef.current = now;
+      executionHoldUntilRef.current = now + 3500;
+      pendingLiqConfirmRef.current.clear();
 
       void syncServerPriceOverrides();
-      void syncStocksFromMarketApi(true);
-      void syncFuturesPairsWithServer().then(() =>
-        fetchLiveCryptoPrices(true).then(prices => {
-          if (prices) {
-            setLivePrices({ ...prices });
-            triggerPriceAlertsEvaluation(prices, getAllStocks());
-          }
-        })
-      );
+      void Promise.allSettled([
+        syncStocksFromMarketApi(true),
+        syncFuturesPairsWithServer().then(() =>
+          fetchLiveCryptoPrices(true).then(prices => {
+            initialCryptoFeedResolvedRef.current = true;
+            if (prices) {
+              setLivePrices({ ...prices });
+              triggerPriceAlertsEvaluation(prices, getAllStocks());
+            }
+          })
+        )
+      ]).finally(() => {
+        initialCryptoFeedResolvedRef.current = true;
+        executionHoldUntilRef.current = Math.min(executionHoldUntilRef.current, Date.now() + 600);
+      });
       window.dispatchEvent(new CustomEvent('baserocky-app-resumed'));
     };
 
@@ -9144,13 +9251,15 @@ export const WalletProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const contractQuantity = notionalSizeUsd / entryPrice;
 
     // Synchronize livePrices if missing so mark price tick engine doesn't mismatch
-    if (!livePrices[baseSymbol] || livePrices[baseSymbol].priceUsd <= 0) {
+    if (!livePrices[baseSymbol] || livePrices[baseSymbol].priceUsd <= 0 || livePrices[baseSymbol].source === 'baseline') {
       setLivePrices(prev => ({
         ...prev,
         [baseSymbol]: {
+          ...(prev[baseSymbol] || {}),
           symbol: baseSymbol,
           priceUsd: entryPrice,
-          change24h: 0,
+          change24h: prev[baseSymbol]?.change24h || 0,
+          source: isTokenPriceLocked(baseSymbol) ? 'admin_locked' : 'live_entry',
           lastUpdated: Date.now(),
           direction: 'neutral'
         }

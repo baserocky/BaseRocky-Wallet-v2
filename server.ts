@@ -11537,7 +11537,7 @@ async function startServer() {
     const rawSym = decodeURIComponent(req.params.symbol || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9]/g, '').trim();
     const rawGlobalSym = String(req.query.globalSymbol || req.query.ticker || '').toUpperCase().replace('/USDT', '').replace(/[^A-Z0-9]/g, '').trim();
     const interval = String(req.query.interval || '15m').trim();
-    const limit = Math.max(10, Math.min(200, Number(req.query.limit) || 55));
+    const limit = Math.max(10, Math.min(500, Number(req.query.limit) || 55));
     if (!rawSym) {
       return res.status(400).json({ success: false, error: 'Missing symbol' });
     }

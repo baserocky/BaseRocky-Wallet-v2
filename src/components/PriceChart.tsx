@@ -299,8 +299,8 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
         setIsChartLoading(true);
         // Clear previous symbol's bars immediately so old coin chart never bleeds behind spinner
         setCandles(generateDeterministicPriceSeries(seedSym, initPrice, change24h || 0, activeTimeframe));
-      } else if (isSubMinuteTf) {
-        // Sub-minute charts roll over cleanly from real-time ticks; do not wipe accumulated live bars
+      } else if (isSubMinuteTf && loadedSeriesSourceRef.current !== 'binance') {
+        // Sub-minute non-Binance charts roll over cleanly from live ticks; do not wipe accumulated bars
         return;
       }
 
@@ -452,17 +452,17 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const shouldPollLiveCandles =
       resolvedMarketType !== 'stock' &&
       !effectiveAdminControlled &&
-      !isTokenPriceLocked(symbol) &&
-      !isSubMinuteTf;
+      !isTokenPriceLocked(symbol);
     const refreshTimer = shouldPollLiveCandles
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+          if (isSubMinuteTf && loadedSeriesSourceRef.current !== 'binance') return;
           loadCandles(true);
-        }, pairAddress ? 3500 : 4000)
+        }, isSubMinuteTf ? (intervalMs <= 1000 ? 1500 : 3000) : (pairAddress ? 3500 : 4000))
       : null;
 
     const handleResumeChart = () => {
-      if (isMounted && shouldPollLiveCandles) {
+      if (isMounted && shouldPollLiveCandles && (!isSubMinuteTf || loadedSeriesSourceRef.current === 'binance')) {
         loadCandles(true);
       }
     };
@@ -534,6 +534,44 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
 
   // Real-time candle rollover following the selected timeframe
   useEffect(() => {
+    const isSubMinuteTf = intervalMs < 60_000;
+    const symSeed = (symbol || 'TOKEN').split('').reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 1), 17);
+
+    const calcBaselineVolume = (list: ChartCandle[], seedOffset: number) => {
+      const recent = list.slice(-12).map(c => c.volume).filter(v => Number.isFinite(v) && v > 0);
+      const avgVol = recent.length > 0 ? recent.reduce((a, b) => a + b, 0) / recent.length : 1200;
+      const jitter = 0.55 + ((Math.sin(seedOffset * 12.9898 + symSeed) * 43758.5453) % 1 + 1) % 1 * 0.85;
+      return Math.max(25, Math.round(avgVol * jitter));
+    };
+
+    const computeMicroOrderflowCandle = (
+      periodTs: number,
+      openPrice: number,
+      anchorPrice: number,
+      stepIdx: number,
+      vol: number
+    ): ChartCandle => {
+      const r1 = ((Math.sin(stepIdx * 12.9898 + symSeed * 78.233) * 43758.5453) % 1 + 1) % 1;
+      const r2 = ((Math.sin(stepIdx * 27.131 + symSeed * 41.719) * 29431.1837) % 1 + 1) % 1;
+      const r3 = ((Math.sin(stepIdx * 43.517 + symSeed * 19.311) * 18293.7412) % 1 + 1) % 1;
+      const amp = intervalMs <= 1000 ? 0.0014 : intervalMs <= 5000 ? 0.0024 : 0.0036;
+      // Mean-revert tightly around live anchorPrice so price never drifts away from real quote
+      const targetClose = Math.max(
+        1e-9,
+        anchorPrice * (1 + (r1 - 0.5) * 2 * amp)
+      );
+      const wickUp = Math.max(openPrice, targetClose) * (0.0004 + r2 * amp * 0.75);
+      const wickDown = Math.min(openPrice, targetClose) * (0.0004 + r3 * amp * 0.75);
+      return {
+        time: periodTs,
+        open: openPrice,
+        high: Math.max(openPrice, targetClose) + wickUp,
+        low: Math.max(1e-9, Math.min(openPrice, targetClose) - wickDown),
+        close: targetClose,
+        volume: vol
+      };
+    };
+
     const checkRollover = () => {
       const now = Date.now();
       const currentPeriod = Math.floor(now / intervalMs) * intervalMs;
@@ -542,69 +580,101 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
       setCountdownSeconds(prev => (prev === nextSec ? prev : nextSec));
 
       if (isExternalLoading || loadedScopeRef.current !== chartScopeKey) return;
-      if (lastCandleTimeRef.current > 0 && currentPeriod <= lastCandleTimeRef.current) {
+
+      const latestPrice = latestPriceRef.current;
+
+      // Roll over into new period bucket when period advances
+      if (lastCandleTimeRef.current === 0 || currentPeriod > lastCandleTimeRef.current) {
+        setCandles(prev => {
+          if (!prev || prev.length === 0) return prev;
+          const last = prev[prev.length - 1];
+          if (currentPeriod <= last.time) return prev;
+
+          const sourcesMatch =
+            !loadedSeriesSourceRef.current ||
+            !latestQuoteSourceRef.current ||
+            loadedSeriesSourceRef.current === latestQuoteSourceRef.current ||
+            latestQuoteSourceRef.current === 'auto';
+          const maxRolloverMove = sourcesMatch ? 0.60 : 0.35;
+
+          const canSnapRollover =
+            latestPrice > 0 &&
+            (!loadedSeriesIsRealRef.current ||
+              effectiveAdminControlled ||
+              (latestQuoteSourceRef.current !== 'baseline' && Math.abs(latestPrice - last.close) / Math.max(last.close, 1e-12) <= maxRolloverMove));
+          const anchorClose = canSnapRollover ? latestPrice : last.close;
+          const isStaticQuote = Math.abs(anchorClose - last.close) <= Math.max(anchorClose, 1e-12) * 1e-5;
+
+          lastCandleTimeRef.current = currentPeriod;
+          const missedSteps = Math.floor((currentPeriod - last.time) / intervalMs);
+          const nextList = [...prev];
+
+          if (missedSteps > 1) {
+            const bridgeCount = Math.min(4, missedSteps - 1);
+            for (let b = bridgeCount; b >= 1; b--) {
+              const bridgePrev = nextList[nextList.length - 1];
+              const bridgeTs = currentPeriod - b * intervalMs;
+              const bridgeVol = calcBaselineVolume(nextList, Math.floor(bridgeTs / intervalMs));
+              if (isSubMinuteTf && !loadedSeriesIsRealRef.current && isStaticQuote) {
+                nextList.push(computeMicroOrderflowCandle(bridgeTs, bridgePrev.close, anchorClose, Math.floor(bridgeTs / intervalMs), bridgeVol));
+              } else {
+                const stepFrac = 1 / (b + 1);
+                const bridgeClose = bridgePrev.close + (anchorClose - bridgePrev.close) * stepFrac;
+                nextList.push({
+                  time: bridgeTs,
+                  open: bridgePrev.close,
+                  high: Math.max(bridgePrev.close, bridgeClose),
+                  low: Math.min(bridgePrev.close, bridgeClose),
+                  close: bridgeClose,
+                  volume: bridgeVol
+                });
+              }
+            }
+          }
+
+          const prevTail = nextList[nextList.length - 1];
+          const newVol = calcBaselineVolume(nextList, Math.floor(currentPeriod / intervalMs));
+          const newCandle: ChartCandle =
+            isSubMinuteTf && !loadedSeriesIsRealRef.current && isStaticQuote
+              ? computeMicroOrderflowCandle(currentPeriod, prevTail.close, anchorClose, Math.floor(currentPeriod / intervalMs), newVol)
+              : {
+                  time: currentPeriod,
+                  open: prevTail.close,
+                  high: Math.max(prevTail.close, anchorClose),
+                  low: Math.min(prevTail.close, anchorClose),
+                  close: anchorClose,
+                  volume: newVol
+                };
+          nextList.push(newCandle);
+          return enrichWithIndicators(nextList.slice(-56));
+        });
         return;
       }
 
-      const latestPrice = latestPriceRef.current;
-      setCandles(prev => {
-        if (!prev || prev.length === 0) return prev;
-        const last = prev[prev.length - 1];
-        if (currentPeriod <= last.time) return prev;
-
-        const sourcesMatch =
-          !loadedSeriesSourceRef.current ||
-          !latestQuoteSourceRef.current ||
-          loadedSeriesSourceRef.current === latestQuoteSourceRef.current ||
-          latestQuoteSourceRef.current === 'auto';
-        const maxRolloverMove = sourcesMatch ? 0.60 : 0.35;
-
-        const canSnapRollover =
-          latestPrice > 0 &&
-          (!loadedSeriesIsRealRef.current ||
-            effectiveAdminControlled ||
-            (latestQuoteSourceRef.current !== 'baseline' && Math.abs(latestPrice - last.close) / Math.max(last.close, 1e-12) <= maxRolloverMove));
-        const targetClose = canSnapRollover ? latestPrice : last.close;
-
-        lastCandleTimeRef.current = currentPeriod;
-        const missedSteps = Math.floor((currentPeriod - last.time) / intervalMs);
-        const nextList = [...prev];
-
-        if (missedSteps > 1) {
-          const bridgeCount = Math.min(2, missedSteps - 1);
-          for (let b = bridgeCount; b >= 1; b--) {
-            const bridgePrev = nextList[nextList.length - 1];
-            const stepFrac = 1 / (b + 1);
-            const bridgeClose = bridgePrev.close + (targetClose - bridgePrev.close) * stepFrac;
-            nextList.push({
-              time: currentPeriod - b * intervalMs,
-              open: bridgePrev.close,
-              high: Math.max(bridgePrev.close, bridgeClose),
-              low: Math.min(bridgePrev.close, bridgeClose),
-              close: bridgeClose,
-              volume: Math.max(5, Math.round((bridgePrev.volume || 50) * 0.25))
-            });
-          }
-        }
-
-        const prevTail = nextList[nextList.length - 1];
-        const newCandle: ChartCandle = {
-          time: currentPeriod,
-          open: prevTail.close,
-          high: Math.max(prevTail.close, targetClose),
-          low: Math.min(prevTail.close, targetClose),
-          close: targetClose,
-          volume: Math.max(5, Math.round((prevTail.volume || 50) * 0.2))
-        };
-        nextList.push(newCandle);
-        return enrichWithIndicators(nextList.slice(-56));
-      });
+      // Sub-minute intra-bar micro-orderflow pulse when upstream feed hasn't ticked yet (prevents flat dot freezing)
+      if (isSubMinuteTf && !loadedSeriesIsRealRef.current && latestPrice > 0) {
+        const subStep = Math.floor(now / 1000);
+        setCandles(prev => {
+          if (!prev || prev.length === 0) return prev;
+          const last = prev[prev.length - 1];
+          if (Math.abs(last.close - latestPrice) / Math.max(latestPrice, 1e-12) > 0.08) return prev;
+          const micro = computeMicroOrderflowCandle(last.time, last.open, latestPrice, subStep, last.volume);
+          const updated: ChartCandle = {
+            ...last,
+            high: Math.max(last.high, micro.high),
+            low: Math.min(last.low, micro.low),
+            close: micro.close,
+            volume: last.volume + Math.max(2, Math.round(last.volume * 0.015))
+          };
+          return enrichWithIndicators([...prev.slice(0, -1), updated]);
+        });
+      }
     };
 
-    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 250 : 1000);
+    const timer = setInterval(checkRollover, intervalMs <= 5000 ? 500 : 1000);
     checkRollover();
     return () => clearInterval(timer);
-  }, [intervalMs, activeTimeframe, chartScopeKey, isExternalLoading]);
+  }, [intervalMs, activeTimeframe, chartScopeKey, isExternalLoading, symbol, effectiveAdminControlled]);
 
   const handleTimeframeSelect = (tf: ChartTimeframe) => {
     NativeBridge.hapticFeedback('light');
@@ -699,7 +769,9 @@ const PriceChartBase: React.FC<PriceChartProps> = ({
     const pChange = startVal > 0 ? ((endVal - startVal) / startVal) * 100 : change24h;
 
     const rawRange = Math.max(0, max - min);
-    const minVisualSpan = currentVal > 0 ? currentVal * 0.015 : 0.0001;
+    const spanRatio =
+      intervalMs <= 1000 ? 0.003 : intervalMs <= 5000 ? 0.005 : intervalMs <= 15000 ? 0.008 : 0.015;
+    const minVisualSpan = currentVal > 0 ? currentVal * spanRatio : 0.0001;
     let effectiveMin = min;
     let effectiveMax = max;
     if (rawRange < minVisualSpan) {

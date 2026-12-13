@@ -435,22 +435,34 @@ export function generateDeterministicPriceSeries(
   // Determine starting price from net 24h change and timeframe scale
   const tfMins = Math.max(0.016, stepMs / 60_000);
   const totalChartMins = targetCount * tfMins;
-  const timeScale = Math.min(2.5, Math.max(0.4, Math.sqrt(totalChartMins / 1440)));
+  const minTimeScale =
+    stepMs <= 1000 ? 0.04 : stepMs <= 5000 ? 0.07 : stepMs <= 15000 ? 0.11 : stepMs <= 60000 ? 0.18 : 0.4;
+  const timeScale = Math.min(2.5, Math.max(minTimeScale, Math.sqrt(totalChartMins / 1440)));
   const scaledChange = Math.max(-95, Math.min(800, change24h * timeScale));
 
   const startPrice = Math.max(safeBase * 0.05, safeBase / (1 + scaledChange / 100));
   const endPrice = safeBase;
   const totalLogReturn = Math.log(endPrice / startPrice);
 
-  // Dynamic volatility tuning for aggressive market moves
-  // Small-cap / memecoin / low-price tokens get aggressive 2.2% - 4.5% step volatility
-  const baseStepVol = safeBase < 0.001
+  // Dynamic volatility tuning scaled realistically to timeframe duration
+  const rawBaseStepVol = safeBase < 0.001
     ? 0.038
     : safeBase < 1
     ? 0.024
     : safeBase < 100
     ? 0.016
     : 0.009;
+  const tfVolMultiplier =
+    stepMs <= 1000
+      ? 0.14
+      : stepMs <= 5000
+      ? 0.22
+      : stepMs <= 15000
+      ? 0.34
+      : stepMs <= 60000
+      ? 0.52
+      : 1.0;
+  const baseStepVol = rawBaseStepVol * tfVolMultiplier;
 
   // Generate intermediate returns with realistic wave cycles, micro-trends, and pullbacks
   const numSteps = targetCount - 1;
@@ -846,7 +858,10 @@ export async function fetchTokenKlineDataWithMeta(
   if (useBinanceCrypto && effectiveBinancePair) {
     try {
       const pair = effectiveBinancePair;
-      const intv = binanceInterval[timeframe] || '15m';
+      const intv = isSubMinuteTf ? '1s' : (binanceInterval[timeframe] || '15m');
+      const fetchLimit = isSubMinuteTf
+        ? (tfDurationMs <= 1000 ? targetCount : tfDurationMs <= 5000 ? Math.min(300, targetCount * 5) : 500)
+        : targetCount;
       let candles: ChartCandle[] = [];
 
       // 1. Prefer server klines proxy (handles Binance Vision + Binance USD-M Futures fapi for XMR/HYPE/ANT)
@@ -854,7 +869,7 @@ export async function fetchTokenKlineDataWithMeta(
         try {
           const gSymParam = customBinanceTicker ? `&globalSymbol=${encodeURIComponent(customBinanceTicker)}` : '';
           const srvRes = await fetch(
-            `/api/futures/klines/${encodeURIComponent(sym)}?interval=${encodeURIComponent(intv)}&limit=${targetCount}${gSymParam}`,
+            `/api/futures/klines/${encodeURIComponent(sym)}?interval=${encodeURIComponent(intv)}&limit=${fetchLimit}${gSymParam}`,
             { cache: 'no-store', signal: abortSignal }
           );
           if (srvRes.ok) {
@@ -877,12 +892,14 @@ export async function fetchTokenKlineDataWithMeta(
 
       // 2. Client direct fallback (data-api.binance.vision -> fapi.binance.com -> api.binance.com), rejecting delisted/stale feeds
       if (candles.length === 0) {
-        const urls = [
-          `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`,
-          `https://fapi.binance.com/fapi/v1/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`,
-          `https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${targetCount}`
-        ];
-        const maxStaleAgeMs = (intv === '1d' || intv === '3d' || intv === '1w') ? 72 * 3600_000 : 6 * 3600_000;
+        const urls = isSubMinuteTf
+          ? [`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=1s&limit=${fetchLimit}`]
+          : [
+              `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${fetchLimit}`,
+              `https://fapi.binance.com/fapi/v1/klines?symbol=${pair}&interval=${intv}&limit=${fetchLimit}`,
+              `https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${intv}&limit=${fetchLimit}`
+            ];
+        const maxStaleAgeMs = isSubMinuteTf ? 120_000 : (intv === '1d' || intv === '3d' || intv === '1w') ? 72 * 3600_000 : 6 * 3600_000;
         for (const u of urls) {
           try {
             const res = await fetch(u, { signal: abortSignal });
@@ -905,7 +922,7 @@ export async function fetchTokenKlineDataWithMeta(
                 }, 0);
                 const latestTime = parsed[parsed.length - 1]?.time || 0;
                 const isStale = latestTime <= 0 || (Date.now() - latestTime > maxStaleAgeMs);
-                if (parsed.length > 0 && totalVolUsd >= 500 && !isStale) {
+                if (parsed.length > 0 && (isSubMinuteTf || totalVolUsd >= 500) && !isStale) {
                   candles = parsed;
                   break;
                 }
@@ -917,7 +934,36 @@ export async function fetchTokenKlineDataWithMeta(
 
       if (candles.length > 0) {
         if (isSubMinuteTf) {
-          // For 1s / 5s / 15s views, anchor smoothly to the authentic latest candle price on exact sub-minute buckets
+          // Aggregate real 1s Binance candles into 1s / 5s / 15s buckets
+          const bucketMap = new Map<number, ChartCandle>();
+          candles.forEach(c => {
+            const bTime = Math.floor(c.time / tfDurationMs) * tfDurationMs;
+            const ex = bucketMap.get(bTime);
+            if (ex) {
+              ex.high = Math.max(ex.high, c.high);
+              ex.low = Math.min(ex.low, c.low);
+              ex.close = c.close;
+              ex.volume += c.volume;
+            } else {
+              bucketMap.set(bTime, {
+                time: bTime,
+                open: c.open,
+                high: c.high,
+                low: c.low,
+                close: c.close,
+                volume: c.volume
+              });
+            }
+          });
+          let agg = Array.from(bucketMap.values()).sort((a, b) => a.time - b.time).slice(-targetCount);
+          if (agg.length >= 15) {
+            agg = snapLastCandleToEstimate(agg, estPrice);
+            return {
+              candles: enrichWithIndicators(agg),
+              isRealMarketSeries: true,
+              source: 'binance'
+            };
+          }
           const anchorPrice =
             estPrice && estPrice > 0 && Math.abs(candles[candles.length - 1].close - estPrice) / Math.max(estPrice, 1e-12) <= 0.50
               ? estPrice

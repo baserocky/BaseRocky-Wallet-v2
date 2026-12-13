@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   FileText,
@@ -43,6 +43,12 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
   const [copiedContract, setCopiedContract] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  useEffect(() => {
+    if (isOpen) {
+      setActiveSection(defaultSection);
+    }
+  }, [isOpen, defaultSection]);
+
   // Interactive Provably Fair Simulator State
   const [simServerSeed, setSimServerSeed] = useState('rocky_provably_fair_entropy_2026');
   const [simClientNonce, setSimClientNonce] = useState('nonce_user_888');
@@ -78,7 +84,7 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
       <div className="relative w-full max-w-5xl h-[92vh] max-h-[880px] bg-[#070d17] border border-[#1e293b] rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-200">
         
         {/* Header Bar */}
@@ -825,16 +831,16 @@ export const WhitepaperModal: React.FC<WhitepaperModalProps> = ({
             <span>BaseRocky Ecosystem • All Rights Reserved &copy; 2026</span>
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => {
-                NativeBridge.hapticFeedback('light');
-                window.open('https://basescan.org', '_blank');
-              }}
+            <a
+              href="https://basescan.org"
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => NativeBridge.hapticFeedback('light')}
               className="hover:text-[#00f0ff] transition-colors flex items-center gap-1 cursor-pointer"
             >
               <span>BaseScan</span>
               <ExternalLink className="w-3 h-3" />
-            </button>
+            </a>
             <button
               onClick={handleCopyContract}
               className="text-[#00f0ff] hover:underline cursor-pointer"

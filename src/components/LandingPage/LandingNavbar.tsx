@@ -7,7 +7,8 @@ import {
   ExternalLink,
   Globe,
   Headphones,
-  ShieldCheck
+  ShieldCheck,
+  FileText
 } from 'lucide-react';
 import { NativeBridge } from '../../services/nativeBridge';
 import { BaseRockyLogo } from '../BaseRockyLogo';
@@ -18,6 +19,7 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 interface LandingNavbarProps {
   onOpenDownloadModal: () => void;
   onLaunchWallet: () => void;
+  onOpenWhitepaper?: () => void;
   activeTheme?: 'metamask' | 'bitget';
   onToggleTheme?: (theme: 'metamask' | 'bitget') => void;
 }
@@ -25,6 +27,7 @@ interface LandingNavbarProps {
 export const LandingNavbar: React.FC<LandingNavbarProps> = ({
   onOpenDownloadModal,
   onLaunchWallet,
+  onOpenWhitepaper,
   activeTheme = 'bitget',
   onToggleTheme
 }) => {
@@ -121,6 +124,18 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
             >
               {t.nav.transfers}
             </button>
+            {onOpenWhitepaper && (
+              <button
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  onOpenWhitepaper();
+                }}
+                className="hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 text-emerald-400 font-bold cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Whitepaper</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 NativeBridge.hapticFeedback('light');
@@ -393,6 +408,24 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Whitepaper v2.0 */}
+                {onOpenWhitepaper && (
+                  <button
+                    onClick={() => {
+                      NativeBridge.hapticFeedback('light');
+                      setMobileMenuOpen(false);
+                      onOpenWhitepaper();
+                    }}
+                    className="w-full text-left py-3.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between text-emerald-400 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FileText className="w-4 h-4" />
+                      <span>Whitepaper v2.0</span>
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-emerald-400" />
+                  </button>
+                )}
 
                 {/* 8. Download */}
                 <button

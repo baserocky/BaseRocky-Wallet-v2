@@ -26,7 +26,8 @@ import {
   Info,
   LogOut,
   Lock,
-  Home
+  Home,
+  FileText
 } from 'lucide-react';
 import { NotificationModal } from './NotificationModal';
 import { ExitAppModal } from './ExitAppModal';
@@ -408,6 +409,21 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
               <span>{settings.language === 'id' ? 'Keluar Aplikasi' : 'Exit App'}</span>
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              NativeBridge.hapticFeedback('light');
+              onClose();
+              window.dispatchEvent(new CustomEvent('open-whitepaper-modal'));
+            }}
+            className="w-full py-2.5 px-3 rounded-2xl bg-[#1c2430] hover:bg-[#253246] border border-emerald-500/30 text-xs font-bold text-emerald-400 hover:text-emerald-300 flex items-center justify-between transition-all active:scale-95 cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <FileText className="w-4 h-4" />
+              <span>{settings.language === 'id' ? 'Baca Whitepaper Resmi v2.0' : 'Read Official Whitepaper v2.0'}</span>
+            </span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
 

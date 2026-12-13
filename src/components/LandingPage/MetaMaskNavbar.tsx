@@ -240,6 +240,22 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                 <button
                   onClick={() => {
                     setMenuOpen(false);
+                    onOpenWhitepaper?.();
+                  }}
+                  className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-emerald-400">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <span>Whitepaper v2.0</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
+                </button>
+
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
                     onOpenDownloadModal();
                   }}
                   className="w-full text-left py-3 px-4 rounded-xl hover:bg-white/5 flex items-center justify-between group transition-colors cursor-pointer"

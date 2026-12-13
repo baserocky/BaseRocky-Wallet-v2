@@ -11,15 +11,21 @@ import { FaqSection } from './FaqSection';
 import { LandingFooter } from './LandingFooter';
 import { ApkDownloadModal } from './ApkDownloadModal';
 import { FloatingAppBanner } from './FloatingAppBanner';
+import { WhitepaperModal } from '../WhitepaperModal';
 import { LandingLanguageProvider } from '../../context/LandingLanguageContext';
 import { useAppRouter } from '../../context/RouterContext';
 
 export const LandingPageView: React.FC = () => {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [whitepaperOpen, setWhitepaperOpen] = useState(false);
   const { navigate } = useAppRouter();
 
   const handleOpenDownload = () => {
     setDownloadModalOpen(true);
+  };
+
+  const handleOpenWhitepaper = () => {
+    setWhitepaperOpen(true);
   };
 
   const handleLaunchWallet = () => {
@@ -33,6 +39,7 @@ export const LandingPageView: React.FC = () => {
         <LandingNavbar
           onOpenDownloadModal={handleOpenDownload}
           onLaunchWallet={handleLaunchWallet}
+          onOpenWhitepaper={handleOpenWhitepaper}
         />
 
         {/* Hero Section */}
@@ -78,6 +85,7 @@ export const LandingPageView: React.FC = () => {
         <LandingFooter
           onOpenDownloadModal={handleOpenDownload}
           onLaunchWallet={handleLaunchWallet}
+          onOpenWhitepaper={handleOpenWhitepaper}
         />
 
         {/* Floating In-App Banner */}
@@ -90,6 +98,12 @@ export const LandingPageView: React.FC = () => {
           isOpen={downloadModalOpen}
           onClose={() => setDownloadModalOpen(false)}
           onLaunchWebApp={handleLaunchWallet}
+        />
+
+        {/* Official BaseRocky Whitepaper v2.0 Modal */}
+        <WhitepaperModal
+          isOpen={whitepaperOpen}
+          onClose={() => setWhitepaperOpen(false)}
         />
       </div>
     </LandingLanguageProvider>

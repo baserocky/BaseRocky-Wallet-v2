@@ -1226,12 +1226,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onBack }) => {
                 : 'Non-custodial EVM & Multi-Chain crypto wallet powered by Web Crypto AES-256-GCM architecture.'}
             </p>
 
-            <button
-              onClick={closeModal}
-              className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
-            >
-              {t('done')}
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  closeModal();
+                  window.dispatchEvent(new CustomEvent('open-whitepaper-modal'));
+                }}
+                className="w-full py-2.5 bg-[#1c2430] hover:bg-[#252e3e] border border-emerald-500/30 text-emerald-400 font-bold text-xs rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{isId ? 'Baca Whitepaper v2.0' : 'Read Whitepaper v2.0'}</span>
+              </button>
+
+              <button
+                onClick={closeModal}
+                className="w-full py-3 bg-[#00f0ff] hover:bg-[#00d8e6] text-black font-extrabold text-xs rounded-full transition-all"
+              >
+                {t('done')}
+              </button>
+            </div>
           </div>
         </div>
       )}

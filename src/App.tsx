@@ -45,6 +45,7 @@ import { FomoLiveChartModal, FomoTokenTarget } from './components/FomoLiveChartM
 import { ExitAppModal } from './components/ExitAppModal';
 import { EarnStakingModal } from './components/EarnStakingModal';
 import { LoanModal } from './components/LoanModal';
+import { WhitepaperModal } from './components/WhitepaperModal';
 import { initTradingBotEngines } from './services/tradingBotService';
 import { ToastContainer } from './components/ToastContainer';
 import { Token } from './types';
@@ -114,6 +115,7 @@ const WalletAppContent: React.FC = () => {
   const [showCustomerSupportModal, setShowCustomerSupportModal] = useState<boolean>(false);
   const [supportInitialData, setSupportInitialData] = useState<{ category?: any; subject?: string }>({});
   const [showExitAppModal, setShowExitAppModal] = useState<boolean>(false);
+  const [showWhitepaperModal, setShowWhitepaperModal] = useState<boolean>(false);
 
   // FOMO Real-time Chart state
   const [fomoChartTarget, setFomoChartTarget] = useState<FomoTokenTarget | null>(null);
@@ -143,10 +145,14 @@ const WalletAppContent: React.FC = () => {
     const handleOpenExitModalEvent = () => setShowExitAppModal(true);
     window.addEventListener('open-exit-app-modal', handleOpenExitModalEvent);
 
+    const handleOpenWhitepaperEvent = () => setShowWhitepaperModal(true);
+    window.addEventListener('open-whitepaper-modal', handleOpenWhitepaperEvent);
+
     return () => {
       window.removeEventListener('open-slot-machine', handleOpenSlotEvent);
       window.removeEventListener('open_customer_support', handleOpenSupport);
       window.removeEventListener('open-exit-app-modal', handleOpenExitModalEvent);
+      window.removeEventListener('open-whitepaper-modal', handleOpenWhitepaperEvent);
     };
   }, []);
 
@@ -781,6 +787,12 @@ const WalletAppContent: React.FC = () => {
           onOpenDeposit={() => setShowDepositModal(true)}
         />
       )}
+
+      {/* Official BaseRocky Whitepaper v2.0 Modal */}
+      <WhitepaperModal
+        isOpen={showWhitepaperModal}
+        onClose={() => setShowWhitepaperModal(false)}
+      />
     </div>
   );
 };

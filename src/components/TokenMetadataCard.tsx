@@ -395,16 +395,33 @@ export const TokenMetadataCard: React.FC<TokenMetadataCardProps> = ({
           )}
 
           {meta.whitepaperUrl && (
-            <a
-              href={meta.whitepaperUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl text-slate-300 hover:text-white transition-all text-[11px] font-semibold"
-            >
-              <FileText className="w-3.5 h-3.5 text-amber-400" />
-              <span>Whitepaper</span>
-              <ExternalLink className="w-3 h-3 text-slate-500 ml-auto" />
-            </a>
+            meta.symbol === 'BROCK' ||
+            meta.whitepaperUrl === '#whitepaper' ||
+            meta.whitepaperUrl.includes('baserocky.xyz/whitepaper') ? (
+              <button
+                type="button"
+                onClick={() => {
+                  NativeBridge.hapticFeedback('light');
+                  window.dispatchEvent(new CustomEvent('open-whitepaper-modal'));
+                }}
+                className="flex items-center gap-1.5 p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl text-slate-300 hover:text-white transition-all text-[11px] font-semibold cursor-pointer text-left"
+              >
+                <FileText className="w-3.5 h-3.5 text-amber-400" />
+                <span>Whitepaper</span>
+                <ExternalLink className="w-3 h-3 text-slate-500 ml-auto" />
+              </button>
+            ) : (
+              <a
+                href={meta.whitepaperUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 p-2.5 bg-[#161c24] hover:bg-[#1c2430] border border-[#212835] rounded-2xl text-slate-300 hover:text-white transition-all text-[11px] font-semibold"
+              >
+                <FileText className="w-3.5 h-3.5 text-amber-400" />
+                <span>Whitepaper</span>
+                <ExternalLink className="w-3 h-3 text-slate-500 ml-auto" />
+              </a>
+            )
           )}
 
           {meta.twitterUrl && (

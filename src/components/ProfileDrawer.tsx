@@ -420,7 +420,7 @@ export const ProfileDrawer: React.FC<ProfileDrawerProps> = ({
           >
             <span className="flex items-center gap-2">
               <FileText className="w-4 h-4" />
-              <span>{settings.language === 'id' ? 'Baca Whitepaper Resmi v2.0' : 'Read Official Whitepaper v2.0'}</span>
+              <span>{settings.language === 'id' ? 'Baca Whitepaper Resmi v2.1' : 'Read Official Whitepaper v2.1'}</span>
             </span>
             <ChevronRight className="w-4 h-4" />
           </button>

@@ -421,7 +421,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <FileText className="w-4 h-4" />
-                      <span>Whitepaper v2.0</span>
+                      <span>Whitepaper v2.1</span>
                     </span>
                     <ChevronRight className="w-4 h-4 text-emerald-400" />
                   </button>

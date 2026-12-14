@@ -248,7 +248,7 @@ export const MetaMaskNavbar: React.FC<MetaMaskNavbarProps> = ({
                     <div className="w-8 h-8 rounded-lg bg-[#041d1a] border border-emerald-800 flex items-center justify-center text-emerald-400">
                       <FileText className="w-4 h-4" />
                     </div>
-                    <span>Whitepaper v2.0</span>
+                    <span>Whitepaper v2.1</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-emerald-400 group-hover:translate-x-1 transition-transform" />
                 </button>

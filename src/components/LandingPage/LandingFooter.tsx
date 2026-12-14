@@ -166,7 +166,7 @@ export const LandingFooter: React.FC<LandingFooterProps> = ({
                   className="hover:text-[#00f0ff] transition-colors flex items-center gap-1.5 cursor-pointer text-emerald-400 font-bold"
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  <span>Whitepaper v2.0</span>
+                  <span>Whitepaper v2.1</span>
                 </button>
               </li>
               <li>

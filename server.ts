@@ -5,7 +5,7 @@ import { randomBytes, createHash, scryptSync, timingSafeEqual } from 'crypto';
 import webpush from 'web-push';
 import { ethers } from 'ethers';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, onSnapshot, type Firestore } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, type Firestore } from 'firebase/firestore/lite';
 
 // Prevent uncaught errors or rejections from terminating the dev server process
 process.on('uncaughtException', (err) => {
@@ -2823,242 +2823,44 @@ async function saveStateToFirestore(_data: any): Promise<boolean> {
 function setupFirestoreServerListener(onUpdate: (field: string, payload: { value: any; updatedAt: number; deletedSymbols?: string[] }) => void): (() => void) {
   const db = getDb();
   if (!db) return () => {};
-  const unsubs: (() => void)[] = [];
   const docTs = (d: any) => sanitizeCloudSectionTs(d?.updatedAt || d?.savedAt || 0);
-  try {
-    const devDocRef = doc(db, 'system_config', 'developer_control');
-    unsubs.push(
-      onSnapshot(devDocRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (d) onUpdate('developer_control', { value: d, updatedAt: docTs(d) });
+  let lastSeenDevTs = sanitizeServerTimestamp(serverConfig.updatedAt, 0);
+  let isPolling = false;
+  let stopped = false;
+
+  const pollDeveloperControl = async () => {
+    if (stopped || isPolling || isServerFirestoreWritePaused()) return;
+    isPolling = true;
+    try {
+      const snap = await getDoc(doc(db, 'system_config', 'developer_control'));
+      if (snap.exists()) {
+        const d = snap.data();
+        const ts = docTs(d);
+        if (d && ts > lastSeenDevTs) {
+          lastSeenDevTs = ts;
+          onUpdate('developer_control', { value: d, updatedAt: ts });
         }
-      }, () => {})
-    );
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || err || '');
+      if (msg.toLowerCase().includes('resource_exhausted') || msg.toLowerCase().includes('quota exceeded')) {
+        markServerFirestoreQuotaExhausted();
+      }
+    } finally {
+      isPolling = false;
+    }
+  };
 
-    const featRef = doc(db, 'system_config', 'system_features');
-    unsubs.push(
-      onSnapshot(featRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const f = d?.features || d;
-          if (f && (f.depositEnabled !== undefined || f.withdrawEnabled !== undefined || f.features !== undefined)) {
-            onUpdate('systemFeatures', { value: f.features || f, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
+  // Use lightweight periodic REST polling instead of 18 gRPC onSnapshot Listen streams
+  // (Node.js gRPC fails behind HTTP proxies with 502 / 14 UNAVAILABLE and exhausts Listen quota).
+  const timer = setInterval(() => {
+    void pollDeveloperControl();
+  }, 60_000);
 
-    const protoFeeRef = doc(db, 'system_config', 'protocol_fee');
-    unsubs.push(
-      onSnapshot(protoFeeRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const p = d?.protocolFee || d?.fee;
-          if (p && typeof p.feePercent === 'number') {
-            onUpdate('protocolFee', { value: p, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const presaleRef = doc(db, 'system_config', 'presale_campaigns');
-    unsubs.push(
-      onSnapshot(presaleRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d.campaigns)) {
-            onUpdate('presale', { value: { campaigns: d.campaigns, activeCampaignId: d.activeCampaignId }, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const tokRef = doc(db, 'system_config', 'custom_tokens');
-    unsubs.push(
-      onSnapshot(tokRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d.tokens)) onUpdate('customTokens', { value: d.tokens, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
-
-    // deposit_orders and withdrawal_orders are private (require Admin Auth) — skipped in unauthenticated server listener
-
-    const qrisRef = doc(db, 'system_config', 'qris');
-    unsubs.push(
-      onSnapshot(qrisRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (d && d.merchantName) onUpdate('qris', { value: d, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
-
-    const tfRef = doc(db, 'system_config', 'token_creation_fees');
-    unsubs.push(
-      onSnapshot(tfRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const fees = d?.fees || d?.tokenCreationFees;
-          if (fees) onUpdate('tokenCreationFees', { value: fees, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
-
-    const futRef = doc(db, 'system_config', 'futures_config');
-    unsubs.push(
-      onSnapshot(futRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.futuresConfig || d;
-          if (cfg && cfg.maxLeverage) onUpdate('futuresConfig', { value: cfg, updatedAt: docTs(d) });
-        }
-      }, () => {})
-    );
-
-    // account_balances is private (requires Admin Auth) — skipped in unauthenticated server listener
-
-    const fpRef = doc(db, 'system_config', 'futures_pairs');
-    unsubs.push(
-      onSnapshot(fpRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d.pairs)) {
-            onUpdate('customFuturesPairs', {
-              value: d.pairs,
-              deletedSymbols: Array.isArray(d.deletedSymbols) ? d.deletedSymbols : undefined,
-              updatedAt: docTs(d)
-            });
-          }
-        }
-      }, () => {})
-    );
-
-    const poRef = doc(db, 'system_config', 'price_overrides');
-    unsubs.push(
-      onSnapshot(poRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const poMap = d?.overrides || d?.priceOverrides;
-          if (poMap && typeof poMap === 'object') {
-            onUpdate('priceOverrides', { value: poMap, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const dappsRef = doc(db, 'system_config', 'dapps');
-    unsubs.push(
-      onSnapshot(dappsRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (Array.isArray(d.dapps)) {
-            onUpdate('dapps', { value: d.dapps, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const bcRef = doc(db, 'system_config', 'bot_config');
-    unsubs.push(
-      onSnapshot(bcRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          if (d && typeof d === 'object') {
-            const { updatedAt: _u, savedAt: _s, ...rest } = d;
-            onUpdate('botConfig', { value: rest, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const ecRef = doc(db, 'system_config', 'earn_config');
-    unsubs.push(
-      onSnapshot(ecRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.earnConfig || d;
-          if (cfg && cfg.pools) {
-            onUpdate('earnConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const lcRef = doc(db, 'system_config', 'loan_config');
-    unsubs.push(
-      onSnapshot(lcRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.loanConfig || d;
-          if (cfg && cfg.borrowAssets) {
-            onUpdate('loanConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const scRef = doc(db, 'system_config', 'support_config');
-    unsubs.push(
-      onSnapshot(scRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.supportConfig || d;
-          if (cfg && typeof cfg === 'object') {
-            onUpdate('supportConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    // earn_positions, loan_positions, support_tickets are private (require Admin Auth) — skipped in unauthenticated server listener
-
-    const smRef = doc(db, 'system_config', 'stock_market_config');
-    unsubs.push(
-      onSnapshot(smRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.stockMarketConfig || d;
-          if (cfg && typeof cfg === 'object') {
-            onUpdate('stockMarketConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const fmRef = doc(db, 'system_config', 'futures_market_config');
-    unsubs.push(
-      onSnapshot(fmRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.futuresMarketConfig || d;
-          if (cfg && typeof cfg === 'object') {
-            onUpdate('futuresMarketConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    const piRef = doc(db, 'system_config', 'pulse_index_config');
-    unsubs.push(
-      onSnapshot(piRef, (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          const cfg = d?.pulseIndexConfig || d;
-          if (cfg && typeof cfg === 'object') {
-            onUpdate('pulseIndexConfig', { value: cfg, updatedAt: docTs(d) });
-          }
-        }
-      }, () => {})
-    );
-
-    // user_rtp_overrides is private (requires Admin Auth) — skipped in unauthenticated server listener
-  } catch (err) {
-    console.warn('[Server Firestore] Listener setup error:', err);
-  }
-  return () => { unsubs.forEach(u => { try { u(); } catch {} }); };
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
 }
 
 let firestoreSyncStarted = false;
@@ -3555,7 +3357,14 @@ async function syncFromCloudFirestore() {
         }
 
         if (field === 'systemFeatures') {
-          serverConfig.systemFeatures = { ...serverConfig.systemFeatures, ...val };
+          serverConfig.systemFeatures = {
+            ...serverConfig.systemFeatures,
+            ...val,
+            rekberEscrowConfig: {
+              ...(serverConfig.systemFeatures.rekberEscrowConfig || {}),
+              ...(val.rekberEscrowConfig || {})
+            }
+          };
           if (Array.isArray(val.p2pVerifiedMerchants)) {
             serverVerifiedMerchants = val.p2pVerifiedMerchants;
           }

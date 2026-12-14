@@ -50,16 +50,24 @@ jobs:
       run: |
         rm -rf android
         npx --yes @capacitor/cli add android
-        # Update versionCode & versionName from 1 / "1.0" to incrementing 60400+ / "6.4.0"
-        VERSION_CODE=$((60400 + ${GITHUB_RUN_NUMBER:-1}))
+        # Monotonic versionCode based on Unix minutes (~29.9M, well below 32-bit int max 2.14B and always > prior 604xx builds)
+        VERSION_CODE=$(($(date +%s) / 60))
+        echo "📱 Setting Android versionCode=${VERSION_CODE}, versionName=6.4.0"
         sed -i -E "s/versionCode[[:space:]]*=*[[:space:]]*1/versionCode ${VERSION_CODE}/g" android/app/build.gradle
         sed -i -E 's/versionName[[:space:]]*=*[[:space:]]*"1\.0"/versionName "6.4.0"/g' android/app/build.gradle
+        grep -E "versionCode|versionName" android/app/build.gradle
         npx --yes @capacitor/cli sync android
 
-    - name: Inject Official BaseRocky Cyber Shiba Logo & Splash
+    - name: Inject Official BaseRocky Logo & Splash
       run: |
         chmod +x ./scripts/prepare-android-assets.sh 2>/dev/null || true
         bash ./scripts/prepare-android-assets.sh || true
+
+    - name: Restore Cached Release Keystore (Fallback When Secret Not Set)
+      uses: actions/cache@v4
+      with:
+        path: android-keystore
+        key: baserocky-android-keystore-v1
 
     - name: Accept Android SDK Licenses & Build Signed Release APK (v1+v2+v3)
       run: |
@@ -76,26 +84,33 @@ jobs:
         chmod +x gradlew
 
         if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-          echo "🔐 Decoding persistent Android Release Keystore..."
+          echo "🔐 Decoding persistent Android Release Keystore from GitHub Secrets..."
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
           KEYSTORE_PASS="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
           KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
           KEY_PASS="${{ secrets.ANDROID_KEY_PASSWORD }}"
         else
-          echo "🔐 ANDROID_KEYSTORE_BASE64 not set; generating RSA 2048 Release Keystore for clean non-debuggable Release APK..."
+          mkdir -p ../android-keystore
           KEYSTORE_PASS="baserocky2026release"
           KEY_ALIAS="baserocky"
           KEY_PASS="baserocky2026release"
-          keytool -genkeypair -v \
-            -keystore app/release.keystore \
-            -storetype PKCS12 \
-            -alias "$KEY_ALIAS" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass "$KEYSTORE_PASS" \
-            -keypass "$KEY_PASS" \
-            -dname "CN=BaseRocky Wallet, OU=Engineering, O=BaseRocky, L=Jakarta, C=ID"
+          if [ -f "../android-keystore/release.keystore" ]; then
+            echo "🔐 Reusing cached persistent Release Keystore (prevents INSTALL_FAILED_UPDATE_INCOMPATIBLE across updates)..."
+            cp ../android-keystore/release.keystore app/release.keystore
+          else
+            echo "🔐 Creating persistent RSA 2048 Release Keystore and caching it for future updates..."
+            keytool -genkeypair -v \
+              -keystore ../android-keystore/release.keystore \
+              -storetype PKCS12 \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KEYSTORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=BaseRocky Wallet, OU=Engineering, O=BaseRocky, L=Jakarta, C=ID"
+            cp ../android-keystore/release.keystore app/release.keystore
+          fi
         fi
 
         ./gradlew assembleRelease --no-daemon --stacktrace -Dorg.gradle.java.home="$JAVA_HOME"
@@ -123,7 +138,7 @@ jobs:
           --out ../built-baserocky.apk \
           ../aligned-baserocky.apk
 
-        "$APKSIGNER" verify --verbose ../built-baserocky.apk
+        "$APKSIGNER" verify --verbose --print-certs ../built-baserocky.apk
         cd ..
 
         APK_SIZE=$(wc -c < built-baserocky.apk)
